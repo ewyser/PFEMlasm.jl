@@ -130,15 +130,16 @@ the Drucker–Prager apex). Writes the trial pressures into `mixed.pt` and `mixe
 
 With `dynamic` (a `Dynamic`), one implicit time step of Zhang et al.'s θ-scheme (2013, Comput Geotech 54:133, Eqs 6–9):
 `r = fᵉˣᵗ/θ₁ − fⁱⁿᵗ(Δu) − ((1 − θ₁)/θ₁) fⁱⁿᵗₙ + M̃ (vₙΔt − Δu)/Δt²`, `M̃ = M/(θ₁θ₂)` with the consistent mass `M`
-(`element_mass`) and `fⁱⁿᵗₙ` the internal force at the step's start (`dynamic.fₙ`, used only if `θ₁ < 1`).
+(`element_mass`) and `fⁱⁿᵗₙ` the internal force at the step's start (`dynamic.fₙ`, used only if `θ₁ < 1`). `work`, if
+given, holds the buffers (`residual_work`), so that repeated calls allocate nothing.
 """
 function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2,NN,NQ,L}, Δu, g::SVector{2,T2}, ϵ, τ, ϵp, J;
                    plastic::Bool=false, inverted::Base.RefValue{Bool}=Ref(false), mixed=nothing,
-                   dynamic=nothing) where {T2,NN,NQ,L}
+                   dynamic=nothing, work=nothing) where {T2,NN,NQ,L}
     e2n = B.mesh.e2n
     ne  = size(e2n, 2)
-    fe  = Matrix{SVector{2,T2}}(undef, NN, ne)
-    bad = zeros(Bool, ne)
+    fe, bad = work === nothing ? residual_work(geo, ne) : work
+    fill!(bad, false)
     gθ  = dynamic === nothing ? g : g / dynamic.θ₁             # the dynamic step's body force, b/θ₁
     Threads.@threads for e ∈ 1:ne
         f   = zero(SMatrix{NN,2,T2,L})
@@ -203,6 +204,11 @@ function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2,NN,NQ
         r[n] = r[n] .* .!B.fixed[n]
     end
     return r
+end
+
+# residual!'s buffers, `work`: the element forces and the inverted flags, reused across the calls of one solve
+function residual_work(::Geometry{T2,NN}, ne::Int) where {T2,NN}
+    return Matrix{SVector{2,T2}}(undef, NN, ne), zeros(Bool, ne)
 end
 
 """
@@ -277,7 +283,7 @@ end
 The diagonal `dg` and the absolute row sums `rs` of the small-strain elastic stiffness on `geo`, per node and component
 (the element stiffness `Σ_q Bᵀ C B dΩ`, plane strain, with the quadrature points' `K`, `G`; the row sums element by
 element, so an upper bound). `dg` is the dynamic relaxation's Jacobi preconditioner, `max(rs/dg)` its Gershgorin bound
-on `λmax(M⁻¹K)` (Duretz et al. 2026, Eq 20). A stated choice: Duretz et al.'s preconditioner is the diagonal of the
+on `λmax(M⁻¹K)` (Duretz et al. 2026, Eq 20). The elements are computed in parallel, then assembled. A stated choice: Duretz et al.'s preconditioner is the diagonal of the
 current Jacobian, `diag(∂r/∂u)` (Eq 22, by automatic differentiation); this one is the elastic tangent's at rest, built
 once per solve, exact for the linear elastic step and not updated as the tangent changes (only λmax is, `solve!`). A component held fixed gets `dg = 1`, `rs = 0`. With a finite `γ`, the bulk modulus is the mixed inner
 solve's `Kγ/(K + γ)` (`mixed_pressure`), taken pointwise: the projection only lowers the stiffness, so the row sums
@@ -286,9 +292,10 @@ stay a bound. With `dynamic`, the consistent mass `M̃/Δt²` added (`residual!`
 function stiffness_estimate(B::Body{T2}, geo::Geometry{T2,NN,NQ}; γ::Real=Inf, dynamic=nothing) where {T2,NN,NQ}
     e2n = B.mesh.e2n
     nn  = length(B.mesh.x)
-    dg  = zeros(SVector{2,T2}, nn)
-    rs  = zeros(SVector{2,T2}, nn)
-    for e ∈ axes(e2n, 2)
+    ne  = size(e2n, 2)
+    dge = Matrix{SVector{2,T2}}(undef, NN, ne)                # per element, then assembled: the elements in parallel
+    rse = Matrix{SVector{2,T2}}(undef, NN, ne)
+    Threads.@threads for e ∈ 1:ne
         Ke = zero(SMatrix{2NN,2NN,T2,4NN * NN})              # dofs: u_x of nodes 1–NN, then u_z
         for q ∈ 1:NQ
             c  = B.cmp[q, e]
@@ -305,10 +312,16 @@ function stiffness_estimate(B::Body{T2}, geo::Geometry{T2,NN,NQ}; γ::Real=Inf, 
             Ke += vcat(hcat(Me, Z), hcat(Z, Me))
         end
         for a ∈ 1:NN
-            n      = e2n[a, e]
-            dg[n] += SVector(Ke[a, a], Ke[NN + a, NN + a])
-            rs[n] += SVector(sum(abs, Ke[a, :]), sum(abs, Ke[NN + a, :]))
+            dge[a, e] = SVector(Ke[a, a], Ke[NN + a, NN + a])
+            rse[a, e] = SVector(sum(abs, Ke[a, :]), sum(abs, Ke[NN + a, :]))
         end
+    end
+    dg  = zeros(SVector{2,T2}, nn)
+    rs  = zeros(SVector{2,T2}, nn)
+    for e ∈ 1:ne, a ∈ 1:NN
+        n      = e2n[a, e]
+        dg[n] += dge[a, e]
+        rs[n] += rse[a, e]
     end
     for n ∈ 1:nn
         fx    = B.fixed[n]
@@ -343,7 +356,8 @@ function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2}, g::S
     nn     = length(Δu)
     r      = similar(Δu)
     h      = sqrt(sum(geo.dΩ) / size(geo.dΩ, 2))             # a typical element size, for power_λmax's finite difference
-    res!   = (r, x) -> residual!(r, B, geo, x, g, ϵ, τ, ϵp, J; plastic, inverted, mixed, dynamic)
+    work   = residual_work(geo, size(B.mesh.e2n, 2))
+    res!   = (r, x) -> residual!(r, B, geo, x, g, ϵ, τ, ϵp, J; plastic, inverted, mixed, dynamic, work)
     nf     = external_norm(B, geo, g)
     if dynamic !== nothing                                   # the step's own scale: also the inertia of vₙ (no gravity)
         res!(r, zero(Δu))                                    # at Δu = 0, whatever the starting iterate

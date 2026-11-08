@@ -127,7 +127,10 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
         end
         push!(around[a], e); push!(around[b], e); push!(around[c], e)
     end
-    fits = [p1_fit(geo, e, state_fields(B, geo, e)) for e ∈ 1:neo]   # 3 × 17 coefficients about the element's centroid
+    fits = Vector{Tuple{SMatrix{3,17,T2,51},SVector{2,T2}}}(undef, neo)   # 3 × 17 coefficients about the element's centroid
+    Threads.@threads for e ∈ 1:neo
+        fits[e] = p1_fit(geo, e, state_fields(B, geo, e))
+    end
     xv = old.x[1:nv]
     hv = h isa Real ? fill(T2(h), nv) : T2.(h)
     length(hv) == nv && all(>(0), hv) || throw(ArgumentError("remesh!: h must be positive, one value or one per particle ($nv)"))
@@ -184,7 +187,7 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
     τ    = Matrix{KirchhoffStress{T2}}(undef, NQ, ne)
     ϵp, J, ρ₀ = (Matrix{T2}(undef, NQ, ne) for _ ∈ 1:3)
     cmp  = Matrix{eltype(B.cmp)}(undef, NQ, ne)
-    for e ∈ 1:ne
+    Threads.@threads for e ∈ 1:ne                        # each new element's points, in parallel
         eo = same[e]
         if eo > 0                                         # the same element: its state, point by point (the
             for q ∈ 1:NQ                                  # vertices may be listed from another one: match by place)
@@ -199,10 +202,10 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
             x  = ngeo.xq[q, e]
             eo = cand[argmax([inside(old, k, x) for k ∈ cand])]
             C, xc = fits[eo]
-            v  = C' * SVector(one(T2), x[1] - xc[1], x[2] - xc[2])
-            ϵ[q, e]  = eltype(B.ϵ)(v[1], trace_free(v[SVector(2, 3, 4, 5, 6, 7)]))
-            τ[q, e]  = KirchhoffStress(v[8], trace_free(v[SVector(9, 10, 11, 12, 13, 14)]))
-            ϵp[q, e], J[q, e], ρ₀[q, e] = max(v[15], zero(T2)), v[16], v[17]
+            f  = C' * SVector(one(T2), x[1] - xc[1], x[2] - xc[2])   # not `v`: the function's later velocities
+            ϵ[q, e]  = eltype(B.ϵ)(f[1], trace_free(f[SVector(2, 3, 4, 5, 6, 7)]))
+            τ[q, e]  = KirchhoffStress(f[8], trace_free(f[SVector(9, 10, 11, 12, 13, 14)]))
+            ϵp[q, e], J[q, e], ρ₀[q, e] = max(f[15], zero(T2)), f[16], f[17]
             cmp[q, e] = B.cmp[1, eo]
         end
     end
@@ -230,12 +233,14 @@ function remesh_velocity(B, old::TriMesh{T2}, mesh::TriMesh{T2}, ids, around) wh
     for k ∈ 1:mesh.nv                                     # particles keep theirs
         ids[k] > 0 && (v[k] = B.v[ids[k]])
     end
-    done = falses(length(mesh.x))
-    done[1:mesh.nv] .= ids .> 0
+    owner = zeros(Int, length(mesh.x))                    # the first new element listing a node interpolates it
     for e ∈ axes(mesh.e2n, 2), a ∈ 1:size(mesh.e2n, 1)
         n = mesh.e2n[a, e]
-        done[n] && continue
-        done[n] = true
+        (n ≤ mesh.nv && ids[n] > 0) || owner[n] > 0 || (owner[n] = e)
+    end
+    Threads.@threads for n ∈ eachindex(owner)
+        e = owner[n]
+        e > 0 || continue
         x    = mesh.x[n]
         cand = unique(vcat((ids[k] > 0 ? around[ids[k]] : Int[] for k ∈ mesh.e2n[1:3, e])...))
         isempty(cand) && (cand = collect(axes(old.e2n, 2)))

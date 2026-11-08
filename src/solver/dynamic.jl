@@ -109,7 +109,8 @@ end
 
 """
     run!(B; t_end, Δt, θ₁=0.5, θ₂=0.5, G=9.81, tg=0, t=0, adaptive=true, limit=:displacement, β=0.1 (0.02 for :strain),
-         Δt_max=Δt, Δt_min=Δt/1024, monitor=SVector{2,Float64}[], remesh_angle=0, α=1.2, smooth=0.2, after=nothing, verbose=false, kwargs...)
+         Δt_max=Δt, Δt_min=Δt/1024, tol=1e-6, monitor=SVector{2,Float64}[], remesh_angle=0, α=1.2, smooth=0.2,
+         after=nothing, verbose=false, kwargs...)
         -> NamedTuple
 
 Implicit dynamics from time `t` to `t_end` (`step!`, `kwargs` passed on to `relax!`): gravity `G` downwards, ramped
@@ -127,6 +128,9 @@ up to `Δt_max`; below `Δt_min`, an error. Without `adaptive`, `Δt` fixed and 
   translation, is limited; the accuracy in time is then `Δt_max`'s.
 
 The power iteration measuring `λmax` (`solve!`) starts from the previous step's last vector (anew after a remesh).
+`tol` is the DR tolerance of each step (`solve!`'s, 1e-9 for a load step): 1e-6 here, a stated choice, far below the
+time discretisation's error (on the plastic slump, `dump/cost/tol.jl`: 1e-9 → 1e-6 moved the surface by 4e-5 m after
+3 s, against 1e-3 from halving Δt, and cut the iterations by 31%).
 
 Before each step, a remesh (`remesh!`) when the smallest element angle is below `remesh_angle` degrees (0 = never), as
 `load!`. `after(B, (; step, t))` is called on the initial state and after each step.
@@ -137,7 +141,7 @@ Returns the time series `(; t, Δt, iterations, kinetic, vmax, u)`: time [s], st
 """
 function run!(B::Body{T2}; t_end::Real, Δt::Real, θ₁::Real=0.5, θ₂::Real=0.5, G::Real=9.81, tg::Real=0, t::Real=0,
               adaptive::Bool=true, limit::Symbol=:displacement, β::Real=(limit === :strain ? 0.02 : 0.1),
-              Δt_max::Real=Δt, Δt_min::Real=Δt / 1024,
+              Δt_max::Real=Δt, Δt_min::Real=Δt / 1024, tol::Real=1.0e-6,
               monitor=SVector{2,Float64}[], remesh_angle::Real=0, α::Real=1.2, smooth::Real=0.2, after=nothing,
               verbose::Bool=false, kwargs...) where {T2}
     limit ∈ (:displacement, :strain) || throw(ArgumentError("run!: limit is :displacement or :strain, not :$limit"))
@@ -156,7 +160,9 @@ function run!(B::Body{T2}; t_end::Real, Δt::Real, θ₁::Real=0.5, θ₂::Real=
         if remesh_angle > 0 && min_angle(B.mesh) < remesh_angle
             remesh!(B; α, smooth)
             mon = [nearest(p) for p ∈ pos]
-            λv  = power_start(SVector{2,T2}, length(B.mesh.x))
+            λv  = power_start(SVector{2,T2}, length(B.mesh.x))     # anew: a vector interpolated through the remesh is
+                                                                    # smooth, and the measure then came out low (the
+                                                                    # plastic slump took twice as long)
         end
         dt  = min(dt, T2(t_end) - t)
         tn  = t + dt
@@ -167,7 +173,7 @@ function run!(B::Body{T2}; t_end::Real, Δt::Real, θ₁::Real=0.5, θ₂::Real=
             big[] = limit === :strain ? something(strain_increment(geo, B.mesh.e2n, Δu), T2(Inf)) : maximum(norm, Δu) / h
             return !adaptive || big[] ≤ β
         end
-        it, ok = step!(B, g, dt; θ₁, θ₂, admissible=ok_size, λstart=λv, kwargs...)
+        it, ok = step!(B, g, dt; θ₁, θ₂, admissible=ok_size, λstart=λv, tol, kwargs...)
         if !ok
             adaptive || error("run!: step at t = $tn not accepted with Δt = $dt (fixed)")
             dt /= 2

@@ -34,6 +34,6 @@ Item {
             Button { text: "undo"; onClicked: page.frame.act(() => Julia.undo()) }
             Button { text: "redo"; onClicked: page.frame.act(() => Julia.redo()) } }
         Label { Layout.columnSpan: 3; Layout.fillWidth: true; wrapMode: Text.WordWrap; opacity: 0.6
-            text: "Click a zone on the canvas, or pick it in the list, to set its values; a blank value takes the default. Each side is drawn in its boundary kind's colour. Cmd/Ctrl+Z: undo." }
+            text: "Click a zone on the canvas, or pick it in the list, to set its values; a blank value takes the default." + (page.d.kinds.length > 0 ? " Each side is drawn in its boundary kind's colour." : "") + " Cmd/Ctrl+Z: undo." }
     } }
 }

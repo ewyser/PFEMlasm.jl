@@ -148,13 +148,13 @@ end
         ce = ED.current_case(e)
         @test [g.name for g ∈ ce.layout.groups] == ["footing", "pin", "lasso"] && ce.layout.groups[1].shape.hi == [6.0, 2.0]
         @test ce.settings.groups == c.settings.groups
-        # picked on the Mesh page: a host's mesh of 9 vertices on a 2 × 2 grid of [0, 10] × [0, 2]
+        # picked on the Boundaries page: a host's mesh of 9 vertices on a 2 × 2 grid of [0, 10] × [0, 2]
         xs = [[x, z] for z ∈ (0.0, 1.0, 2.0) for x ∈ (0.0, 5.0, 10.0)]
         mesh(c) = (; vertices=xs, triangles=[[1, 2, 5], [1, 5, 4], [2, 3, 6], [2, 6, 5], [4, 5, 8], [4, 8, 7], [5, 6, 9], [5, 9, 8]],
                     edge=Vector{Float64}[], bubble=Vector{Float64}[], info=["8 elements"])
         element(c) = (; label="T3", text=String[], nodes=[], points=[], pressure=[])
-        e  = ED.Editor(Case(Layout(; L=[10, 5], nel=[10, 5], zones=zs)); pages=[ED.MeshPage()], catalog=cat, mesh, element)
-        @test !ED.page_json(ED.MeshPage(), e).pick                                                     # no mesh yet: a drag pans
+        e  = ED.Editor(Case(Layout(; L=[10, 5], nel=[10, 5], zones=zs)); pages=[ED.BoundariesPage()], catalog=cat, mesh)
+        @test !ED.page_json(ED.BoundariesPage(), e).pick                                                     # no mesh yet: a drag pans
         ED.press!(e, 2.0, 2.0); @test isnothing(e.pick) && !isnothing(e.grab); ED.release!(e)
         ED.generate_mesh!(e)
         @test boundary_vertices(mesh(nothing).triangles, 9) == [true, true, true, true, false, true, true, true, true]
@@ -167,19 +167,19 @@ end
         ED.press!(e, 4.0, 0.5); ED.move!(e, 6.0, 1.5); ED.release!(e)                                   # round the centre alone
         @test isnothing(e.selection) && occursin("No boundary node", e.status[])
         ED.press!(e, -1.0, 1.5); ED.move!(e, 6.0, 1.5); ED.move!(e, 11.0, 2.5)                          # a box: the top row
-        @test length(ED.page_overlay(ED.MeshPage(), e, (x, z) -> [x, z]).sketch) == 5                  # the band drawn
+        @test length(ED.page_overlay(ED.BoundariesPage(), e, (x, z) -> [x, z]).sketch) == 5                  # the band drawn
         ED.release!(e)
         @test e.selection[1] isa Block && e.selection[2] == [7, 8, 9]
-        ED.page_calls(ED.MeshPage()).add_group                                                         # (registered for QML)
+        ED.page_calls(ED.BoundariesPage()).add_group                                                         # (registered for QML)
         ED.add_group!(e.values, e.selection[1], 1); e.selection = nothing                               # what add_group does
         e.pickmode = :lasso                                                                             # a lasso round the left column
         ED.press!(e, -1.0, -1.0); ED.move!(e, 1.0, -1.0); ED.move!(e, 1.0, 3.0); ED.move!(e, -1.0, 3.0); ED.release!(e)
         @test e.selection[1] isa Polygon && e.selection[2] == [1, 4, 7]
         ED.add_group!(e.values, e.selection[1], 3)
-        d = ED.page_json(ED.MeshPage(), e)
+        d = ED.page_json(ED.BoundariesPage(), e)
         @test [g.name for g ∈ d.groups] == ["group 1", "group 2"] && [g.count for g ∈ d.groups] == ["3", "3"]
         @test [g.kind for g ∈ d.groups] == [0, 2] && d.groups[1].color == "#b22222"
-        bg = ED.page_background(ED.MeshPage(), e, ED.transform(e, 800.0, 600.0))
+        bg = ED.page_background(ED.BoundariesPage(), e, ED.transform(e, 800.0, 600.0))
         @test length(bg.marks) == 3 && length(bg.marks[3].xy) == 6                                     # two groups and the pick
         ED.rename_group!(e.values, 1, "top"); ED.set_group_kind!(e.values, 1, 2)
         ED.rename_group!(e.values, 2, "top")                                                            # taken: refused
@@ -188,6 +188,25 @@ end
         ED.delete_group!(e.values, 1); @test [g.name for g ∈ e.values.groups] == ["group 2"]
         ED.undo!(e); @test [g.name for g ∈ e.values.groups] == ["top", "group 2"]                       # the values' undo
         ED.undo!(e); ED.undo!(e); @test e.values.kinds["group 1"] == "fixed"
+        # with the host's conditions (x held at x = 0, z at z = 0) and side kinds: each boundary node drawn by its condition
+        boundary(c, m) = [(v[1] == 0.0, v[2] == 0.0) for v ∈ m.vertices]
+        cb = Catalog(Dict("boundary" => Dict("kinds" => ["free", "roller", "fixed"], "default" => "free"),
+                          "group" => Dict("kinds" => ["free", "roller", "fixed"])))
+        pages = [ED.PhysicsPage(), ED.MeshPage(), ED.BoundariesPage()]
+        e = ED.Editor(Case(Layout(; L=[10, 5], nel=[10, 5], zones=zs)); pages, catalog=cb, mesh, element, boundary)
+        @test isempty(ED.page_json(ED.PhysicsPage(), e).bcs)                                            # the sides are here
+        e.page = 3
+        @test !ED.page_json(ED.BoundariesPage(), e).ready && isempty(ED.page_json(ED.BoundariesPage(), e).legend)
+        ED.page_calls(ED.BoundariesPage()).boundary_mesh; ED.generate_mesh!(e)
+        d = ED.page_json(ED.BoundariesPage(), e)
+        @test d.ready && length(d.sides) == 4 && [l.text for l ∈ d.legend] ==
+              ["free: 3", "x held, slides along z: 2", "z held, slides along x: 2", "fixed: 1"]
+        bg = ED.page_background(ED.BoundariesPage(), e, ED.transform(e, 800.0, 600.0))
+        @test [m.shape for m ∈ bg.marks] == ["ring", "hbar", "vbar", "square"] && length(bg.marks[4].xy) == 2
+        ED.set_bc!(e.values, "left", "fixed")                                                           # a side: the mesh stays
+        @test ED.mesh_ready(e)
+        e.page = 2                                                                                      # the Mesh page: a drag pans
+        ED.press!(e, 2.0, 1.0); @test isnothing(e.pick) && !isnothing(e.grab); ED.release!(e)
     end
     @testset "a 3D layout in its x–z plane" begin
         zones = [Zone("base", Block([0, 0], [20, 4])), Zone("wedge", Polygon([[0, 4], [20, 4], [0, 8]])), Zone("lens", Ball([14, 3], 1.5))]
@@ -602,9 +621,10 @@ end
         @test ED.current_settings(a).zones == Dict("soil" => Dict("E" => 1e6)) && length(a.geometry.regions) == 2
         names(e) = sort(collect(keys(ED.qml_calls(e))))
         @test :set_prop ∈ names(a) && :new_zone ∉ names(a) && :new_zone ∈ names(g) && :set_prop ∉ names(g)   # only its pages' calls
-        @test allunique(reduce(vcat, collect.(keys.([ED.frame_calls(); ED.page_calls.(PAGES)]))))   # names: unique across pages
+        ALL = [PAGES; ED.MeshPage(); ED.BoundariesPage()]                                     # PFEM: and the mesh's pages
+        @test allunique(reduce(vcat, collect.(keys.([ED.frame_calls(); ED.page_calls.(ALL)]))))   # names: unique across pages
         qcalls(file) = Set(Symbol.(m.captures[1] for m ∈ eachmatch(r"Julia\.(\w+)\(", read(file, String))))   # what a QML file calls:
-        @test all(p -> qcalls(ED.page_qml(p)) ⊆ Set([keys(ED.frame_calls())...; keys(ED.page_calls(p))...]), PAGES)   # registered
+        @test all(p -> qcalls(ED.page_qml(p)) ⊆ Set([keys(ED.frame_calls())...; keys(ED.page_calls(p))...]), ALL)   # registered
         @test qcalls(ED.QMLFILE) ⊆ Set(keys(ED.frame_calls()))
         @test all(p -> occursin("import jlqml", read(ED.page_qml(p), String)), PAGES)       # the Julia object, in every file
         e = editor(l, s)                                                                     # draw(case)'s: values by zone id

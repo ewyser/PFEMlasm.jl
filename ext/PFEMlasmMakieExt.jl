@@ -64,10 +64,16 @@ function PFEMlasm.plot_steps(what=[:p, :ϵp]; folder=nothing, show::Bool=true)
     what = Symbol.(collect(what))
     isnothing(folder) || mkpath(folder)
     function after(B, s)
-        t   = s.step == 0 ? "initial state" : "load step $(s.step), g = $(round(s.g; sigdigits=4)) m/s²"
+        if haskey(s, :t)                                      # a time step (`run!`)
+            t    = "time step $(s.step), t = $(round(s.t; sigdigits=4)) s"
+            file = "time_$(lpad(s.step, 4, '0')).png"
+        else                                                  # a load step (`load!`)
+            t    = s.step == 0 ? "initial state" : "load step $(s.step), g = $(round(s.g; sigdigits=4)) m/s²"
+            file = "step_$(lpad(s.step, 2, '0')).png"
+        end
         fig = plot_fields(B, what; title=t)
         show && display(fig)
-        isnothing(folder) || save(joinpath(folder, "step_$(lpad(s.step, 2, '0')).png"), fig)
+        isnothing(folder) || save(joinpath(folder, file), fig)
         return nothing
     end
     return after

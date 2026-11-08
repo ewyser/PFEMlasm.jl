@@ -2,7 +2,7 @@
 # in code. PFEMlasm gives the settings their meaning (the catalog, `get_catalog`), meshes the zones, and builds the body
 # and the run from them.
 export Layout, Settings, Case, Zone, Polygon, Block, Ball, Spot, save_case, load_case
-export get_catalog, get_group_kinds, case_option, case_mesh, case_groups, case_body, run_case, check_case, mesh_preview, element_preview, draw_case, block_case, slump_case
+export get_catalog, get_group_kinds, case_option, case_mesh, case_groups, case_body, run_case, check_case, mesh_preview, element_preview, boundary_preview, draw_case, block_case, slump_case
 
 """
     get_catalog() -> Dict
@@ -12,12 +12,15 @@ What PFEMlasm's drawing window offers, as plain data shaped like PFEMDraw's cata
   page shows it, the Physics page the others), `E` [Pa], `nu`, `rho0` [kg/m³], and for plasticity `c0` [Pa] and, for
   Drucker–Prager, `phi` [rad];
 - boundary kinds: `free`, `roller` (the normal component fixed), `fixed` (both);
-- group kinds, for nodes picked on the Mesh page (`get_group_kinds`): `fixed`, `roller`;
+- group kinds, for nodes picked on the Boundaries page (`get_group_kinds`): `free`, `roller`, `fixed`, in the sides'
+  colours;
 - options: `mesh.element` (`get_elements`), `mesh.alpha` (the alpha shape's `α`), `mesh.remesh` (remesh below this
   smallest angle [°], 0 never), `material.law` (`hencky`, `hypoelastic`), `material.behaviour` (`elastic`,
   `plastic`), `material.model` (`VM`, `DP`), `solver.formulation` (`displacement`, `mixed`), `solver.gamma` (the mixed
   penalty `γ/G`), `plot.status` (`on`, `off`) and `plot.what` (the quantities plotted, `get_quantities`);
-- run settings: `G` [m/s²] and `lstps`, the load steps.
+- run settings: `analysis` (`static`: the load steps; `dynamic`: the load steps elastic, then the implicit dynamics
+  from that state, `run_case`), `G` [m/s²], `lstps` (the load steps), and for a dynamic analysis `t_end` [s] (its
+  duration) and `dt` [s] (its first and largest time step).
 """
 function get_catalog()
     els = get_elements()
@@ -31,7 +34,7 @@ function get_catalog()
                    Dict("key" => "phi", "label" => "φ [°]", "scale" => 180 / π, "default" => 20π / 180,
                         "show_if" => Dict("material.behaviour" => ["plastic"], "material.model" => ["DP"]))],
         "boundary" => Dict("kinds" => ["free", "roller", "fixed"], "colors" => ["#cccccc", "#4682b4", "#b22222"], "default" => "free"),
-        "group" => Dict("kinds" => get_group_kinds(), "colors" => ["#b22222", "#4682b4"]),
+        "group" => Dict("kinds" => get_group_kinds(), "colors" => ["#cccccc", "#4682b4", "#b22222"]),
         "options" => [Dict("key" => "mesh.element", "kind" => "menu", "values" => collect(string.(keys(els))),
                            "names" => [element_label(e) for e ∈ els], "default" => "T7"),
                       Dict("key" => "mesh.alpha", "label" => "α [h]", "values" => [1.0, 1.2, 1.5], "default" => 1.2, "min" => 0.9),
@@ -45,8 +48,13 @@ function get_catalog()
                       Dict("key" => "plot.status", "label" => "plots", "kind" => "menu", "values" => ["on", "off"], "default" => "on"),
                       Dict("key" => "plot.what", "label" => "fields", "kind" => "list", "values" => collect(string.(keys(get_quantities()))),
                            "names" => [q.name for q ∈ get_quantities()], "default" => ["p", "ϵp"])],
-        "run" => [Dict("key" => "G", "label" => "g [m/s²]", "default" => 9.81, "min" => 0.0),
-                  Dict("key" => "lstps", "kind" => "integer", "label" => "load steps", "default" => 10, "min" => 1)])
+        "run" => [Dict("key" => "analysis", "kind" => "menu", "label" => "analysis", "values" => ["static", "dynamic"], "default" => "static"),
+                  Dict("key" => "G", "label" => "g [m/s²]", "default" => 9.81, "min" => 0.0),
+                  Dict("key" => "lstps", "kind" => "integer", "label" => "load steps", "default" => 10, "min" => 1),
+                  Dict("key" => "t_end", "label" => "duration [s]", "default" => 1.0, "min" => 0.0,
+                       "show_if" => Dict("analysis" => ["dynamic"])),
+                  Dict("key" => "dt", "label" => "Δt [s] (largest)", "default" => 0.05, "min" => 0.0,
+                       "show_if" => Dict("analysis" => ["dynamic"]))])
 end
 
 """
@@ -167,11 +175,12 @@ end
 """
     get_group_kinds() -> Vector{String}
 
-The kinds a group of picked nodes may be, in the order offered: `fixed` (both components held) and `roller` (one held:
-which one from how the group's nodes lie, `case_groups`).
+The kinds a group of picked nodes may be, in the order offered, the sides' kinds: `free` (nothing held), `roller` (one
+component held: which one from how the group's nodes lie, `case_groups`) and `fixed` (both). A group replaces what the
+sides give its nodes (`node_fixed`), so a `free` group releases nodes on a held side.
 """
 function get_group_kinds()
-    return ["fixed", "roller"]
+    return ["free", "roller", "fixed"]
 end
 
 """
@@ -183,9 +192,9 @@ as bits (group `g`: bit `g`), found among the boundary vertices as the window sh
 (`PFEMDraw.boundary_vertices`, `PFEMDraw.group_members`: a `Spot`'s nearest boundary vertex, a `Block`'s within
 round-off, a `Polygon`'s inside): a node held inside the material is not a boundary condition, so a group never holds
 one; `held`, the components each group holds. The particles keep their groups through every remesh:
-a group follows the material.
+a group follows the material. A group's nodes take its condition instead of their sides' (`node_fixed`).
 
-A `fixed` group holds both components. A `roller` group slides along the direction its nodes spread over most: wider in
+A `free` group holds nothing, a `fixed` one both components. A `roller` group slides along the direction its nodes spread over most: wider in
 x than in z (nodes on a horizontal surface), z is held; otherwise (a vertical one) x is. A node's two components are
 held separately, so a roller slides along x or z only; a group along a slope takes the nearer one (a stated choice).
 
@@ -203,7 +212,7 @@ function case_groups(case::Case, xv, tri)
         kind = get(case.settings.groups, g.name, "")
         kind ∈ get_group_kinds() || throw(ArgumentError("group \"$(g.name)\": kind \"$kind\" is not one of $(get_group_kinds())"))
         ks = PFEMDraw.group_members(g.shape, xv, bnd; tol)
-        h = SVector(true, true)
+        h = kind == "free" ? SVector(false, false) : SVector(true, true)
         if kind == "roller"
             length(ks) ≥ 2 || throw(ArgumentError("group \"$(g.name)\": a roller needs at least two nodes to slide along; " *
                                                   "it has $(length(ks)) (use fixed)"))
@@ -271,13 +280,19 @@ function case_body(case::Case)
 end
 
 """
-    run_case(case; kwargs...) -> (B, iterations)
+    run_case(case; kwargs...) -> (B, result)
 
 The case solved: its body (`case_body`) under self-weight `G` in `lstps` load steps (`load!`), elastic or plastic
 (`material.behaviour`), displacement or mixed (`solver.formulation`, `γ = solver.gamma · G_max`), remeshed below the
 smallest angle `mesh.remesh` with the alpha shape's `mesh.alpha` and each particle's zone's element size as spacing; with `plot.status`
 on and a Makie backend loaded, the quantities `plot.what` shown after each step and saved in the case's folder
-(`plot_steps`). `kwargs` go to `load!`, over these.
+(`plot_steps`). `result`: the DR iterations of each load step.
+
+A `dynamic` analysis (`analysis`) first finds the static state that way, elastic (the plastic slump's start, a stated
+choice: plastic flow then happens in time), then runs the implicit dynamics from it (`run!`) for `t_end` seconds,
+plastic as `material.behaviour` says, from `Δt = dt` (also the largest), adaptive, the strain increment limited to
+`β = 0.05` (`limit = :strain`, the plastic slump's), gravity `G` throughout; `result` is then `(; load, dynamic)`, the
+load steps' iterations and `run!`'s time series. `kwargs` go to `load!` (static) or `run!` (dynamic), over these.
 """
 function run_case(case::Case; kwargs...)
     B     = case_body(case)
@@ -292,11 +307,18 @@ function run_case(case::Case; kwargs...)
             after  = plot_steps(Symbol.(case_option(case, "plot.what")); folder=isempty(folder) ? nothing : folder)
         end
     end
-    its   = load!(B; G=Float64(case_option(case, "G")), lstps=Int(case_option(case, "lstps")),
-                  plastic=case_option(case, "material.behaviour") == "plastic", mixed, γ,
-                  remesh_angle=Float64(case_option(case, "mesh.remesh")), α=Float64(case_option(case, "mesh.alpha")),
-                  after, kwargs...)
-    return B, its
+    G       = Float64(case_option(case, "G"))
+    plastic = case_option(case, "material.behaviour") == "plastic"
+    remesh  = (; remesh_angle=Float64(case_option(case, "mesh.remesh")), α=Float64(case_option(case, "mesh.alpha")))
+    if case_option(case, "analysis") == "static"
+        its = load!(B; G, lstps=Int(case_option(case, "lstps")), plastic, mixed, γ, remesh..., after, kwargs...)
+        return B, its
+    end
+    its = load!(B; G, lstps=Int(case_option(case, "lstps")), plastic=false, mixed, γ, remesh..., after)
+    dt  = Float64(case_option(case, "dt"))
+    out = run!(B; t_end=Float64(case_option(case, "t_end")), Δt=dt, Δt_max=dt, G, plastic, mixed, γ, remesh...,
+               limit=:strain, β=0.05, after, kwargs...)
+    return B, (; load=its, dynamic=out)
 end
 
 """
@@ -379,6 +401,27 @@ function mesh_preview(case::Case)
 end
 
 """
+    boundary_preview(case, mesh) -> Vector{NTuple{2,Bool}}
+
+What the drawing window's Boundaries page draws on each vertex of its mesh (`mesh_preview`'s `vertices` and
+`triangles`, PFEMDraw's `boundary` hook): the components held, `(x, z)`, by the rule `case_body` builds the body with
+(`node_fixed`): a vertex in a group of nodes takes its groups' (`case_groups`), else its sides' (`case_fixity`).
+
+# Throws
+- `ArgumentError`: as `case_groups` (a roller group of one node, an unknown kind).
+"""
+function boundary_preview(case::Case, mesh)
+    xv  = [SVector{2,Float64}(v[1], v[2]) for v ∈ mesh.vertices]
+    tri = reduce(hcat, [collect(Int, t) for t ∈ mesh.triangles])
+    g   = case_groups(case, xv, tri)
+    fix = case_fixity(case)
+    return map(eachindex(xv)) do k
+        h = g.member[k] == 0 ? fix(xv[k]) : group_pin(g.member[k], g.held)
+        (h[1], h[2])
+    end
+end
+
+"""
     draw_case(case=block_case(); kwargs...) -> Case or nothing
 
 PFEMDraw's window on a case, with PFEMlasm's catalog (`get_catalog`), checks (`check_case`) and mesh (`mesh_preview`):
@@ -393,7 +436,7 @@ B, its = run_case(case)
 """
 function draw_case(case::Case=block_case(); kwargs...)
     return PFEMDraw.draw(case; catalog=get_catalog(), check=check_case, mesh=mesh_preview, element=element_preview,
-                         title="PFEMlasm", kwargs...)
+                         boundary=boundary_preview, title="PFEMlasm", kwargs...)
 end
 
 """

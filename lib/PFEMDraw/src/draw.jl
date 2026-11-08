@@ -27,10 +27,13 @@ changing it, see [`assign`](@ref). See [Drawing in the window](@ref). The first 
 - `load`: what "Start from a file…" opens: `load(file)` returns a layout ([`load_layout`](@ref) by default) or a case
   ([`load_case`](@ref)).
 - PFEM: `mesh`, `element`: for a case, the host's mesh of it, `mesh(case)`, and its element, `element(case)`, which
-  add the **Mesh** page (`MeshPage`): the element picked and drawn, the mesh on the canvas once generated.
+  add the **Mesh** page (`MeshPage`): the element picked and drawn, the mesh on the canvas once generated; and the
+  **Boundaries** page (`BoundariesPage`) after it: the sides' kinds (then not on Physics) and the groups of nodes
+  picked on the mesh. `boundary`: the host's held components of each mesh vertex, `boundary(case, mesh)`, which the
+  Boundaries page draws on each boundary node.
 - `title`: the window's title.
 - `shots`: `(dir, pages)`: instead of waiting, save a picture of each listed page (`:layout`, `:physics`, `:mesh`,
-  `:options`, `:create`) into `dir` (`layout.png`, …) and close. For tests and documentation, offscreen
+  `:boundaries`, `:options`, `:create`) into `dir` (`layout.png`, …) and close. For tests and documentation, offscreen
   (`QT_QPA_PLATFORM=offscreen`).
 - `startdir`: the folder the file and folder dialogs start in.
 
@@ -54,11 +57,11 @@ function draw(; L=[10.0, 5.0], nel=[20, 10], ni::Integer=2, kwargs...)
     return draw(Layout(; L, nel, ni); kwargs...)
 end
 function draw(c::Case; catalog, check::Function=c -> default_check(c.layout), save::Function=default_save,
-              load::Function=load_case, mesh=nothing, element=nothing, title::AbstractString="PFEMDraw", shots=nothing,
-              startdir=pwd())
-    pages = isnothing(mesh) ? [LayoutPage(), PhysicsPage(), OptionsPage(), CreatePage()] :   # PFEM: and Mesh, with a mesh
-                              [LayoutPage(), PhysicsPage(), MeshPage(), OptionsPage(), CreatePage()]
-    e = Editor(c; pages, catalog, check, save, load, mesh, element, title)
+              load::Function=load_case, mesh=nothing, element=nothing, boundary=nothing, title::AbstractString="PFEMDraw",
+              shots=nothing, startdir=pwd())
+    pages = isnothing(mesh) ? [LayoutPage(), PhysicsPage(), OptionsPage(), CreatePage()] :   # PFEM: Mesh and Boundaries, with a mesh
+                              [LayoutPage(), PhysicsPage(), MeshPage(), BoundariesPage(), OptionsPage(), CreatePage()]
+    e = Editor(c; pages, catalog, check, save, load, mesh, element, boundary, title)
     window(e; shots, startdir)
     return e.result
 end

@@ -14,6 +14,7 @@ import DelaunayTriangulation: triangulate, refine!, get_points, each_solid_trian
 import PFEMDraw
 import PFEMDraw: Layout, Settings, Case, Zone, Polygon, Block, Ball, Spot, save_case, load_case
 import Random
+import JLD2: jldopen
 
 # constitutive layer, in dependency order
 for f ∈ ["models.jl", "tensor.jl", "elasticity.jl", "laws.jl", "drucker_prager.jl", "von_mises.jl", "steps.jl"]
@@ -34,6 +35,7 @@ end
 
 # PFEM: the particles remeshed
 include(joinpath(@__DIR__, "pfem", "remesh.jl"))
+include(joinpath(@__DIR__, "post", "record.jl"))                # a run's frames, before the plots that read them
 include(joinpath(@__DIR__, "post", "field.jl"))
 
 # cases: drawn in PFEMDraw's window (lib/PFEMDraw, a copy of EasyDraw) or written; meshed, built and run

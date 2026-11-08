@@ -40,7 +40,7 @@ end
 A quantity of `get_quantities()` at the quadrature points, `NQ × elements`, in SI: `:p`, `:σxx`, `:σzz`, `:σxz`, `:ϵp`,
 `:J`, `:u`, `:ux`, `:uz`.
 """
-function quadrature_field(B::Body, name::Symbol)
+function quadrature_field(B::Union{Body,Frame}, name::Symbol)
     q = get_quantities()
     haskey(q, name) || throw(ArgumentError("quadrature_field: unknown field $name; use one of $(keys(q))"))
     return q[name].data(B)
@@ -56,7 +56,7 @@ element; for the 3-point rule of a `T3Element`, the linear fit (exact for a line
 of a node shared by elements are averaged, weighted by the elements' areas, so the field is continuous across the mesh.
 A stated choice for display: the nodal recovery of Zienkiewicz & Zhu (1992) fits over a patch of elements instead.
 """
-function recover(B::Body{T2}, v::AbstractMatrix; smooth::Bool=true) where {T2}
+function recover(B::Union{Body{T2},Frame{T2}}, v::AbstractMatrix; smooth::Bool=true) where {T2}
     ip = quadrature_rule(B.mesh.element, T2)
     NQ = length(ip.ω)
     size(v, 1) == NQ || throw(ArgumentError("recover: v must be $NQ × elements, got $(size(v))"))
@@ -180,10 +180,11 @@ Draw the field into the Makie axis `ax`; see `plot_field`.
 function plot_field! end
 
 """
-    plot_fields(B, names; title="", size) -> Figure
+    plot_fields(B, names; title="", size, ranges=Dict(), limits=nothing) -> Figure
 
-Several quantities of `get_quantities()` side by side on the body's deformed mesh, each with its colour bar in its unit
-(the figure `plot_steps` shows and saves). Needs a Makie backend loaded.
+Several quantities of `get_quantities()` side by side on the deformed mesh of a body or a recorded `Frame`, each with
+its colour bar in its unit (the figure `plot_steps` shows and saves, a frame of `animate_frames`); `ranges` a colour
+range by quantity (in its shown unit), `limits` the axes' `(x0, x1, z0, z1)`. Needs a Makie backend loaded.
 """
 function plot_fields end
 

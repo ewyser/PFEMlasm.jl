@@ -102,7 +102,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     scheme (global pressure as the stress's pressure, plastic dilatancy in the continuity residual). For von Mises the
     two coincide, which is what `relax!` does now. Needs finite `K` with dilatancy.
 
-## Plots during a run (`get_quantities`, `plot_steps`)
+## Plots of a run (`get_quantities`, `plot_steps`, `record_frames`)
 
 - `get_quantities()` (`src/post/field.jl`), as ElastoPlasm's `quantities()`: per key (`p`, `σxx`, `σzz`, `σxz`, `ϵp`,
   `J`, `u`, `ux`, `uz`) its extractor at the quadrature points, readable name, unit and display scale, colour map and
@@ -110,8 +110,20 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
 - `load!(B; after)` calls `after(B, (; step, g))` on the initial state and after each accepted step, and prints a line
   per step (`verbose`). The Makie extension's `plot_steps(what; folder, show)` is such an `after`: the quantities on
   the deformed mesh (`plot_fields`), titled with the step and `g`, displayed and saved as `<folder>/step_<k>.png`.
-  `run_case` uses it when the case's `plot.status` is `on` (the default) and a Makie backend is loaded, into the case's
-  folder; otherwise it warns.
+  `run_case` no longer uses it (below); it stays for use by hand.
+- **Recorded runs and videos** (asked for: a video rather than images shown during the run, then "save data that are
+  needed, and then create the video"; the user chose JLD2 over HDF5): `record_frames(file; every, t_end)`
+  (`src/post/record.jl`) is an `after` writing one `Frame` (mesh as it is, `u`, `τ`, `J`, `ϵp`, step, `t` or `g`) per
+  load step and per `every` seconds of a dynamic run (the first step at or past each mark, and the last; frames are
+  about evenly spaced, not exactly: a stated choice, `run!` does not stop at the marks); `load_frames(file)`; the plots
+  take a `Frame` as a body. The Makie extension's `animate_frames(file; what, out, framerate, size, limits)` writes the
+  video (`.mp4`/`.gif` by `out`'s extension), one colour range per quantity over all frames and fixed axes (by default
+  every frame's extent + 3%); `plot_frame(file, k)`. `run_case` with `plot.status` on records into
+  `<folder>/frames.jld2` (the case's folder, else `./run`) and, with Makie loaded, writes `<folder>/video.<plot.format>`;
+  new options `plot.every` [s] (0.1) and `plot.format` (`mp4`, `gif`). JLD2 is now a dependency. Checked on a 0.5 s
+  dynamic plastic slump (h = 2 m, `dump/video/try.jl`): 10 frames, the video's frames drawn with the run's final colour
+  ranges. Next, asked for: a window like `draw_case` to make the video (fields, ranges, frames) with the spatial extent
+  edited interactively.
 - A step that does not converge runs to `itmax` (1e6) before it is split; near the collapse a T7straight block at
   h = 0.5 m ran 18 min in one such solve with no output (the user's first run of a drawn case); `itmax=100_000` splits
   sooner.

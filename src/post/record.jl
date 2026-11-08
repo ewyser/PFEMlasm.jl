@@ -1,0 +1,110 @@
+export Frame, record_frames, load_frames, animate_frames, plot_frame
+
+"""
+    Frame{T2,M,S}
+
+A body's state at one step of a run, what its plots need: written by `record_frames`, read by `load_frames`, drawn like
+a body (`plot_fields`, `quadrature_field`, `recover`, `animate_frames`). The mesh is the frame's own: a remesh changes
+it.
+
+# Fields
+- `mesh ::M`: the mesh (`TriMesh`), its nodes where they are then.
+- `u ::Vector{SVector{2,T2}}`: each node's displacement [m].
+- `τ ::Matrix{S}`: the Kirchhoff stress at the quadrature points (`NQ × elements`) [Pa].
+- `J ::Matrix{T2}`: `det F` at the quadrature points.
+- `ϵp ::Matrix{T2}`: the equivalent plastic strain at the quadrature points.
+- `step ::Int`: the step (0: the initial state of a stage).
+- `t ::T2`: the time reached [s] (a time step, `run!`), else NaN.
+- `g ::T2`: the gravity reached [m/s²] (a load step, `load!`), else NaN.
+
+# Constructors
+- `Frame(B, s)`: body `B` after step `s`, the `(; step, t)` or `(; step, g)` that `run!`/`load!` pass to `after`.
+"""
+struct Frame{T2,M,S}
+    mesh ::M
+    u    ::Vector{SVector{2,T2}}
+    τ    ::Matrix{S}
+    J    ::Matrix{T2}
+    ϵp   ::Matrix{T2}
+    step ::Int
+    t    ::T2
+    g    ::T2
+end
+function Frame(B::Body{T2}, s) where {T2}
+    return Frame(deepcopy(B.mesh), copy(B.u), copy(B.τ), copy(B.J), copy(B.ϵp), Int(s.step),
+                 T2(get(s, :t, NaN)), T2(get(s, :g, NaN)))
+end
+
+"""
+    record_frames(file; every=0, t_end=Inf) -> Function
+
+What `load!(B; after)` or `run!(B; after)` calls to record the run into `file` (JLD2, written anew), one `Frame` per
+call: every load step, and of the time steps the first at or past each multiple of `every` seconds (0: every one) and
+the last (`t ≥ t_end`), so that a video's frames are about evenly spaced in time although the steps are not (they are
+not exactly: a frame's time is its step's, up to one step past the mark). A dynamic stage's initial state, the same as
+the static stage's last, is not recorded twice. Read it back with `load_frames`; make a video with `animate_frames`.
+
+# Examples
+```julia
+B   = case_body(slump_case())
+rec = record_frames("run/frames.jld2"; every=0.1, t_end=5.0)
+load!(B; G=9.81, lstps=10, after=rec)
+run!(B; t_end=5.0, Δt=0.05, G=9.81, plastic=true, after=rec)
+```
+"""
+function record_frames(file::AbstractString; every::Real=0, t_end::Real=Inf)
+    isempty(dirname(file)) || mkpath(dirname(file))
+    isfile(file) && rm(file)
+    n    = Ref(0)
+    next = Ref(0.0)
+    function after(B, s)
+        if haskey(s, :t)
+            if s.step == 0                                    # the stage's start: the next frame one interval on
+                next[] = s.t + every
+                n[] > 0 && return nothing                     # the static stage's last frame already
+            end
+            last = s.t ≥ t_end - 1.0e-9 * max(abs(t_end), 1)
+            if every > 0 && !last && s.step > 0
+                s.t ≥ next[] - 1.0e-9 * every || return nothing
+            end
+            every > 0 && s.step > 0 && (next[] = (floor(s.t / every + 1.0e-9) + 1) * every)
+        end
+        n[] += 1
+        jldopen(file, "a+") do f
+            f["frames/$(lpad(n[], 5, '0'))"] = Frame(B, s)
+        end
+        return nothing
+    end
+    return after
+end
+
+"""
+    load_frames(file) -> Vector{Frame}
+
+The frames `record_frames` wrote into `file`, in order.
+"""
+function load_frames(file::AbstractString)
+    return jldopen(file, "r") do f
+        g = f["frames"]
+        [g[k] for k ∈ sort(collect(keys(g)))]
+    end
+end
+
+"""
+    animate_frames(file; what=[:p, :ϵp], out=<file>.mp4, framerate=10, size, limits) -> String
+
+A video of the frames `record_frames` wrote into `file`: the quantities `what` (`get_quantities`) side by side on the
+frame's mesh, as `plot_fields` draws them, each with one colour range over all frames (so that a colour means the same
+throughout; symmetric about zero for a signed quantity) and the axes fixed to `limits` (`(x0, x1, z0, z1)` [m]; by
+default the extent of all frames with a 3% margin), titled with the
+step and the gravity or the time. The format follows `out`'s extension (`.mp4`, `.gif`, … what Makie's `record`
+writes). Returns `out`. Needs a Makie backend loaded (`using CairoMakie` or `GLMakie`).
+"""
+function animate_frames end
+
+"""
+    plot_frame(file, k; what=[:p, :ϵp]) -> Figure
+
+Frame `k` of a recorded run (`record_frames`) drawn as `plot_fields` draws a body. Needs a Makie backend loaded.
+"""
+function plot_frame end

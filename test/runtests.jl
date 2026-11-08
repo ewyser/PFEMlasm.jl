@@ -375,6 +375,20 @@ const P = PFEMlasm
         @test rs isa AbstractVector && length(rs) == 2
     end
 
+    @testset "a run recorded: frames for a video" begin
+        c   = block_case(; h=2.0, element="T3", plastic=false)
+        B   = case_body(c)
+        f   = joinpath(mktempdir(), "rec", "frames.jld2")
+        rec = record_frames(f; every=0.1, t_end=0.3)
+        load!(B; G=10.0, lstps=2, after=rec, verbose=false)
+        run!(B; t_end=0.3, Δt=0.05, G=10.0, after=rec)
+        F = load_frames(f)
+        @test [x.step for x ∈ F[1:3]] == [0, 1, 2] && F[3].g ≈ 10.0 && isnan(F[3].t)       # the load steps
+        @test [round(x.t; digits=6) for x ∈ F[4:end]] == [0.1, 0.2, 0.3]                     # every 0.1 s, the start once
+        @test quadrature_field(F[end], :p) == quadrature_field(B, :p) && F[end].mesh.x == B.mesh.x   # the last: the body's
+        @test size(recover(F[end], quadrature_field(F[end], :ϵp))) == (6, size(B.mesh.e2n, 2))
+    end
+
     @testset "implicit dynamics: mass, static limit, free fall, rigid motion, remesh" begin
         xv, tri = rectangle_triangles((1.0, 2.0), (2, 4))
         for el ∈ (T3Element(), T6Element(), T6StraightElement(), T7Element(), T7StraightElement())   # consistent mass

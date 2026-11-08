@@ -332,5 +332,7 @@ is, where needed.
   crest and corner agree in phase and amplitude through the whole run; applied at once, they agree for ~8–10 s and then
   drift in phase (undamped, different resolutions). Static end state (`load!`): toe u_x 1.30 m, corner u_z −1.25 m;
   ElastoPlasm's ramped runs oscillate about it (toe 1.36–1.42, corner −1.25 to −1.35 at 20 s, monitor particles up to
-  a sub-cell from the points).
+  a sub-cell from the points). PFEMlasm converged in mesh: h = 1 → 0.5 m changes the ramped run's toe at 20 s by
+  0.001 m (1.331 → 1.330) and the static toe by 0.001 m; wall time at h = 0.5: 108 s static, 200–220 s ramped, 345 s
+  (θ = 1) and 934 s (θ = ½) for the sudden load (adaptive Δt), against ElastoPlasm's 13–28 s at 80×20.
 

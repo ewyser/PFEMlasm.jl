@@ -102,7 +102,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     scheme (global pressure as the stress's pressure, plastic dilatancy in the continuity residual). For von Mises the
     two coincide, which is what `relax!` does now. Needs finite `K` with dilatancy.
 
-## Plots during a run (`get_quantities`, `plot_steps`)
+## Plots of a run (`get_quantities`, `plot_steps`, `record_frames`)
 
 - `get_quantities()` (`src/post/field.jl`), as ElastoPlasm's `quantities()`: per key (`p`, `σxx`, `σzz`, `σxz`, `ϵp`,
   `J`, `u`, `ux`, `uz`) its extractor at the quadrature points, readable name, unit and display scale, colour map and
@@ -110,8 +110,32 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
 - `load!(B; after)` calls `after(B, (; step, g))` on the initial state and after each accepted step, and prints a line
   per step (`verbose`). The Makie extension's `plot_steps(what; folder, show)` is such an `after`: the quantities on
   the deformed mesh (`plot_fields`), titled with the step and `g`, displayed and saved as `<folder>/step_<k>.png`.
-  `run_case` uses it when the case's `plot.status` is `on` (the default) and a Makie backend is loaded, into the case's
-  folder; otherwise it warns.
+  `run_case` no longer uses it (below); it stays for use by hand.
+- **Recorded runs and videos** (asked for: a video rather than images shown during the run, then "save data that are
+  needed, and then create the video"; the user chose JLD2 over HDF5): `record_frames(file; every, t_end)`
+  (`src/post/record.jl`) is an `after` writing one `Frame` (mesh as it is, `u`, `τ`, `J`, `ϵp`, step, `t` or `g`) per
+  load step and per `every` seconds of a dynamic run (the first step at or past each mark, and the last; frames are
+  about evenly spaced, not exactly: a stated choice, `run!` does not stop at the marks); `load_frames(file)`; the plots
+  take a `Frame` as a body. The Makie extension's `animate_frames(file; what, out, framerate, size, limits)` writes the
+  video (`.mp4`/`.gif` by `out`'s extension), one colour range per quantity over all frames and fixed axes (by default
+  every frame's extent + 3%); `plot_frame(file, k)`. `run_case` with `plot.status` on records into
+  `<folder>/frames.jld2` (the case's folder, else `./run`) and, with Makie loaded, writes `<folder>/video.<plot.format>`;
+  new options `plot.every` [s] (0.1) and `plot.format` (`mp4`, `gif`). JLD2 is now a dependency. Checked on a 0.5 s
+  dynamic plastic slump (h = 2 m, `dump/video/try.jl`): 10 frames, the video's frames drawn with the run's final colour
+  ranges.
+- **The video window** (asked for: "a gui similarly to draw_case to edit and create the video", "edit dynamically the
+  spatial extent"; the user chose a Makie window over QML, so that the window and the video are drawn by the same
+  code): `video_window(file; what, framerate, show)` (Makie extension, interactive with GLMakie): the frame (slider,
+  ◀ ▶, Play), a toggle per quantity, each quantity's colour range (typed, or "all frames"), the extent (a box drag,
+  scroll and right drag on the plot, the panels linked; or typed; Fit all frames), Save video (`animate_frames` with
+  these, `video.<mp4|gif>` beside the frames). Panels show exactly the extent (`DataAspect`; one per row when it is
+  wider than 1.5× its height), each bar drawn beside its panel at its height (a `Colorbar` with a `bbox` from the
+  axis's viewport: in a grid cell it sat apart, since a fixed-aspect axis is centred in its cell and ignores
+  `halign`). The extent follows the user through the axes' `targetlimits` (not `finallimits`, which an
+  `autolimitaspect` widens: feeding those back made the extent drift), ignored while the window itself draws or links
+  the axes (`drawing`: linking copies one axis's default 0…10 limits). Checked by driving it from code
+  (`dump/video/window_check.jl`, CairoMakie, pictures) and in GLMakie (`window_gl.jl`: Play cycles ~10 frames/s). Not
+  in the test suite (Makie is not a test dependency).
 - A step that does not converge runs to `itmax` (1e6) before it is split; near the collapse a T7straight block at
   h = 0.5 m ran 18 min in one such solve with no output (the user's first run of a drawn case); `itmax=100_000` splits
   sooner.

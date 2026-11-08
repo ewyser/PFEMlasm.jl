@@ -17,7 +17,8 @@ What PFEMlasm's drawing window offers, as plain data shaped like PFEMDraw's cata
 - options: `mesh.element` (`get_elements`), `mesh.alpha` (the alpha shape's `α`), `mesh.remesh` (remesh below this
   smallest angle [°], 0 never), `material.law` (`hencky`, `hypoelastic`), `material.behaviour` (`elastic`,
   `plastic`), `material.model` (`VM`, `DP`), `solver.formulation` (`displacement`, `mixed`), `solver.gamma` (the mixed
-  penalty `γ/G`), `plot.status` (`on`, `off`) and `plot.what` (the quantities plotted, `get_quantities`);
+  penalty `γ/G`), `plot.status` (`on`, `off`: record the run's frames, `run_case`), `plot.every` (a dynamic run's frame
+  interval [s]), `plot.format` (the video's, `mp4` or `gif`) and `plot.what` (the quantities shown, `get_quantities`);
 - run settings: `analysis` (`static`: the load steps; `dynamic`: the load steps elastic, then the implicit dynamics
   from that state, `run_case`), `G` [m/s²], `lstps` (the load steps), and for a dynamic analysis `t_end` [s] (its
   duration) and `dt` [s] (its first and largest time step).
@@ -45,7 +46,9 @@ function get_catalog()
                            "names" => ["von Mises", "Drucker–Prager"], "default" => "VM"),
                       Dict("key" => "solver.formulation", "label" => "formulation", "kind" => "menu", "values" => ["displacement", "mixed"], "default" => "displacement"),
                       Dict("key" => "solver.gamma", "label" => "γ / G (mixed)", "values" => [3.0, 10.0, 30.0], "default" => 10.0, "min" => 0.0),
-                      Dict("key" => "plot.status", "label" => "plots", "kind" => "menu", "values" => ["on", "off"], "default" => "on"),
+                      Dict("key" => "plot.status", "label" => "record", "kind" => "menu", "values" => ["on", "off"], "default" => "on"),
+                      Dict("key" => "plot.every", "label" => "frame every [s]", "values" => [0.05, 0.1, 0.25], "default" => 0.1, "min" => 0.0),
+                      Dict("key" => "plot.format", "label" => "video", "kind" => "menu", "values" => ["mp4", "gif"], "default" => "mp4"),
                       Dict("key" => "plot.what", "label" => "fields", "kind" => "list", "values" => collect(string.(keys(get_quantities()))),
                            "names" => [q.name for q ∈ get_quantities()], "default" => ["p", "ϵp"])],
         "run" => [Dict("key" => "analysis", "kind" => "menu", "label" => "analysis", "values" => ["static", "dynamic"], "default" => "static"),
@@ -284,9 +287,14 @@ end
 
 The case solved: its body (`case_body`) under self-weight `G` in `lstps` load steps (`load!`), elastic or plastic
 (`material.behaviour`), displacement or mixed (`solver.formulation`, `γ = solver.gamma · G_max`), remeshed below the
-smallest angle `mesh.remesh` with the alpha shape's `mesh.alpha` and each particle's zone's element size as spacing; with `plot.status`
-on and a Makie backend loaded, the quantities `plot.what` shown after each step and saved in the case's folder
-(`plot_steps`). `result`: the DR iterations of each load step.
+smallest angle `mesh.remesh` with the alpha shape's `mesh.alpha` and each particle's zone's element size as spacing.
+`result`: the DR iterations of each load step.
+
+With `plot.status` on, the run is recorded (`record_frames`) into `<folder>/frames.jld2`, `folder` the case's (its
+layout's folder, else `run` in the current directory): every load step, and a dynamic run's steps every `plot.every`
+seconds; then, with a Makie backend loaded, the video of the quantities `plot.what` is made from it
+(`animate_frames`, `<folder>/video.<plot.format>`). Without one, the frames stay for `animate_frames` later. Nothing
+is shown during the run.
 
 A `dynamic` analysis (`analysis`) first finds the static state that way, elastic (the plastic slump's start, a stated
 choice: plastic flow then happens in time), then runs the implicit dynamics from it (`run!`) for `t_end` seconds,
@@ -298,25 +306,36 @@ function run_case(case::Case; kwargs...)
     B     = case_body(case)
     mixed = case_option(case, "solver.formulation") == "mixed"
     γ     = Float64(case_option(case, "solver.gamma")) * maximum(c -> c.Gc, B.cmp)
-    after = nothing
-    if case_option(case, "plot.status") == "on"
-        if isempty(methods(plot_steps))                      # the Makie extension not loaded
-            @warn "plot.status is on: load a Makie backend (using CairoMakie or GLMakie) to plot"
+    record  = case_option(case, "plot.status") == "on"
+    folder  = isempty(case.layout.folder) ? joinpath(pwd(), "run") : case.layout.folder
+    frames  = joinpath(folder, "frames.jld2")
+    dynamic = case_option(case, "analysis") == "dynamic"
+    t_end   = dynamic ? Float64(case_option(case, "t_end")) : Inf
+    after   = record ? record_frames(frames; every=Float64(case_option(case, "plot.every")), t_end) : nothing
+    B, res  = solve_case(case, B, mixed, γ, after, dynamic, t_end; kwargs...)
+    if record
+        if isempty(methods(animate_frames))                   # the Makie extension not loaded
+            @info "run_case: frames recorded in $frames; load a Makie backend (using CairoMakie) and call animate_frames(\"$frames\") for the video"
         else
-            folder = case.layout.folder
-            after  = plot_steps(Symbol.(case_option(case, "plot.what")); folder=isempty(folder) ? nothing : folder)
+            out = animate_frames(frames; what=Symbol.(case_option(case, "plot.what")),
+                                 out=joinpath(folder, "video.$(case_option(case, "plot.format"))"))
+            @info "run_case: video $out (frames in $frames)"
         end
     end
+    return B, res
+end
+# the case's static or dynamic analysis on its body
+function solve_case(case, B, mixed, γ, after, dynamic, t_end; kwargs...)
     G       = Float64(case_option(case, "G"))
     plastic = case_option(case, "material.behaviour") == "plastic"
     remesh  = (; remesh_angle=Float64(case_option(case, "mesh.remesh")), α=Float64(case_option(case, "mesh.alpha")))
-    if case_option(case, "analysis") == "static"
+    if !dynamic
         its = load!(B; G, lstps=Int(case_option(case, "lstps")), plastic, mixed, γ, remesh..., after, kwargs...)
         return B, its
     end
     its = load!(B; G, lstps=Int(case_option(case, "lstps")), plastic=false, mixed, γ, remesh..., after)
     dt  = Float64(case_option(case, "dt"))
-    out = run!(B; t_end=Float64(case_option(case, "t_end")), Δt=dt, Δt_max=dt, G, plastic, mixed, γ, remesh...,
+    out = run!(B; t_end, Δt=dt, Δt_max=dt, G, plastic, mixed, γ, remesh...,
                limit=:strain, β=0.05, after, kwargs...)
     return B, (; load=its, dynamic=out)
 end

@@ -2,7 +2,7 @@
 # in code. PFEMlasm gives the settings their meaning (the catalog, `get_catalog`), meshes the zones, and builds the body
 # and the run from them.
 export Layout, Settings, Case, Zone, Polygon, Block, Ball, save_case, load_case
-export get_catalog, case_option, case_mesh, case_body, run_case, check_case, mesh_preview, element_preview, draw_case, block_case
+export get_catalog, case_option, case_mesh, case_body, run_case, check_case, mesh_preview, element_preview, draw_case, block_case, slump_case
 
 """
     get_catalog() -> Dict
@@ -345,5 +345,41 @@ function block_case(; h::Real=0.5, element::AbstractString="T7", plastic::Bool=t
                           options=Dict("mesh" => Dict("element" => element),
                                        "material" => Dict("behaviour" => plastic ? "plastic" : "elastic")),
                           run=Dict("G" => 10.0, "lstps" => 10))
+    return Case(layout, settings)
+end
+
+"""
+    slump_case(; L=[64.1584, 16.0396], nel=[40, 10], ni=2, lz=12.8, h=1.0, element="T7straight", E=1.0e6, nu=0.3,
+               rho=2430.0, plastic=false, c0=20.0e3, phi=20π/180, phi_base=7.5π/180, remesh=0.0) -> Case
+
+ElastoPlasm's slump (`ElastoPlasm/src/home/script/example/slump.jl`, `slump(L, nel)`), its geometry copied: a slope
+`z = 0.625 Lx − 1.25 x` cut into a layer up to the highest boundary of ElastoPlasm's sub-cells (`nel`, `ni` per cell)
+below `lz`, on a base layer below `0.3 lz` (a second zone, elastically the same; in ElastoPlasm it differs only in its
+friction angle and temperature), rollers on the left, right and bottom (ElastoPlasm's default `bcs`). Hencky,
+`E = 1 MPa`, `ν = 0.3`, and `ρ = (1 − n₀)ρ₀ = 2430 kg/m³`: ElastoPlasm's solid mass with its default `ρ₀ = 2700`,
+`n₀ = 0.1`. Each zone meshed at element size `h` (`2·area/h²` elements). Elastic, or with `plastic` Drucker–Prager
+with ElastoPlasm's default cohesion `c0` and friction angles (`phi`, `phi_base` in the base layer) and no softening
+(ElastoPlasm's default softens, `Hp = −30 kPa` to `cᵣ = 4 kPa`, regularised by its nonlocal plastic strain, which
+PFEMlasm does not have); `remesh` is the case's `mesh.remesh` [°].
+"""
+function slump_case(; L=[64.1584, 16.0396], nel=[40, 10], ni::Integer=2, lz::Real=12.8, h::Real=1.0,
+                    element::AbstractString="T7straight", E::Real=1.0e6, nu::Real=0.3, rho::Real=2430.0,
+                    plastic::Bool=false, c0::Real=20.0e3, phi::Real=20π / 180, phi_base::Real=7.5π / 180, remesh::Real=0.0)
+    Lx, sub = L[1], L[end] / (nel[end] * ni)
+    wl   = 0.15 * lz
+    top  = min(sub * floor(lz / sub), 0.625 * Lx)
+    xs(z) = (0.625 * Lx - z) / 1.25
+    slope = [[0.0, 0.0], [Lx, 0.0], [Lx, wl], [xs(wl), wl], [xs(top), top], [0.0, top]]
+    base  = [[0.0, 0.0], [Lx, 0.0], [Lx, wl], [xs(wl), wl], [xs(2wl), 2wl], [0.0, 2wl]]
+    area(p) = abs(sum(p[i][1] * p[mod1(i + 1, end)][2] - p[mod1(i + 1, end)][1] * p[i][2] for i ∈ eachindex(p))) / 2
+    N(a) = round(Int, 2a / h^2)
+    values(n, φ) = Dict{String,Any}("mesh.elements" => n, "E" => Float64(E), "nu" => Float64(nu), "rho0" => Float64(rho),
+                                    "c0" => Float64(c0), "phi" => Float64(φ))
+    layout = Layout(; L=Float64.(L), nel, ni, zones=[Zone("slope", Polygon(slope)), Zone("base", Polygon(base))])
+    behaviour = plastic ? Dict("behaviour" => "plastic", "model" => "DP") : Dict("behaviour" => "elastic")
+    settings = Settings(; zones=Dict("slope" => values(N(area(slope) - area(base)), phi), "base" => values(N(area(base)), phi_base)),
+                          sides=Dict("left" => "roller", "right" => "roller", "bottom" => "roller", "top" => "free"),
+                          options=Dict("mesh" => Dict("element" => element, "remesh" => Float64(remesh)), "material" => behaviour),
+                          run=Dict("G" => 9.81, "lstps" => 10))
     return Case(layout, settings)
 end

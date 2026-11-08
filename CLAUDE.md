@@ -305,3 +305,86 @@ capped), γ = 10 G_max. Measured: re-straightening T7straight leaves the next st
 out-of-balance seen in plastic runs. SPHlasm is no longer a reference for comparisons (the user, 2026-11-08); ElastoPlasm
 is, where needed.
 
+## Implicit dynamics (branch `feat-implicit-dynamics`, plan `dump/dynamics/plan.md`)
+
+- **Scheme:** Zhang et al.'s θ-method (2013, Comput Geotech 54:133, §4.1, Eqs 6–9), `Dynamic`, `step!`, `run!`
+  (`src/solver/dynamic.jl`): each time step is a static-like problem for `Δu`, `r = fᵉˣᵗ/θ₁ − fⁱⁿᵗ(Δu) −
+  ((1 − θ₁)/θ₁)fⁱⁿᵗₙ + M̃(vₙΔt − Δu)/Δt²`, `M̃ = M/(θ₁θ₂)`, solved by the same DR as a load step (`residual!`,
+  `solve!`, `relax!` take `dynamic`); `vₙ₊₁ = (Δu/Δt − (1 − θ₂)vₙ)/θ₂`. θ = ½: Newmark average acceleration (no numerical
+  damping), the default; θ = 1: backward Euler. Consistent mass (`element_mass`, not lumped: P2 row sums give zero
+  corner masses), added to the DR preconditioner and Gershgorin bound. `Body` has a nodal velocity `v`.
+- **Time loop:** `run!` holds gravity (ramped over `tg` as ElastoPlasm's `get_spacetime`); adaptive Δt refuses a step
+  whose largest nodal increment exceeds `β·h` (Wang & Lei 2023: below the element size; β = 0.1 and `h = √(2·mean area)`
+  stated choices), halves it, grows it by 1.25 after easy steps; `relax!(…; admissible)` refuses a converged increment.
+  Remesh on the angle criterion as `load!`; velocities through a remesh (`remesh_velocity`): particles keep theirs,
+  other nodes take the old field at their position (UEM's nodal counterpart, Zhang 2017 §5); rigid motions exact.
+- **Checks:** tests (mass = body mass for every element; θ = 1 with Δt → ∞ equals the static step; free fall exact at
+  θ = ½; rigid translation keeps its velocity and kinetic energy; a remesh carries a rigid translation + rotation
+  exactly). Column released under gravity (`dump/dynamics/column.jl`, H = 8 m, E = 100 MPa, exact series solution):
+  θ = ½ error 6.0 / 1.75 / 0.53% at Δt = T₁/20, /40, /80 (≈ second order), insensitive to nz 8–32, kinetic energy
+  conserved; θ = 1 damps (31% at T₁/40). DR iterations per step 54–172, fewer for smaller Δt.
+- **Against ElastoPlasm** (`dump/dynamics/compare_column.png`, `compare_slump_h*.png`): the column with GIMP (F-bar off)
+  agrees with the exact solution to 3.2% / 1.1% (nz = 16 / 32, against its own material height: MPM fills whole
+  sub-cells, 8.125 / 7.969 m); B-splines are wrong on a column one element wide (amplitude 3 vs 4.7 mm) and blow up with
+  F-bar (ElastoPlasm's `.claude/bug/known/column-bsmpm-explicit-nan.md`, narrowed). **The elastic slump**
+  (`slump_case`, ElastoPlasm's geometry, E = 1 MPa, ρ = 2430, rollers; T7straight h = 1 m; ElastoPlasm 40×10 and 80×20,
+  B-splines, std and APIC, no damping, to 20 s): with gravity ramped over 10 s the displacement histories at the toe,
+  crest and corner agree in phase and amplitude through the whole run; applied at once, they agree for ~8–10 s and then
+  drift in phase (undamped, different resolutions). Static end state (`load!`): toe u_x 1.30 m, corner u_z −1.25 m;
+  ElastoPlasm's ramped runs oscillate about it (toe 1.36–1.42, corner −1.25 to −1.35 at 20 s, monitor particles up to
+  a sub-cell from the points). PFEMlasm converged in mesh: h = 1 → 0.5 m changes the ramped run's toe at 20 s by
+  0.001 m (1.331 → 1.330) and the static toe by 0.001 m; wall time at h = 0.5: 108 s static, 200–220 s ramped, 345 s
+  (θ = 1) and 934 s (θ = ½) for the sudden load (adaptive Δt), against ElastoPlasm's 13–28 s at 80×20 (before the cost
+  work below).
+- **Cost (plan S9, `dump/cost/`, 2026-11-08).** Profile (h = 0.5 m, 9,695 nodes, 1 thread): a residual 4.3 ms at rest,
+  ~7 ms moving (the Hencky update's `eigen`/`log`/`exp` dominate); the λmax power iteration restarted from scratch every
+  step, 31 residuals, up to 64% of a step at Δt = 0.01. Now: `solve!(…; λstart)`, the power iteration's vector kept
+  between steps by `run!` (anew after a remesh); `step!(…; predict=true)`, DR starts from `Δu = vₙΔt` (−15% iterations
+  per step), retried from 0 if an iterate inverts an element (the start changes which iterates invert; without the
+  retry the plastic slump stalled at t = 0.38 s); `limit = :strain`. Elastic slump, gravity at once, θ = ½, 0–4 s, 8
+  threads (`cost_h*.png`, error against Δt = 0.0125 fixed): h = 1 m old code 17.0 s → 10.9 s with the same limit and
+  error (0.25%); fixed Δt = 0.05 / 0.025: 1.2% / 0.35% at both h (the error is Δt's, not h's); h = 0.5 m, displacement
+  limit 448 steps (old ~880) in 87 s. Some steps near an element close to inverting take thousands of DR iterations.
+  On this soft slope (c ≈ 23.5 m/s) the explicit step 0.5h/c is already about the Δt accuracy needs (T/40), so the
+  implicit scheme cannot save steps; it stays several times slower than ElastoPlasm (open: see the plan).
+- **Cost, option 1 (2026-11-08):** (a) `run!` solves each step to `tol = 1e-6` (`dump/cost/tol.jl`: 1e-9 → 1e-6 cut
+  DR iterations 31% and moved the plastic slump's surface by 4e-5 m after 3 s); (b) `residual!` reuses its buffers
+  within a solve (3–6%); (c) `stiffness_estimate` and `remesh!`'s mappings threaded, bit-identical (`dump/cost/bitid.jl`;
+  a first version raced: the threaded loop assigned `v`, a name the function reassigns later, so the threads shared it);
+  (d) `T6StraightElement` (`T6straight`): P2 on straight edges, 3-point rule (exact stiffness and load on a straight
+  element, full rank), exact mass (`p2_unit_mass`, the element's mass times the straight P2 matrix). Plastic slump,
+  h = 0.5 m, 3 s: T7straight 48 s → T6straight 18 s; 10 s: 448 s (before (a)–(c), T7straight) → 134 s; h = 1 m: 73 →
+  20 s; surface against ElastoPlasm 80×20 APIC unchanged (0.27 / 0.28 m at 10 s against 0.26 for T7straight). Tried and
+  dropped: carrying the λmax power vector through a remesh (interpolated, it is smooth and the measure came out low: the
+  run took twice as long; particle values only: 30 residuals instead of 31). What remains at 8 threads (h = 0.5, flow):
+  per remesh (~1 in 3 steps) ~56 ms + a cold power iteration (31 residuals); Delaunay (`triangulate`, ~20 ms for 1,700
+  points, serial, no option makes it faster) is 22% of the main thread. ElastoPlasm's 80×20 plastic stage: ~6 s.
+- **T6straight and locking** (`dump/block/locking.jl`, `locking_h0.5.png`): the §4.3 von Mises block (isochoric plastic
+  flow), quasi-static, 10 load steps, remesh below 20°, h = 0.5 m: run-out 6.044 m (T6straight), 6.033 (T7straight,
+  displacement), 6.073 (T7straight mixed, Popov et al.'s); the same shear bands and smooth pressure (element-mean jump
+  across edges 12.2–12.6% of the mean in all three, a gradient on coarse elements, no checkerboard). No locking at this
+  resolution. Cost, quasi-static: T6straight 351 s, T7straight 136 s, mixed 746 s, though T6straight's accepted steps
+  took fewer DR iterations (120k against 164k). The difference is in the load steps not accepted (`verbose_*.log`):
+  a step too large for T7straight inverts an element after 900–14,000 iterations and is split at once (one stall to
+  `itmax` in the run); on T6straight it rarely inverts (once) and stalls to `itmax` instead (nine times, 200k each,
+  ~2M iterations wasted against 120k accepted). Accepted steps take at most 11k (T6straight) and 14k (T7straight)
+  iterations, so `itmax = 40_000` splits sooner: same run to the bit (6.044 m, same steps and iterations), 477 → 122 s
+  (one run each; the first 200k run took 351 s, so wall times vary by ~30%). Why it stalls (`diag_stall.jl`,
+  `diag_hist.jl`): not a hidden inversion (after 30k iterations of the refused step 6 → 7, `det(I + ∇Δu)` ≥ 0.22 on 66
+  points per element), but the material sliding: the residual falls to 0.03 of its start, then jumps to ~30 times it
+  between 2,000 and 3,000 iterations and stays there, while the accepted half step's falls steadily to 6e-9. T7straight
+  overshoots alike but inverts an element first. Hence two defaults in `load!` (stated choices): the cap `stall = 5`
+  times the most iterations an accepted step took, and `diverge = 10` (`solve!` stops once `‖r‖` exceeds 10 times its
+  start). Same runs to the bit (accepted steps and iterations); refused steps now stop after 700–16,000 iterations.
+  Wall time with both (cap 200k before): T6straight 477 → 68 s, T7straight 185 → 90 s, mixed 746 → 345 s.
+- **Plastic slump (`dump/plastic/`)**: `slump_case(; plastic=true)`, Drucker–Prager c₀ = 20 kPa, φ = 20° (base 7.5°), no
+  softening (ElastoPlasm's default softens with a nonlocal regularisation PFEMlasm lacks); elastic static state
+  (`load!`), then `run!` with plasticity, displacement formulation (mixed took ~5× the DR iterations), remesh below 20°,
+  strain limit β = 0.05, θ = ½, 10 s. ElastoPlasm (`ep_slump.jl`): its elastic stage (ramp 10 s, damping 0.1, ends at
+  rest), then `elastoplastic!` without damping, Hp = 0, nonlocal off, B-splines + F-bar, std and APIC. Agreement
+  (`compare.png`): the surface's RMS difference from ElastoPlasm 80×20 APIC is 0.11 / 0.32 / 0.25 m at 2.5 / 5 / 10 s for
+  PFEMlasm h = 1 m, against 0.57–0.73 m for ElastoPlasm's own 40×10; height at the left wall after 10 s 5.58 m (PFEMlasm),
+  4.93–5.03 (EP 80×20), 3.98–4.38 (EP 40×10). The outer shape barely changes from h = 1 to 0.5 m; the shear bands
+  narrow with h (no length scale), peak ϵp 3.6 → 8.0 (`final_state*_h*.png`). Wall time of the plastic stage: 73 s
+  (h = 1, 800 steps), 448 s (h = 0.5, 1,179 steps, 64 DR iterations per step), against ~6 s for ElastoPlasm 80×20.
+

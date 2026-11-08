@@ -70,8 +70,7 @@ function power_λmax(x::AbstractVector{SVector{D,T2}}, residual!, dg, h::T2; ite
     r0 = similar(x)
     r1 = similar(x)
     residual!(r0, x)
-    v  = start === nothing ? [SVector{D,T2}(ntuple(d -> sin(T2(1.3) * i + d), Val(D))) for i ∈ 1:n] :   # a fixed, rough start
-                             copy(start)                                                               # or the last vector
+    v  = start === nothing ? power_start(SVector{D,T2}, n) : copy(start)   # a fixed, rough start, or the last vector
     λ  = zero(T2)
     for _ ∈ 1:iterations
         nv = sqrt(sum(y -> sum(abs2, y), v))
@@ -87,4 +86,9 @@ function power_λmax(x::AbstractVector{SVector{D,T2}}, residual!, dg, h::T2; ite
     end
     start === nothing || copyto!(start, v)
     return λ
+end
+
+# power_λmax's fixed, rough starting vector of `n` entries
+function power_start(::Type{SVector{D,T2}}, n::Int) where {D,T2}
+    return [SVector{D,T2}(ntuple(d -> sin(T2(1.3) * i + d), Val(D))) for i ∈ 1:n]
 end

@@ -66,5 +66,28 @@ Item {
             color: page.d.state === "error" ? "firebrick" : page.ink; opacity: page.d.state === "ready" ? 1.0 : 0.7 }
         Label { text: "The mesh's vertices are the particles; the canvas shows the elements, their edge and bubble nodes."
             opacity: 0.6; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.topMargin: 6 }
+        // PFEM: groups of nodes, picked on the generated mesh: a click (nearest vertex), a box or a lasso
+        Label { text: "Groups of nodes"; font.bold: true; Layout.topMargin: 8; visible: page.d.kinds.length > 0 }
+        Label { text: page.d.pick ? "Click a node, or drag a box or a lasso on the canvas; then New group."
+                                  : "Generate the mesh to pick nodes."
+            visible: page.d.kinds.length > 0; opacity: 0.6; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+        RowLayout { visible: page.d.kinds.length > 0 && page.d.pick; Layout.fillWidth: true
+            Label { text: "Drag picks" }
+            RadioButton { text: "box"; checked: !page.d.lasso; onClicked: page.frame.act(() => Julia.set_pickmode(0)) }
+            RadioButton { text: "lasso"; checked: page.d.lasso; onClicked: page.frame.act(() => Julia.set_pickmode(1)) } }
+        RowLayout { visible: page.d.kinds.length > 0 && page.d.pick; Layout.fillWidth: true
+            Label { text: page.d.picked > 0 ? page.d.picked + " picked" : "none picked"; Layout.preferredWidth: 90
+                color: page.d.picked > 0 ? "#d2691e" : page.ink }
+            ComboBox { id: newkind; model: page.d.kinds; Layout.fillWidth: true }
+            Button { text: "New group"; enabled: page.d.picked > 0; onClicked: page.frame.act(() => Julia.add_group(newkind.currentIndex)) } }
+        Repeater { model: page.d.groups                        // each group: its colour, name, kind, nodes on this mesh, delete
+            delegate: RowLayout { Layout.fillWidth: true
+                Rectangle { width: 14; height: 14; radius: 7; color: "transparent"; border.color: modelData.color; border.width: 2 }
+                TextField { text: modelData.name; Layout.preferredWidth: 110
+                    onEditingFinished: page.frame.act(() => Julia.rename_group(index, text)) }
+                ComboBox { model: page.d.kinds; currentIndex: modelData.kind; Layout.fillWidth: true
+                    onActivated: (j) => page.frame.act(() => Julia.set_group_kind(index, j)) }
+                Label { text: modelData.count === "" ? "" : modelData.count + " nodes"; opacity: 0.7 }
+                Button { text: "×"; flat: true; onClicked: page.frame.act(() => Julia.delete_group(index)) } } }
     } }
 }

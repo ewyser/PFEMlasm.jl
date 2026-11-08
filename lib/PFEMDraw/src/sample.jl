@@ -130,3 +130,32 @@ end
 function points(c::Case)
     return points(c.layout)
 end
+
+# PFEM: new in PFEMDraw (not in EasyDraw)
+"""
+    group_members(shape, x; tol=0) -> Vector{Int}
+
+The nodes of a group picked with `shape`, among the nodes at `x` (a vector of `(x, z)` or `[x, z]`): for a
+[`Spot`](@ref), the node nearest to it; for a [`Block`](@ref), the nodes within `tol` of it (bounds included); for a
+[`Polygon`](@ref) (a lasso) or another shape, the nodes inside it. Sorted. The window shows a pick's members with
+it, and a program finds its group's nodes with it, so both agree.
+
+# Examples
+```jldoctest
+julia> x = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)];
+
+julia> group_members(Spot([0.9, 0.2]), x), group_members(Block([0.5, -1], [2, 0]), x; tol=1e-9)
+([2], [2])
+```
+"""
+function group_members(s::Spot, x; tol::Real=0)
+    isempty(x) && return Int[]
+    return [argmin([(p[1] - s.at[1])^2 + (p[2] - s.at[2])^2 for p ∈ x])]
+end
+function group_members(s::Block, x; tol::Real=0)
+    lo, hi = [s.lo[1], s.lo[end]], [s.hi[1], s.hi[end]]
+    return [k for (k, p) ∈ enumerate(x) if lo[1] - tol ≤ p[1] ≤ hi[1] + tol && lo[2] - tol ≤ p[2] ≤ hi[2] + tol]
+end
+function group_members(s::AbstractShape, x; tol::Real=0)
+    return [k for (k, p) ∈ enumerate(x) if inside(s, (p[1], p[2]))]
+end

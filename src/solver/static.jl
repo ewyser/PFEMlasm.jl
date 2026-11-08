@@ -16,20 +16,24 @@ load steps (updated Lagrangian: each step's configuration is the reference of th
 - `ρ₀ ::Matrix{T2}`: the initial density [kg/m³].
 - `cmp ::Matrix{CM}`: the constitutive model (moduli, strength).
 - `law ::EL`: the elastic law, `HenckySolid()` or `HypoelasticSolid()`.
-- `fixed ::Vector{SVector{2,Bool}}`: per node, whether each displacement component is held at zero.
+- `fixed ::Vector{SVector{2,Bool}}`: per node, whether each displacement component is held at zero: by its position
+  (`fixity`), or by the pins of the particles it is built from (`node_fixed`).
 - `u ::Vector{SVector{2,T2}}`: the total displacement of each node [m].
 - `v ::Vector{SVector{2,T2}}`: the velocity of each node [m/s] (the dynamic solve's, `step!`/`run!`; zero otherwise).
 - `fixity ::FX`: `x -> SVector{2,Bool}`, a node's fixed components from its position; applied again after a remesh.
 - `spacing ::Vector{T2}`: each particle's (vertex's) spacing [m], what the remesh keeps (`remesh!`); NaN until set
   (`case_body` sets each zone's element size, `load!(B; h)` one value).
+- `pins ::Vector{SVector{2,Bool}}`: each particle's (vertex's) own fixed components, which it keeps through every remesh
+  (a group of nodes picked on the case, `case_pins`), whatever its position.
 
 Mutable: a remesh (`remesh!`) replaces the mesh and the quadrature-point arrays. `T2` is the float type, `M` the mesh's
 type, `ST` the strain's, `CM` the constitutive model's, `EL` the elastic law's, `FX` the fixity function's.
 
 # Constructors
-- `Body(mesh, model, ρ₀; law=HenckySolid(), fixed=x -> SVector(false, false), spacing=nothing)`: `model` and `ρ₀`
-  are values, or functions of a quadrature point's position (zones); `fixed(x)` gives a node's fixed components;
-  `spacing` the particles' (one per vertex); the element is the mesh's (`TriMesh(…; element)`).
+- `Body(mesh, model, ρ₀; law=HenckySolid(), fixed=x -> SVector(false, false), spacing=nothing, pins=nothing)`:
+  `model` and `ρ₀` are values, or functions of a quadrature point's position (zones); `fixed(x)` gives a node's fixed
+  components; `spacing` and `pins` the particles' (one per vertex; no pins: none); the element is the mesh's
+  (`TriMesh(…; element)`).
 """
 mutable struct Body{T2,M,ST,CM,EL,FX}
     mesh  ::M
@@ -45,9 +49,11 @@ mutable struct Body{T2,M,ST,CM,EL,FX}
     v     ::Vector{SVector{2,T2}}
     fixity::FX
     spacing::Vector{T2}
+    pins  ::Vector{SVector{2,Bool}}
 end
 
-function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVector(false, false), spacing=nothing) where {T2}
+function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVector(false, false), spacing=nothing,
+              pins=nothing) where {T2}
     geo  = Geometry(mesh)
     function at(v, x)
         return v isa Function ? v(x) : v
@@ -57,11 +63,44 @@ function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVe
     sz   = size(geo.dΩ)
     ϵ    = fill(zero(strain_type(law, T2)), sz)
     τ    = fill(zero(KirchhoffStress{T2}), sz)
-    fx   = SVector{2,Bool}[fixed(x) for x ∈ mesh.x]
+    pn   = isnothing(pins) ? fill(SVector(false, false), mesh.nv) : SVector{2,Bool}.(pins)
+    length(pn) == mesh.nv || throw(ArgumentError("Body: one pin per vertex ($(mesh.nv)), got $(length(pn))"))
+    fx   = node_fixed(mesh, fixed, pn)
     return Body{T2,typeof(mesh),eltype(ϵ),eltype(cmp),typeof(law),typeof(fixed)}(mesh, ϵ, τ, zeros(T2, sz), ones(T2, sz), ρ,
                                                                                  cmp, law, fx, zeros(SVector{2,T2}, length(mesh.x)),
                                                                                  zeros(SVector{2,T2}, length(mesh.x)), fixed,
-                                                                                 isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing))
+                                                                                 isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing),
+                                                                                 pn)
+end
+
+"""
+    node_fixed(mesh, fixity, pins) -> Vector{SVector{2,Bool}}
+
+Each node's fixed components: those of its position (`fixity(x)`), and those its particles are pinned in (`pins`, one
+per vertex): a vertex's own; an edge node's, the components both its edge's vertices are pinned in; a bubble node's,
+those all three are. A node between a pinned and a free particle is free (a stated choice: the pin covers the material
+between pinned particles only).
+"""
+function node_fixed(mesh::TriMesh, fixity, pins)
+    fx = SVector{2,Bool}[fixity(x) for x ∈ mesh.x]
+    for n ∈ 1:mesh.nv
+        fx[n] = fx[n] .| pins[n]
+    end
+    NN = size(mesh.e2n, 1)
+    for e ∈ axes(mesh.e2n, 2)
+        a, b, c = mesh.e2n[1, e], mesh.e2n[2, e], mesh.e2n[3, e]
+        if NN ≥ 6
+            for (k, (i, j)) ∈ enumerate(((a, b), (b, c), (c, a)))
+                n = mesh.e2n[3 + k, e]
+                fx[n] = fx[n] .| (pins[i] .& pins[j])
+            end
+        end
+        if NN == 7
+            n = mesh.e2n[7, e]
+            fx[n] = fx[n] .| (pins[a] .& pins[b] .& pins[c])
+        end
+    end
+    return fx
 end
 
 # the strain a law stores: Hencky's logarithmic strain; the hypoelastic law's, unused (it updates the stress)

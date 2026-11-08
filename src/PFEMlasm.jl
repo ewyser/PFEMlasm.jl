@@ -12,7 +12,7 @@ using LinearAlgebra, StaticArrays
 import Adapt.@adapt_structure as @adapt_struct
 import DelaunayTriangulation: triangulate, refine!, get_points, each_solid_triangle, triangle_vertices, num_solid_vertices
 import PFEMDraw
-import PFEMDraw: Layout, Settings, Case, Zone, Polygon, Block, Ball, save_case, load_case
+import PFEMDraw: Layout, Settings, Case, Zone, Polygon, Block, Ball, Spot, save_case, load_case
 import Random
 
 # constitutive layer, in dependency order

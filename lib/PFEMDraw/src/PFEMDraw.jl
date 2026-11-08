@@ -24,7 +24,7 @@ using TOML
 export AbstractShape, Polygon, Block, Ball, Region, Spot, Zone, inside, inpolygon, polygon_rings
 export Layout, Settings, save_layout, load_layout, save_settings, load_settings, Case, save_case, load_case
 export Field, Catalog, read_catalog, write_catalog, draw, assign
-export zone_at, zone_index, property, points, Partition, partition, write_geo
+export zone_at, zone_index, property, points, group_members, Partition, partition, write_geo
 export MeshPage                                              # PFEM
 
 include("shapes.jl")

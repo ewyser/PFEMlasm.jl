@@ -74,6 +74,55 @@ end
 undo!(v::Values) = restore!(v, v.history, v.future)
 redo!(v::Values) = restore!(v, v.future, v.history)
 
+# ---- PFEM: groups of nodes (the Mesh page): each an undo step
+
+"Add a group of nodes picked with `shape`, of the catalog's group kind `j`, named `group n` (the first free n); its name."
+function add_group!(v::Values, shape::AbstractShape, j::Integer)
+    1 ≤ j ≤ length(v.catalog.groups) || throw(ArgumentError("no group kind $j"))
+    names = Set(g.name for g ∈ v.groups)
+    n = 1
+    while "group $n" ∈ names
+        n += 1
+    end
+    checkpoint!(v)
+    name = "group $n"
+    v.groups = [v.groups; Zone(name, shape)]
+    v.kinds = merge(v.kinds, Dict(name => v.catalog.groups[j]))
+    return name
+end
+"Set group `k`'s kind to the catalog's group kind `j`."
+function set_group_kind!(v::Values, k::Integer, j::Integer)
+    (1 ≤ k ≤ length(v.groups) && 1 ≤ j ≤ length(v.catalog.groups)) || return v
+    checkpoint!(v)
+    v.kinds = merge(v.kinds, Dict(v.groups[k].name => v.catalog.groups[j]))
+    return v
+end
+"Rename group `k` to `text` (stripped); refused, with a status message, when blank or another group's name."
+function rename_group!(v::Values, k::Integer, text::AbstractString)
+    1 ≤ k ≤ length(v.groups) || return v
+    name, old = strip(text), v.groups[k].name
+    name == old && return v
+    if isempty(name) || any(g -> g.name == name, v.groups)
+        v.status[] = isempty(name) ? "A group needs a name." : "There is already a group \"$name\"."
+        return v
+    end
+    checkpoint!(v)
+    v.groups = [i == k ? Zone(name, g.shape) : g for (i, g) ∈ enumerate(v.groups)]
+    kinds = copy(v.kinds)
+    haskey(kinds, old) && (kinds[name] = pop!(kinds, old))
+    v.kinds = kinds
+    return v
+end
+"Delete group `k`."
+function delete_group!(v::Values, k::Integer)
+    1 ≤ k ≤ length(v.groups) || return v
+    checkpoint!(v)
+    name = v.groups[k].name
+    v.groups = [g for (i, g) ∈ enumerate(v.groups) if i != k]
+    v.kinds = filter(((n, _),) -> n != name, v.kinds)
+    return v
+end
+
 # the zone values' defaults: the catalog's, the settings' own over them
 zone_defaults(v::Values) = merge(Dict{String,Any}(f.key => f.default for f ∈ v.catalog.zone if !isnothing(f.default)), v.defaults)
 # zone `id`'s values (none yet: empty)

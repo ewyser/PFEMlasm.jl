@@ -242,6 +242,38 @@ const P = PFEMlasm
         @test all(i -> Bl.fixed[i][2] == (Bl.mesh.x[i][2] < 1e-9), eachindex(Bl.mesh.x))
     end
 
+    @testset "groups of nodes: pins follow the particles" begin
+        # an edge node is pinned where both its edge's vertices are
+        xv, tri = rectangle_triangles((2.0, 2.0), (2, 2))
+        at(xs, p) = findfirst(x -> norm(x - SVector(p...)) < 1e-12, xs)
+        pins = fill(SVector(false, false), length(xv))
+        pins[at(xv, (0.0, 2.0))] = pins[at(xv, (1.0, 2.0))] = SVector(true, true)
+        Bp = Body(TriMesh(xv, tri; element=T6Element()), vm, 1000.0; pins)
+        @test Bp.fixed[at(Bp.mesh.x, (0.5, 2.0))] == SVector(true, true)          # between two pinned particles
+        @test Bp.fixed[at(Bp.mesh.x, (1.5, 2.0))] == SVector(false, false)        # beside a free one
+        @test_throws ArgumentError Body(TriMesh(xv, tri), vm, 1000.0; pins=pins[1:3])
+        # the elastic §4.3 block with its top centre particle pinned (a click) and its top right corner held in x (a box)
+        c  = block_case(; h=1.0, plastic=false)
+        l, s = c.layout, c.settings
+        gc = Case(Layout(; L=l.L, nel=l.nel, ni=l.ni, zones=l.zones,
+                           groups=[Zone("top", Spot([4.1, 8.2])), Zone("corner", Block([7.5, 7.5], [9.0, 9.0]))]),
+                  Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides, options=s.options, run=s.run,
+                             groups=Dict("top" => "fixed", "corner" => "fixed x")))
+        B  = case_body(gc)
+        xs = B.mesh.x[1:B.mesh.nv]
+        it = at(xs, (4.0, 8.0)); ic = at(xs, (8.0, 8.0))
+        @test B.pins[it] == SVector(true, true) && B.pins[ic] == SVector(true, false) && count(any, B.pins) == 2
+        load!(B; G=10.0, lstps=2, verbose=false)
+        @test B.u[it] == zero(B.u[it]) && B.u[ic][1] == 0 && B.u[ic][2] < 0       # held; the corner still settles
+        remesh!(B; smooth=0.2)                                                     # the pins follow the particles
+        xs = B.mesh.x[1:B.mesh.nv]
+        @test B.pins[at(xs, B.u[it] + SVector(4.0, 8.0))] == SVector(true, true) && count(any, B.pins) == 2
+        back = case_body(load_case(save_case(joinpath(mktempdir(), "g.toml"), gc)))   # the groups in the case file
+        @test back.fixed == case_body(gc).fixed
+        bad = Case(gc.layout, Settings(; zones=s.zones, groups=Dict("top" => "roller")))
+        @test_throws ArgumentError case_body(bad)
+    end
+
     @testset "implicit dynamics: mass, static limit, free fall, rigid motion, remesh" begin
         xv, tri = rectangle_triangles((1.0, 2.0), (2, 4))
         for el ∈ (T3Element(), T6Element(), T6StraightElement(), T7Element(), T7StraightElement())   # consistent mass

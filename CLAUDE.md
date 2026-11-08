@@ -385,6 +385,16 @@ is, where needed.
   quadratics, or where they evaluate the error). Quadrilateral elements were considered and dropped (the user's
   decision): no PFEM reference in `refs/PFEM` uses them (Delaunay and alpha shapes give triangles; ESPFEM2D's three quads
   per triangle are smoothing cells).
+- **Groups of nodes** (branch `feat-node-groups`): picked on the Mesh page of `draw_case` (a click: the nearest vertex,
+  `Spot`; a drag: a box, `Block`, or a lasso, `Polygon`), stored as shapes in `Layout.groups` with their kind in
+  `Settings.groups` (`[[group]]`, `[settings.groups]`); kinds `fixed`, `fixed x`, `fixed z` (`get_group_kinds`).
+  `case_pins` finds the vertices (`PFEMDraw.group_members`, the window's rule), `Body.pins` keeps them per particle
+  through every remesh (an added particle pinned where both its edge's ends are), `node_fixed` adds them to the sides'
+  fixity (edge and bubble nodes: where all their vertices are pinned). The user chose that a group follows the material.
+  Demo (`dump/groups/footing.jl`), quasi-static von Mises block (h = 0.5, T7straight), both failed: a fixed footing on
+  the top stops converging at g ≈ 8.33, a fixed base patch x ∈ [0, 4] m at g ≈ 6.69 (also with `diverge=Inf` and a
+  200k cap, so not the new stop). Not investigated: likely the shear concentrating without bound where pinned and free
+  particles meet, so that no quasi-static equilibrium exists there; the implicit dynamics (`run!`) may get through.
 - **Plastic slump (`dump/plastic/`)**: `slump_case(; plastic=true)`, Drucker–Prager c₀ = 20 kPa, φ = 20° (base 7.5°), no
   softening (ElastoPlasm's default softens with a nonlocal regularisation PFEMlasm lacks); elastic static state
   (`load!`), then `run!` with plasticity, displacement formulation (mixed took ~5× the DR iterations), remesh below 20°,

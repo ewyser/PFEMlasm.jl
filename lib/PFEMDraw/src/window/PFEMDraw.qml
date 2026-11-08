@@ -89,7 +89,12 @@ ApplicationWindow {
                         for (var d = 0; d < dots.length; d++) { var xy = dots[d][0], r = dots[d][2]; c.fillStyle = dots[d][1]; c.beginPath()
                             for (var n2 = 0; n2 < xy.length; n2 += 2) { if (dots[d][3] === 1) c.rect(xy[n2] - r, xy[n2 + 1] - r, 2*r, 2*r)
                                 else { c.moveTo(xy[n2] + r, xy[n2 + 1]); c.arc(xy[n2], xy[n2 + 1], r, 0, 2*Math.PI) } }
-                            c.fill() } }
+                            c.fill() }
+                        // PFEM: the groups of nodes, each in its kind's colour, and the pick (last): a ring around each node
+                        for (var g = 0; g < M.marks.length; g++) { var gx = M.marks[g].xy; c.strokeStyle = M.marks[g].color
+                            c.lineWidth = 2; c.beginPath()
+                            for (var n3 = 0; n3 < gx.length; n3 += 2) { c.moveTo(gx[n3] + 5, gx[n3 + 1]); c.arc(gx[n3], gx[n3 + 1], 5, 0, 2*Math.PI) }
+                            c.stroke() } }
                 }
                 onImageLoaded: requestPaint()
                 onPainted: shots.painted()

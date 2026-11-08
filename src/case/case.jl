@@ -1,8 +1,8 @@
 # A case for PFEMlasm: PFEMDraw's `Case` (a layout, its zones, and its settings), drawn in PFEMDraw's window or written
 # in code. PFEMlasm gives the settings their meaning (the catalog, `get_catalog`), meshes the zones, and builds the body
 # and the run from them.
-export Layout, Settings, Case, Zone, Polygon, Block, Ball, save_case, load_case
-export get_catalog, case_option, case_mesh, case_body, run_case, check_case, mesh_preview, element_preview, draw_case, block_case, slump_case
+export Layout, Settings, Case, Zone, Polygon, Block, Ball, Spot, save_case, load_case
+export get_catalog, get_group_kinds, case_option, case_mesh, case_pins, case_body, run_case, check_case, mesh_preview, element_preview, draw_case, block_case, slump_case
 
 """
     get_catalog() -> Dict
@@ -12,6 +12,7 @@ What PFEMlasm's drawing window offers, as plain data shaped like PFEMDraw's cata
   page shows it, the Physics page the others), `E` [Pa], `nu`, `rho0` [kg/m³], and for plasticity `c0` [Pa] and, for
   Drucker–Prager, `phi` [rad];
 - boundary kinds: `free`, `roller` (the normal component fixed), `fixed` (both);
+- group kinds, for nodes picked on the Mesh page (`get_group_kinds`): `fixed`, `fixed x`, `fixed z`;
 - options: `mesh.element` (`get_elements`), `mesh.alpha` (the alpha shape's `α`), `mesh.remesh` (remesh below this
   smallest angle [°], 0 never), `material.law` (`hencky`, `hypoelastic`), `material.behaviour` (`elastic`,
   `plastic`), `material.model` (`VM`, `DP`), `solver.formulation` (`displacement`, `mixed`), `solver.gamma` (the mixed
@@ -30,6 +31,7 @@ function get_catalog()
                    Dict("key" => "phi", "label" => "φ [°]", "scale" => 180 / π, "default" => 20π / 180,
                         "show_if" => Dict("material.behaviour" => ["plastic"], "material.model" => ["DP"]))],
         "boundary" => Dict("kinds" => ["free", "roller", "fixed"], "colors" => ["#cccccc", "#4682b4", "#b22222"], "default" => "free"),
+        "group" => Dict("kinds" => first.(get_group_kinds()), "colors" => ["#b22222", "#4682b4", "#2e8b57"]),
         "options" => [Dict("key" => "mesh.element", "kind" => "menu", "values" => collect(string.(keys(els))),
                            "names" => [element_label(e) for e ∈ els], "default" => "T7"),
                       Dict("key" => "mesh.alpha", "label" => "α [h]", "values" => [1.0, 1.2, 1.5], "default" => 1.2, "min" => 0.9),
@@ -162,6 +164,41 @@ function case_mesh(case::Case)
     return xv, t, zone, sp
 end
 
+"""
+    get_group_kinds() -> Vector{Pair{String,SVector{2,Bool}}}
+
+The kinds a group of picked nodes may be, in the order offered, and the components each fixes: `fixed` both, `fixed x`
+the horizontal one, `fixed z` the vertical one. (No roller: off a side, a group has no normal.)
+"""
+function get_group_kinds()
+    return ["fixed" => SVector(true, true), "fixed x" => SVector(true, false), "fixed z" => SVector(false, true)]
+end
+
+"""
+    case_pins(case, xv) -> Vector{SVector{2,Bool}}
+
+The fixed components each particle (vertex `xv`) is pinned in by the case's groups of nodes (`case.layout.groups`,
+their kinds in `case.settings.groups`, `get_group_kinds`), found among `xv` as the window shows them
+(`PFEMDraw.group_members`: a `Spot`'s nearest vertex, a `Block`'s within round-off, a `Polygon`'s inside). Several
+groups add up. The particles keep their pins through every remesh (`Body`'s `pins`): a group follows the material.
+
+# Throws
+- `ArgumentError`: when a group's kind is not one of `get_group_kinds()`.
+"""
+function case_pins(case::Case, xv)
+    pins  = fill(SVector(false, false), length(xv))
+    tol   = 1.0e-9 * maximum(case.layout.L)
+    kinds = Dict(get_group_kinds())
+    for g ∈ case.layout.groups
+        kind = get(case.settings.groups, g.name, "")
+        haskey(kinds, kind) || throw(ArgumentError("group \"$(g.name)\": kind \"$kind\" is not one of $(first.(get_group_kinds()))"))
+        for k ∈ PFEMDraw.group_members(g.shape, xv; tol)
+            pins[k] = pins[k] .| kinds[kind]
+        end
+    end
+    return pins
+end
+
 # a node's fixed components from the domain's sides it lies on: a roller side fixes the normal component, a fixed one
 # both, a free one none
 function case_fixity(case::Case)
@@ -191,7 +228,8 @@ end
 
 The case's body: its zones meshed (`case_mesh`) with its element (`mesh.element`), each quadrature point's material
 from its zone (`E`, `nu`, `rho0`, `c0`, `phi`; `material.model`), the elastic law (`material.law`), and the nodes
-fixed by the sides they lie on (`roller`: the normal component, `fixed`: both).
+fixed by the sides they lie on (`roller`: the normal component, `fixed`: both) and the particles pinned by its groups of
+nodes (`case_pins`).
 """
 function case_body(case::Case)
     xv, tri, _, sp = case_mesh(case)
@@ -209,7 +247,7 @@ function case_body(case::Case)
         return zone_value(case, max(PFEMDraw.zone_at(case, (x[1], x[2])), 1), "rho0")
     end
     isempty(zones) && throw(ArgumentError("no zone"))
-    return Body(mesh, model, density; law, fixed=case_fixity(case), spacing=sp)
+    return Body(mesh, model, density; law, fixed=case_fixity(case), spacing=sp, pins=case_pins(case, xv))
 end
 
 """

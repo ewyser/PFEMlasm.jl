@@ -46,6 +46,9 @@ Base.@kwdef mutable struct Editor
     title    :: String
     mesh     :: Union{Nothing,Function}                        = nothing   # PFEM: the host's mesh of a case
     element  :: Union{Nothing,Function}                        = nothing   # PFEM: the host's element of a case
+    pickmode :: Symbol                                         = :box      # PFEM: what a drag picks on the Mesh page, :box or :lasso
+    pick     :: Union{Nothing,Vector{Vector{Float64}}}         = nothing   # PFEM: the drag being made (its corners, or the lasso's path)
+    selection :: Union{Nothing,Tuple{AbstractShape,Vector{Int}}} = nothing # PFEM: the last pick, its shape and the mesh's vertices in it
     view     :: NTuple{4,Float64}                              = (0.0, 1.0, 0.0, 1.0)   # x0, x1, z0, z1
     grab     :: Union{Nothing,Vector{Float64}}                 = nothing   # panning: the point grabbed, kept under the cursor
     clicked  :: Union{Nothing,Tuple{Int,NTuple{4,Float64}}}    = nothing   # the zone pressed in, and the view then

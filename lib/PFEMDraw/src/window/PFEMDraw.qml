@@ -90,11 +90,20 @@ ApplicationWindow {
                             for (var n2 = 0; n2 < xy.length; n2 += 2) { if (dots[d][3] === 1) c.rect(xy[n2] - r, xy[n2 + 1] - r, 2*r, 2*r)
                                 else { c.moveTo(xy[n2] + r, xy[n2 + 1]); c.arc(xy[n2], xy[n2 + 1], r, 0, 2*Math.PI) } }
                             c.fill() }
-                        // PFEM: the groups of nodes, each in its kind's colour, and the pick (last): a ring around each node
-                        for (var g = 0; g < M.marks.length; g++) { var gx = M.marks[g].xy; c.strokeStyle = M.marks[g].color
-                            c.lineWidth = 2; c.beginPath()
-                            for (var n3 = 0; n3 < gx.length; n3 += 2) { c.moveTo(gx[n3] + 5, gx[n3 + 1]); c.arc(gx[n3], gx[n3 + 1], 5, 0, 2*Math.PI) }
-                            c.stroke() } }
+                        // PFEM: the Boundaries page's nodes: each by its condition (a ring: free or a group; a horizontal or
+                        // a vertical bar: x or z held; a square: fixed), and the pick (last, a larger ring)
+                        // each symbol drawn twice, white and wider first, to stand out on the zones' colours
+                        for (var g = 0; g < M.marks.length; g++) { var mk = M.marks[g], gx = mk.xy
+                            for (var pass = 0; pass < 2; pass++) {
+                                var halo = pass === 0, bar = mk.shape === "vbar" || mk.shape === "hbar"
+                                c.strokeStyle = halo ? "white" : mk.color; c.fillStyle = c.strokeStyle
+                                c.lineWidth = (bar ? 4 : mk.shape === "pick" ? 2.5 : 2) + (halo ? 3 : 0); c.beginPath()
+                                for (var n3 = 0; n3 < gx.length; n3 += 2) { var u = gx[n3], v = gx[n3 + 1], hw = halo ? 1.5 : 0
+                                    if (mk.shape === "square") c.rect(u - 5 - hw, v - 5 - hw, 10 + 2*hw, 10 + 2*hw)
+                                    else if (mk.shape === "vbar") { c.moveTo(u, v - 9); c.lineTo(u, v + 9) }
+                                    else if (mk.shape === "hbar") { c.moveTo(u - 9, v); c.lineTo(u + 9, v) }
+                                    else { var r = mk.shape === "pick" ? 9 : 5; c.moveTo(u + r, v); c.arc(u, v, r, 0, 2*Math.PI) } }
+                                if (mk.shape === "square") c.fill(); else c.stroke() } } }
                 }
                 onImageLoaded: requestPaint()
                 onPainted: shots.painted()
@@ -193,7 +202,7 @@ ApplicationWindow {
                     id: tabs; Layout.fillWidth: true
                     currentIndex: win.panel.tab                              // the window's pages
                     onCurrentIndexChanged: if (currentIndex !== win.panel.tab) win.act(() => Julia.set_page(currentIndex))
-                    Repeater { model: win.panel.tabs; TabButton { text: modelData } }
+                    Repeater { model: win.panel.tabs; TabButton { text: modelData; width: implicitWidth; leftPadding: 6; rightPadding: 6 } }   // PFEM: sized to their labels (six pages)
                 }
                 Button { text: "Start from a file…"; onClicked: loadDialog.open()                 // what the window edits, replaced
                     visible: win.panel.tab === 0                                 // PFEM: on the first page only

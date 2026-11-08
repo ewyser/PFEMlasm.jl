@@ -1,4 +1,4 @@
-# ElastoPlasm's slump (slope over a base layer, 64.16 × 16.04 m), elastic, as slump_case() builds it: PFEMlasm's tests
+# ElastoPlasm's slump (slope over a base layer, 64.16 × 16.04 m), Drucker–Prager, as slump_case() builds it: PFEMlasm's tests
 # read this file (test/runtests.jl, "case files"). Edit it here, or open it in the window: draw_case(load_case(file)).
 # SI units, angles in radians.
 
@@ -8,18 +8,18 @@ nel = [40, 10]
 ni = 2
 
 [settings.options.material]
-behaviour = "elastic"
+behaviour = "plastic"
+model = "DP"
 
 [settings.options.mesh]
 element = "T7straight"
 remesh = 0.0
 
-[settings.options.plot]
-status = "off"
-
 [settings.run]
 G = 9.81
 lstps = 10
+t_end = 5.0                  # a dynamic analysis (analysis = "dynamic"): ElastoPlasm's plastic stage, tep = 5 s
+dt = 0.05
 
 [settings.sides]
 bottom = "roller"

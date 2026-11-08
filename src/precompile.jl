@@ -3,12 +3,12 @@
 # No window opens (the editor needs no Qt). Before this, a session's first window spent ~30 s compiling these.
 @setup_workload begin
     PD = PFEMDraw
-    pages = [PD.LayoutPage(), PD.PhysicsPage(), PD.MeshPage(), PD.OptionsPage(), PD.CreatePage()]
+    pages = [PD.LayoutPage(), PD.PhysicsPage(), PD.MeshPage(), PD.BoundariesPage(), PD.OptionsPage(), PD.CreatePage()]
     @compile_workload begin
         for element ∈ string.(keys(get_elements()))
             e = PD.Editor(block_case(; h=2.0, element); pages, catalog=get_catalog(), check=check_case, mesh=mesh_preview,
-                          element=element_preview)
-            for p ∈ (:layout, :physics, :mesh, :options, :create)
+                          element=element_preview, boundary=boundary_preview)
+            for p ∈ (:layout, :physics, :mesh, :boundaries, :options, :create)
                 PD.set_page!(e, p)
                 p == :mesh && PD.generate_mesh!(e)
                 PD.panel_json(e)

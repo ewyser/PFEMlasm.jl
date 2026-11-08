@@ -16,8 +16,8 @@ load steps (updated Lagrangian: each step's configuration is the reference of th
 - `ρ₀ ::Matrix{T2}`: the initial density [kg/m³].
 - `cmp ::Matrix{CM}`: the constitutive model (moduli, strength).
 - `law ::EL`: the elastic law, `HenckySolid()` or `HypoelasticSolid()`.
-- `fixed ::Vector{SVector{2,Bool}}`: per node, whether each displacement component is held at zero: by its position
-  (`fixity`), or by the groups of the particles it is built from (`node_fixed`).
+- `fixed ::Vector{SVector{2,Bool}}`: per node, whether each displacement component is held at zero: by the groups of
+  the particles it is built from, else by its position (`fixity`) (`node_fixed`).
 - `u ::Vector{SVector{2,T2}}`: the total displacement of each node [m].
 - `v ::Vector{SVector{2,T2}}`: the velocity of each node [m/s] (the dynamic solve's, `step!`/`run!`; zero otherwise).
 - `fixity ::FX`: `x -> SVector{2,Bool}`, a node's fixed components from its position; applied again after a remesh.
@@ -81,31 +81,34 @@ end
 """
     node_fixed(mesh, fixity, member, held) -> Vector{SVector{2,Bool}}
 
-Each node's fixed components: those of its position (`fixity(x)`), and those of the groups of nodes it belongs to
-(`held[g]` for each group `g` in its `member` bits): a vertex's own groups; an edge node's, the groups both its edge's
-vertices belong to; a bubble node's, those all three do. So a node between particles of different groups, or beside a
-free one, is free: in a column one element wide, the diagonals' middle nodes lie between the two walls' rollers and
-stay free (with pins per particle rather than per group they were held, a stated choice made the first time, found by
-Coombs' column set by groups).
+Each node's fixed components. A node in no group of nodes: those of its position (`fixity(x)`, the sides). A node in
+groups: theirs only (`held[g]` for each group `g` in its `member` bits, combined), whatever its position, so a group
+replaces what the sides give its nodes (a `free` group releases them; asked for by the user, as a later zone wins its
+points), while groups on one node add up (a corner in a wall's and a base's roller group is held both ways). A vertex's
+groups are its own; an edge node's, the groups both its edge's vertices belong to; a bubble node's, those all three do.
+So a node between particles of different groups, or beside a particle in none, takes its position's: in a column one
+element wide, the diagonals' middle nodes lie between the two walls' rollers and stay free (with pins per particle
+rather than per group they were held, a stated choice made the first time, found by Coombs' column set by groups).
 """
 function node_fixed(mesh::TriMesh, fixity, member, held)
     fx = SVector{2,Bool}[fixity(x) for x ∈ mesh.x]
-    pin(m) = group_pin(m, held)
+    function set!(n, m)
+        m == 0 || (fx[n] = group_pin(m, held))
+        return nothing
+    end
     for n ∈ 1:mesh.nv
-        fx[n] = fx[n] .| pin(member[n])
+        set!(n, member[n])
     end
     NN = size(mesh.e2n, 1)
     for e ∈ axes(mesh.e2n, 2)
         a, b, c = mesh.e2n[1, e], mesh.e2n[2, e], mesh.e2n[3, e]
         if NN ≥ 6
             for (k, (i, j)) ∈ enumerate(((a, b), (b, c), (c, a)))
-                n = mesh.e2n[3 + k, e]
-                fx[n] = fx[n] .| pin(member[i] & member[j])
+                set!(mesh.e2n[3 + k, e], member[i] & member[j])
             end
         end
         if NN == 7
-            n = mesh.e2n[7, e]
-            fx[n] = fx[n] .| pin(member[a] & member[b] & member[c])
+            set!(mesh.e2n[7, e], member[a] & member[b] & member[c])
         end
     end
     return fx
@@ -127,6 +130,11 @@ The components each particle (vertex) of `B` is held in by its groups of nodes, 
 """
 function vertex_pins(B)
     return [group_pin(m, B.held) for m ∈ B.member]
+end
+
+# each particle's (vertex's) held components: its groups', else its position's (`node_fixed`'s rule)
+function vertex_held(B, xv=B.mesh.x)
+    return [m == 0 ? B.fixity(xv[k]) : group_pin(m, B.held) for (k, m) ∈ enumerate(B.member)]
 end
 
 # the strain a law stores: Hencky's logarithmic strain; the hypoelastic law's, unused (it updates the stress)

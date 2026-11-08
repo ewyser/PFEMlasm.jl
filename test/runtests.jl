@@ -260,7 +260,9 @@ const P = PFEMlasm
         sl = load_case(joinpath(cases, "slump", "slump_case.toml"))
         Bs = case_body(sl)
         x  = Bs.mesh.x
-        @test [z.name for z ∈ sl.layout.zones] == ["slope", "base"] && case_option(sl, "material.behaviour") == "elastic"
+        @test [z.name for z ∈ sl.layout.zones] == ["slope", "base"] && case_option(sl, "material.behaviour") == "plastic" && case_option(sl, "material.model") == "DP"
+        @test case_option(sl, "t_end") == slump_case().settings.run["t_end"] == 5.0 && case_option(sl, "dt") == 0.05
+        @test sl.settings.options == slump_case().settings.options                    # the file is slump_case()'s
         @test all(i -> Bs.fixed[i] == SVector(x[i][1] < 1e-9 || x[i][1] > sl.layout.L[1] - 1e-9, x[i][2] < 1e-9), eachindex(x))
         # Coombs' column (2018 §4.1) from its files: the error of Eq 44 (measured 1.74e-6, 128 T6), and the same held nodes
         # and stresses, bit for bit, whether its sides or three roller groups hold it
@@ -339,6 +341,38 @@ const P = PFEMlasm
         remesh!(Bd; h=1.0, smooth=0.0)                                             # split again
         xs, pv = Bd.mesh.x[1:Bd.mesh.nv], vertex_pins(Bd)
         @test isnothing(at(xs, (1.95, 1.0))) && [pv[at(xs, (x, 1.0))] for x ∈ 0:4] == [fill(SVector(true, true), 3); fill(SVector(false, true), 2)]
+        # a group replaces its nodes' sides: a free group frees part of a fixed base, a roller group lets it slide; groups
+        # on one node add up (the corner in the wall's and the base's rollers)
+        sides = Dict("left" => "roller", "bottom" => "fixed")
+        withsides(groups, kinds) = Case(Layout(; L=l.L, nel=l.nel, ni=l.ni, zones=l.zones, groups),
+                                        Settings(; zones=s.zones, defaults=s.defaults, sides, options=s.options, run=s.run, groups=kinds))
+        fc = withsides([Zone("slip", Block([4.9, -0.1], [6.1, 0.1])), Zone("gap", Block([2.9, -0.1], [4.1, 0.1])),   # the base's
+                        Zone("base", Block([-0.1, -0.1], [2.1, 0.1])), Zone("wall", Block([-0.1, -0.1], [0.1, 2.1]))],  # nodes: x = 0,
+                                                                                                                      # 2, 3, … 8
+                       Dict("slip" => "roller", "gap" => "free", "base" => "roller", "wall" => "roller"))
+        Bf = case_body(fc)
+        xs = Bf.mesh.x[1:Bf.mesh.nv]
+        h(p) = Bf.fixed[at(xs, p)]
+        @test h((3.0, 0.0)) == h((4.0, 0.0)) == SVector(false, false)                      # freed
+        @test h((5.0, 0.0)) == h((2.0, 0.0)) == SVector(false, true) && h((7.0, 0.0)) == SVector(true, true)   # sliding; the side's
+        @test h((0.0, 0.0)) == SVector(true, true) && h((0.0, 1.0)) == SVector(true, false)   # both rollers; the wall's
+        mp = mesh_preview(fc)                                                               # what the window draws
+        @test boundary_preview(fc, mp) == [(h[1], h[2]) for h ∈ Bf.fixed[1:Bf.mesh.nv]]
+        @test_throws ArgumentError boundary_preview(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "roller")), mp)
+    end
+
+    @testset "run_case: static, or dynamic from the static state" begin
+        c = block_case(; h=2.0, element="T3", plastic=false)
+        l, s = c.layout, c.settings
+        run = merge(s.run, Dict("analysis" => "dynamic", "lstps" => 2, "t_end" => 0.1, "dt" => 0.05))
+        dc = Case(l, Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides,
+                                options=merge(s.options, Dict("plot" => Dict("status" => "off"))), run))
+        B, r = run_case(dc)
+        @test length(r.load) == 2 && r.dynamic.t[end] ≈ 0.1 && all(isfinite, r.dynamic.kinetic)
+        sc = Case(l, Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides, options=dc.settings.options,
+                                run=merge(run, Dict("analysis" => "static"))))
+        Bs, rs = run_case(sc)
+        @test rs isa AbstractVector && length(rs) == 2
     end
 
     @testset "implicit dynamics: mass, static limit, free fall, rigid motion, remesh" begin

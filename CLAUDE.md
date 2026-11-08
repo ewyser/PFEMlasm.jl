@@ -145,7 +145,7 @@ starts from a geometry that is not the one equilibrium was found on — a candid
 - A case is PFEMDraw's `Case` (a `Layout`: domain, grid, zones; and `Settings`: zone values, sides, options, run),
   re-exported. PFEMlasm gives it meaning: `get_catalog()` (zone `E`, `nu`, `rho0`, `c0`, `phi`; sides `free`/`roller`/
   `fixed`; options `mesh.element`, `mesh.alpha`, `mesh.remesh`, `material.law`, `material.behaviour`,
-  `material.model`, `solver.formulation`, `solver.gamma`, `plot.*`; run `G`, `lstps`), `case_option`, `case_mesh`
+  `material.model`, `solver.formulation`, `solver.gamma`, `plot.*`; run `analysis`, `G`, `lstps`, and for a dynamic analysis `t_end`, `dt`), `case_option`, `case_mesh`
   (PFEMDraw's `partition` of the zones as constraints of a Delaunay triangulation, refined by DelaunayTriangulation.jl's
   `refine!` with a per-zone area bound and angles ≥ 25°, seeded; a stated choice), `case_body`, `run_case`,
   `check_case`, `block_case()` (§4.3).
@@ -157,7 +157,7 @@ starts from a geometry that is not the one equilibrium was found on — a candid
   gets copies. Each particle carries its spacing (`Body.spacing`, the smallest `h` of its zones), which `remesh!` uses
   per particle (the mean of those concerned: smoothing, removal, splitting, the alpha shape's `α·h`), so zones keep
   their sizes; an added particle takes its edge's mean. `load!(B; h)` still sets one value.
-- `draw_case(case)`: PFEMDraw's window with the pages Layout, Physics, **Mesh**, Options, Create. The Mesh page (new in
+- `draw_case(case)`: PFEMDraw's window with the pages Layout, Physics, **Mesh**, **Boundaries**, Options, Create. The Mesh page (new in
   PFEMDraw, `src/pages/mesh/`): the element picked (`mesh.element`), drawn on its reference triangle (numbered corner,
   edge and bubble nodes, quadrature points, and with the mixed formulation the pressure's three points), the host's
   mesh on the canvas (edges, vertices = particles, edge and bubble nodes), its numbers. The host gives it through one
@@ -386,17 +386,23 @@ is, where needed.
   decision): no PFEM reference in `refs/PFEM` uses them (Delaunay and alpha shapes give triangles; ESPFEM2D's three quads
   per triangle are smoothing cells).
 - **Case files for the tests** (`test/case/`, asked for by the user: reproducible and editable by hand or in the window):
-  `slump/slump_case.toml` (`slump_case()`, elastic, plots off), `column/column_case.toml` (Coombs' column held by its
+  `slump/slump_case.toml` (`slump_case()`: Drucker–Prager, plots on; its options equal `slump_case()`'s, tested), `column/column_case.toml` (Coombs' column held by its
   sides, T6, ~100 elements) and `column/column_groups_case.toml` (the same held by three roller groups). The tests read
   only the files (written once from code; a comment header says what each is): the column's error 1.74e-6 (128 T6, a
   Delaunay mesh), and sides and groups giving the same held nodes and stresses bit for bit.
-- **Groups of nodes** (branch `feat-node-groups`): picked on the Mesh page of `draw_case` (a click: the nearest vertex,
+- **Groups of nodes** (branch `feat-node-groups`): picked on the Boundaries page (first the Mesh page) of `draw_case` (a click: the nearest vertex,
   `Spot`; a drag: a box, `Block`, or a lasso, `Polygon`), stored as shapes in `Layout.groups` with their kind in
-  `Settings.groups` (`[[group]]`, `[settings.groups]`); kinds `fixed`, `roller` (`get_group_kinds`; a roller slides along x if its nodes spread wider in x than in z, else along z; first `fixed x`/`fixed z`, the user asked for roller/fixed, the direction implied by the nodes).
+  `Settings.groups` (`[[group]]`, `[settings.groups]`); kinds `free`, `roller`, `fixed` (`get_group_kinds`, the sides'
+  kinds and colours; a roller slides along x if its nodes spread wider in x than in z, else along z; first `fixed x`/
+  `fixed z`, the user asked for roller/fixed, the direction implied by the nodes; `free` added with the Boundaries page).
   `case_groups` finds the vertices (`PFEMDraw.group_members`, the window's rule); `Body.member` keeps each particle's
   groups (bits) through every remesh (an added particle in the groups both its edge's ends are in), `Body.held` each
-  group's components, `node_fixed` adds them to the sides' fixity (edge and bubble nodes: the groups all their vertices
-  share). Checked by Coombs' column held by three roller groups instead of its sides: the same held nodes and stresses,
+  group's components. `node_fixed`: a node in a group takes its groups' components (combined) **instead of** its
+  sides', a node in none its sides' (edge and bubble nodes: the groups all their vertices share), so a `free` group
+  frees part of a held side (the user's choice, asked with the example of a fixed base freed over x ∈ [0, 4] m). Last
+  group wins was proposed and dropped: at the corner of a wall's and a base's roller groups it would free one component.
+  Until the Boundaries page groups only added to the sides (OR). The remesh uses the same rule (`vertex_held`) for
+  smoothing and for which particle of a close pair stays. Checked by Coombs' column held by three roller groups instead of its sides: the same held nodes and stresses,
   bit for bit (T3, T6, T7). Only boundary nodes can be in a group (`PFEMDraw.boundary_vertices`: a vertex of an edge
   of one triangle; the window and `case_groups` alike, a click takes the nearest boundary node within the snap radius, else clears the pick), asked for by the user:
   a node held inside the material is no boundary condition. That test found the first rule wrong: with pins per particle, the diagonals' middle nodes,
@@ -407,6 +413,24 @@ is, where needed.
   two groups none) and drops one (the survivor keeps its group). Open: a held particle that a remesh leaves inside the
   material stays held; the drop rule keeps the particle with more held components, so on a tie between two groups one
   group loses that particle; a roller's direction from an L-shaped or square pick is arbitrary.
+- **Boundaries page** (branch `feat-boundaries-page`, asked for: the conditions were split between Physics (sides) and
+  Mesh (groups), "non-trivial to see which node has which bc", no `free`): PFEMDraw's `BoundariesPage`
+  (`lib/PFEMDraw/src/pages/boundaries/`), after Mesh, holds the sides' kinds (gone from Physics when the window has
+  this page) and the groups (gone from Mesh, whose drag pans again), with its own Generate mesh. The host's hook
+  `boundary(case, mesh)` (`boundary_preview`: each vertex's held components by `node_fixed`'s rule) gives every
+  boundary node's condition, drawn by symbol with a white halo: free a grey ring, a roller a purple bar along the
+  component held (across the boundary: a bar along it vanished into the wall's line), fixed a red square; the panel's
+  legend counts each. A side change no longer makes the mesh stale (`case_key(e; sides=false)` for the mesh). Tabs
+  sized to their labels (six pages cut them). Checked offscreen and natively (cocoa, dark mode):
+  `dump/groups/shots_boundaries.jl`.
+- **Static or dynamic analysis** (asked for, run setting `analysis`): `static`, the load steps (`load!`); `dynamic`, the
+  load steps elastic, then `run!` from that state for `t_end` from `Δt = dt` (also the largest), adaptive, `limit =
+  :strain`, `β = 0.05`, plastic as `material.behaviour` (the plastic slump's recipe; the user chose starting from the
+  static state). `run_case` returns `(B, its)` or `(B, (; load, dynamic))`; `plot_steps` titles and names time steps
+  (`time_<k>.png`). Tested on a short elastic block (T3, 0.1 s), not yet on a full plastic run from the window.
+  `slump_case` (and `test/case/slump/slump_case.toml`) sets `t_end = 5` s, ElastoPlasm's `tep`, and `dt = 0.05` s; the
+  catalog's defaults (1 s, 0.05 s) are generic. `slump_case` is plastic Drucker–Prager by default (asked for; it was
+  elastic): the `dump/` scripts that relied on the elastic default now pass `plastic=false`.
   Demo (`dump/groups/footing.jl`), quasi-static von Mises block (h = 0.5, T7straight), both failed: a fixed footing on
   the top stops converging at g ≈ 8.33, a fixed base patch x ∈ [0, 4] m at g ≈ 6.69 (also with `diverge=Inf` and a
   200k cap, so not the new stop). Not investigated: likely the shear concentrating without bound where pinned and free

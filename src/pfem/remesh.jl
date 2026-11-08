@@ -138,14 +138,14 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
     hv = h isa Real ? fill(T2(h), nv) : T2.(h)
     length(hv) == nv && all(>(0), hv) || throw(ArgumentError("remesh!: h must be positive, one value or one per particle ($nv)"))
     if smooth > 0
-        laplacian_smooth!(xv, old, T2(smooth) .* hv, B.fixity, vertex_pins(B))
+        laplacian_smooth!(xv, old, T2(smooth) .* hv, vertex_held(B, xv))
     end
     keep = trues(nv)                                      # 2. too close: drop one
-    pv   = vertex_pins(B)
+    pv   = vertex_held(B, xv)
     for e ∈ 1:neo, (i, j) ∈ ((1, 2), (2, 3), (3, 1))
         a, b = old.e2n[i, e], old.e2n[j, e]
         keep[a] && keep[b] && norm(xv[a] - xv[b]) < rmin * (hv[a] + hv[b]) / 2 || continue
-        keep[count(B.fixity(xv[a]) .| pv[a]) ≥ count(B.fixity(xv[b]) .| pv[b]) ? b : a] = false
+        keep[count(pv[a]) ≥ count(pv[b]) ? b : a] = false
     end
     ids = findall(keep)                                   # new vertex k is old vertex ids[k] (0: added)
     xk  = xv[ids]
@@ -281,9 +281,9 @@ end
     return SVector(d[1] - m, d[2] - m, d[3] - m, d[4], d[5], d[6])
 end
 
-# move a vertex closer than its `dmin` to another one to the mean of its neighbours (fixed components kept: its
-# position's and its pins')
-function laplacian_smooth!(xv, mesh::TriMesh, dmin, fixity, pins)
+# move a vertex closer than its `dmin` to another one to the mean of its neighbours (its `held` components kept:
+# `vertex_held`)
+function laplacian_smooth!(xv, mesh::TriMesh, dmin, held)
     nv  = length(xv)
     nbr = [Int[] for _ ∈ 1:nv]
     for e ∈ axes(mesh.e2n, 2), (i, j) ∈ ((1, 2), (2, 3), (3, 1))
@@ -294,7 +294,7 @@ function laplacian_smooth!(xv, mesh::TriMesh, dmin, fixity, pins)
         isempty(nbr[i]) && continue
         minimum(j -> norm(xv[j] - xv[i]), nbr[i]) < dmin[i] || continue
         c  = sum(xv[j] for j ∈ unique(nbr[i])) / length(unique(nbr[i]))
-        fx = fixity(xv[i]) .| pins[i]
+        fx = held[i]
         xv[i] = SVector(fx[1] ? xv[i][1] : c[1], fx[2] ? xv[i][2] : c[2])
     end
     return xv

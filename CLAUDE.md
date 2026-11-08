@@ -305,3 +305,32 @@ capped), γ = 10 G_max. Measured: re-straightening T7straight leaves the next st
 out-of-balance seen in plastic runs. SPHlasm is no longer a reference for comparisons (the user, 2026-11-08); ElastoPlasm
 is, where needed.
 
+## Implicit dynamics (branch `feat-implicit-dynamics`, plan `dump/dynamics/plan.md`)
+
+- **Scheme:** Zhang et al.'s θ-method (2013, Comput Geotech 54:133, §4.1, Eqs 6–9), `Dynamic`, `step!`, `run!`
+  (`src/solver/dynamic.jl`): each time step is a static-like problem for `Δu`, `r = fᵉˣᵗ/θ₁ − fⁱⁿᵗ(Δu) −
+  ((1 − θ₁)/θ₁)fⁱⁿᵗₙ + M̃(vₙΔt − Δu)/Δt²`, `M̃ = M/(θ₁θ₂)`, solved by the same DR as a load step (`residual!`,
+  `solve!`, `relax!` take `dynamic`); `vₙ₊₁ = (Δu/Δt − (1 − θ₂)vₙ)/θ₂`. θ = ½: Newmark average acceleration (no numerical
+  damping), the default; θ = 1: backward Euler. Consistent mass (`element_mass`, not lumped: P2 row sums give zero
+  corner masses), added to the DR preconditioner and Gershgorin bound. `Body` has a nodal velocity `v`.
+- **Time loop:** `run!` holds gravity (ramped over `tg` as ElastoPlasm's `get_spacetime`); adaptive Δt refuses a step
+  whose largest nodal increment exceeds `β·h` (Wang & Lei 2023: below the element size; β = 0.1 and `h = √(2·mean area)`
+  stated choices), halves it, grows it by 1.25 after easy steps; `relax!(…; admissible)` refuses a converged increment.
+  Remesh on the angle criterion as `load!`; velocities through a remesh (`remesh_velocity`): particles keep theirs,
+  other nodes take the old field at their position (UEM's nodal counterpart, Zhang 2017 §5); rigid motions exact.
+- **Checks:** tests (mass = body mass for every element; θ = 1 with Δt → ∞ equals the static step; free fall exact at
+  θ = ½; rigid translation keeps its velocity and kinetic energy; a remesh carries a rigid translation + rotation
+  exactly). Column released under gravity (`dump/dynamics/column.jl`, H = 8 m, E = 100 MPa, exact series solution):
+  θ = ½ error 6.0 / 1.75 / 0.53% at Δt = T₁/20, /40, /80 (≈ second order), insensitive to nz 8–32, kinetic energy
+  conserved; θ = 1 damps (31% at T₁/40). DR iterations per step 54–172, fewer for smaller Δt.
+- **Against ElastoPlasm** (`dump/dynamics/compare_column.png`, `compare_slump_h*.png`): the column with GIMP (F-bar off)
+  agrees with the exact solution to 3.2% / 1.1% (nz = 16 / 32, against its own material height: MPM fills whole
+  sub-cells, 8.125 / 7.969 m); B-splines are wrong on a column one element wide (amplitude 3 vs 4.7 mm) and blow up with
+  F-bar (ElastoPlasm's `.claude/bug/known/column-bsmpm-explicit-nan.md`, narrowed). **The elastic slump**
+  (`slump_case`, ElastoPlasm's geometry, E = 1 MPa, ρ = 2430, rollers; T7straight h = 1 m; ElastoPlasm 40×10 and 80×20,
+  B-splines, std and APIC, no damping, to 20 s): with gravity ramped over 10 s the displacement histories at the toe,
+  crest and corner agree in phase and amplitude through the whole run; applied at once, they agree for ~8–10 s and then
+  drift in phase (undamped, different resolutions). Static end state (`load!`): toe u_x 1.30 m, corner u_z −1.25 m;
+  ElastoPlasm's ramped runs oscillate about it (toe 1.36–1.42, corner −1.25 to −1.35 at 20 s, monitor particles up to
+  a sub-cell from the points).
+

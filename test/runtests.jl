@@ -202,6 +202,12 @@ const P = PFEMlasm
         PD.new_zone!(e.geometry, :circle); click!(e, 6.0, 0.0); click!(e, 9.0, 0.0)
         xv, tri, zone = case_mesh(PD.current_case(e))
         @test all(x -> x[2] ≥ 0, xv) && count(==(2), zone) > 100
+        # ElastoPlasm's slump as a case: two zones, rollers on three sides, ElastoPlasm's solid density
+        sl = slump_case(; h=2.0)
+        xv, tri, zone = case_mesh(sl)
+        Bl = case_body(sl)
+        @test sort(unique(zone)) == [1, 2] && all(==(2430.0), Bl.ρ₀)
+        @test all(i -> Bl.fixed[i][2] == (Bl.mesh.x[i][2] < 1e-9), eachindex(Bl.mesh.x))
     end
 
     @testset "implicit dynamics: mass, static limit, free fall, rigid motion, remesh" begin

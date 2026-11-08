@@ -476,7 +476,8 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, to
 end
 
 """
-    load!(B; G=9.81, lstps=10, split=8, remesh_angle=0, α=1.2, h=0, smooth=0.2, after=nothing, verbose=true, kwargs...) -> Vector{Int}
+    load!(B; G=9.81, lstps=10, split=8, stall=5, itmax=nothing, remesh_angle=0, α=1.2, h=0, smooth=0.2, after=nothing,
+          verbose=true, kwargs...) -> Vector{Int}
 
 Self-weight in `lstps` uniform load steps, `g = (k/lstps)·G` downwards along z, as ElastoPlasm's
 `elastoquasistatic!`; the iterations of each accepted step (`relax!`, `kwargs` passed on). Before each step, PFEM's
@@ -487,12 +488,15 @@ accept (an iterate inverted an element, or no convergence within `itmax`) is dis
 by more than an element within one step on the step's start mesh. `mixed`, `γ`, `tol_c` (the mixed formulation) and the
 solver's options pass through `kwargs` to `relax!`. `after(B, (; step, g))`, if given, is called on the initial state
 (`step = 0`) and after each accepted step, `g` the gravity reached: `plot_steps` gives one that plots. With `verbose`,
-a line per accepted step (its gravity, iterations, time, whether it was remeshed). A step that does not converge runs to
-`itmax` (1e6) before it is split: near the collapse load that takes minutes on a fine mesh; a smaller `itmax` splits
-sooner.
+a line per accepted step (its gravity, iterations, time, whether it was remeshed).
+
+A step that does not converge runs to its iteration cap before it is split. Without `itmax`, the cap is `stall` times
+the most iterations an accepted step has taken so far (1e6 before the first is accepted): a step too large often stalls
+rather than inverts an element (T6straight, `CLAUDE.md`), and at 200k iterations such stalls took 3/4 of the §4.3
+block's run. A stated choice, not from a reference. A given `itmax` is a fixed cap, as before.
 """
-function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, remesh_angle::Real=0, α::Real=1.2, h::Real=0,
-               smooth::Real=0.2, after=nothing, verbose::Bool=true, kwargs...) where {T2}
+function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, stall::Real=5, itmax=nothing, remesh_angle::Real=0,
+               α::Real=1.2, h::Real=0, smooth::Real=0.2, after=nothing, verbose::Bool=true, kwargs...) where {T2}
     h > 0 && fill!(B.spacing, T2(h))
     remesh_angle > 0 && !all(isfinite, B.spacing) &&
         throw(ArgumentError("load!: remeshing needs the particles' spacing: h, or a body from case_body"))
@@ -504,7 +508,14 @@ function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, remesh_an
         f = first(targets)
         rm = min_angle(B.mesh) < remesh_angle
         rm && remesh!(B; α, smooth)
-        t  = @elapsed (it, ok) = relax!(B, SVector(zero(T2), -T2(G * f)); kwargs...)
+        cap = if itmax !== nothing
+            itmax
+        elseif isempty(its)
+            1_000_000
+        else
+            ceil(Int, stall * maximum(its))
+        end
+        t  = @elapsed (it, ok) = relax!(B, SVector(zero(T2), -T2(G * f)); itmax=cap, kwargs...)
         if ok
             push!(its, it)
             popfirst!(targets)
@@ -513,7 +524,7 @@ function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, remesh_an
             done, depth = f, 0
             isnothing(after) || after(B, (; step=length(its), g=T2(f * G)))
         else
-            why = it ≥ get(kwargs, :itmax, 1_000_000) ? "not converged in $it iterations" : "an element inverted after $it iterations"
+            why = it ≥ cap ? "not converged in $it iterations" : "an element inverted after $it iterations"
             depth ≥ split && error("load!: step to g = $(round(f * G, sigdigits=4)) not accepted after $split splits ($why)")
             @info "load!: step to g = $(round(f * G, sigdigits=4)) not accepted ($why); split"
             pushfirst!(targets, (done + f) / 2)

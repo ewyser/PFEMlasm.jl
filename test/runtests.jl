@@ -64,6 +64,16 @@ const P = PFEMlasm
         its = load!(B; G=g, lstps=1)
         σzz = [get_tensor(B.τ[i], Val(2))[2, 2] / B.J[i] for i ∈ eachindex(B.τ)]
         @test norm(σzz .+ ρ * g .* (H .- Z)) / norm(ρ * g .* (H .- Z)) < 2e-5   # 1.2e-5 measured
+        # the cap of a step: `stall` times the most an accepted step took. Elastic steps all take about as many
+        # iterations, so a cap of half of that refuses every later step and its splits; a fixed `itmax` overrides it.
+        Bc = Body(TriMesh(xv, tri), vm, ρ; fixed=roll(W))
+        @test length(load!(Bc; G=g, lstps=2, verbose=false)) == 2
+        Bc = Body(TriMesh(xv, tri), vm, ρ; fixed=roll(W))
+        @test_throws ErrorException redirect_stderr(devnull) do
+            load!(Bc; G=g, lstps=2, stall=0.5, split=2, verbose=false)
+        end
+        Bc = Body(TriMesh(xv, tri), vm, ρ; fixed=roll(W))
+        @test length(load!(Bc; G=g, lstps=2, stall=0.5, itmax=1_000_000, verbose=false)) == 2
     end
 
     @testset "remesh" begin

@@ -75,6 +75,22 @@ const P = PFEMlasm
         remesh!(B; h=0.5, smooth=0.0)                                         # Delaunay may flip the diagonals
         @test body_mass(B) ≈ m0 rtol=1e-8                                     # same area; flipped elements fit ρ₀, J (2e-10)
         @test size(B.mesh.e2n, 2) == 32 && B.mesh.nv == 25
+        for el ∈ get_elements()                                               # every element: its own quadrature points
+            Bk = Body(TriMesh(xv, tri; element=el), vm, 1000.0; fixed=roll(2.0))
+            load!(Bk; G=10.0, lstps=1)
+            mk = body_mass(Bk)
+            remesh!(Bk; h=0.5, smooth=0.0)
+            @test Bk.mesh.element === el && size(Bk.τ, 1) == length(P.quadrature_rule(el, Float64).ω)
+            @test body_mass(Bk) ≈ mk rtol=(el isa T3Element ? 1e-4 : 1e-8)   # T3: ρ₀, J constant per element (8.5e-6)
+        end
+        # a stretched base edge under a low particle: the old mesh's flat triangle (circumradius 0.86 > α h) is kept, the
+        # edge split before the alpha shape (it cut a notch into the body before)
+        xs = [SVector(0.0, 0.0), SVector(0.5, 0.0), SVector(1.44, 0.0), SVector(2.0, 0.0), SVector(0.97, 0.14),
+              [SVector(x, z) for z ∈ (0.5, 1.0) for x ∈ 0.0:0.5:2.0]...]
+        Bs = Body(TriMesh(xs, P.alpha_triangles(xs, 10.0, 0.5)), vm, 1000.0)
+        a0 = sum(Geometry(Bs.mesh).dΩ)
+        remesh!(Bs; h=0.5, smooth=0.0)
+        @test sum(Geometry(Bs.mesh).dΩ) ≈ a0 && Bs.mesh.nv > length(xs)
         # a mesh already Delaunay with unique diagonals: an equilateral patch keeps every element's state
         xe = [SVector(i + 0.5 * isodd(k), k * √3 / 2) for k ∈ 0:3 for i ∈ 0:3]
         Be = Body(TriMesh(xe, P.alpha_triangles(xe, 1.5, 1.0)), vm, 1000.0)
@@ -100,6 +116,11 @@ const P = PFEMlasm
         @test length(pts) == 6ne && size(faces) == (4ne, 3)
         @test all(P.cross2(pts[faces[j, 2]] - pts[faces[j, 1]], pts[faces[j, 3]] - pts[faces[j, 1]]) > 0 for j ∈ axes(faces, 1))
         @test_throws ArgumentError quadrature_field(Bf, :nope)
+        @test all(k -> size(quadrature_field(Bf, k)) == size(Bf.τ), keys(get_quantities()))
+        steps = Int[]                                                  # load!'s `after`: the initial state, then each step
+        Bs = Body(TriMesh(xv, tri), VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; fixed=roll(4.0))
+        load!(Bs; G=10.0, lstps=2, after=(B, s) -> push!(steps, s.step))
+        @test steps == [0, 1, 2]
     end
     @testset "mixed T7/P1disc: column at ν = 0.4999, and P1 projection" begin
         Km, Gm = get_elastic_moduli(1.0e7, 0.4999)

@@ -366,7 +366,7 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, to
 end
 
 """
-    load!(B; G=9.81, lstps=10, split=8, remesh_angle=0, α=1.5, h=0, smooth=0.2, kwargs...) -> Vector{Int}
+    load!(B; G=9.81, lstps=10, split=8, remesh_angle=0, α=1.2, h=0, smooth=0.2, after=nothing, verbose=true, kwargs...) -> Vector{Int}
 
 Self-weight in `lstps` uniform load steps, `g = (k/lstps)·G` downwards along z, as ElastoPlasm's
 `elastoquasistatic!`; the iterations of each accepted step (`relax!`, `kwargs` passed on). Before each step, PFEM's
@@ -375,25 +375,35 @@ remesh (`remesh!`, with `α`, `h` the particles' initial spacing and `smooth`) w
 accept (an iterate inverted an element, or no convergence within `itmax`) is discarded and split in two, at most
 `split` times in a row (then an `ErrorException`): near the collapse load a small load increment can slide material
 by more than an element within one step on the step's start mesh. `mixed`, `γ`, `tol_c` (the mixed formulation) and the
-solver's options pass through `kwargs` to `relax!`.
+solver's options pass through `kwargs` to `relax!`. `after(B, (; step, g))`, if given, is called on the initial state
+(`step = 0`) and after each accepted step, `g` the gravity reached: `plot_steps` gives one that plots. With `verbose`,
+a line per accepted step (its gravity, iterations, time, whether it was remeshed). A step that does not converge runs to
+`itmax` (1e6) before it is split: near the collapse load that takes minutes on a fine mesh; a smaller `itmax` splits
+sooner.
 """
-function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, remesh_angle::Real=0, α::Real=1.5, h::Real=0,
-               smooth::Real=0.2, kwargs...) where {T2}
+function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, remesh_angle::Real=0, α::Real=1.2, h::Real=0,
+               smooth::Real=0.2, after=nothing, verbose::Bool=true, kwargs...) where {T2}
     remesh_angle > 0 && h ≤ 0 && throw(ArgumentError("load!: remeshing needs the particle spacing h"))
     targets = collect(T2, (1:lstps) ./ lstps)
     its     = Int[]
     done, depth = zero(T2), 0
+    isnothing(after) || after(B, (; step=0, g=zero(T2)))
     while !isempty(targets)
         f = first(targets)
-        min_angle(B.mesh) < remesh_angle && remesh!(B; α, h, smooth)
-        it, ok = relax!(B, SVector(zero(T2), -T2(G * f)); kwargs...)
+        rm = min_angle(B.mesh) < remesh_angle
+        rm && remesh!(B; α, h, smooth)
+        t  = @elapsed (it, ok) = relax!(B, SVector(zero(T2), -T2(G * f)); kwargs...)
         if ok
             push!(its, it)
             popfirst!(targets)
+            verbose && @info "load!: step $(length(its)) to g = $(round(f * G, sigdigits=4)): $it iterations, $(round(t, digits=1)) s" *
+                             (rm ? ", remeshed" : "")
             done, depth = f, 0
+            isnothing(after) || after(B, (; step=length(its), g=T2(f * G)))
         else
-            depth ≥ split && error("load!: step to g = $(round(f * G, sigdigits=4)) not accepted after $split splits")
-            @info "load!: step to g = $(round(f * G, sigdigits=4)) not accepted; split"
+            why = it ≥ get(kwargs, :itmax, 1_000_000) ? "not converged in $it iterations" : "an element inverted after $it iterations"
+            depth ≥ split && error("load!: step to g = $(round(f * G, sigdigits=4)) not accepted after $split splits ($why)")
+            @info "load!: step to g = $(round(f * G, sigdigits=4)) not accepted ($why); split"
             pushfirst!(targets, (done + f) / 2)
             depth += 1
         end

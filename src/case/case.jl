@@ -14,7 +14,7 @@ What PFEMlasm's drawing window offers, as plain data shaped like PFEMDraw's cata
 - options: `mesh.element` (`get_elements`), `mesh.alpha` (the alpha shape's `α`), `mesh.remesh` (remesh below this
   smallest angle [°], 0 never), `material.law` (`hencky`, `hypoelastic`), `material.behaviour` (`elastic`,
   `plastic`), `material.model` (`VM`, `DP`), `solver.formulation` (`displacement`, `mixed`), `solver.gamma` (the mixed
-  penalty `γ/G`);
+  penalty `γ/G`), `plot.status` (`on`, `off`) and `plot.what` (the quantities plotted, `get_quantities`);
 - run settings: `G` [m/s²] and `lstps`, the load steps.
 """
 function get_catalog()
@@ -30,14 +30,17 @@ function get_catalog()
         "boundary" => Dict("kinds" => ["free", "roller", "fixed"], "colors" => ["#cccccc", "#4682b4", "#b22222"], "default" => "free"),
         "options" => [Dict("key" => "mesh.element", "kind" => "menu", "values" => collect(string.(keys(els))),
                            "names" => [element_label(e) for e ∈ els], "default" => "T7"),
-                      Dict("key" => "mesh.alpha", "label" => "α [h]", "values" => [1.2, 1.5, 2.0], "default" => 1.5, "min" => 1.0),
+                      Dict("key" => "mesh.alpha", "label" => "α [h]", "values" => [1.0, 1.2, 1.5], "default" => 1.2, "min" => 0.9),
                       Dict("key" => "mesh.remesh", "label" => "remesh below [°]", "values" => [0.0, 20.0, 90.0], "default" => 20.0, "min" => 0.0),
                       Dict("key" => "material.law", "kind" => "menu", "values" => ["hencky", "hypoelastic"], "default" => "hencky"),
                       Dict("key" => "material.behaviour", "kind" => "menu", "values" => ["elastic", "plastic"], "default" => "elastic"),
                       Dict("key" => "material.model", "kind" => "menu", "values" => ["VM", "DP"],
                            "names" => ["von Mises", "Drucker–Prager"], "default" => "VM"),
                       Dict("key" => "solver.formulation", "kind" => "menu", "values" => ["displacement", "mixed"], "default" => "displacement"),
-                      Dict("key" => "solver.gamma", "label" => "γ / G (mixed)", "values" => [3.0, 10.0, 30.0], "default" => 10.0, "min" => 0.0)],
+                      Dict("key" => "solver.gamma", "label" => "γ / G (mixed)", "values" => [3.0, 10.0, 30.0], "default" => 10.0, "min" => 0.0),
+                      Dict("key" => "plot.status", "kind" => "menu", "values" => ["on", "off"], "default" => "on"),
+                      Dict("key" => "plot.what", "kind" => "list", "values" => collect(string.(keys(get_quantities()))),
+                           "names" => [q.name for q ∈ get_quantities()], "default" => ["p", "ϵp"])],
         "run" => [Dict("key" => "G", "label" => "g [m/s²]", "default" => 9.81, "min" => 0.0),
                   Dict("key" => "lstps", "kind" => "integer", "label" => "load steps", "default" => 10, "min" => 1)])
 end
@@ -164,17 +167,27 @@ end
 
 The case solved: its body (`case_body`) under self-weight `G` in `lstps` load steps (`load!`), elastic or plastic
 (`material.behaviour`), displacement or mixed (`solver.formulation`, `γ = solver.gamma · G_max`), remeshed below the
-smallest angle `mesh.remesh` with the alpha shape's `mesh.alpha` and the layout's cell size as `h`. `kwargs` go to
-`load!`, over these.
+smallest angle `mesh.remesh` with the alpha shape's `mesh.alpha` and the layout's cell size as `h`; with `plot.status`
+on and a Makie backend loaded, the quantities `plot.what` shown after each step and saved in the case's folder
+(`plot_steps`). `kwargs` go to `load!`, over these.
 """
 function run_case(case::Case; kwargs...)
     B     = case_body(case)
     mixed = case_option(case, "solver.formulation") == "mixed"
     γ     = Float64(case_option(case, "solver.gamma")) * maximum(c -> c.Gc, B.cmp)
+    after = nothing
+    if case_option(case, "plot.status") == "on"
+        if isempty(methods(plot_steps))                      # the Makie extension not loaded
+            @warn "plot.status is on: load a Makie backend (using CairoMakie or GLMakie) to plot"
+        else
+            folder = case.layout.folder
+            after  = plot_steps(Symbol.(case_option(case, "plot.what")); folder=isempty(folder) ? nothing : folder)
+        end
+    end
     its   = load!(B; G=Float64(case_option(case, "G")), lstps=Int(case_option(case, "lstps")),
                   plastic=case_option(case, "material.behaviour") == "plastic", mixed, γ,
                   remesh_angle=Float64(case_option(case, "mesh.remesh")), α=Float64(case_option(case, "mesh.alpha")),
-                  h=case_h(case), kwargs...)
+                  h=case_h(case), after, kwargs...)
     return B, its
 end
 

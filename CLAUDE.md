@@ -99,6 +99,42 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     scheme (global pressure as the stress's pressure, plastic dilatancy in the continuity residual). For von Mises the
     two coincide, which is what `relax!` does now. Needs finite `K` with dilatancy.
 
+## Plots during a run (`get_quantities`, `plot_steps`)
+
+- `get_quantities()` (`src/post/field.jl`), as ElastoPlasm's `quantities()`: per key (`p`, `σxx`, `σzz`, `σxz`, `ϵp`,
+  `J`, `u`, `ux`, `uz`) its extractor at the quadrature points, readable name, unit and display scale, colour map and
+  whether its range is centred on zero; `quadrature_field`, the plots and the case's `plot.what` option read it.
+- `load!(B; after)` calls `after(B, (; step, g))` on the initial state and after each accepted step, and prints a line
+  per step (`verbose`). The Makie extension's `plot_steps(what; folder, show)` is such an `after`: the quantities on
+  the deformed mesh (`plot_fields`), titled with the step and `g`, displayed and saved as `<folder>/step_<k>.png`.
+  `run_case` uses it when the case's `plot.status` is `on` (the default) and a Makie backend is loaded, into the case's
+  folder; otherwise it warns.
+- A step that does not converge runs to `itmax` (1e6) before it is split; near the collapse a T7straight block at
+  h = 0.5 m ran 18 min in one such solve with no output (the user's first run of a drawn case); `itmax=100_000` splits
+  sooner.
+- Fixed: `remesh!` crashed on a mesh of 6-point elements (T6, T7straight): `state_fields` still read `Geometry`'s
+  parameters as `{T2,NQ}`, so it took the nodes (7) for the quadrature points (6). The remesh test now runs every
+  element (T3 changes the mass by 8.5e-6 on a remesh, its ρ₀ and J constant per element; the others 1e-10).
+
+## The remesh near collapse: the alpha shape, not the state mapping (fixed)
+
+The user's first drawn case (a VM slope, T7straight, h = 0.5 m, 10 load steps to g = 10; `dump/test2/`, bodies per step
+in `bodies/`) stopped at g = 8.75 (21 steps accepted): every attempt at the next step inverted an element after the same
+1,090 iterations, whatever the increment (0.25 to 0.001 m/s²). On the saved step-21 state at the same g, the step is
+accepted without a remesh, but after it (min angle 13.4° < 20°) the out-of-balance at Δu = 0 was 1.9‖fᵉˣᵗ‖ (0.09
+before). Re-triangulating the same particles alone gave it, so not the mapping (which already is the "unique element
+method" Zhang et al. 2017, §5, use after Hu & Randolph 1998: copy unchanged elements, locate each new point's old
+element, fit its values). Two alpha-shape effects:
+- it **dropped a flat triangle inside the body** at the base under the shear band (two base particles 0.94 m apart:
+  circumradius 0.79 m > α h = 0.75 m), a notch: the stretched edge was split only if its triangle was kept. Now the old
+  mesh's stretched edges are split *before* the alpha shape (`remesh!` step 3);
+- with α = 1.5 it **bridged a concave kink** of the free surface (0.07 m² added, state extrapolated). The default is
+  now Zhang et al.'s (2013, §2.1.1) α = 1.2 (0.9–1.3; above 1.3 separate point groups merge); it was ESPFEM2D's 1.5.
+
+After both, the remesh leaves 0.6‖fᵉˣᵗ‖ and the step is accepted. The remaining 0.6 and the 0.09 before any remesh are
+open: the straight T7's edge nodes are put back on straight edges after each step (`straighten!`), so the next step
+starts from a geometry that is not the one equilibrium was found on — a candidate, unchecked.
+
 ## Cases and the drawing window (`src/case/case.jl`, `lib/PFEMDraw/`)
 
 - A case is PFEMDraw's `Case` (a `Layout`: domain, grid, zones; and `Settings`: zone values, sides, options, run),

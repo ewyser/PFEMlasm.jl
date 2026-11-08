@@ -1,26 +1,49 @@
-export quadrature_field, recover, field_triangles, plot_field, plot_field!
+export get_quantities, quadrature_field, recover, field_triangles, plot_field, plot_field!, plot_fields, plot_steps
+
+"""
+    get_quantities() -> NamedTuple
+
+What can be shown or plotted of a body, by key, each `(; data, name, unit, scale, colormap, centred)`: `data(B)` its values at
+the quadrature points (`NQ × elements`, SI), `name` what it is, `unit` and `scale` how it is shown (`data · scale` in
+`unit`), `colormap` Makie's, `centred` whether its colour range is symmetric about zero (a signed quantity). As ElastoPlasm's `quantities()`, the one table of the plots, `quadrature_field` and the
+case's `plot.what` option.
+- `p`: the Cauchy pressure, positive in compression; `σxx`, `σzz`, `σxz`: the Cauchy stress;
+- `ϵp`: the equivalent plastic strain; `J`: `det F`;
+- `u`, `ux`, `uz`: the displacement, its magnitude and components (the nodes' interpolated to the points).
+"""
+function get_quantities()
+    return (; p   = (; data=B -> [B.τ[i].p / B.J[i] for i ∈ CartesianIndices(B.τ)], name="pressure", unit="kPa", scale=1.0e-3, colormap=:viridis, centred=false),
+              σxx = (; data=B -> stress(B, 1, 1), name="horizontal stress σxx", unit="kPa", scale=1.0e-3, colormap=:viridis, centred=false),
+              σzz = (; data=B -> stress(B, 2, 2), name="vertical stress σzz", unit="kPa", scale=1.0e-3, colormap=:viridis, centred=false),
+              σxz = (; data=B -> stress(B, 1, 2), name="shear stress σxz", unit="kPa", scale=1.0e-3, colormap=:balance, centred=true),
+              ϵp  = (; data=B -> copy(B.ϵp), name="plastic strain ϵp", unit="-", scale=1.0, colormap=:inferno, centred=false),
+              J   = (; data=B -> copy(B.J), name="volume ratio J", unit="-", scale=1.0, colormap=:viridis, centred=false),
+              u   = (; data=B -> norm.(displacement(B)), name="displacement", unit="m", scale=1.0, colormap=:viridis, centred=false),
+              ux  = (; data=B -> getindex.(displacement(B), 1), name="horizontal displacement", unit="m", scale=1.0, colormap=:balance, centred=true),
+              uz  = (; data=B -> getindex.(displacement(B), 2), name="vertical displacement", unit="m", scale=1.0, colormap=:balance, centred=true))
+end
+
+# a component of the Cauchy stress at the quadrature points
+function stress(B, a::Int, b::Int)
+    return [get_tensor(B.τ[i], Val(2))[a, b] / B.J[i] for i ∈ CartesianIndices(B.τ)]
+end
+# the nodes' total displacement interpolated to the quadrature points
+function displacement(B)
+    geo = Geometry(B.mesh)
+    e2n = B.mesh.e2n
+    return [sum(geo.N[q][a] * B.u[e2n[a, e]] for a ∈ axes(e2n, 1)) for q ∈ axes(geo.dΩ, 1), e ∈ axes(e2n, 2)]
+end
 
 """
     quadrature_field(B, name) -> Matrix{T2}
 
-A field at the quadrature points, `NQ × elements`, by name:
-- `:p` (Cauchy pressure, positive in compression [Pa]);
-- `:σxx`, `:σzz`, `:σxz` (Cauchy stress [Pa]);
-- `:ϵp` (equivalent plastic strain);
-- `:J` (`det F`).
+A quantity of `get_quantities()` at the quadrature points, `NQ × elements`, in SI: `:p`, `:σxx`, `:σzz`, `:σxz`, `:ϵp`,
+`:J`, `:u`, `:ux`, `:uz`.
 """
-function quadrature_field(B::Body{T2}, name::Symbol) where {T2}
-    if name === :p
-        return [B.τ[i].p / B.J[i] for i ∈ CartesianIndices(B.τ)]
-    elseif name ∈ (:σxx, :σzz, :σxz)
-        a, b = name === :σxx ? (1, 1) : name === :σzz ? (2, 2) : (1, 2)
-        return [get_tensor(B.τ[i], Val(2))[a, b] / B.J[i] for i ∈ CartesianIndices(B.τ)]
-    elseif name === :ϵp
-        return copy(B.ϵp)
-    elseif name === :J
-        return copy(B.J)
-    end
-    throw(ArgumentError("quadrature_field: unknown field $name; use :p, :σxx, :σzz, :σxz, :ϵp or :J"))
+function quadrature_field(B::Body, name::Symbol)
+    q = get_quantities()
+    haskey(q, name) || throw(ArgumentError("quadrature_field: unknown field $name; use one of $(keys(q))"))
+    return q[name].data(B)
 end
 
 """
@@ -155,3 +178,27 @@ function plot_field end
 Draw the field into the Makie axis `ax`; see `plot_field`.
 """
 function plot_field! end
+
+"""
+    plot_fields(B, names; title="", size) -> Figure
+
+Several quantities of `get_quantities()` side by side on the body's deformed mesh, each with its colour bar in its unit
+(the figure `plot_steps` shows and saves). Needs a Makie backend loaded.
+"""
+function plot_fields end
+
+"""
+    plot_steps(what=[:p, :ϵp]; folder=nothing, show=true) -> Function
+
+What `load!(B; after)` calls after each accepted load step, as ElastoPlasm plots at its checkpoints: the quantities
+`what` (`get_quantities`) on the deformed mesh (`plot_fields`), titled with the step and the gravity reached, shown
+(`show`, in the plot pane or window of the Makie backend) and saved as `<folder>/step_<k>.png` (with a `folder`).
+Needs a Makie backend loaded (`using CairoMakie` or `GLMakie`); `run_case` uses it when the case's `plot.status` is on.
+
+# Examples
+```julia
+using PFEMlasm, CairoMakie
+load!(B; G=10.0, lstps=10, after=plot_steps([:p, :ϵp]; folder="run"))
+```
+"""
+function plot_steps end

@@ -24,8 +24,12 @@ end
 
 The Delaunay triangulation of the points `xv` (DelaunayTriangulation.jl), without the triangles whose circumradius
 exceeds `α·h` (`h` the particles' initial spacing): the alpha shape that recovers the body's outline from its
-particles, as PFEM does (Zhang, Sloan & Oñate 2018, Fig 4; ESPFEM2D's `mesh/mesh_alpha_shape.m`, `α = 1.5`; after
-Edelsbrunner & Mücke 1994, not yet in `refs/`). 3 × triangles, anticlockwise. The insertion order's random generator
+particles, as PFEM does (Zhang, Sloan & Oñate 2018, Fig 4; ESPFEM2D's `mesh/mesh_alpha_shape.m`; after
+Edelsbrunner & Mücke 1994, not yet in `refs/`); the circumradius test is Cremonesi et al.'s scheme as Zhang et al.
+(2013, Comput Geotech 54:133, §2.1) describe it. `remesh!`'s `α = 1.2` is theirs (§2.1.1: 0.9–1.3 gives the boundaries
+expected, above 1.3 separate groups of points merge): with 1.5 (ESPFEM2D's) a remesh of the user's drawn slope bridged a
+concave kink of its free surface with a new triangle (0.07 m² added, its state extrapolated). 3 × triangles,
+anticlockwise. The insertion order's random generator
 is seeded, so that a remesh is reproducible: where four particles lie on a circle (a regular grid) either diagonal is
 Delaunay, and an unseeded run picked one at random (the §4.3 block remeshed every step varied by 2e-5 between runs).
 """
@@ -56,19 +60,24 @@ function body_mass(B)
 end
 
 """
-    remesh!(B; α=1.5, h, smooth=0.2, rmin=0.5, lmax=1.5) -> B
+    remesh!(B; α=1.2, h, smooth=0.2, rmin=0.5, lmax=1.5) -> B
 
 Rebuild `B`'s mesh from its particles (the vertices, `B.mesh.x[1:nv]`):
 1. optional Laplacian smoothing of a vertex closer than `smooth·h` to another (ESPFEM2D's `mesh/mesh_lap_smoothing.m`,
    threshold 0.2; 0 = off);
 2. one of two vertices joined by an edge shorter than `rmin·h` removed (the one with fewer fixed components);
-3. the alpha-shape Delaunay triangulation (`alpha_triangles`);
-4. a vertex added at the midpoint of every edge longer than `lmax·h`, and the triangulation redone;
+3. a vertex added at the midpoint of every edge of the old mesh longer than `lmax·h` (both ends kept);
+4. the alpha-shape Delaunay triangulation (`alpha_triangles`), then a vertex at the midpoint of every edge of it still
+   longer than `lmax·h`, and the triangulation redone;
 5. new edge and bubble nodes (`TriMesh`), the fixed components from their positions (`B.fixity`), and the
    quadrature-point state carried over.
 
-Steps 2 and 4 keep the particles' spacing near `h` as the body deforms: without them, Delaunay on the §4.3 block's
-squashed and stretched particles left 9° triangles that inverted under any load increment. Removing and adding
+Steps 2 to 4 keep the particles' spacing near `h` as the body deforms: without them, Delaunay on the §4.3 block's
+squashed and stretched particles left 9° triangles that inverted under any load increment. Step 3 splits the old mesh's
+edges *before* the alpha shape, which assumes a spacing near `h`: splitting only the edges of the triangles it kept
+missed a stretched edge whose triangle it dropped, a flat triangle inside the body (two base particles 0.94 m apart at
+h = 0.5 m: circumradius 0.79 m > 0.75 m), and so cut a notch into the body, under a shear band (the user's drawn slope at
+g = 8.75: out-of-balance 1.9‖fᵉˣᵗ‖ after the remesh, every later step inverted an element). Removing and adding
 particles is PFEM practice (Oñate, Idelsohn et al.); the thresholds are a stated choice until their procedure is in
 `refs/`. The state lives at the quadrature points, so particles carry only positions (and `u`, averaged for an added
 one).
@@ -88,7 +97,7 @@ Carried: the elastic strain (`vol`, `dev`), the Kirchhoff stress (`p`, `dev`), t
 constitutive model (the containing old element's). Vertices left in no triangle by the alpha shape keep their position
 and take no part until a later remesh includes them.
 """
-function remesh!(B; α::Real=1.5, h::Real, smooth::Real=0.2, rmin::Real=0.5, lmax::Real=1.5)
+function remesh!(B; α::Real=1.2, h::Real, smooth::Real=0.2, rmin::Real=0.5, lmax::Real=1.5)
     T2   = eltype(eltype(B.mesh.x))
     old  = B.mesh
     nv   = old.nv
@@ -121,8 +130,18 @@ function remesh!(B; α::Real=1.5, h::Real, smooth::Real=0.2, rmin::Real=0.5, lma
     ids = findall(keep)                                   # new vertex k is old vertex ids[k] (0: added)
     xk  = xv[ids]
     uk  = B.u[ids]
-    tri = alpha_triangles(xk, α, h)                       # 3.
-    mids = Dict{Tuple{Int,Int},Nothing}()                 # 4. too long: split
+    k   = zeros(Int, nv)                                  # old vertex → new
+    k[ids] .= eachindex(ids)
+    long = Set{Tuple{Int,Int}}()                          # 3. the old mesh's stretched edges: split
+    for e ∈ 1:neo, (i, j) ∈ ((1, 2), (2, 3), (3, 1))
+        a, b = k[old.e2n[i, e]], k[old.e2n[j, e]]
+        a > 0 && b > 0 && norm(xk[a] - xk[b]) > lmax * h && push!(long, minmax(a, b))
+    end
+    for (a, b) ∈ long
+        push!(xk, (xk[a] + xk[b]) / 2); push!(uk, (uk[a] + uk[b]) / 2); push!(ids, 0)
+    end
+    tri = alpha_triangles(xk, α, h)                       # 4.
+    mids = Dict{Tuple{Int,Int},Nothing}()                 # still too long: split
     for e ∈ axes(tri, 2), (i, j) ∈ ((1, 2), (2, 3), (3, 1))
         a, b = tri[i, e], tri[j, e]
         norm(xk[a] - xk[b]) > lmax * h && (mids[minmax(a, b)] = nothing)
@@ -183,7 +202,7 @@ end
 
 # an element's 17 quadrature-point fields, `NQ × 17`: the elastic strain (vol, dev), the Kirchhoff stress (p, dev), ϵp,
 # J, ρ₀; what a remesh carries over
-function state_fields(B, ::Geometry{T2,NQ}, e::Int) where {T2,NQ}
+function state_fields(B, ::Geometry{T2,NN,NQ}, e::Int) where {T2,NN,NQ}
     return hcat(ntuple(q -> vcat(SVector(B.ϵ[q, e].vol), B.ϵ[q, e].dev, SVector(B.τ[q, e].p), B.τ[q, e].dev,
                                  SVector(B.ϵp[q, e], B.J[q, e], B.ρ₀[q, e])), Val(NQ))...)'
 end

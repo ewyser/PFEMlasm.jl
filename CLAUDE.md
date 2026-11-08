@@ -369,8 +369,14 @@ is, where needed.
   `itmax` in the run); on T6straight it rarely inverts (once) and stalls to `itmax` instead (nine times, 200k each,
   ~2M iterations wasted against 120k accepted). Accepted steps take at most 11k (T6straight) and 14k (T7straight)
   iterations, so `itmax = 40_000` splits sooner: same run to the bit (6.044 m, same steps and iterations), 477 → 122 s
-  (one run each; the first 200k run took 351 s, so wall times vary by ~30%). Why T6straight stalls rather than inverts is not known (a guess: three
-  quadrature points check `det F` at fewer places). Open: an `itmax` tied to the accepted steps' counts in `load!`.
+  (one run each; the first 200k run took 351 s, so wall times vary by ~30%). Why it stalls (`diag_stall.jl`,
+  `diag_hist.jl`): not a hidden inversion (after 30k iterations of the refused step 6 → 7, `det(I + ∇Δu)` ≥ 0.22 on 66
+  points per element), but the material sliding: the residual falls to 0.03 of its start, then jumps to ~30 times it
+  between 2,000 and 3,000 iterations and stays there, while the accepted half step's falls steadily to 6e-9. T7straight
+  overshoots alike but inverts an element first. Hence two defaults in `load!` (stated choices): the cap `stall = 5`
+  times the most iterations an accepted step took, and `diverge = 10` (`solve!` stops once `‖r‖` exceeds 10 times its
+  start). Same runs to the bit (accepted steps and iterations); refused steps now stop after 700–16,000 iterations.
+  Wall time with both (cap 200k before): T6straight 477 → 68 s, T7straight 185 → 90 s, mixed 746 → 345 s.
 - **Plastic slump (`dump/plastic/`)**: `slump_case(; plastic=true)`, Drucker–Prager c₀ = 20 kPa, φ = 20° (base 7.5°), no
   softening (ElastoPlasm's default softens with a nonlocal regularisation PFEMlasm lacks); elastic static state
   (`load!`), then `run!` with plasticity, displacement formulation (mixed took ~5× the DR iterations), remesh below 20°,

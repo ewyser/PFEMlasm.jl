@@ -354,7 +354,7 @@ end
 
 """
     solve!(Δu, B, geo, g, ϵ, τ, ϵp, J; tol=1e-9, itmax=1_000_000, c_cfl=0.98, c_damp=0.9, ncheck=10, nλ=500,
-           λmax_safety=1.2, plastic=false, inverted=Ref(false), mixed=nothing) -> Int
+           λmax_safety=1.2, plastic=false, inverted=Ref(false), diverge=Inf, diverged=Ref(false), mixed=nothing) -> Int
 
 Iterate the load step's displacement increment `Δu` until `‖r‖/‖fᵉˣᵗ‖ < tol` by Duretz et al.'s dynamic relaxation
 (`dyrel!`, Eqs 14–21): Jacobi preconditioner `dg` (`stiffness_estimate`), the pseudo-time step from `λmax`, measured
@@ -365,14 +365,16 @@ default. The cap assumes the tangent does not exceed the elastic one at rest: tr
 geometric stiffness under strong compression could exceed it slightly (then a smaller `c_cfl`). `λstart`, a vector of the nodes' length, is the power iteration's start and receives its last vector:
 passed from one time step to the next (`run!`), the measure converges in a few residuals instead of ~30 (a warm start, as
 within a solve). `Δu` on entry is the starting iterate. Returns the number of iterations; stops early with `inverted[]` set if an iterate inverts a
-quadrature point (`residual!`). With `mixed`, the mixed formulation's inner solve at its pressure `mixed.π`. With
+quadrature point (`residual!`), or with `diverged[]` set if `‖r‖` exceeds `diverge` times the residual of the starting
+iterate (checked every `ncheck` iterations): a load step too large makes the material slide, the residual jumping to
+~30 times its start and staying there, often without inverting an element (T6straight, `CLAUDE.md`). With `mixed`, the mixed formulation's inner solve at its pressure `mixed.π`. With
 `dynamic`, an implicit time step (`residual!`); the residual's scale is then also the out-of-balance at `Δu = 0`, so that
 a step with no gravity (a body moving at `vₙ`) has one.
 """
 function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2}, g::SVector{2,T2}, ϵ, τ, ϵp, J;
                 tol::Real=1.0e-9, itmax::Int=1_000_000, c_cfl::Real=0.98, c_damp::Real=0.9, ncheck::Int=10, nλ::Int=500,
-                λmax_safety::Real=1.2, plastic::Bool=false, inverted::Base.RefValue{Bool}=Ref(false),
-                mixed=nothing, dynamic=nothing, λstart=nothing) where {T2}
+                λmax_safety::Real=1.2, plastic::Bool=false, inverted::Base.RefValue{Bool}=Ref(false), diverge::Real=Inf,
+                diverged::Base.RefValue{Bool}=Ref(false), mixed=nothing, dynamic=nothing, λstart=nothing) where {T2}
     dg, rs = stiffness_estimate(B, geo; γ=mixed === nothing ? Inf : mixed.γ, dynamic)
     nn     = length(Δu)
     r      = similar(Δu)
@@ -385,10 +387,19 @@ function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2}, g::S
         nf = max(nf, sqrt(sum(y -> sum(abs2, y), r)))
     end
     λg     = maximum(n -> maximum(rs[n] ./ dg[n]), 1:nn)
+    rmax   = T2(Inf)
+    if isfinite(diverge)
+        res!(r, Δu)
+        rmax = T2(diverge) * sqrt(sum(y -> sum(abs2, y), r))
+    end
+    stop   = function (x)
+        diverged[] = sqrt(sum(y -> sum(abs2, y), r)) > rmax
+        return inverted[] || diverged[]
+    end
     v      = λstart !== nothing && length(λstart) == nn ? λstart : power_start(SVector{2,T2}, nn)
     λnow   = x -> min(λg, T2(λmax_safety) * power_λmax(x, res!, dg, h; start=v))
     return dyrel!(Δu, res!, r, dg, λnow(Δu), nf; tol=T2(tol), itmax, c_cfl=T2(c_cfl), c_damp=T2(c_damp), ncheck,
-                  name="solve!", λmax_update=λnow, nλ, stop=x -> inverted[])
+                  name="solve!", λmax_update=λnow, nλ, stop)
 end
 
 # ‖fᵉˣᵗ‖ over the free components, the residual's scale
@@ -431,6 +442,7 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, to
     Δu      = guess === nothing ? zeros(SVector{2,T2}, length(B.mesh.x)) : copy(guess)
     ϵ, τ, ϵp, J = copy(B.ϵ), copy(B.τ), copy(B.ϵp), copy(B.J)
     inv     = Ref(false)
+    dv      = get(kwargs, :diverged, Ref(false))
     itmax   = get(kwargs, :itmax, 1_000_000)
     plastic = get(kwargs, :plastic, false)
     r       = similar(Δu)
@@ -447,7 +459,7 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, to
     while true
         n   = solve!(Δu, B, geo, g, ϵ, τ, ϵp, J; inverted=inv, mixed=mx, dynamic, kwargs...)
         it += n
-        (inv[] || n ≥ itmax) && return it, false, outer
+        (inv[] || dv[] || n ≥ itmax) && return it, false, outer
         residual!(r, B, geo, Δu, g, ϵ, τ, ϵp, J; plastic, mixed=mx, dynamic)   # the state of Δu; mixed: its trial pressures
         outer += 1
         mixed || break
@@ -476,7 +488,7 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, to
 end
 
 """
-    load!(B; G=9.81, lstps=10, split=8, stall=5, itmax=nothing, remesh_angle=0, α=1.2, h=0, smooth=0.2, after=nothing,
+    load!(B; G=9.81, lstps=10, split=8, stall=5, itmax=nothing, diverge=10, remesh_angle=0, α=1.2, h=0, smooth=0.2, after=nothing,
           verbose=true, kwargs...) -> Vector{Int}
 
 Self-weight in `lstps` uniform load steps, `g = (k/lstps)·G` downwards along z, as ElastoPlasm's
@@ -493,10 +505,14 @@ a line per accepted step (its gravity, iterations, time, whether it was remeshed
 A step that does not converge runs to its iteration cap before it is split. Without `itmax`, the cap is `stall` times
 the most iterations an accepted step has taken so far (1e6 before the first is accepted): a step too large often stalls
 rather than inverts an element (T6straight, `CLAUDE.md`), and at 200k iterations such stalls took 3/4 of the §4.3
-block's run. A stated choice, not from a reference. A given `itmax` is a fixed cap, as before.
+block's run. A stated choice, not from a reference. A given `itmax` is a fixed cap, as before. A step is also refused
+once its residual exceeds `diverge` times its initial one (`solve!`; `Inf` turns it off): on the §4.3 block an accepted
+step's residual stays below its start, a refused one's jumps to ~30 times it after ~3,000 iterations. Also a stated
+choice.
 """
-function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, stall::Real=5, itmax=nothing, remesh_angle::Real=0,
-               α::Real=1.2, h::Real=0, smooth::Real=0.2, after=nothing, verbose::Bool=true, kwargs...) where {T2}
+function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, stall::Real=5, itmax=nothing, diverge::Real=10,
+               remesh_angle::Real=0, α::Real=1.2, h::Real=0, smooth::Real=0.2, after=nothing, verbose::Bool=true,
+               kwargs...) where {T2}
     h > 0 && fill!(B.spacing, T2(h))
     remesh_angle > 0 && !all(isfinite, B.spacing) &&
         throw(ArgumentError("load!: remeshing needs the particles' spacing: h, or a body from case_body"))
@@ -515,7 +531,8 @@ function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, stall::Re
         else
             ceil(Int, stall * maximum(its))
         end
-        t  = @elapsed (it, ok) = relax!(B, SVector(zero(T2), -T2(G * f)); itmax=cap, kwargs...)
+        dv = Ref(false)
+        t  = @elapsed (it, ok) = relax!(B, SVector(zero(T2), -T2(G * f)); itmax=cap, diverge, diverged=dv, kwargs...)
         if ok
             push!(its, it)
             popfirst!(targets)
@@ -524,7 +541,13 @@ function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, stall::Re
             done, depth = f, 0
             isnothing(after) || after(B, (; step=length(its), g=T2(f * G)))
         else
-            why = it ≥ cap ? "not converged in $it iterations" : "an element inverted after $it iterations"
+            why = if dv[]
+                "the residual grew $(diverge) times after $it iterations"
+            elseif it ≥ cap
+                "not converged in $it iterations"
+            else
+                "an element inverted after $it iterations"
+            end
             depth ≥ split && error("load!: step to g = $(round(f * G, sigdigits=4)) not accepted after $split splits ($why)")
             @info "load!: step to g = $(round(f * G, sigdigits=4)) not accepted ($why); split"
             pushfirst!(targets, (done + f) / 2)

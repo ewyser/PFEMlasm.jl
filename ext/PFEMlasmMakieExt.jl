@@ -70,24 +70,12 @@ function PFEMlasm.plot_frame(file::AbstractString, k::Integer; what=[:p, :ϵp])
 end
 
 function PFEMlasm.animate_frames(file::AbstractString; what=[:p, :ϵp], out=replace(file, r"\.jld2$" => "") * ".mp4",
-                                 framerate::Integer=10, size=nothing, limits=nothing)
+                                 framerate::Integer=10, size=nothing, limits=nothing, ranges=Dict{Symbol,Any}())
     frames = load_frames(file)
     isempty(frames) && throw(ArgumentError("animate_frames: no frame in $file"))
     what   = Symbol.(collect(what))
-    ranges = Dict{Symbol,Any}()                              # one colour range per quantity over all frames
-    for v ∈ what
-        Q = get_quantities()[v]
-        lo, hi = extrema(reduce(vcat, [vec(Q.data(F)) for F ∈ frames])) .* Q.scale
-        m = max(abs(lo), abs(hi), eps())
-        ranges[v] = Q.centred ? (-m, m) : (lo, hi == lo ? lo + eps(abs(lo) + 1) : hi)
-    end
-    if isnothing(limits)                                     # the axes over all frames, with a margin
-        es     = extent.(frames)
-        x0, x1 = minimum(e -> e[1], es), maximum(e -> e[2], es)
-        z0, z1 = minimum(e -> e[3], es), maximum(e -> e[4], es)
-        d      = 0.03 * max(x1 - x0, z1 - z0)
-        limits = (x0 - d, x1 + d, z0 - d, z1 + d)
-    end
+    ranges = Dict{Symbol,Any}(v => get(ranges, v, auto_range(frames, v)) for v ∈ what)
+    limits = something(limits, frames_extent(frames))
     f1     = plot_fields(frames[1], what; ranges, limits, size)
     fig    = Figure(; size=Makie.size(f1.scene))              # each frame redrawn into one figure of that size
     record(fig, out, eachindex(frames); framerate) do k
@@ -95,6 +83,22 @@ function PFEMlasm.animate_frames(file::AbstractString; what=[:p, :ϵp], out=repl
         draw_fields!(fig, frames[k], what; title=frame_title(frames[k]), ranges, limits)
     end
     return out
+end
+
+# a quantity's colour range over all frames, in its shown unit (symmetric about zero for a signed one)
+function auto_range(frames, v::Symbol)
+    Q = get_quantities()[v]
+    lo, hi = extrema(reduce(vcat, [vec(Q.data(F)) for F ∈ frames])) .* Q.scale
+    m = max(abs(lo), abs(hi), eps())
+    return Q.centred ? (-m, m) : (lo, hi == lo ? lo + eps(abs(lo) + 1) : hi)
+end
+# the extent of all frames, with a 3% margin: (x0, x1, z0, z1)
+function frames_extent(frames)
+    es     = extent.(frames)
+    x0, x1 = minimum(e -> e[1], es), maximum(e -> e[2], es)
+    z0, z1 = minimum(e -> e[3], es), maximum(e -> e[4], es)
+    d      = 0.03 * max(x1 - x0, z1 - z0)
+    return (x0 - d, x1 + d, z0 - d, z1 + d)
 end
 
 # plot_fields' panels drawn into a figure
@@ -109,6 +113,176 @@ function draw_fields!(fig, B, names; title="", ranges=Dict{Symbol,Any}(), limits
         Colorbar(fig[i, 2j], m; label=bar_label(v))
     end
     return fig
+end
+
+
+# ---- the video window: a recorded run's frames, the fields, their colour ranges and the extent edited, then saved
+
+function PFEMlasm.video_window(file::AbstractString; what=[:p, :ϵp], framerate::Integer=10, show::Bool=true)
+    frames = load_frames(file)
+    isempty(frames) && throw(ArgumentError("video_window: no frame in $file"))
+    n      = length(frames)
+    names  = collect(keys(get_quantities()))
+    auto   = Dict(v => auto_range(frames, v) for v ∈ names)
+    ranges = copy(auto)                                      # the colour ranges, by quantity, in its shown unit
+    full   = frames_extent(frames)
+    sel    = Observable(Symbol.(collect(what)))               # the quantities shown, in the table's order
+    ext    = Observable(full)                                 # the extent (x0, x1, z0, z1) [m]
+    fig    = Figure(; size=(1660, 900))
+    title  = Label(fig[1, 1], frame_title(frames[1]); fontsize=18, font=:bold, tellwidth=false)
+    plots  = fig[2, 1] = GridLayout()
+    ctrl   = fig[1:2, 2] = GridLayout(; valign=:top, tellheight=false)
+    colsize!(fig.layout, 2, Fixed(420))
+    axs    = Dict{Symbol,Axis}()
+    bars   = Dict{Symbol,Colorbar}()
+    k      = Observable(1)
+
+    drawing = Ref(0)                                         # the limits set while drawing are not the user's
+    function redraw!()                                       # the frame shown, in each panel, at the extent
+        F = frames[k[]]
+        drawing[] += 1
+        for (v, ax) ∈ axs
+            empty!(ax)
+            plot_field!(ax, F, v; colorrange=ranges[v])
+            limits!(ax, ext[]...)
+        end
+        drawing[] -= 1
+        title.text[] = "$(frame_title(F))   (frame $(k[]) of $n)"
+        return nothing
+    end
+    function build!()                                        # the panels, when the quantities shown change
+        drawing[] += 1                                       # (linking the axes copies one's default limits)
+        foreach(delete!, values(bars))                       # the bars float beside their panels, outside the grid
+        foreach(delete!, copy(contents(plots)))
+        trim!(plots)
+        empty!(axs); empty!(bars)
+        ws = sel[]
+        x0, x1, z0, z1 = ext[]
+        nc = (x1 - x0) > 1.5 * (z1 - z0) ? 1 : min(max(length(ws), 1), 2)   # a wide extent: one panel per row
+        for (i, v) ∈ enumerate(ws)
+            r, c = fldmod1(i, nc)
+            Q  = get_quantities()[v]
+            ax = Axis(plots[r, c]; aspect=DataAspect(), alignmode=Outside(0, 110, 0, 0),   # exactly the extent, room
+                      xlabel="x [m]", ylabel="z [m]", title=Q.name)                         # kept right of it for
+            beside = lift(a -> Rect2f(a.origin[1] + a.widths[1] + 12, a.origin[2], 16, a.widths[2]), ax.scene.viewport)
+            bars[v] = Colorbar(fig; bbox=beside, limits=ranges[v], colormap=Q.colormap, label=bar_label(v))   # its bar
+            axs[v] = ax
+            on(ax.targetlimits) do rect                      # zoomed, panned or boxed: the extent follows
+                drawing[] > 0 && return
+                o, w = rect.origin, rect.widths
+                ext.val = (o[1], o[1] + w[1], o[2], o[2] + w[2])
+                extlabel.text[] = extent_text(ext.val)
+            end
+        end
+        length(axs) > 1 && linkaxes!(values(axs)...)
+        redraw!()
+        drawing[] -= 1
+        extlabel.text[] = extent_text(ext[])
+        return nothing
+    end
+
+    # frame: slider, step and play
+    Label(ctrl[1, 1:3], "Frame"; font=:bold, halign=:left)
+    slider = Slider(ctrl[2, 1:3]; range=1:n, startvalue=1)
+    prev, play, next = Button(ctrl[3, 1]; label="◀"), Button(ctrl[3, 2]; label="Play"), Button(ctrl[3, 3]; label="▶")
+    playing = Ref(false)
+    on(slider.value) do j
+        k[] = j
+        redraw!()
+    end
+    on(_ -> set_close_to!(slider, max(k[] - 1, 1)), prev.clicks)
+    on(_ -> set_close_to!(slider, min(k[] + 1, n)), next.clicks)
+    on(play.clicks) do _
+        playing[] = !playing[]
+        play.label[] = playing[] ? "Pause" : "Play"
+        playing[] && @async while playing[] && (!show || events(fig).window_open[])
+            set_close_to!(slider, k[] % n + 1)
+            sleep(1 / framerate)
+        end
+    end
+
+    # quantities: one checkbox each
+    Label(ctrl[4, 1:3], "Fields"; font=:bold, halign=:left)
+    fields = ctrl[5, 1:3] = GridLayout()
+    toggles = map(enumerate(names)) do (i, v)
+        r, c = fldmod1(i, 2)
+        t = Toggle(fields[r, 2c - 1]; active=v ∈ sel[])
+        Label(fields[r, 2c], get_quantities()[v].name; halign=:left, tellwidth=false)
+        t
+    end
+    for t ∈ toggles
+        on(t.active) do _
+            sel[] = [v for (v, t) ∈ zip(names, toggles) if t.active[]]
+            build!()
+        end
+    end
+
+    # colour ranges: the quantity picked, its min and max typed (shown units), or all frames'
+    Label(ctrl[6, 1:3], "Colour range"; font=:bold, halign=:left)
+    menu = Menu(ctrl[7, 1:3]; options=[(get_quantities()[v].name, v) for v ∈ names], default=get_quantities()[first(sel[])].name)
+    lo   = Textbox(ctrl[8, 1]; placeholder="min", validator=Float64, width=100)
+    hi   = Textbox(ctrl[8, 2]; placeholder="max", validator=Float64, width=100)
+    reset = Button(ctrl[8, 3]; label="all frames")
+    rangelabel = Label(ctrl[9, 1:3], ""; halign=:left, fontsize=12)
+    function show_range!()
+        v = menu.selection[]
+        a, b = ranges[v]
+        rangelabel.text[] = "$(round(a; sigdigits=4)) … $(round(b; sigdigits=4)) $(get_quantities()[v].unit)" *
+                            (ranges[v] == auto[v] ? " (all frames)" : "")
+    end
+    function set_range!(r)
+        v = menu.selection[]
+        ranges[v] = r
+        haskey(bars, v) && (bars[v].limits[] = r)
+        show_range!(); redraw!()
+    end
+    on(_ -> show_range!(), menu.selection)
+    on(x -> set_range!((parse(Float64, x), ranges[menu.selection[]][2])), lo.stored_string)
+    on(x -> set_range!((ranges[menu.selection[]][1], parse(Float64, x))), hi.stored_string)
+    on(_ -> set_range!(auto[menu.selection[]]), reset.clicks)
+
+    # extent: drawn on the plot, or typed
+    Label(ctrl[10, 1:3], "Extent"; font=:bold, halign=:left)
+    extlabel = Label(ctrl[11, 1:3], extent_text(ext[]); halign=:left, fontsize=12)
+    Label(ctrl[12, 1:3], "drag a box: zoom · scroll: zoom · right drag: pan"; halign=:left, fontsize=11, color=:gray40)
+    box  = ctrl[13, 1:3] = GridLayout()
+    typed = [Textbox(box[1, i]; placeholder=p, validator=Float64, width=78) for (i, p) ∈ enumerate(("x₀", "x₁", "z₀", "z₁"))]
+    for (i, t) ∈ enumerate(typed)
+        on(t.stored_string) do x
+            e = collect(ext[]); e[i] = parse(Float64, x)
+            e[1] < e[2] && e[3] < e[4] || return
+            ext[] = Tuple(e); build!()
+        end
+    end
+    fit = Button(ctrl[14, 1:3]; label="Fit all frames")
+    on(fit.clicks) do _
+        ext[] = full; build!()
+    end
+
+    # the video
+    Label(ctrl[15, 1:3], "Video"; font=:bold, halign=:left)
+    format = Menu(ctrl[16, 1]; options=["mp4", "gif"], default="mp4")
+    fps    = Textbox(ctrl[16, 2]; placeholder="$framerate fps", validator=Int, width=100)
+    save   = Button(ctrl[16, 3]; label="Save video")
+    status = Label(ctrl[17, 1:3], ""; halign=:left, fontsize=12)
+    on(save.clicks) do _
+        isempty(sel[]) && (status.text[] = "Pick a field first."; return)
+        out = joinpath(dirname(file), "video.$(format.selection[])")
+        status.text[] = "Writing $(basename(out))…"
+        r = something(tryparse(Int, something(fps.stored_string[], "")), framerate)
+        animate_frames(file; what=sel[], out, framerate=r, limits=ext[], ranges=Dict(v => ranges[v] for v ∈ sel[]))
+        status.text[] = "Saved $(basename(out)) beside the frames"
+    end
+
+    build!()
+    show_range!()
+    show && display(fig)
+    return fig
+end
+
+function extent_text(e)
+    f(x) = round(x; sigdigits=4)
+    return "x $(f(e[1])) … $(f(e[2])) m,  z $(f(e[3])) … $(f(e[4])) m"
 end
 
 end

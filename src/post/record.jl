@@ -1,4 +1,4 @@
-export Frame, record_frames, load_frames, animate_frames, plot_frame
+export Frame, record_frames, load_frames, animate_frames, plot_frame, video_window
 
 """
     Frame{T2,M,S}
@@ -108,3 +108,21 @@ function animate_frames end
 Frame `k` of a recorded run (`record_frames`) drawn as `plot_fields` draws a body. Needs a Makie backend loaded.
 """
 function plot_frame end
+
+"""
+    video_window(file; what=[:p, :ϵp], framerate=10, show=true) -> Figure
+
+A window to make the video of a recorded run (`record_frames`'s `file`), drawing what the video will show: the frame
+(a slider, ◀ ▶, Play), the quantities (a checkbox each, `get_quantities`), each one's colour range (typed in its shown
+unit, or over all frames), the extent (drawn on the plot: drag a box to zoom in, scroll to zoom, right-drag to pan,
+the panels together; or typed; **Fit all frames**), and **Save video** (`mp4` or `gif`, the frame rate): `animate_frames`
+with these, into `video.<format>` beside `file`. Needs an interactive Makie backend (`using GLMakie`); with
+`show=false` the figure is only built (to save a picture of it, any backend).
+
+# Examples
+```julia
+using PFEMlasm, GLMakie
+video_window("run/frames.jld2")
+```
+"""
+function video_window end

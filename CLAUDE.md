@@ -122,8 +122,20 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   `<folder>/frames.jld2` (the case's folder, else `./run`) and, with Makie loaded, writes `<folder>/video.<plot.format>`;
   new options `plot.every` [s] (0.1) and `plot.format` (`mp4`, `gif`). JLD2 is now a dependency. Checked on a 0.5 s
   dynamic plastic slump (h = 2 m, `dump/video/try.jl`): 10 frames, the video's frames drawn with the run's final colour
-  ranges. Next, asked for: a window like `draw_case` to make the video (fields, ranges, frames) with the spatial extent
-  edited interactively.
+  ranges.
+- **The video window** (asked for: "a gui similarly to draw_case to edit and create the video", "edit dynamically the
+  spatial extent"; the user chose a Makie window over QML, so that the window and the video are drawn by the same
+  code): `video_window(file; what, framerate, show)` (Makie extension, interactive with GLMakie): the frame (slider,
+  ◀ ▶, Play), a toggle per quantity, each quantity's colour range (typed, or "all frames"), the extent (a box drag,
+  scroll and right drag on the plot, the panels linked; or typed; Fit all frames), Save video (`animate_frames` with
+  these, `video.<mp4|gif>` beside the frames). Panels show exactly the extent (`DataAspect`; one per row when it is
+  wider than 1.5× its height), each bar drawn beside its panel at its height (a `Colorbar` with a `bbox` from the
+  axis's viewport: in a grid cell it sat apart, since a fixed-aspect axis is centred in its cell and ignores
+  `halign`). The extent follows the user through the axes' `targetlimits` (not `finallimits`, which an
+  `autolimitaspect` widens: feeding those back made the extent drift), ignored while the window itself draws or links
+  the axes (`drawing`: linking copies one axis's default 0…10 limits). Checked by driving it from code
+  (`dump/video/window_check.jl`, CairoMakie, pictures) and in GLMakie (`window_gl.jl`: Play cycles ~10 frames/s). Not
+  in the test suite (Makie is not a test dependency).
 - A step that does not converge runs to `itmax` (1e6) before it is split; near the collapse a T7straight block at
   h = 0.5 m ran 18 min in one such solve with no output (the user's first run of a drawn case); `itmax=100_000` splits
   sooner.

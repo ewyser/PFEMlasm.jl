@@ -347,6 +347,18 @@ is, where needed.
   limit 448 steps (old ~880) in 87 s. Some steps near an element close to inverting take thousands of DR iterations.
   On this soft slope (c ≈ 23.5 m/s) the explicit step 0.5h/c is already about the Δt accuracy needs (T/40), so the
   implicit scheme cannot save steps; it stays several times slower than ElastoPlasm (open: see the plan).
+- **Cost, option 1 (2026-11-08):** (a) `run!` solves each step to `tol = 1e-6` (`dump/cost/tol.jl`: 1e-9 → 1e-6 cut
+  DR iterations 31% and moved the plastic slump's surface by 4e-5 m after 3 s); (b) `residual!` reuses its buffers
+  within a solve (3–6%); (c) `stiffness_estimate` and `remesh!`'s mappings threaded, bit-identical (`dump/cost/bitid.jl`;
+  a first version raced: the threaded loop assigned `v`, a name the function reassigns later, so the threads shared it);
+  (d) `T6StraightElement` (`T6straight`): P2 on straight edges, 3-point rule (exact stiffness and load on a straight
+  element, full rank), exact mass (`p2_unit_mass`, the element's mass times the straight P2 matrix). Plastic slump,
+  h = 0.5 m, 3 s: T7straight 48 s → T6straight 18 s; 10 s: 448 s (before (a)–(c), T7straight) → 134 s; h = 1 m: 73 →
+  20 s; surface against ElastoPlasm 80×20 APIC unchanged (0.27 / 0.28 m at 10 s against 0.26 for T7straight). Tried and
+  dropped: carrying the λmax power vector through a remesh (interpolated, it is smooth and the measure came out low: the
+  run took twice as long; particle values only: 30 residuals instead of 31). What remains at 8 threads (h = 0.5, flow):
+  per remesh (~1 in 3 steps) ~56 ms + a cold power iteration (31 residuals); Delaunay (`triangulate`, ~20 ms for 1,700
+  points, serial, no option makes it faster) is 22% of the main thread. ElastoPlasm's 80×20 plastic stage: ~6 s.
 - **Plastic slump (`dump/plastic/`)**: `slump_case(; plastic=true)`, Drucker–Prager c₀ = 20 kPa, φ = 20° (base 7.5°), no
   softening (ElastoPlasm's default softens with a nonlocal regularisation PFEMlasm lacks); elastic static state
   (`load!`), then `run!` with plasticity, displacement formulation (mixed took ~5× the DR iterations), remesh below 20°,

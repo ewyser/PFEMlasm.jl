@@ -216,7 +216,9 @@ end
 
 Element `e`'s consistent mass `∫ ρ NᵀN dΩ` on `geo`, with `ρ = ρ₀/J`: the mass is the same on every configuration
 (`ρ dΩ = ρ₀ dΩ₀`), so the step's start geometry gives it for the whole step. Not lumped: row sums give a quadratic
-element zero or negative corner masses.
+element zero or negative corner masses. For `T6StraightElement`, whose 3-point rule integrates the mass inexactly, the
+element's mass times the exact matrix of a straight quadratic triangle (the density's variation within the element
+dropped, a stated choice; the mass exact).
 """
 function element_mass(B::Body{T2}, geo::Geometry{T2,NN,NQ}, e::Int) where {T2,NN,NQ}
     M = zero(SMatrix{NN,NN,T2,NN * NN})
@@ -224,6 +226,25 @@ function element_mass(B::Body{T2}, geo::Geometry{T2,NN,NQ}, e::Int) where {T2,NN
         M += (B.ρ₀[q, e] / B.J[q, e] * geo.dΩ[q, e]) * (geo.N[q] * geo.N[q]')
     end
     return M
+end
+function element_mass(B::Body{T2,<:TriMesh{T2,T6StraightElement}}, geo::Geometry{T2,6,NQ}, e::Int) where {T2,NQ}
+    m = zero(T2)                                             # the element's mass, exact with its 3-point rule
+    for q ∈ 1:NQ
+        m += B.ρ₀[q, e] / B.J[q, e] * geo.dΩ[q, e]
+    end
+    return m * p2_unit_mass(T2)
+end
+
+# ∫ NᵃNᵇ dΩ / area on a straight quadratic triangle, nodes as FEMTools' (corners 1–3, edge nodes 4 on 1–2, 5 on 2–3, 6
+# on 3–1): corner 6, corner–corner −1, corner–opposite edge node −4, corner–adjacent edge node 0, edge node 32, edge–edge
+# 16, all over 180 (the 3-point rule cannot: its 3 points give a rank-3 matrix)
+function p2_unit_mass(::Type{T2}) where {T2}
+    return SMatrix{6,6,T2}(6, -1, -1, 0, -4, 0,
+                           -1, 6, -1, 0, 0, -4,
+                           -1, -1, 6, -4, 0, 0,
+                           0, 0, -4, 32, 16, 16,
+                           -4, 0, 0, 16, 32, 16,
+                           0, -4, 0, 16, 16, 32) / T2(180)
 end
 
 """

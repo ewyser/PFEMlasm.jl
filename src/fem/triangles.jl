@@ -1,4 +1,4 @@
-export AbstractTriangleElement, T3Element, T6Element, T7Element, T7StraightElement, get_elements
+export AbstractTriangleElement, T3Element, T6Element, T6StraightElement, T7Element, T7StraightElement, get_elements
 export nodes_per_element, is_straight, has_pressure
 
 """
@@ -29,6 +29,18 @@ stable pair, which the bubble of `T7Element` makes one.
 struct T6Element <: AbstractTriangleElement end
 
 """
+    T6StraightElement()
+
+The quadratic triangle on straight edges (subparametric: the geometry from the corners; the edge nodes put back at the
+midpoints after each step, `straighten!`), with the 3-point rule (degree 2), exact for a straight element's stiffness
+and gravity load (their integrands are of degree 2) and enough for a full-rank element stiffness (3 points × 3 strain
+components = the 12 − 3 non-rigid modes). Half the quadrature points of `T7StraightElement` and no bubble node: the
+displacement formulation's cheaper element. The mass, whose integrand is of degree 4, is integrated exactly instead
+(`element_mass`). Displacement only.
+"""
+struct T6StraightElement <: AbstractTriangleElement end
+
+"""
     T7Element()
 
 The quadratic triangle enriched with a cubic bubble (P2+, FEMTools' `QuadraticElement{2,7}`), the 7-point Dunavant rule
@@ -51,10 +63,11 @@ struct T7StraightElement <: AbstractTriangleElement end
 """
     get_elements() -> NamedTuple
 
-The elements by name, in the order offered: `T3`, `T6`, `T7` (curved edges) and `T7straight` (Popov et al.).
+The elements by name, in the order offered: `T3`, `T6`, `T6straight`, `T7` (curved edges) and `T7straight` (Popov et
+al.).
 """
 function get_elements()
-    return (; T3=T3Element(), T6=T6Element(), T7=T7Element(), T7straight=T7StraightElement())
+    return (; T3=T3Element(), T6=T6Element(), T6straight=T6StraightElement(), T7=T7Element(), T7straight=T7StraightElement())
 end
 
 """
@@ -65,7 +78,7 @@ end
 function nodes_per_element(::T3Element)
     return 3
 end
-function nodes_per_element(::T6Element)
+function nodes_per_element(::Union{T6Element,T6StraightElement})
     return 6
 end
 function nodes_per_element(::Union{T7Element,T7StraightElement})
@@ -75,9 +88,10 @@ end
 """
     is_straight(element) -> Bool
 
-Whether the element's geometry is mapped from its corners only (its edges straight): `T3Element`, `T7StraightElement`.
+Whether the element's geometry is mapped from its corners only (its edges straight): `T3Element`, `T6StraightElement`,
+`T7StraightElement`.
 """
-function is_straight(::Union{T3Element,T7StraightElement})
+function is_straight(::Union{T3Element,T6StraightElement,T7StraightElement})
     return true
 end
 function is_straight(::Union{T6Element,T7Element})
@@ -92,7 +106,7 @@ Whether the element takes the mixed formulation's discontinuous linear pressure 
 function has_pressure(::Union{T7Element,T7StraightElement})
     return true
 end
-function has_pressure(::Union{T3Element,T6Element})
+function has_pressure(::Union{T3Element,T6Element,T6StraightElement})
     return false
 end
 
@@ -100,13 +114,13 @@ end
 function shape_element(::T3Element, ::Type{T2}) where {T2}
     return LinearElement{2,3,T2}()
 end
-function shape_element(::T6Element, ::Type{T2}) where {T2}
+function shape_element(::Union{T6Element,T6StraightElement}, ::Type{T2}) where {T2}
     return QuadraticElement{2,6,T2}()
 end
 function shape_element(::Union{T7Element,T7StraightElement}, ::Type{T2}) where {T2}
     return QuadraticElement{2,7,T2}()
 end
-function rule_element(::T3Element, ::Type{T2}) where {T2}
+function rule_element(::Union{T3Element,T6StraightElement}, ::Type{T2}) where {T2}
     return LinearElement{2,3,T2}()
 end
 function rule_element(::Union{T6Element,T7StraightElement}, ::Type{T2}) where {T2}
@@ -146,6 +160,9 @@ end
 function element_label(::T6Element)
     return "T6: quadratic"
 end
+function element_label(::T6StraightElement)
+    return "T6: quadratic, straight edges, 3 points"
+end
 function element_label(::T7Element)
     return "T7: quadratic + bubble, curved edges"
 end
@@ -166,6 +183,10 @@ function element_text(::T6Element)
     return ["6 nodes (corners, edge midpoints), quadratic displacement; 6 quadrature points (Dunavant, degree 4).",
             "Isoparametric: the edges follow the displacement and curve.",
             "Displacement only (with a discontinuous linear pressure it is not a stable pair)."]
+end
+function element_text(::T6StraightElement)
+    return ["6 nodes, quadratic displacement on straight edges (geometry from the corners); 3 quadrature points (degree 2).",
+            "Exact for a straight element's stiffness; the cheapest quadratic element. Displacement only."]
 end
 function element_text(::T7Element)
     return ["7 nodes: quadratic plus a cubic bubble (P2+); 7 quadrature points (Dunavant, degree 5).",

@@ -385,6 +385,11 @@ is, where needed.
   quadratics, or where they evaluate the error). Quadrilateral elements were considered and dropped (the user's
   decision): no PFEM reference in `refs/PFEM` uses them (Delaunay and alpha shapes give triangles; ESPFEM2D's three quads
   per triangle are smoothing cells).
+- **Case files for the tests** (`test/case/`, asked for by the user: reproducible and editable by hand or in the window):
+  `slump/slump_case.toml` (`slump_case()`, elastic, plots off), `column/column_case.toml` (Coombs' column held by its
+  sides, T6, ~100 elements) and `column/column_groups_case.toml` (the same held by three roller groups). The tests read
+  only the files (written once from code; a comment header says what each is): the column's error 1.74e-6 (128 T6, a
+  Delaunay mesh), and sides and groups giving the same held nodes and stresses bit for bit.
 - **Groups of nodes** (branch `feat-node-groups`): picked on the Mesh page of `draw_case` (a click: the nearest vertex,
   `Spot`; a drag: a box, `Block`, or a lasso, `Polygon`), stored as shapes in `Layout.groups` with their kind in
   `Settings.groups` (`[[group]]`, `[settings.groups]`); kinds `fixed`, `roller` (`get_group_kinds`; a roller slides along x if its nodes spread wider in x than in z, else along z; first `fixed x`/`fixed z`, the user asked for roller/fixed, the direction implied by the nodes).

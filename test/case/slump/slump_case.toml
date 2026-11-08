@@ -1,0 +1,53 @@
+# ElastoPlasm's slump (slope over a base layer, 64.16 × 16.04 m), elastic, as slump_case() builds it: PFEMlasm's tests
+# read this file (test/runtests.jl, "case files"). Edit it here, or open it in the window: draw_case(load_case(file)).
+# SI units, angles in radians.
+
+[domain]
+L = [64.1584, 16.0396]
+nel = [40, 10]
+ni = 2
+
+[settings.options.material]
+behaviour = "elastic"
+
+[settings.options.mesh]
+element = "T7straight"
+remesh = 0.0
+
+[settings.options.plot]
+status = "off"
+
+[settings.run]
+G = 9.81
+lstps = 10
+
+[settings.sides]
+bottom = "roller"
+left = "roller"
+right = "roller"
+top = "free"
+
+[settings.zones.base]
+E = 1.0e6
+c0 = 20000.0
+"mesh.elements" = 361.0
+nu = 0.3
+phi = 0.1308996938995747
+rho0 = 2430.0
+
+[settings.zones.slope]
+E = 1.0e6
+c0 = 20000.0
+"mesh.elements" = 421.0
+nu = 0.3
+phi = 0.3490658503988659
+rho0 = 2430.0
+
+[[zone]]
+name = "slope"
+shape = "polygon"
+vertices = [[0.0, 0.0], [64.1584, 0.0], [64.1584, 1.92], [30.543200000000002, 1.92], [22.455440000000003, 12.0297], [0.0, 12.0297]]
+[[zone]]
+name = "base"
+shape = "polygon"
+vertices = [[0.0, 0.0], [64.1584, 0.0], [64.1584, 1.92], [30.543200000000002, 1.92], [29.0072, 3.84], [0.0, 3.84]]

@@ -255,6 +255,29 @@ const P = PFEMlasm
         @test all(i -> Bl.fixed[i][2] == (Bl.mesh.x[i][2] < 1e-9), eachindex(Bl.mesh.x))
     end
 
+    @testset "case files (test/case): the slump, Coombs' column by its sides and by groups" begin
+        cases = joinpath(@__DIR__, "case")
+        sl = load_case(joinpath(cases, "slump", "slump_case.toml"))
+        Bs = case_body(sl)
+        x  = Bs.mesh.x
+        @test [z.name for z ∈ sl.layout.zones] == ["slope", "base"] && case_option(sl, "material.behaviour") == "elastic"
+        @test all(i -> Bs.fixed[i] == SVector(x[i][1] < 1e-9 || x[i][1] > sl.layout.L[1] - 1e-9, x[i][2] < 1e-9), eachindex(x))
+        # Coombs' column (2018 §4.1) from its files: the error of Eq 44 (measured 1.74e-6, 128 T6), and the same held nodes
+        # and stresses, bit for bit, whether its sides or three roller groups hold it
+        function column(file)
+            c   = load_case(joinpath(cases, "column", file))
+            B   = case_body(c)
+            geo = Geometry(B.mesh)
+            Z, V = vec(getindex.(geo.xq, 2)), vec(geo.dΩ)
+            load!(B; G=case_option(c, "G"), lstps=Int(case_option(c, "lstps")), verbose=false)
+            σzz = [get_tensor(B.τ[i], Val(2))[2, 2] / B.J[i] for i ∈ eachindex(B.τ)]
+            ρg, l0 = case_option(c, "G") * 80.0, c.layout.L[2]
+            return B, sum(abs.(σzz .+ ρg .* (l0 .- Z)) .* V) / (ρg * l0 * prod(c.layout.L))
+        end
+        (B1, e1), (B2, e2) = column("column_case.toml"), column("column_groups_case.toml")
+        @test e1 < 2.5e-6 && B1.fixed == B2.fixed && B1.τ == B2.τ && e1 == e2
+    end
+
     @testset "groups of nodes: they follow the particles" begin
         # an edge node is pinned where both its edge's vertices are
         xv, tri = rectangle_triangles((2.0, 2.0), (2, 2))

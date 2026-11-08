@@ -1,0 +1,37 @@
+"""
+    PFEMlasm
+
+The particle finite element method for geomaterials, solved quasi-statically by dynamic relaxation. Its constitutive
+layer (`src/constitutive/`) is copied from SPHlasm.jl (itself copied from ElastoPlasm.jl) and its reference elements
+(`src/fem/elements.jl`, `shape_functions.jl`, `integration_points.jl`) from FEMTools.jl; each copied file names its
+source and commit, and nothing is shared at run time.
+"""
+module PFEMlasm
+
+using LinearAlgebra, StaticArrays
+import Adapt.@adapt_structure as @adapt_struct
+import DelaunayTriangulation: triangulate, each_solid_triangle, triangle_vertices
+import Random
+
+# constitutive layer, in dependency order
+for f ∈ ["models.jl", "tensor.jl", "elasticity.jl", "laws.jl", "drucker_prager.jl", "von_mises.jl", "steps.jl"]
+    include(joinpath(@__DIR__, "constitutive", f))
+end
+export drucker_prager, von_mises
+
+# finite elements: FEMTools' reference elements, then the mesh and its geometry
+for f ∈ ["elements.jl", "shape_functions.jl", "integration_points.jl", "mesh.jl", "geometry.jl"]
+    include(joinpath(@__DIR__, "fem", f))
+end
+export LinearElement, QuadraticElement, ReferenceElement, ShapeFunctions, IntegrationPoints
+
+# solver
+for f ∈ ["dyrel.jl", "static.jl"]
+    include(joinpath(@__DIR__, "solver", f))
+end
+
+# PFEM: the particles remeshed
+include(joinpath(@__DIR__, "pfem", "remesh.jl"))
+include(joinpath(@__DIR__, "post", "field.jl"))
+
+end

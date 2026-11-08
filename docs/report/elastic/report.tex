@@ -1,0 +1,207 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{amsmath,amssymb,graphicx,booktabs,hyperref,caption,siunitx}
+\graphicspath{{fig/}}
+\captionsetup{font=small,labelfont=bf}
+\sisetup{group-separator={,},group-minimum-digits=4}
+\newcommand{\bs}[1]{\boldsymbol{#1}}
+
+\title{PFEMlasm.jl: elastic behaviour of the T7 particle finite element solver\\
+\large Dynamic relaxation, displacement and mixed T7/P1disc formulations, against ElastoPlasm's DR-MPM}
+\author{PFEMlasm.jl working report}
+\date{7 November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+PFEMlasm.jl solves a body quasi-statically by dynamic relaxation (DR) on a mesh of its own particles. Before the plastic
+runs, the elastic behaviour of its discretisation is checked here on the 8\,m self-weight block of Sutcliffe et
+al.~\cite{sutcliffe2026} (\S4.3) and on a self-weight column with an exact stress. The displacement form converges at
+second order in the displacement and the stress, gives the same answer for any number of load steps (Hencky elasticity
+is path-independent), changes by \num{2.6e-4} when remeshed before every step, and agrees with ElastoPlasm's DR-MPM to
+0.8\,\% at the toe. Towards incompressibility its DR cost grows as $\sqrt{K/G}$ (\num{66820} iterations at
+$\nu = 0.4999$) and its pressure starts to oscillate. The mixed T7/P1disc formulation, solved by Powell--Hestenes
+iterations around the DR, gives the same displacements, a smooth pressure, and a cost nearly independent of $\nu$
+(\num{5874} iterations at $\nu = 0.4999$).
+\end{abstract}
+
+\section{Discretisation}
+
+\paragraph{Elements.} The body is a mesh of T7 triangles (Fig.~\ref{fig:disc}): quadratic displacement plus a cubic
+bubble, the reference element copied from FEMTools.jl. Its three corners are the PFEM particles; the edge and bubble
+nodes are rebuilt with the mesh. The state (elastic logarithmic strain, Kirchhoff stress, plastic strain, $J = \det
+\bs F$) lives at the 7 points of the degree-5 Dunavant rule.
+
+\paragraph{Static solve.} Each load step is solved on its start configuration (updated Lagrangian). For a
+displacement increment $\Delta\bs u$, at each quadrature point
+\begin{equation}
+  \Delta\bs F = \bs I + \sum_a \Delta\bs u_a \otimes \nabla N_a, \qquad
+  \hat{\bs P} = \bs\tau\,\Delta\bs F^{-\mathsf T}/J_n,
+\end{equation}
+with $\bs\tau$ from the Hencky push-forward of the stored elastic strain, and the out-of-balance force is
+\begin{equation}
+  \bs r_a = \int \rho\,\bs g\,N_a \,\mathrm d\Omega - \int \hat{\bs P}\,\nabla N_a \,\mathrm d\Omega .
+\end{equation}
+$\bs r = \bs 0$ is found by Duretz et al.'s DR~\cite{duretz2026}: a Jacobi preconditioner from the exact small-strain
+element stiffness, the pseudo-time step from $\lambda_{\max}$ (Gershgorin bound, then a power iteration, measured again
+every 500 iterations), the damping from the Rayleigh quotient, to $\|\bs r\|/\|\bs f^{\mathrm{ext}}\| < 10^{-9}$.
+
+\paragraph{Mixed T7/P1disc.} The Kirchhoff pressure $\pi$, linear and discontinuous in each element, is an additional
+unknown: P2 plus bubble with discontinuous P1 is Crouzeix and Raviart's stable pair~\cite{crouzeix1973} ($P_2^+\times P_{-1}$), LBB-stable, so no
+stabilisation is needed; Popov et al.~\cite{popov2025} use the same element for nearly incompressible
+visco-elasto-plasticity, with 6 Dunavant points where this code takes 7, and straight (subparametric) edges, where
+here the edge nodes move with the displacement. As SPHlasm's mixed solver, Powell--Hestenes iterations wrap the DR~\cite{duretz2026}: with
+$\pi$ fixed, the stress's pressure at the quadrature points of element $e$ is
+\begin{equation}
+  p = \Pi_e\!\left[\frac{\pi - \gamma\theta}{1 + \gamma/K}\right], \qquad \theta = \ln J_e ,
+\end{equation}
+$\Pi_e$ the $L^2$ projection onto the linear functions of the element (a $3\times3$ solve: no global pressure system);
+then $\pi \leftarrow p$, until $\max|\Pi_e(-\theta - \pi/K)| < 10^{-9}$. At convergence $\pi = -K\,\Pi_e\theta$, the
+mixed element, for any $\gamma$; $\gamma$ sets how the work divides between the inner and outer iterations ($\gamma =
+10G$ here).
+
+\begin{figure}[h]
+  \centering\includegraphics[width=\textwidth]{fig1_discretisation.png}
+  \caption{Left: the T7 element, its nodes (corners are the particles) and the 7 quadrature points carrying the
+  state. Right: the block's initial mesh at $n = 8$ cells per side, checkerboard diagonals, rollers on the left side
+  and the base.}
+  \label{fig:disc}
+\end{figure}
+
+\section{The elastic block}
+
+The block of~\cite{sutcliffe2026} \S4.3: $8\times8$\,m, $\rho = 1000$\,kg/m$^3$, $E = 1$\,MPa, $\nu = 0.3$, Hencky,
+$g = 10$\,m/s$^2$ in 10 load steps, smooth rollers on the left side and the base. The reference is ElastoPlasm's DR-MPM on
+the same block (\texttt{block()}: GIMP, $h = 0.25$\,m, $2\times2$ points per cell, \num{4096} points, 10 load steps).
+
+Figures~\ref{fig:fields} and~\ref{fig:profiles}: the fields are smooth across elements (drawn with \texttt{plot\_field},
+the quadrature values fitted per element and averaged at shared nodes), and the right face, the top and the base
+stress coincide with MPM's. At the toe PFEM gives $u_x = 0.18972$\,m ($n = 32$), MPM 0.18813\,m ($-0.84\,\%$); the top
+settles $-0.28866$\,m against $-0.28957$\,m. MPM's base stress scatters by $\pm1$\,kPa around PFEM's curve, its two
+point rows within $z < 0.5$\,m; its top shows a small kink near $x = 3$\,m that PFEM does not.
+
+\begin{figure}[h]
+  \centering\includegraphics[width=0.92\textwidth]{fig2_fields.png}
+  \caption{PFEM ($n = 16$, 10 load steps) $\sigma_{zz}$, $p$ and $\sigma_{xz}$ on the deformed mesh; ElastoPlasm's
+  DR-MPM $\sigma_{zz}$ on the same scale.}
+  \label{fig:fields}
+\end{figure}
+
+\begin{figure}[h]
+  \centering\includegraphics[width=\textwidth]{fig3_profiles.png}
+  \caption{PFEM at $n = 8, 16, 32$ against MPM: (a) $u_x$ along the right face, (b) $u_z$ along the top, (c)
+  $\sigma_{zz}$ near the base, moved to $z = 0$ by the weight between the point and the base (MPM's points sit at
+  other heights than PFEM's).}
+  \label{fig:profiles}
+\end{figure}
+
+\paragraph{Convergence (Fig.~\ref{fig:conv}).} In one load step, the toe displacement against $n = 64$ converges at
+second order ($9.5\times10^{-4}$, $2.3\times10^{-4}$, $4.7\times10^{-5}$ at $h = 1, 0.5, 0.25$\,m); MPM's 0.84\,\%
+difference is larger than PFEM's coarsest mesh error. On the self-weight column under uniaxial strain, $\sigma_{zz} =
+-\rho g(H - Z)$ is exact at every material point; the $L^2$ error falls at second order, from \num{5.3e-5} to
+\num{7.6e-7} at $\nu = 0.3$. At $\nu = 0.4999$ the errors reach the DR tolerance; at $h = 0.25$\,m the displacement
+form did not converge in $2\times10^6$ iterations, the mixed form in \num{10519}.
+
+\begin{figure}[h]
+  \centering\includegraphics[width=\textwidth]{fig4_convergence.png}
+  \caption{(a) Block, toe $u_x$ against $n = 64$, one load step; MPM's difference for comparison. (b) Column,
+  $L^2$ error of $\sigma_{zz}$, displacement and mixed, $\nu = 0.3$ and $0.4999$.}
+  \label{fig:conv}
+\end{figure}
+
+\paragraph{Load steps and remeshing (Fig.~\ref{fig:steps}).} One, four and ten load steps give the same toe
+displacement to $10^{-4}$\,\textmu m: Hencky elasticity is hyperelastic, so the answer does not depend on the path, and
+neither does the updated-Lagrangian solve. Remeshing before every step (Delaunay with the alpha shape, the state carried
+over element by element) moves the toe by 50\,\textmu m, $2.6\times10^{-4}$ of it: the error of the state mapping,
+where Delaunay flips the checkerboard's diagonals. The DR iterations per step double with each refinement ($\sim$650,
+\num{1300}, \num{2600}), as the condition number's square root.
+
+\begin{figure}[h]
+  \centering\includegraphics[width=\textwidth]{fig5_steps.png}
+  \caption{(a) Toe $u_x$ for 1, 4, 10 load steps and 10 remeshed steps, against 1 step ($n = 16$). (b) DR iterations
+  per load step.}
+  \label{fig:steps}
+\end{figure}
+
+\section{Towards incompressibility: displacement and mixed}
+
+Figure~\ref{fig:mixed} and Table~\ref{tab:mixed}: the block in one load step at $n = 8$ for $\nu$ from 0.3 to 0.4999.
+The two formulations agree on the displacements to 0.1\,\% at every $\nu$: the displacement form does not lock up to
+$\nu = 0.499$. Its cost grows as $\sqrt{K/G}$ (667 to \num{66820} iterations), and at $\nu = 0.4999$ its pressure
+breaks into element patterns at the toe (Fig.~\ref{fig:pressure}; the largest spread of pressure within an element
+grows from $1.5$ to $4.6\,\rho g h$). The mixed form costs \num{2671} to \num{5874} iterations over the whole range, in
+8 to 11 outer iterations, with the same smooth pressure at every $\nu$. It is cheaper above $\nu \approx 0.495$, dearer
+below: each outer iteration restarts the DR's momentum. The penalty $\gamma = 10G$ is the cheapest of those tried
+(Fig.~\ref{fig:mixed}c): smaller, more outer iterations; larger, a stiffer inner solve.
+
+\begin{table}[h]
+  \centering\small
+  \begin{tabular}{lrrrrrr}
+    \toprule
+    & \multicolumn{2}{c}{toe $u_x$ [m]} & \multicolumn{2}{c}{DR iterations} & outer & \\
+    $\nu$ & displ. & mixed & displ. & mixed & mixed & \\
+    \midrule
+    0.3    & 0.18989 & 0.18994 & 667      & \num{2671} & 8  & \\
+    0.45   & 0.32170 & 0.32188 & \num{1152} & \num{4069} & 9  & \\
+    0.49   & 0.36142 & 0.36175 & \num{2449} & \num{5277} & 10 & \\
+    0.499  & 0.37062 & 0.37101 & \num{7635} & \num{5824} & 11 & \\
+    0.4999 & 0.37154 & 0.37194 & \num{66820} & \num{5874} & 11 & \\
+    \bottomrule
+  \end{tabular}
+  \caption{Block, one load step, $n = 8$: displacement against mixed T7/P1disc ($\gamma = 10G$).}
+  \label{tab:mixed}
+\end{table}
+
+\begin{figure}[h]
+  \centering\includegraphics[width=\textwidth]{fig6_mixed.png}
+  \caption{(a) DR iterations against $0.5 - \nu$. (b) Largest pressure spread within an element, in $\rho g h$.
+  (c) Mixed form at $\nu = 0.499$: iterations against the penalty $\gamma/G$, with the outer iterations.}
+  \label{fig:mixed}
+\end{figure}
+
+\begin{figure}[h]
+  \centering\includegraphics[width=0.8\textwidth]{fig7_pressure.png}
+  \caption{Pressure per element, not averaged between elements, so that jumps show: displacement (left) and mixed
+  (right) at $\nu = 0.499$ and $0.4999$.}
+  \label{fig:pressure}
+\end{figure}
+
+\section{Summary and open points}
+
+\begin{itemize}
+  \item The T7 solve is second-order accurate, path-independent for Hencky elasticity, and robust to remeshing; it
+  matches ElastoPlasm's DR-MPM to under 1\,\%.
+  \item Near incompressibility the mixed T7/P1disc form keeps the cost and the pressure under control; below
+  $\nu \approx 0.495$ the displacement form is cheaper.
+  \item Open: an inexact inner solve in the early outer iterations, to cut the mixed form's cost at moderate $\nu$;
+  the mixed form with plasticity (von Mises only, the pressure replaced after the return map; for Drucker--Prager,
+  Popov et al.~\cite{popov2025} take the global pressure as the trial pressure of the return map, which they found
+  more robust than treating it as the true pressure; for von Mises the two are the same); the plastic block's refinement and load-step series, on hold.
+  \item Choices without a reference yet: the state mapping after a remesh and the particle insertion and removal
+  thresholds (Zhang et al.'s procedure~\cite{zhang2018} cites an algorithm paper not yet in \texttt{refs/}); the nodal
+  averaging used for display (Zienkiewicz--Zhu patch recovery is the published alternative). Edges that curve with
+  the displacement: Popov et al.~\cite{popov2025} keep them straight, citing accuracy losses of curved elements (Lee and
+  Bathe, 1993); untested here.
+\end{itemize}
+
+\paragraph{Reproducing.} \texttt{dump/results/run.jl} computes every case (about 10 minutes, 4 threads),
+\texttt{plots.jl} draws the figures; both run with \texttt{julia --project=../env}. Remeshing is reproducible: the
+Delaunay insertion order is seeded.
+
+\begin{thebibliography}{9}
+\bibitem{sutcliffe2026} S.\,J.\,V. Sutcliffe, W.\,M. Coombs, W. Zhang, R. Duddu, G. Pretti, C.\,E. Augarde,
+  A matrix-free, scalable, and robust implicit material point method, \emph{Int. J. Numer. Methods Eng.} 127 (2026)
+  e70384.
+\bibitem{duretz2026} T. Duretz, A. de Montserrat, R. Sevilla, L. Räss, I. Utkin, A. Spang, Automatic tuning of
+  iterative pseudo-transient solvers for modeling the deformation of heterogeneous media, \emph{Geosci. Model Dev.} 19
+  (2026) 5343.
+\bibitem{zhang2018} X. Zhang, S.\,W. Sloan, E. Oñate, Dynamic modelling of retrogressive landslides with emphasis on
+  the role of clay sensitivity, \emph{Int. J. Numer. Anal. Methods Geomech.} (2018), doi:10.1002/nag.2815.
+\bibitem{crouzeix1973} M. Crouzeix, P.-A. Raviart, Conforming and nonconforming finite element methods for solving the
+  stationary Stokes equations I, \emph{RAIRO Anal. Numér.} R-3 (1973) 33--75 (cited through~\cite{popov2025}).
+\bibitem{popov2025} A.\,A. Popov, N. Berlie, B.\,J.\,P. Kaus, A dilatant visco-elasto-viscoplasticity model with
+  globally continuous tensile cap: stable two-field mixed formulation, \emph{Geosci. Model Dev.} 18 (2025) 7035--7058.
+\end{thebibliography}
+
+\end{document}

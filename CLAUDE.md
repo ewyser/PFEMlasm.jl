@@ -359,6 +359,13 @@ is, where needed.
   run took twice as long; particle values only: 30 residuals instead of 31). What remains at 8 threads (h = 0.5, flow):
   per remesh (~1 in 3 steps) ~56 ms + a cold power iteration (31 residuals); Delaunay (`triangulate`, ~20 ms for 1,700
   points, serial, no option makes it faster) is 22% of the main thread. ElastoPlasm's 80×20 plastic stage: ~6 s.
+- **T6straight and locking** (`dump/block/locking.jl`, `locking_h0.5.png`): the §4.3 von Mises block (isochoric plastic
+  flow), quasi-static, 10 load steps, remesh below 20°, h = 0.5 m: run-out 6.044 m (T6straight), 6.033 (T7straight,
+  displacement), 6.073 (T7straight mixed, Popov et al.'s); the same shear bands and smooth pressure (element-mean jump
+  across edges 12.2–12.6% of the mean in all three, a gradient on coarse elements, no checkerboard). No locking at this
+  resolution. Cost, quasi-static: T6straight 351 s, T7straight 136 s, mixed 746 s, though T6straight's accepted steps
+  took fewer DR iterations (120k against 164k): the difference is in steps not accepted (split, up to `itmax` each),
+  not looked into.
 - **Plastic slump (`dump/plastic/`)**: `slump_case(; plastic=true)`, Drucker–Prager c₀ = 20 kPa, φ = 20° (base 7.5°), no
   softening (ElastoPlasm's default softens with a nonlocal regularisation PFEMlasm lacks); elastic static state
   (`load!`), then `run!` with plasticity, displacement formulation (mixed took ~5× the DR iterations), remesh below 20°,

@@ -1,0 +1,335 @@
+# Copied from EasyDraw.jl @ 7cca3ad : src/layout.jl; EasyDraw renamed PFEMDraw, changes marked "PFEM:"
+"""
+    Zone
+
+A named part of a model's geometry: the points in its shape. Where zones overlap, a point belongs to the last zone
+that contains it. A zone's values (a material, say) are not part of it: they are in the [`Settings`](@ref), under its
+name.
+
+# Fields
+- `name::String`: the zone's name, unique in its layout.
+- `shape::AbstractShape`: its [`Polygon`](@ref), [`Block`](@ref), [`Ball`](@ref) or [`Region`](@ref).
+
+# Constructors
+    Zone(name, shape)
+
+# Throws
+- `ArgumentError`: when values are given as keywords (`Zone(name, shape; E=1)`, as before `Settings`): they go in the
+  settings.
+
+# Examples
+```jldoctest
+julia> z = Zone("lens", Ball([5, 2], 1.0));
+
+julia> z.name, inside(z.shape, (5.0, 2.5))
+("lens", true)
+```
+
+See also [`Layout`](@ref), [`Settings`](@ref), [`zone_at`](@ref).
+"""
+struct Zone
+    name  :: String
+    shape :: AbstractShape
+    function Zone(name::AbstractString, shape::AbstractShape; values...)
+        isempty(values) ||
+            throw(ArgumentError("zone \"$name\": a zone is geometry only; give its values as Settings(; zones=Dict(\"$name\" => …))"))
+        return new(String(name), shape)
+    end
+end
+
+
+"""
+    Layout
+
+A model's geometry, as drawn in the window or written in code: its domain, the grid it is drawn on and its zones.
+What a program needs besides (zone values, boundary kinds, options, run settings) is in its [`Settings`](@ref).
+
+The domain is 2D (x–z) or 3D (x, y, z). A shape given in x–z extends along y, so a 3D layout of x–z shapes is a 2D
+model extruded along y. The window and the functions that work in the x–z plane ([`zone_index`](@ref),
+[`property`](@ref), [`points`](@ref), [`partition`](@ref), [`write_geo`](@ref)) take a 3D layout's x and z.
+
+# Fields
+- `L::Vector{Float64}`: the domain's size, `[Lx, Lz]` or `[Lx, Ly, Lz]`: the domain is `[0, Lx] × [0, Lz]`, or
+  `[0, Lx] × [0, Ly] × [0, Lz]`.
+- `nel::Vector{Int}`: the number of cells along each axis, in the same order.
+- `ni::Int`: points per cell and axis, where the window previews points and [`points`](@ref) samples (`1`: the cell
+  centres).
+- `zones::Vector{Zone}`: the zones, in order (where they overlap, the later one wins), each with its own name.
+- `folder::String`: the folder the layout was created in (the window's Create…) or read from; `""` otherwise.
+
+# Constructors
+    Layout(; L, nel, ni=2, zones=[], folder="")
+
+# Throws
+- `ArgumentError`: when `L` and `nel` do not have 2 or 3 entries each, a size or count is not positive, or two zones
+  have the same name.
+
+# Examples
+```jldoctest
+julia> l = Layout(; L=[100, 50], nel=[50, 25], zones=[Zone("lens", Ball([50, 20], 5.0))]);
+
+julia> l.L, l.nel, l.ni
+([100.0, 50.0], [50, 25], 2)
+
+julia> slab = Layout(; L=[100, 10, 50], nel=[50, 5, 25], zones=l.zones);   # the same, extruded 10 m along y
+
+julia> zone_at(slab, (50.0, 7.0, 20.0))
+1
+```
+
+See also [`Settings`](@ref), [`save_layout`](@ref), [`draw`](@ref).
+"""
+struct Layout
+    L      :: Vector{Float64}
+    nel    :: Vector{Int}
+    ni     :: Int
+    zones  :: Vector{Zone}
+    folder :: String
+end
+function Layout(; L, nel, ni::Integer=2, zones=Zone[], folder="")
+    L, nel = Float64.(collect(L)), Int.(collect(nel))
+    length(L) == length(nel) && length(L) ∈ (2, 3) ||
+        throw(ArgumentError("L and nel need 2 entries (x, z) or 3 (x, y, z) each"))
+    all(L .> 0) && all(nel .≥ 1) && ni ≥ 1 || throw(ArgumentError("L > 0, nel ≥ 1 and ni ≥ 1 are needed"))
+    names = [z.name for z ∈ zones]
+    twice = unique(filter(n -> count(==(n), names) > 1, names))
+    isempty(twice) || throw(ArgumentError("zone names must be unique: $(join(twice, ", ")) used twice or more"))
+    return Layout(L, nel, Int(ni), collect(Zone, zones), String(folder))
+end
+
+"""
+    Settings
+
+What a program asks for besides a model's geometry, as plain data: each zone's values (by zone name), each value's
+default, a boundary kind per side, the options and the run settings. The drawing window edits them with what the
+program's [`Catalog`](@ref) lists; the program reads them, with the layout as a [`Case`](@ref). One set of settings may serve
+several layouts whose zones have the same names, and one layout several sets of settings.
+
+# Fields
+- `zones::Dict{String,Dict{String,Any}}`: each zone's values, by zone name, then by key: `zones["rock"]["E"]`. A
+  number is stored as a `Float64`, a list of numbers as a `Vector{Float64}`, anything else as given.
+- `defaults::Dict{String,Any}`: each zone value's default, by key, for the zones that do not set it.
+- `sides::Dict{String,String}`: a boundary kind per side: `"left"` and `"right"` (x), `"bottom"` and `"top"` (z), and
+  in 3D `"front"` and `"back"` (y = 0 and y = Ly).
+- `options::Dict{String,Any}`: the options set, nested by the parts of their keys: `"solver.method"` is
+  `options["solver"]["method"]`. Only the options ticked in the window are there.
+- `run::Dict{String,Any}`: the run settings, by key.
+
+# Constructors
+    Settings(; zones=Dict(), defaults=Dict(), sides=Dict(), options=Dict(), run=Dict())
+
+A zone's values may be given as a `Dict` or a `NamedTuple`: `zones=Dict("rock" => (; E=5e7))`.
+
+# Throws
+- `ArgumentError`: when a side is not one of the six names.
+
+# Examples
+```jldoctest
+julia> s = Settings(; zones=Dict("rock" => (; E=5e7)), sides=Dict("bottom" => "fixed"));
+
+julia> s.zones["rock"]["E"], s.sides["bottom"]
+(5.0e7, "fixed")
+```
+
+See also [`Layout`](@ref), [`save_settings`](@ref), [`draw`](@ref).
+"""
+struct Settings
+    zones    :: Dict{String,Dict{String,Any}}
+    defaults :: Dict{String,Any}
+    sides    :: Dict{String,String}
+    options  :: Dict{String,Any}
+    run      :: Dict{String,Any}
+end
+function Settings(; zones=Dict(), defaults=Dict(), sides=Dict(), options=Dict(), run=Dict())
+    s = Dict{String,String}(String(k) => String(v) for (k, v) ∈ pairs(sides))
+    all(∈(side_names(3)), keys(s)) || throw(ArgumentError("the sides are $(side_names(3))"))
+    z = Dict{String,Dict{String,Any}}(String(name) => zone_values(v) for (name, v) ∈ pairs(zones))
+    return Settings(z, string_keys(defaults), s, string_keys(options), string_keys(run))
+end
+
+# a zone's values: numbers as Float64, lists of numbers as Vector{Float64}, anything else as given
+function zone_values(values)
+    number_list(v) = (v isa AbstractVector || v isa Tuple) && all(x -> x isa Real, v)
+    return Dict{String,Any}(String(k) => v isa Real ? Float64(v) : number_list(v) ? Float64.(collect(v)) : v
+                            for (k, v) ∈ pairs(values))
+end
+# a nested Dict (or NamedTuple) with string keys
+function string_keys(d)
+    return Dict{String,Any}(String(k) => v isa AbstractDict || v isa NamedTuple ? string_keys(v) : v for (k, v) ∈ pairs(d))
+end
+
+"""
+    side_names(D) -> Tuple
+
+The sides of a `D`-dimensional domain: x is `"left"` and `"right"`, z `"bottom"` and `"top"`, and in 3D y is `"front"`
+and `"back"` (y = 0 and y = Ly).
+"""
+function side_names(D::Integer)
+    D == 3 && return ("left", "right", "front", "back", "bottom", "top")
+    return ("left", "right", "bottom", "top")
+end
+
+# the domain's x and z entries, where the window and the x–z functions work (a 3D layout's shapes extend along y)
+function xz_domain(l::Layout)
+    return [l.L[1], l.L[end]], [l.nel[1], l.nel[end]]
+end
+
+"""
+    check_settings(layout, settings) -> nothing
+
+Whether `settings` suit `layout`: values only for zones it has, and only the sides its domain has (no `"front"` or
+`"back"` in 2D). The functions that take both check it ([`draw`](@ref), [`save_layout`](@ref), [`property`](@ref)).
+
+# Throws
+- `ArgumentError`: when they do not.
+"""
+function check_settings(l::Layout, s::Settings)
+    unknown = setdiff(keys(s.zones), [z.name for z ∈ l.zones])
+    isempty(unknown) || throw(ArgumentError("settings for zones the layout does not have: $(join(sort(collect(unknown)), ", "))"))
+    names = side_names(length(l.L))
+    all(∈(names), keys(s.sides)) || throw(ArgumentError("the sides of a $(length(l.L))D layout are $(names)"))
+    return nothing
+end
+
+# ---- files: the geometry at the top level ([domain], [[zone]]), the settings under [settings]
+
+
+function layout_dict(l::Layout)
+    zones = map(l.zones) do z
+        d = shape_dict(z.shape)
+        d["name"] = z.name
+        d
+    end
+    return Dict{String,Any}("domain" => Dict{String,Any}("L" => l.L, "nel" => l.nel, "ni" => l.ni), "zone" => zones)
+end
+function settings_dict(s::Settings)
+    d = Dict{String,Any}("zones" => s.zones, "defaults" => s.defaults, "sides" => s.sides, "options" => s.options,
+                         "run" => s.run)
+    return Dict{String,Any}("settings" => filter(((_, v),) -> !isempty(v), d))
+end
+function write_toml(file, d)
+    mkpath(dirname(abspath(file)))
+    open(io -> TOML.print(io, d; sorted=true), file, "w")
+    return file
+end
+
+"""
+    save_layout(file, layout::Layout) -> file
+    save_layout(file, layout::Layout, settings::Settings) -> file
+
+Write `layout` to `file` as TOML, with its `settings` when given (one model per file), making its folder if needed:
+
+- `[domain]`: `L`, `nel` and `ni`;
+- one `[[zone]]` table per zone: its `name` and its shape (`shape = "polygon"` with `vertices`, or `rings` for several
+  outlines; `"block"` with `lo` and `hi`; `"ball"` with `centre` and `radius`);
+- with settings, the tables [`save_settings`](@ref) writes.
+
+The folder is not written: it is where the file is.
+
+# Throws
+- `ArgumentError`: when a zone is a [`Region`](@ref), a Julia function, which a file cannot hold, or the settings do
+  not suit the layout ([`check_settings`](@ref)).
+
+# Examples
+```jldoctest
+julia> l = Layout(; L=[10, 5], nel=[10, 5], zones=[Zone("base", Block([0, 0], [10, 2]))]);
+
+julia> file = save_layout(joinpath(mktempdir(), "model.toml"), l, Settings(; zones=Dict("base" => (; rho=2000))));
+
+julia> load_layout(file).zones[1].name, load_settings(file).zones["base"]["rho"]
+("base", 2000.0)
+```
+
+See also [`load_layout`](@ref), [`save_settings`](@ref).
+"""
+function save_layout(file::AbstractString, l::Layout)
+    return write_toml(file, layout_dict(l))
+end
+function save_layout(file::AbstractString, l::Layout, s::Settings)
+    check_settings(l, s)
+    return write_toml(file, merge(layout_dict(l), settings_dict(s)))
+end
+
+"""
+    save_settings(file, settings::Settings) -> file
+
+Write `settings` alone to `file` as TOML, making its folder if needed, so that one geometry can be used with several
+settings: `[settings.zones.<name>]` (each zone's values), `[settings.defaults]`, `[settings.sides]`,
+`[settings.options]` (nested tables) and `[settings.run]`; an empty table is left out.
+
+# Examples
+```jldoctest
+julia> file = save_settings(joinpath(mktempdir(), "soft.toml"), Settings(; zones=Dict("base" => (; rho=1800))));
+
+julia> load_settings(file).zones["base"]["rho"]
+1800.0
+```
+
+See also [`load_settings`](@ref), [`save_layout`](@ref).
+"""
+function save_settings(file::AbstractString, s::Settings)
+    return write_toml(file, settings_dict(s))
+end
+
+# the top-level tables of a layout file: the geometry, the settings, and an older file's settings at the top level
+function layout_tables()
+    return ("domain", "zone", "settings", "sides", "defaults", "options", "run")
+end
+"""
+    load_layout(file) -> Layout
+
+Read the geometry of a layout file, with or without settings ([`save_layout`](@ref) writes it). Its `folder` is the
+file's folder.
+
+The settings are not read here ([`load_settings`](@ref) reads them). Tables neither has, from another program's file,
+are ignored with a warning. A zone without a name is called `"zone i"`, by its position. An older file's `width` and
+`nely` (a 2D layout extruded along y) are read as a 3D domain.
+
+# Throws
+- `ArgumentError`: when the file has no `[domain]` table, a zone's `shape` is not `"polygon"`, `"block"` or `"ball"`,
+  or two zones have the same name.
+
+See also [`draw`](@ref), which also takes a layout file.
+"""
+function load_layout(file::AbstractString)
+    d = TOML.parsefile(file)
+    haskey(d, "domain") || throw(ArgumentError("$(basename(file)) has no [domain] table (L, nel): not a layout's geometry"))
+    other = setdiff(keys(d), layout_tables())                # another program's file?
+    isempty(other) || @warn "$(basename(file)): not part of a layout, ignored: $(join(sort(collect(other)), ", "))."
+    dom = d["domain"]
+    L, nel = dom["L"], dom["nel"]
+    if haskey(dom, "width")                                  # an older file: a 2D layout extruded along y
+        L, nel = [L[1], dom["width"], L[2]], [nel[1], dom["nely"], nel[2]]
+    end
+    zones = map(enumerate(get(d, "zone", []))) do (i, z)
+        name = String(get(z, "name", "zone $i"))
+        Zone(name, parse_shape(z, name))
+    end
+    return Layout(; L, nel, ni=get(dom, "ni", 2), zones, folder=dirname(abspath(file)))
+end
+
+"""
+    load_settings(file) -> Settings
+
+Read the settings of a settings file ([`save_settings`](@ref)) or of a layout file holding them
+([`save_layout`](@ref)); a file without any gives empty settings.
+
+An older layout file kept its settings at the top level (`[sides]`, `[defaults]`, `[options]`, `[run]`) and each
+zone's values in its `[[zone]]` table: they are read into the settings.
+"""
+function load_settings(file::AbstractString)
+    d = TOML.parsefile(file)
+    if haskey(d, "settings")
+        t = d["settings"]
+        return Settings(; zones=get(t, "zones", Dict()), defaults=get(t, "defaults", Dict()), sides=get(t, "sides", Dict()),
+                          options=get(t, "options", Dict()), run=get(t, "run", Dict()))
+    end
+    zones = Dict{String,Any}()                               # an older layout file, or a file without settings
+    shape = ("name", "shape", "vertices", "rings", "lo", "hi", "centre", "radius")   # a zone's keys; the others, its values
+    for (i, z) ∈ enumerate(get(d, "zone", []))
+        values = Dict(k => v for (k, v) ∈ z if k ∉ shape)
+        isempty(values) || (zones[String(get(z, "name", "zone $i"))] = values)
+    end
+    return Settings(; zones, defaults=get(d, "defaults", Dict()), sides=get(d, "sides", Dict()),
+                      options=get(d, "options", Dict()), run=get(d, "run", Dict()))
+end

@@ -1,0 +1,219 @@
+# Copied from EasyDraw.jl @ 7cca3ad : src/editor/values.jl; EasyDraw renamed PFEMDraw, changes marked "PFEM:"
+# The window's values: the settings being assigned with what a catalog offers (each zone's values, their defaults, the
+# sides' boundary kinds, the options, the run settings) and their own undo. They know the zones only by id (a
+# `DrawnRegion`'s), so that a zone's values follow it when it is renamed and come back when it is undone; the names
+# are the geometry's, read when the settings are written out (`current_settings`).
+
+# an undo step of the values: the zones' values, the defaults and the sides as they were
+struct ValuesSnapshot
+    zones    :: Dict{Int,Dict{String,Any}}
+    defaults :: Dict{String,Any}
+    sides    :: Dict{String,String}
+end
+
+"""
+    Values(settings, catalog, ids; status=Ref(""))
+
+The settings a window assigns, from `settings`, with what `catalog` (a `Catalog`, or a `Dict` shaped like its TOML)
+offers; `ids` maps each zone's name to its id in the window's geometry.
+
+# Fields
+- `catalog::Catalog`: what the window offers.
+- `zones::Dict{Int,Dict{String,Any}}`: each zone's values, by zone id, then by key (SI): all of them, those the catalog
+  lists shown, the others carried through. A deleted zone's stay, for undo.
+- `defaults::Dict{String,Any}`: the settings' own defaults of the zone values, over the catalog's.
+- `sides::Dict{String,String}`: a boundary kind per side.
+- `options::Dict{String,Any}`: the options ticked, nested by the parts of their keys.
+- `run::Dict{String,Any}`: the run settings, by key.
+- `section::String`: the options page shown.
+- `history`, `future::Vector{ValuesSnapshot}`: undo and redo (the zones' values, the defaults, the sides).
+- `status::Base.RefValue{String}`: where its edits report (the window's status line).
+"""
+Base.@kwdef mutable struct Values
+    catalog  :: Catalog
+    zones    :: Dict{Int,Dict{String,Any}}
+    defaults :: Dict{String,Any}
+    sides    :: Dict{String,String}
+    options  :: Dict{String,Any}
+    run      :: Dict{String,Any}
+    section  :: String
+    history  :: Vector{ValuesSnapshot}                         = ValuesSnapshot[]
+    future   :: Vector{ValuesSnapshot}                         = ValuesSnapshot[]
+    status   :: Base.RefValue{String}                          = Ref("")
+end
+function Values(s::Settings, catalog, ids::AbstractDict; status::Base.RefValue{String}=Ref(""))
+    catalog = Catalog(catalog)                               # a Catalog, or a Dict shaped like its TOML
+    sides = isempty(catalog.boundary) ? copy(s.sides) : merge(Dict(side => catalog.side for side ∈ side_names(2)), s.sides)
+    run   = merge(Dict{String,Any}(f.key => f.default for f ∈ catalog.run if !isnothing(f.default)), s.run)
+    zones = Dict{Int,Dict{String,Any}}(ids[name] => copy(v) for (name, v) ∈ s.zones)
+    secs  = sections(catalog)
+    return Values(; catalog, zones, defaults=copy(s.defaults), sides, options=deepcopy(s.options), run,
+                    section=isempty(secs) ? "" : first(secs), status)
+end
+
+function snapshot(v::Values)
+    return ValuesSnapshot(deepcopy(v.zones), copy(v.defaults), copy(v.sides))
+end
+function checkpoint!(v::Values, before=snapshot(v))
+    push!(v.history, before); length(v.history) > 200 && popfirst!(v.history); empty!(v.future)
+    return v
+end
+function restore!(v::Values, from, to)
+    isempty(from) && return v
+    push!(to, snapshot(v)); s = pop!(from)
+    v.zones, v.defaults, v.sides = s.zones, s.defaults, s.sides
+    return v
+end
+undo!(v::Values) = restore!(v, v.history, v.future)
+redo!(v::Values) = restore!(v, v.future, v.history)
+
+# the zone values' defaults: the catalog's, the settings' own over them
+zone_defaults(v::Values) = merge(Dict{String,Any}(f.key => f.default for f ∈ v.catalog.zone if !isnothing(f.default)), v.defaults)
+# zone `id`'s values (none yet: empty)
+zone_values(v::Values, id) = get(v.zones, id, Dict{String,Any}())
+
+"""
+    set_prop!(values, id, key, text)
+
+Set zone `id`'s value `key` to the number in `text`, in the field's shown unit (`scale`); a blank or invalid text
+removes it (the zone then takes the default). An undo step.
+"""
+function set_prop!(v::Values, id, key, text)
+    id == 0 && return v
+    x = number(text)
+    new = isnothing(x) ? nothing : x/field(v.catalog.zone, key).scale
+    get(zone_values(v, id), key, nothing) == new && return v
+    checkpoint!(v)
+    z = get!(v.zones, id, Dict{String,Any}())
+    isnothing(new) ? delete!(z, key) : (z[key] = new)
+    return v
+end
+"""
+    set_default!(values, key, text)
+
+Set the default of zone property `key`, the value a zone gets where it sets none, to the number in `text` in the
+field's shown unit (`scale`); a blank or invalid text restores the catalog's default. An undo step.
+"""
+function set_default!(v::Values, key, text)
+    x = number(text)
+    new = isnothing(x) ? nothing : x/field(v.catalog.zone, key).scale
+    get(v.defaults, key, nothing) == new && return v
+    checkpoint!(v)
+    isnothing(new) ? delete!(v.defaults, key) : (v.defaults[key] = new)
+    return v
+end
+"Set the boundary kind of `side` to `kind`, one of the catalog's (an undo step)."
+function set_bc!(v::Values, side, kind)
+    (side ∈ side_names(3) && string(kind) ∈ v.catalog.boundary) || return v
+    get(v.sides, side, nothing) == string(kind) && return v
+    checkpoint!(v); v.sides[side] = string(kind)
+    return v
+end
+
+# ---- options: rows by key ("basis.which", "output.what.point.solid"), stored nested in `v.options` by its parts
+
+# an option's section and the rest of its key
+key_path(key) = (k = split(key, "."); (String(k[1]), String.(k[2:end])))
+option_field(v::Values, key) = field(v.catalog.options, key)
+# the current value of an option (its override, else its default) or a run setting
+function current(v::Values, key)
+    i = findfirst(f -> f.key == key, v.catalog.options)
+    isnothing(i) && return get(v.run, key, nothing)
+    return something(getoption(v.options, key_path(key)...), Some(v.catalog.options[i].default))
+end
+# whether a field is shown: each of its `show_if` keys has one of the listed values
+shown(v::Values, f::Field) = all(((k, vs),) -> current(v, k) ∈ vs, f.show_if)
+
+# pick value j of a drop-down row (ticks it)
+function set_option!(v::Values, key, j)
+    f = option_field(v, key)
+    setoption!(v.options, key_path(key)..., f.values[Int(j)])
+    return v
+end
+# type a value into a numeric row (ticks it); an invalid text is ignored
+function type_option!(v::Values, key, text)
+    f = option_field(v, key)
+    x = try field_value(f, text) catch; return v end
+    setoption!(v.options, key_path(key)..., x)
+    return v
+end
+# tick or untick a row (unticked: the default again)
+function tick_option!(v::Values, key, on::Bool)
+    f, (sec, path) = option_field(v, key), key_path(key)
+    on ? setoption!(v.options, sec, path, something(getoption(v.options, sec, path), Some(f.default))) : deleteoption!(v.options, sec, path)
+    return v
+end
+# tick or untick value i of a list row (ticks the row)
+function tick_value!(v::Values, key, i, on::Bool)
+    f, (sec, path) = option_field(v, key), key_path(key)
+    cur = something(getoption(v.options, sec, path), f.default)
+    new = on ? union(cur, [f.values[Int(i)]]) : setdiff(cur, [f.values[Int(i)]])
+    setoption!(v.options, sec, path, [x for x ∈ f.values if x ∈ new])                # in the listed order
+    return v
+end
+function set_section!(v::Values, i)
+    v.section = sections(v.catalog)[Int(i)]
+    return v
+end
+
+# ---- run settings: typed (an invalid value is ignored), or picked from a drop-down
+
+function set_run!(v::Values, key, text)
+    f = field(v.catalog.run, key)
+    x = try field_value(f, strip(text)) catch; return v end
+    v.run[key] = x
+    return v
+end
+function pick_run!(v::Values, key, j)
+    v.run[key] = field(v.catalog.run, key).values[Int(j)]
+    return v
+end
+
+"""
+    load_catalog!(values, file)
+
+"Load catalog…" (Options page): what the window offers from now on, from a catalog's TOML file (e.g. a solver's own,
+`read_catalog`). Nothing assigned is lost: each zone keeps all its values, those the new catalog lists shown, the
+others carried through; the option overrides and run settings it lists are kept where still valid, the old catalog's
+others dropped, run settings neither lists (a host's own) kept; a side whose kind it lacks takes its default (also in
+the undo steps). Loading is not undone by undo: load the previous catalog back. A file that is not a catalog is
+reported and changes nothing.
+"""
+function load_catalog!(v::Values, file)
+    c = try Catalog(String(file)) catch err
+        v.status[] = "Catalog not loaded: " * sprint(showerror, err); return v
+    end
+    valid(f, x) = isnothing(x) ? nothing : (try field_value(f, x) catch; nothing end)
+    options = Dict{String,Any}()
+    for f ∈ c.options
+        x = valid(f, getoption(v.options, key_path(f.key)...))
+        isnothing(x) || setoption!(options, key_path(f.key)..., x)
+    end
+    old = Set(f.key for f ∈ v.catalog.run)
+    run = Dict{String,Any}(k => x for (k, x) ∈ v.run if k ∉ old)
+    for f ∈ c.run
+        x = something(valid(f, get(v.run, f.key, nothing)), f.default, Some(nothing))
+        isnothing(x) || (run[f.key] = x)
+    end
+    if !isempty(c.boundary)                                  # a side of a kind it lacks: its default (also in the undo steps)
+        for sides ∈ [[v.sides]; [s.sides for s ∈ v.history]; [s.sides for s ∈ v.future]]
+            foreach(s -> get(sides, s, "") ∈ c.boundary || (sides[s] = c.side), collect(keys(sides)))
+        end
+    end
+    v.catalog, v.options, v.run, v.section = c, options, run, isempty(sections(c)) ? "" : first(sections(c))
+    v.status[] = "Catalog $(basename(String(file))) loaded: zone properties $(length(c.zone)), options $(length(c.options)), run settings $(length(c.run))."
+    return v
+end
+
+"""
+    current_settings(values, regions, D) -> Settings
+
+The settings assigned, for zones `regions` (the geometry's: their ids and current names) in a `D`-dimensional domain:
+each zone's values under its name, the defaults (the catalog's with the settings' own), the sides the domain has, the
+options and the run settings.
+"""
+function current_settings(v::Values, regions, D)
+    zones = Dict(rg.name => copy(zone_values(v, rg.id)) for rg ∈ regions)
+    return Settings(; zones=filter(((_, x),) -> !isempty(x), zones), defaults=zone_defaults(v),
+                      sides=filter(((s, _),) -> s ∈ side_names(D), v.sides), options=deepcopy(v.options), run=copy(v.run))
+end

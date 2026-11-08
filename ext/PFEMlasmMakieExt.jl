@@ -7,10 +7,12 @@ function PFEMlasm.plot_field!(ax, B::PFEMlasm.Body, v; smooth::Bool=true, edges:
     pts, faces, c  = field_triangles(B.mesh, recover(B, q; smooth))
     m              = mesh!(ax, Point2f.(pts), faces; color=c, shading=NoShading, kwargs...)
     if edges                                                 # each element's outline through its edge nodes
-        x, n = B.mesh.x, B.mesh.e2n
         seg  = Point2f[]
-        for e ∈ axes(n, 2), (a, b) ∈ ((1, 4), (4, 2), (2, 5), (5, 3), (3, 6), (6, 1))
-            push!(seg, Point2f(x[n[a, e]]), Point2f(x[n[b, e]]))
+        for e ∈ axes(B.mesh.e2n, 2)
+            x6 = PFEMlasm.element_points(B.mesh, e)
+            for (a, b) ∈ ((1, 4), (4, 2), (2, 5), (5, 3), (3, 6), (6, 1))
+                push!(seg, Point2f(x6[a]), Point2f(x6[b]))
+            end
         end
         linesegments!(ax, seg; color=(:white, 0.5), linewidth=0.4)
     end

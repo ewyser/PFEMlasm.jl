@@ -11,7 +11,7 @@ const P = PFEMlasm
         mesh = TriMesh(xv, tri)
         @test mesh.nv == 35 && size(mesh.e2n) == (7, 48)
         @test length(mesh.x) == 35 + (5 * 6 + 4 * 7 + 24) + 48               # vertices, edges (vertical, horizontal, diagonal), bubbles
-        geo = Geometry(mesh, ReferenceElement(QuadraticElement{2,7,Float64}))
+        geo = Geometry(mesh)
         @test sum(geo.dΩ) ≈ 6.0
         @test maximum(m -> maximum(abs, sum(m, dims=1)), geo.∇N) < 1e-12       # Σₐ ∇Nₐ = 0
         X = [mesh.x[mesh.e2n[a, 5]] for a ∈ 1:7]                               # ∇ of x itself is I
@@ -19,23 +19,48 @@ const P = PFEMlasm
         @test min_angle(mesh) ≈ 45.0
     end
 
-    @testset "patch test: a uniform strain is in equilibrium" begin
-        xv, tri = rectangle_triangles((1.0, 1.0), (3, 3))
-        B   = Body(TriMesh(xv, tri), vm, 1000.0)
-        geo = Geometry(B.mesh, B.ref)
-        H   = SMatrix{2,2}(1e-3, 2e-4, -1e-4, -5e-4)
-        Δu  = [H * x for x ∈ B.mesh.x]
-        r   = zeros(SVector{2,Float64}, length(Δu))
-        P.residual!(r, B, geo, Δu, SVector(0.0, 0.0), copy(B.ϵ), copy(B.τ), copy(B.ϵp), copy(B.J))
-        inner = [all(0.01 .< x .< 0.99) for x ∈ B.mesh.x]
-        @test maximum(norm, r[inner]) < 1e-6 * K * 1e-3                       # interior nodes: no force
+    @testset "every element: patch test, column, straight edges" begin
+        for (name, el) ∈ pairs(get_elements())
+            xv, tri = rectangle_triangles((1.0, 1.0), (3, 3))          # a uniform strain is in equilibrium
+            B   = Body(TriMesh(xv, tri; element=el), vm, 1000.0)
+            H   = SMatrix{2,2}(1e-3, 2e-4, -1e-4, -5e-4)
+            Δu  = [H * x for x ∈ B.mesh.x]
+            r   = zeros(SVector{2,Float64}, length(Δu))
+            P.residual!(r, B, Geometry(B.mesh), Δu, SVector(0.0, 0.0), copy(B.ϵ), copy(B.τ), copy(B.ϵp), copy(B.J))
+            inner = [all(0.01 .< x .< 0.99) for x ∈ B.mesh.x]
+            @test maximum(norm, r[inner]) < 1e-6 * K * 1e-3
+            @test sum(Geometry(B.mesh).dΩ) ≈ 1.0
+            xv, tri = rectangle_triangles((1.0, 8.0), (1, 8))         # the column: σzz against −ρ₀g(H − Z)
+            B  = Body(TriMesh(xv, tri; element=el), vm, 1000.0; fixed=roll(1.0))
+            Z  = vec(getindex.(Geometry(B.mesh).xq, 2))
+            load!(B; G=10.0, lstps=1)
+            σ  = vec(quadrature_field(B, :σzz))
+            ex = -1.0e4 .* (8.0 .- Z)
+            @test norm(σ .- ex) / norm(ex) < (name === :T3 ? 0.06 : 2e-5)
+            if is_straight(el) && nodes_per_element(el) > 3             # nodes back on the straight edges
+                @test all(B.mesh.x[B.mesh.e2n[4, e]] ≈ (B.mesh.x[B.mesh.e2n[1, e]] + B.mesh.x[B.mesh.e2n[2, e]]) / 2 for e ∈ axes(B.mesh.e2n, 2))
+            end
+            has_pressure(el) || @test_throws ArgumentError relax!(B, SVector(0.0, -10.0); mixed=true)
+        end
+    end
+
+    @testset "hypoelastic law: column, displacement and mixed" begin
+        for mixed ∈ (false, true)
+            xv, tri = rectangle_triangles((1.0, 8.0), (1, 8))
+            B  = Body(TriMesh(xv, tri), vm, 1000.0; law=HypoelasticSolid(), fixed=roll(1.0))
+            Z  = vec(getindex.(Geometry(B.mesh).xq, 2))
+            it, ok, outer = relax!(B, SVector(0.0, -10.0); mixed)
+            ex = -1.0e4 .* (8.0 .- Z)
+            @test ok && eltype(B.ϵ) <: InfinitesimalStrain
+            @test norm(vec(quadrature_field(B, :σzz)) .- ex) / norm(ex) < 2e-5
+        end
     end
 
     @testset "self-weight column, uniaxial strain: σzz = −ρ₀g(H − Z) exactly" begin
         W, H, ρ, g = 1.0, 8.0, 1000.0, 10.0
         xv, tri = rectangle_triangles((W, H), (1, 8))
         B   = Body(TriMesh(xv, tri), vm, ρ; fixed=roll(W))
-        Z   = vec(getindex.(Geometry(B.mesh, B.ref).xq, 2))
+        Z   = vec(getindex.(Geometry(B.mesh).xq, 2))
         its = load!(B; G=g, lstps=1)
         σzz = [get_tensor(B.τ[i], Val(2))[2, 2] / B.J[i] for i ∈ eachindex(B.τ)]
         @test norm(σzz .+ ρ * g .* (H .- Z)) / norm(ρ * g .* (H .- Z)) < 2e-5   # 1.2e-5 measured
@@ -54,10 +79,10 @@ const P = PFEMlasm
         xe = [SVector(i + 0.5 * isodd(k), k * √3 / 2) for k ∈ 0:3 for i ∈ 0:3]
         Be = Body(TriMesh(xe, P.alpha_triangles(xe, 1.5, 1.0)), vm, 1000.0)
         Be.τ .= reshape([KirchhoffStress(1.0e3 * i, zero(SVector{6,Float64})) for i ∈ eachindex(Be.τ)], size(Be.τ))
-        xq = Geometry(Be.mesh, Be.ref).xq
+        xq = Geometry(Be.mesh).xq
         p  = Dict(round.(xq[i], digits=9) => Be.τ[i].p for i ∈ eachindex(xq))
         remesh!(Be; h=1.0, smooth=0.0, rmin=0.0, lmax=10.0)
-        xq = Geometry(Be.mesh, Be.ref).xq
+        xq = Geometry(Be.mesh).xq
         @test all(p[round.(xq[i], digits=9)] == Be.τ[i].p for i ∈ eachindex(xq))
     end
     @testset "field recovery and plot data" begin
@@ -65,7 +90,7 @@ const P = PFEMlasm
         K, G    = get_elastic_moduli(1.0e6, 0.3)
         Bf      = Body(TriMesh(xv, tri), VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0)
         f(x)    = 1 + 2x[1] - x[2] + 0.5x[1]^2 + x[1] * x[2] - 3x[2]^2   # quadratic: recovered exactly
-        v       = f.(Geometry(Bf.mesh, Bf.ref).xq)
+        v       = f.(Geometry(Bf.mesh).xq)
         for smooth ∈ (false, true)
             w6 = recover(Bf, v; smooth)
             @test maximum(abs(w6[k, e] - f(Bf.mesh.x[Bf.mesh.e2n[k, e]])) for k ∈ 1:6, e ∈ axes(w6, 2)) < 1e-10
@@ -80,14 +105,44 @@ const P = PFEMlasm
         Km, Gm = get_elastic_moduli(1.0e7, 0.4999)
         xv, tri = rectangle_triangles((1.0, 8.0), (1, 8))
         Bm = Body(TriMesh(xv, tri), VonMises{Float64,2}(Gm, Km, 0.0, 1e12, 1e12), 1000.0; fixed=roll(1.0))
-        Z  = vec(getindex.(Geometry(Bm.mesh, Bm.ref).xq, 2))
+        Z  = vec(getindex.(Geometry(Bm.mesh).xq, 2))
         it, ok, outer = relax!(Bm, SVector(0.0, -10.0); mixed=true)
         σzz = [get_tensor(Bm.τ[i], Val(2))[2, 2] / Bm.J[i] for i ∈ eachindex(Bm.τ)]
         ex  = -1.0e4 .* (8.0 .- Z)
         @test ok && 1 < outer < 20
         @test norm(σzz .- ex) / norm(ex) < 1e-6
-        geo = Geometry(Bm.mesh, Bm.ref)                      # a linear field projects onto itself
+        geo = Geometry(Bm.mesh)                      # a linear field projects onto itself
         lin = ntuple(q -> 2.0 + 3geo.xq[q, 5][1] - geo.xq[q, 5][2], Val(7))
         @test maximum(abs.(P.project_p1(geo, 5, lin) .- lin)) < 1e-12
+    end
+
+    @testset "cases: mesh, body, checks and the Mesh page (without Qt)" begin
+        c = block_case(h=1.0)
+        xv, tri, zone = case_mesh(c)
+        geo = Geometry(TriMesh(xv, tri))
+        @test sum(geo.dΩ) ≈ 64.0                                            # the block's area, 8 × 8 m
+        @test all(==(1), zone) && min_angle(TriMesh(xv, tri)) ≥ 25.0 - 1e-9
+        B = case_body(c)                                                    # rollers: left fixes x, bottom fixes z
+        x = B.mesh.x
+        @test all(B.fixed[i][1] == (x[i][1] < 1e-9) && B.fixed[i][2] == (x[i][2] < 1e-9) for i ∈ eachindex(x))
+        @test B.mesh.element isa T7Element && B.cmp[1] isa VonMises && B.cmp[1].Gc ≈ get_elastic_moduli(1.0e6, 0.3)[2]
+        @test isempty(check_case(c).errors)
+        bad = Case(c.layout, Settings(; zones=c.settings.zones, sides=c.settings.sides,
+                                        options=Dict("mesh" => Dict("element" => "T6"), "solver" => Dict("formulation" => "mixed"))))
+        @test length(check_case(bad).errors) == 1                          # mixed needs a P2+ element
+        PD = P.PFEMDraw                                                     # the window's Mesh page, as a user drives it
+        e  = PD.Editor(c; pages=[PD.LayoutPage(), PD.PhysicsPage(), PD.MeshPage(), PD.OptionsPage(), PD.CreatePage()],
+                       catalog=get_catalog(), check=check_case, mesh=mesh_preview)
+        PD.set_page!(e, :mesh)
+        d = PD.page_json(PD.MeshPage(), e)
+        @test d.error == "" && length(d.element.nodes) == 7 && length(d.element.points) == 7 && isempty(d.element.pressure)
+        PD.set_option!(e.values, "mesh.element", findfirst(==("T7straight"), collect(string.(keys(get_elements())))))
+        PD.set_option!(e.values, "solver.formulation", 2)                  # mixed: its pressure points shown
+        d = PD.page_json(PD.MeshPage(), e)
+        @test length(d.element.points) == 6 && length(d.element.pressure) == 3
+        @test P.case_element(PD.current_case(e)) isa T7StraightElement
+        bg = PD.page_background(PD.MeshPage(), e, PD.transform(e, 800.0, 600.0))
+        @test length(bg.vertices) == 2length(xv) && length(bg.bubble) == 2size(tri, 2)
+        @test occursin("\"mesh\":{", PD.background_json(e, 800.0, 600.0))
     end
 end

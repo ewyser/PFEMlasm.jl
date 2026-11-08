@@ -51,7 +51,7 @@ end
 added or removed) and the state's mapping.
 """
 function body_mass(B)
-    geo = Geometry(B.mesh, B.ref)
+    geo = Geometry(B.mesh)
     return sum(geo.dΩ .* B.ρ₀ ./ B.J)
 end
 
@@ -74,10 +74,11 @@ particles is PFEM practice (Oñate, Idelsohn et al.); the thresholds are a state
 one).
 
 What is carried over (a stated choice until Zhang et al.'s procedure is in `refs/`):
-- an element whose three vertices formed an old element keeps that element's state and its edge and bubble nodes'
-  positions (curved edges included), so where the triangulation does not change nothing changes;
-- an edge that existed keeps its node's position;
-- a new element's quadrature points take, field by field, the value of a linear least-squares fit (`p1_fit`) over the 7
+- an element whose three vertices formed an old element keeps that element's state and, for an isoparametric element,
+  its edge and bubble nodes' positions (curved edges included), so where the triangulation does not change nothing
+  changes;
+- an edge that existed keeps its node's position (isoparametric elements; a straight element's are at the midpoints);
+- a new element's quadrature points take, field by field, the value of a linear least-squares fit (`p1_fit`) over the
   quadrature points of the old element containing the point (searched among the old elements around its vertices;
   the one it lies most inside when none contains it, at the free surface). A first version projected every field onto
   the vertices (lumped L2) and interpolated linearly: on the §4.3 block at g = 7.5 a remesh that changed nothing left
@@ -91,7 +92,7 @@ function remesh!(B; α::Real=1.5, h::Real, smooth::Real=0.2, rmin::Real=0.5, lma
     T2   = eltype(eltype(B.mesh.x))
     old  = B.mesh
     nv   = old.nv
-    geo  = Geometry(old, B.ref)
+    geo  = Geometry(old)
     NQ   = size(geo.dΩ, 1)
     neo  = size(old.e2n, 2)
     # the old mesh: elements by vertex set, edge nodes by vertex pair, elements around each vertex
@@ -101,7 +102,9 @@ function remesh!(B; α::Real=1.5, h::Real, smooth::Real=0.2, rmin::Real=0.5, lma
     for e ∈ 1:neo
         a, b, c = old.e2n[1, e], old.e2n[2, e], old.e2n[3, e]
         byset[Tuple(sort(SVector(a, b, c)))] = e
-        edge[minmax(a, b)], edge[minmax(b, c)], edge[minmax(c, a)] = old.e2n[4, e], old.e2n[5, e], old.e2n[6, e]
+        if size(old.e2n, 1) ≥ 6
+            edge[minmax(a, b)], edge[minmax(b, c)], edge[minmax(c, a)] = old.e2n[4, e], old.e2n[5, e], old.e2n[6, e]
+        end
         push!(around[a], e); push!(around[b], e); push!(around[c], e)
     end
     fits = [p1_fit(geo, e, state_fields(B, geo, e)) for e ∈ 1:neo]   # 3 × 17 coefficients about the element's centroid
@@ -130,19 +133,21 @@ function remesh!(B; α::Real=1.5, h::Real, smooth::Real=0.2, rmin::Real=0.5, lma
         end
         tri = alpha_triangles(xk, α, h)
     end
-    mesh = TriMesh(xk, tri)
+    mesh = TriMesh(xk, tri; element=old.element)
+    curved = !is_straight(old.element)            # a straight element's nodes stay on its edges
+    NN   = nodes_per_element(old.element)
     ne   = size(tri, 2)
     same = zeros(Int, ne)                                 # the old element with the same vertices, or 0
     for e ∈ 1:ne                                          # positions of the edge and bubble nodes that existed
         a, b, c = ids[mesh.e2n[1, e]], ids[mesh.e2n[2, e]], ids[mesh.e2n[3, e]]
         for (k, (i, j)) ∈ enumerate(((a, b), (b, c), (c, a)))
-            i > 0 && j > 0 && haskey(edge, minmax(i, j)) && (mesh.x[mesh.e2n[3 + k, e]] = old.x[edge[minmax(i, j)]])
+            NN ≥ 6 && curved && i > 0 && j > 0 && haskey(edge, minmax(i, j)) && (mesh.x[mesh.e2n[3 + k, e]] = old.x[edge[minmax(i, j)]])
         end
         same[e] = a > 0 && b > 0 && c > 0 ? get(byset, Tuple(sort(SVector(a, b, c))), 0) : 0
-        same[e] > 0 && (mesh.x[mesh.e2n[7, e]] = old.x[old.e2n[7, same[e]]])
+        curved && NN == 7 && same[e] > 0 && (mesh.x[mesh.e2n[7, e]] = old.x[old.e2n[7, same[e]]])
     end
-    ngeo = Geometry(mesh, B.ref)
-    ϵ    = Matrix{LogarithmicStrain{T2}}(undef, NQ, ne)
+    ngeo = Geometry(mesh)
+    ϵ    = Matrix{eltype(B.ϵ)}(undef, NQ, ne)
     τ    = Matrix{KirchhoffStress{T2}}(undef, NQ, ne)
     ϵp, J, ρ₀ = (Matrix{T2}(undef, NQ, ne) for _ ∈ 1:3)
     cmp  = Matrix{eltype(B.cmp)}(undef, NQ, ne)
@@ -162,7 +167,7 @@ function remesh!(B; α::Real=1.5, h::Real, smooth::Real=0.2, rmin::Real=0.5, lma
             eo = cand[argmax([inside(old, k, x) for k ∈ cand])]
             C, xc = fits[eo]
             v  = C' * SVector(one(T2), x[1] - xc[1], x[2] - xc[2])
-            ϵ[q, e]  = LogarithmicStrain(v[1], trace_free(v[SVector(2, 3, 4, 5, 6, 7)]))
+            ϵ[q, e]  = eltype(B.ϵ)(v[1], trace_free(v[SVector(2, 3, 4, 5, 6, 7)]))
             τ[q, e]  = KirchhoffStress(v[8], trace_free(v[SVector(9, 10, 11, 12, 13, 14)]))
             ϵp[q, e], J[q, e], ρ₀[q, e] = max(v[15], zero(T2)), v[16], v[17]
             cmp[q, e] = B.cmp[1, eo]

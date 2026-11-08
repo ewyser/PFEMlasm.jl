@@ -1,39 +1,42 @@
 export TriMesh, rectangle_triangles
 
 """
-    TriMesh{T2}
+    TriMesh{T2,K}
 
-A mesh of T7 triangles: FEMTools' `QuadraticElement{2,7}`, corners 1–3 anticlockwise, edge midpoints 4 (on 1–2), 5
-(on 2–3), 6 (on 3–1), the bubble node 7 at the centroid (`shape_functions.jl`).
+A mesh of triangles of one element (`K<:AbstractTriangleElement`): FEMTools' node order, corners 1–3 anticlockwise, edge
+nodes 4 (on 1–2), 5 (on 2–3), 6 (on 3–1), the bubble node 7 at the centroid, as many as the element has.
 
 # Fields
 - `x ::Vector{SVector{2,T2}}`: node coordinates [m], x then z (vertical): the `nv` vertices first (PFEM's particles),
-  then the edge nodes, then the bubble nodes.
+  then the edge nodes (6- and 7-node elements), then the bubble nodes (7-node elements).
 - `e2n ::Matrix{Int}`: the nodes of each element, local nodes in rows, elements in columns (FEMTools' `el2n`
-  convention), 7 × elements.
+  convention), `nodes_per_element × elements`.
 - `nv ::Int`: the number of vertices.
+- `element ::K`: the element (`T3Element`, `T6Element`, `T7Element`, `T7StraightElement`).
 
 # Constructors
-- `TriMesh(xv, tri)`: from vertex coordinates and triangles (3 × elements, vertex indices, either orientation); edge
-  and bubble nodes are placed on straight edges and at the centroid.
+- `TriMesh(xv, tri; element=T7Element())`: from vertex coordinates and triangles (3 × elements, vertex indices, either
+  orientation); edge and bubble nodes are placed on straight edges and at the centroid.
 
 # Examples
 ```julia
 xv, tri = rectangle_triangles((8.0, 8.0), (16, 16))
-mesh    = TriMesh(xv, tri)
+mesh    = TriMesh(xv, tri; element=T7StraightElement())
 ```
 """
-struct TriMesh{T2}
-    x   ::Vector{SVector{2,T2}}
-    e2n ::Matrix{Int}
-    nv  ::Int
+struct TriMesh{T2,K<:AbstractTriangleElement}
+    x       ::Vector{SVector{2,T2}}
+    e2n     ::Matrix{Int}
+    nv      ::Int
+    element ::K
 end
 
-function TriMesh(xv::Vector{SVector{2,T2}}, tri::AbstractMatrix{<:Integer}) where {T2}
+function TriMesh(xv::Vector{SVector{2,T2}}, tri::AbstractMatrix{<:Integer}; element::AbstractTriangleElement=T7Element()) where {T2}
     size(tri, 1) == 3 || throw(ArgumentError("tri must be 3 × elements, got $(size(tri))"))
     nv, ne = length(xv), size(tri, 2)
+    NN     = nodes_per_element(element)
     x      = copy(xv)
-    e2n    = zeros(Int, 7, ne)
+    e2n    = zeros(Int, NN, ne)
     edges  = Dict{Tuple{Int,Int},Int}()
     for e ∈ 1:ne
         a, b, c = tri[1, e], tri[2, e], tri[3, e]
@@ -41,6 +44,7 @@ function TriMesh(xv::Vector{SVector{2,T2}}, tri::AbstractMatrix{<:Integer}) wher
         area2 == 0 && throw(ArgumentError("element $e is degenerate"))
         area2 < 0 && ((b, c) = (c, b))                    # anticlockwise, as the reference triangle
         e2n[1, e], e2n[2, e], e2n[3, e] = a, b, c
+        NN ≥ 6 || continue
         for (k, (i, j)) ∈ enumerate(((a, b), (b, c), (c, a)))
             key = minmax(i, j)
             id  = get!(edges, key) do
@@ -50,11 +54,34 @@ function TriMesh(xv::Vector{SVector{2,T2}}, tri::AbstractMatrix{<:Integer}) wher
             e2n[3 + k, e] = id
         end
     end
-    for e ∈ 1:ne
-        push!(x, (x[e2n[1, e]] + x[e2n[2, e]] + x[e2n[3, e]]) / 3)
-        e2n[7, e] = length(x)
+    if NN == 7
+        for e ∈ 1:ne
+            push!(x, (x[e2n[1, e]] + x[e2n[2, e]] + x[e2n[3, e]]) / 3)
+            e2n[7, e] = length(x)
+        end
     end
-    return TriMesh{T2}(x, e2n, nv)
+    return TriMesh(x, e2n, nv, element)
+end
+
+"""
+    straighten!(mesh) -> mesh
+
+For an element with straight edges (`is_straight`), its edge nodes put back at the midpoints of the corners and its
+bubble node at the centroid, after the nodes moved by a displacement; nothing for the others.
+"""
+function straighten!(mesh::TriMesh)
+    is_straight(mesh.element) || return mesh
+    NN = nodes_per_element(mesh.element)
+    x, n = mesh.x, mesh.e2n
+    for e ∈ axes(n, 2)
+        if NN ≥ 6
+            x[n[4, e]] = (x[n[1, e]] + x[n[2, e]]) / 2
+            x[n[5, e]] = (x[n[2, e]] + x[n[3, e]]) / 2
+            x[n[6, e]] = (x[n[3, e]] + x[n[1, e]]) / 2
+        end
+        NN == 7 && (x[n[7, e]] = (x[n[1, e]] + x[n[2, e]] + x[n[3, e]]) / 3)
+    end
+    return mesh
 end
 
 @inline function cross2(u::SVector{2}, v::SVector{2})

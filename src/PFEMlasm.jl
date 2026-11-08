@@ -10,7 +10,9 @@ module PFEMlasm
 
 using LinearAlgebra, StaticArrays
 import Adapt.@adapt_structure as @adapt_struct
-import DelaunayTriangulation: triangulate, each_solid_triangle, triangle_vertices
+import DelaunayTriangulation: triangulate, refine!, get_points, each_solid_triangle, triangle_vertices
+import PFEMDraw
+import PFEMDraw: Layout, Settings, Case, Zone, Polygon, Block, Ball, save_case, load_case
 import Random
 
 # constitutive layer, in dependency order
@@ -20,7 +22,7 @@ end
 export drucker_prager, von_mises
 
 # finite elements: FEMTools' reference elements, then the mesh and its geometry
-for f ∈ ["elements.jl", "shape_functions.jl", "integration_points.jl", "mesh.jl", "geometry.jl"]
+for f ∈ ["elements.jl", "shape_functions.jl", "integration_points.jl", "triangles.jl", "mesh.jl", "geometry.jl"]
     include(joinpath(@__DIR__, "fem", f))
 end
 export LinearElement, QuadraticElement, ReferenceElement, ShapeFunctions, IntegrationPoints
@@ -33,5 +35,8 @@ end
 # PFEM: the particles remeshed
 include(joinpath(@__DIR__, "pfem", "remesh.jl"))
 include(joinpath(@__DIR__, "post", "field.jl"))
+
+# cases: drawn in PFEMDraw's window (lib/PFEMDraw, a copy of EasyDraw) or written; meshed, built and run
+include(joinpath(@__DIR__, "case", "case.jl"))
 
 end

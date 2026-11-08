@@ -1,0 +1,221 @@
+# PFEMlasm.jl — Notes for Claude
+
+The particle finite element method (PFEM) for geomaterials, solved quasi-statically by dynamic relaxation (DR).
+Plan: `~/.claude/plans/i-remembered-that-we-woolly-cook.md`. Papers in `../refs/PFEM/` (and `../refs/ElastoPlasm/` for
+DR and Sutcliffe et al.).
+
+**Why it exists** (2026-11-07): DR on MPM needs `stab.sfrac` against small-cut nodes (ElastoPlasm), and SPH's DR
+(SPHlasm, paused) needs an hourglass penalty, which makes the plastic run-out depend on the number of load steps.
+PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
+- no small cuts;
+- element quadrature, so no zero-energy modes and no penalty.
+
+- **Copy only** (the user's decision): nothing is a dependency of ElastoPlasm, SPHlasm or FEMTools.jl. Copied files keep
+  their first-line provenance header (`# Copied from <package> @ <commit> : <path> …`) and stay verbatim, so a re-sync
+  is a diff:
+  - `src/constitutive/` comes from SPHlasm @ 3b154d9 (itself ElastoPlasm @ f877c7bd, with the 2×2
+    `_symmetric_eigen` fix);
+  - `src/fem/{elements,shape_functions,integration_points}.jl` come from FEMTools.jl @ 13837c7 (MIT, Albert de
+    Montserrat), triangles only;
+  - `src/solver/dyrel.jl` comes from SPHlasm;
+  - `lib/PFEMDraw/` is a copy of EasyDraw.jl @ 7cca3ad (ElastoPlasm's `lib/EasyDraw`, the user's choice over depending
+    on it: "change it freely there"), renamed PFEMDraw, a package of its own developed by path (`Pkg.develop`, as
+    EasyDraw is for ElastoPlasm). Every copied file has the provenance header; changes are marked `PFEM:`; new files
+    (`src/pages/mesh/`) say so on their first line.
+
+  General libraries are ordinary dependencies: StaticArrays, Adapt, DelaunayTriangulation.jl.
+- Conventions as in ElastoPlasm:
+  - `T2` is the float type; stress `p` is positive in compression;
+  - write `T2(…)` literals, `function … end` blocks, docstrings with `# Fields`;
+  - Conventional Commits; scratch output under `dump/`;
+  - every numerical choice cites a source, and one taken without a source is marked "a stated choice".
+
+## Discretisation
+
+- **Elements** (`src/fem/triangles.jl`): a `TriMesh{T2,K}` is made of one element, `K<:AbstractTriangleElement`, which
+  `Geometry`, the solver, the remesh and the plots dispatch on (`get_elements()`: by name, `T3`, `T6`, `T7`,
+  `T7straight`):
+  - `T3Element`: linear, FEMTools' 3-point rule; locks as ν → 0.5;
+  - `T6Element`: quadratic, 6-point Dunavant rule, isoparametric; displacement only (P2/P1disc is not stable);
+  - `T7Element`: quadratic plus a cubic bubble (P2+, FEMTools' `QuadraticElement{2,7}`), 7-point rule, isoparametric
+    (the edge and bubble nodes move with `Δu`, so edges curve); displacement or mixed;
+  - `T7StraightElement`: Popov, Berlie & Kaus's Crouzeix–Raviart element (2025, §3.7, Fig 4; `../refs/PFEM/
+    gmd-18-7035-2025.pdf`): P2+ on straight edges (subparametric: `Geometry` maps from the corners, and `relax!` puts
+    the edge and bubble nodes back at the midpoints and the centroid after each step, `straighten!`), 6-point rule;
+    displacement or mixed.
+
+  `has_pressure`, `is_straight`, `nodes_per_element` are their traits; `Geometry{T2,NN,NQ,L}` and every loop take
+  `NN` (nodes) and `NQ` (quadrature points) from them. Generalising from T7 only reproduced the earlier results to
+  round-off (≤5e-13 relative; `dump/elements/baseline.jl`, identical iteration counts): the new code is
+  deterministic run to run, so the difference is StaticArrays' `muladd` compiled differently (ElastoPlasm's gotcha).
+
+  The state is stored at the quadrature points:
+  - the logarithmic elastic strain;
+  - the Kirchhoff stress;
+  - the equivalent plastic strain;
+  - `J = det F`, `ρ₀`, and the model.
+
+  Mesh: `TriMesh` (vertices = particles first, then edge nodes, then bubbles, as the element has them; `e2n`
+  `nodes_per_element` × elements);
+  `rectangle_triangles` (checkerboard diagonals); `Geometry` (∇N, dΩ, xq per quadrature point).
+- **Updated Lagrangian static solve** (`src/solver/static.jl`). For each load step, on the step-start mesh:
+  - `ΔF = I + ∇Δu`;
+  - the elastic step (`elastic_step`): Hencky's push-forward, or the hypoelastic Jaumann update
+    (`law=HypoelasticSolid()`: the stress updated, `B.ϵ` an `InfinitesimalStrain` left at zero; tested on the column,
+    displacement and mixed), then the return map (`plastic_step`, VM/DP);
+  - `fⁱⁿᵗ = ∫ σ ∇ₓN dΩ` on the current configuration, `σ = τ/J`, `∇ₓN = ∇N ΔF⁻¹`, `dΩ = det ΔF dΩₙ` from the
+    step-start `∇N`, `dΩₙ` (fixed during the DR iterations), as the user asked it to read; until then it was written
+    pulled back, `∫ P̂∇N dΩₙ` with `P̂ = τΔF⁻ᵀ/Jₙ` (Sutcliffe et al.'s and ElastoPlasm's `dr_fint` form): the same
+    integral, results equal to round-off (≤2e-12 relative, same iterations; `dump/elements/baseline.jl`);
+  - Duretz's DR (`dyrel!`) with λmax re-measured every 500 iterations (the SPHlasm lesson);
+  - the Jacobi diagonal and Gershgorin bound from the exact small-strain elastic element stiffness
+    (`stiffness_estimate`), not ForwardDiff as the plan said: exact at rest, and the re-measure follows the nonlinear
+    tangent.
+- **Robustness:**
+  - `residual!` flags an iterate that inverts a quadrature point (`det ΔF ≤ 0`, where Hencky has no log);
+  - `relax!` refuses such a step, or one not converged within `itmax`;
+  - `load!` splits a refused step (at most `split` = 8 times).
+- **Mixed P2+/P1disc** (`relax!(…; mixed=true, γ)`, `load!` passes it on; a `T7Element` or `T7StraightElement` mesh;
+  `Mixed`, `mixed_pressure`, `project_p1`, `p1_fit` in `static.jl`; `p1_fit`, the dΩ-weighted linear fit about an
+  element's centroid, also maps the state in `remesh!`): the pressure `π`, linear and discontinuous per element, is an
+  unknown (Crouzeix & Raviart's stable pair: no stabilisation, unlike SPHlasm's equal-order pair), in the law's measure
+  (`law_pressure`: Kirchhoff for Hencky, Cauchy for the hypoelastic law). **Popov et al.'s trial-pressure scheme**
+  (2025, §3.3–3.4, after Duretz et al. 2021): the element's pressure `p* = Π[(π + (γ/K)pₜ)/(1 + γ/K)]` replaces the
+  elastic law's trial pressure `pₜ` *before* the return map, which gives the true pressure (≠ p* only where the return
+  moves the pressure: the Drucker–Prager apex); the continuity residual is `Π(pₜ − p*)/K` (their Eq 34: the plastic
+  volume change cancels), so Drucker–Prager works as well as von Mises (they found it more robust than the "true
+  pressure" scheme). Powell–Hestenes around the DR as SPHlasm's `relax_mixed!` (Duretz et al. 2026, Algorithm 1),
+  `π ← p*`; the update is local (a 3 × 3 solve per element), no global pressure solve. Converges when
+  `max|Π(pₜ − p*)/K| < tol_c` (1e-9). `γ = 10G` by default. For von Mises it is the earlier scheme (pressure replaced
+  after the return map) but for the strain a yielding point stores: the return map now rebuilds it from `p*` (changes of
+  up to 6% in `ϵ.vol` at yielding points after one step; the stress and displacements to round-off).
+  - **Reference: Popov, Berlie & Kaus (2025), GMD 18:7035** (`../refs/PFEM/gmd-18-7035-2025.pdf`), the Crouzeix–Raviart
+    element `P2+ × P−1` (§3.7, Fig 4), LBB-stable, cited for it in place of Crouzeix & Raviart (1973, not in `refs/`).
+    Differences from this code: 6 Dunavant points (here 7); subparametric, straight edges (here the edge nodes move with
+    `Δu`, so edges curve; they cite accuracy losses of curved elements, Lee & Bathe 1993; untested here); Newton, not DR.
+  - **For Drucker–Prager** (§3.2–3.4): the "trial pressure" scheme (Duretz et al. 2021): the global pressure `p*` is
+    the trial pressure the return map starts from, the local pressure `p = p* + KΔθᵛᵖ` the true one, and the continuity
+    residual is `θ + (p* − pₙ)/K` (the plastic volumetric strain cancels), found more robust than the "true pressure"
+    scheme (global pressure as the stress's pressure, plastic dilatancy in the continuity residual). For von Mises the
+    two coincide, which is what `relax!` does now. Needs finite `K` with dilatancy.
+
+## Cases and the drawing window (`src/case/case.jl`, `lib/PFEMDraw/`)
+
+- A case is PFEMDraw's `Case` (a `Layout`: domain, grid, zones; and `Settings`: zone values, sides, options, run),
+  re-exported. PFEMlasm gives it meaning: `get_catalog()` (zone `E`, `nu`, `rho0`, `c0`, `phi`; sides `free`/`roller`/
+  `fixed`; options `mesh.element`, `mesh.alpha`, `mesh.remesh`, `material.law`, `material.behaviour`,
+  `material.model`, `solver.formulation`, `solver.gamma`; run `G`, `lstps`), `case_option`, `case_mesh` (PFEMDraw's
+  `partition` of the zones as constraints of a Delaunay triangulation, refined by DelaunayTriangulation.jl's `refine!` to
+  area ≤ h²/2 and angles ≥ 25°, `h` the layout's cell size, seeded; a stated choice), `case_body`, `run_case`,
+  `check_case`, `block_case()` (§4.3).
+- `draw_case(case)`: PFEMDraw's window with the pages Layout, Physics, **Mesh**, Options, Create. The Mesh page (new in
+  PFEMDraw, `src/pages/mesh/`): the element picked (`mesh.element`), drawn on its reference triangle (numbered corner,
+  edge and bubble nodes, quadrature points, and with the mixed formulation the pressure's three points), the host's
+  mesh on the canvas (edges, vertices = particles, edge and bubble nodes), its numbers. The host gives it through one
+  hook, `mesh(case)` (`mesh_preview`); with a mesh the lattice points are hidden by default (they are not PFEM's
+  particles). Other `PFEM:` changes: `case_key` shared by the checks and the mesh cache, a page's `page_points`/
+  `page_background`, and the screenshots wait 300 ms after the canvas paints (a page's own Canvas is `available` only a
+  render pass later: without it the diagram was blank in the shots).
+- Tests: PFEMlasm's suite drives the Mesh page through PFEMDraw's editor without Qt; PFEMDraw's copied suite
+  (299 tests, its window offscreen) still passes. Screenshots: `dump/draw/shots.jl <dir> <element> [mixed]`.
+
+## Fields on the mesh (`src/post/field.jl`, `ext/PFEMlasmMakieExt.jl`)
+
+- `quadrature_field(B, :p | :σxx | :σzz | :σxz | :ϵp | :J)`: a field at the quadrature points (`NQ × elements`).
+- `recover(B, v; smooth=true)`: per element, the least-squares P2 fit of its 6 or 7 quadrature values at its corners
+  and edge nodes (exact for a quadratic field, tested; a T3's 3 values: the linear fit, the edges at the midpoints,
+  `element_points`); `smooth` averages shared nodes by element area (a stated choice; the
+  Zienkiewicz–Zhu patch recovery is the published alternative).
+- `field_triangles(mesh, w6)`: each element split into 4 sub-triangles through its edge nodes, following curved edges,
+  as FEMTools' `plot_triangles` does for Makie's `mesh!`.
+- `plot_field(B, v; smooth, edges, colormap, colorrange, title, label)` / `plot_field!(ax, B, v; …)`: Makie's `mesh!`
+  with the values at the vertices, as FEMTools draws its fields. Makie is a weak dependency: load CairoMakie or GLMakie.
+  `dump/env/` is a scratch environment with CairoMakie and PFEMlasm by path (`julia --project=../env fields.jl`).
+
+## Remeshing (`src/pfem/remesh.jl`)
+
+Before a load step, when the smallest element angle is below `remesh_angle` (20°, ESPFEM2D's criterion), `remesh!`:
+1. Laplacian-smooths vertices closer than 0.2h (ESPFEM2D);
+2. removes one of two vertices closer than `rmin·h` (0.5);
+3. builds the Delaunay triangulation and alpha shape (circumradius ≤ 1.5h, ESPFEM2D and Zhang et al. 2018); the
+   insertion order is seeded (`Xoshiro(0)`): on a regular grid four particles lie on a circle and either diagonal is
+   Delaunay, so an unseeded remesh picked one at random (the block remeshed every step varied by 2e-5 between runs);
+4. adds vertices at the midpoints of edges longer than `lmax·h` (1.5) and retriangulates;
+5. carries the state over:
+   - an element whose vertices existed keeps its state, matched point by point by position (Delaunay may list its
+     vertices from another corner), and its edge and bubble node positions;
+   - an edge that existed keeps its node;
+   - a new element's points take a dΩ-weighted linear least-squares fit over the old element that contains them.
+
+Stated choices, until Zhang et al.'s algorithm paper and Oñate/Idelsohn are in `refs/`. Findings on the way (block,
+g = 7.5):
+- Projecting every field onto the vertices (lumped L2) and interpolating left an out-of-balance of 0.56‖fᵉˣᵗ‖ after a
+  remesh that changed nothing. With copy + local fit it is exact where nothing changed (6e-10); Delaunay flips about
+  half the elements of the deformed checkerboard mesh, and those carry 0.39.
+- Without particle removal and insertion, Delaunay on the squashed and stretched particles left 9° triangles, and any
+  load increment then inverted an element.
+
+## Results
+
+**Report:** `docs/report/elastic/report.tex` (LaTeX, `latexmk -pdf -outdir=build`; `build/` ignored), the elastic
+results with 7 figures. Its data and figures are reproducible: `dump/results/run.jl` (every case, one session, ~10 min
+at 4 threads; bodies and a table to `bodies/`, `results.jls`), `plots.jl` (`fig/`), both `julia --project=../env`;
+the figures are copied into `docs/report/elastic/fig/`. New in that run: the column at ν = 0.4999, h = 0.25 does not
+converge in 2·10⁶ iterations in the displacement form (mixed: 10,519).
+
+- **Elastic column**, uniaxial strain, `σzz = −ρ₀g(H−Z)` exact for any law (`dump/column/`): L2 error 1.2e-5 / 3.0e-6 /
+  7.6e-7 at nz = 8 / 16 / 32, second order. SPHlasm's DR: 0.59 / 0.21%.
+- **§4.3 block, elastic** (Hencky, E = 1 MPa, g = 10; `dump/elastic/`, figures `elastic_block.png`, `pressure.png`):
+  - toe u_x 0.18989 / 0.18975 / 0.18972 m and top-left u_z −0.28866 m at n = 8 / 16 / 32 (10 load steps); DR iterations
+    per step ~650 / 1,300 / 2,600;
+  - 1, 4 and 10 load steps give the same result to 5 digits (Hencky is hyperelastic, so path-independent);
+  - remeshed before every step: toe u_x changes by 5e-5 m (the state mapping's error);
+  - ElastoPlasm's DR-MPM (`block()`, h = 0.25, 2×2 points, 10 steps): toe u_x 0.18813 m (0.9% less), top u_z
+    −0.28957 m (0.3%); the face and top profiles overlap, base σzz scatters ±1 kPa around PFEM's;
+  - ν = 0.49 / 0.499, one load step: displacements converge from n = 8 (0.1%), and the pressure inside an element spreads
+    by 0.53ρgh (median) at both ν, against 0.38ρgh at ν = 0.3: no locking, no checkerboard, at least to ν = 0.499. The cost
+    is in DR: iterations ×3.7 at ν = 0.49 and ×11.5 at 0.499 against ν = 0.3 (K/G grows). Mixed u–p would remove that,
+    and matters for isochoric plastic flow, which these elastic runs do not test.
+  - **mixed vs displacement** (`dump/mixed/`, one load step, n = 8; `pressure_mixed.png`):
+
+    | ν | toe u_x displ. / mixed [m] | DR iterations displ. / mixed (outer) | p spread/ρgh median, max (displ. / mixed) |
+    |---|---|---|---|
+    | 0.3 | 0.18989 / 0.18994 | 667 / 2,671 (8) | 0.38, 0.63 / 0.38, 0.63 |
+    | 0.49 | 0.36142 / 0.36175 | 2,449 / 5,277 (10) | 0.53, 1.33 / 0.52, 1.24 |
+    | 0.499 | 0.37062 / 0.37101 | 7,635 / 5,824 (11) | 0.54, 1.48 / 0.53, 1.29 |
+    | 0.4999 | 0.37154 / 0.37194 | 66,820 / 5,874 (11) | 0.74, 4.59 / 0.54, 1.29 |
+
+    The mixed iterations hardly depend on ν; the displacement form's grow as √(K/G) and its pressure starts to
+    oscillate at 0.4999 (element patterns at the toe). At n = 16, ν = 0.499: 15,482 / 11,435. γ at ν = 0.499 (n = 8):
+    3G 6,472 (23 outer), 10G 5,824 (11), 30G 6,542 (7), 100G 8,509 (5): 10G kept. Below ν ≈ 0.49 the mixed form costs
+    more (each outer iteration restarts the DR's momentum); an inexact inner solve in the early outer iterations could
+    cut that, untried. Column (`column_mixed.jl`): σzz error 1.1e-5 (displ. 1.2e-5) at ν = 0.3, 7e-8 at 0.499.
+- **Elements, laws, Drucker–Prager mixed** (`dump/elements/run.jl`, ~10 min at 4 threads; `plots.jl`, `fig/fig1–5`;
+  the window's screenshots in `dump/draw/`):
+  - column σzz error at nz = 4 … 32: T3 first order (0.11 → 0.013); T6, T7, T7straight second order (≈6e-5 → 8e-7,
+    within 15% of each other);
+  - block toe u_x against T7 at n = 64 (0.189709 m): T3 first order (1e-4 at n = 32); T6 second order and the most
+    accurate (1.9e-6); T7 and T7straight equal to 1e-10 m on one load step (an initially straight mesh: only the rule
+    differs);
+  - ν sweep (n = 8, one step): T3 does not lock on the checkerboard (union-jack) mesh (toe 0.3712 m at ν = 0.4999 against
+    0.3715 for T7); its pressure is constant per element and checkerboards between elements. The displacement forms'
+    pressure oscillates at 0.4999 (max in-element spread 8.3ρgh T6, 4.6 T7, 4.2 T7straight; mixed 1.3) and their DR
+    iterations grow (T7 67k, T7straight 87k; mixed 5.9k for both);
+  - curved against straight T7 over 10 load steps: toe u_x 0.189890 / 0.189880 m (n = 8), 0.1897534 / 0.1897490 (n = 16);
+  - Hencky against hypoelastic (T7, n = 8, g = 10): Hencky 0.189890 m for 1 … 40 load steps (path-independent);
+    hypoelastic 0.19444 (1 step) → 0.19661 (40), converging with the steps, 3.5% above Hencky (a different law at
+    3.5% strain, not an error);
+  - Drucker–Prager (c₀ = 10 kPa, φ = 20°, a stated choice; n = 8, g = 1 … 5, no remeshing): mixed (trial pressure)
+    and displacement agree (toe 0.199 / 0.198 m at g = 5, half the points yielded); at g = 6 neither is accepted
+    without remeshing and splitting (`load!` has both).
+- **§4.3 block, plastic** (VM, Lode reading c₀ = 20 kPa, Hencky; `dump/block/`), h = 0.5 m:
+  - on a fixed mesh, elements invert at the toe from g ≈ 7;
+  - with remeshing and splitting, 10 steps → 17 accepted, max u_x 6.03 m, against ElastoPlasm 5.74 m (10 steps),
+    the paper ≈ 5.8 m (Fig 17a) and SPH 5.44–5.86 m.
+  - same run, ElastoPlasm's DR-MPM: max u_x 6.049 m, against PFEM's 6.035 m.
+  - at h = 0.25 m, 10 steps: stopped after 90 min with no step finished (no per-step output); the plastic refinement and
+    the load-step series are on hold, while the elastic behaviour is checked first.
+
+## Branches
+
+`main` (skeleton) / `dev` (work). Commit only when asked.

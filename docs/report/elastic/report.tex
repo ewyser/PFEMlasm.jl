@@ -37,12 +37,15 @@ nodes are rebuilt with the mesh. The state (elastic logarithmic strain, Kirchhof
 displacement increment $\Delta\bs u$, at each quadrature point
 \begin{equation}
   \Delta\bs F = \bs I + \sum_a \Delta\bs u_a \otimes \nabla N_a, \qquad
-  \hat{\bs P} = \bs\tau\,\Delta\bs F^{-\mathsf T}/J_n,
+  \bs\sigma = \bs\tau/J,
 \end{equation}
 with $\bs\tau$ from the Hencky push-forward of the stored elastic strain, and the out-of-balance force is
 \begin{equation}
-  \bs r_a = \int \rho\,\bs g\,N_a \,\mathrm d\Omega - \int \hat{\bs P}\,\nabla N_a \,\mathrm d\Omega .
+  \bs r_a = \int_{\Omega} \rho\,\bs g\,N_a \,\mathrm d\Omega - \int_{\Omega} \bs\sigma\,\nabla_{\!x} N_a \,\mathrm d\Omega ,
+  \qquad \nabla_{\!x} N_a = \Delta\bs F^{-\mathsf T}\nabla N_a, \quad \mathrm d\Omega = \det\Delta\bs F\,\mathrm d\Omega_n ,
 \end{equation}
+on the current configuration $\Omega$, its gradients and volumes from those of the step's start ($\nabla N_a$,
+$\mathrm d\Omega_n$), which stay fixed during the iterations.
 $\bs r = \bs 0$ is found by Duretz et al.'s DR~\cite{duretz2026}: a Jacobi preconditioner from the exact small-strain
 element stiffness, the pseudo-time step from $\lambda_{\max}$ (Gershgorin bound, then a power iteration, measured again
 every 500 iterations), the damping from the Rayleigh quotient, to $\|\bs r\|/\|\bs f^{\mathrm{ext}}\| < 10^{-9}$.

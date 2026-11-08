@@ -1,64 +1,71 @@
 export Geometry
 
 """
-    Geometry{T2,NQ}
+    Geometry{T2,NN,NQ,L}
 
 What the element integrals need on a configuration (in the updated Lagrangian solve, the load step's start), per element
-and quadrature point `q` of the T7 rule (FEMTools' 7-point Dunavant rule, `integration_points.jl`).
+and quadrature point `q` of the element's rule (`quadrature_rule`).
 
 # Fields
-- `N ::NTuple{NQ,SVector{7,T2}}`: the shape functions at each quadrature point (the same in every element).
-- `∇N ::Matrix{SMatrix{7,2,T2,14}}`: their spatial gradients, `∂Nₐ/∂xⱼ` in row `a`, `NQ × elements`.
+- `N ::NTuple{NQ,SVector{NN,T2}}`: the shape functions at each quadrature point (the same in every element).
+- `∇N ::Matrix{SMatrix{NN,2,T2,L}}`: their spatial gradients, `∂Nₐ/∂xⱼ` in row `a`, `NQ × elements`.
 - `dΩ ::Matrix{T2}`: the quadrature weight times `det J` [m²], `NQ × elements`.
 - `xq ::Matrix{SVector{2,T2}}`: the quadrature points' coordinates [m], `NQ × elements`.
 
-`NQ` is the number of quadrature points per element (7).
+`NN` is the number of nodes per element (3, 6, 7), `NQ` the number of quadrature points (3, 6, 7), `L = 2NN`.
 
 # Constructors
-- `Geometry(mesh, ref)`: on `mesh.x`, `ref = ReferenceElement(QuadraticElement{2,7})`.
+- `Geometry(mesh)`: on `mesh.x`, for `mesh.element`. An isoparametric element maps its geometry from all its nodes, a
+  straight one (`is_straight`) from its corners (the linear map).
 
 # Throws
 - `ArgumentError` for an element of non-positive area (inverted or degenerate).
 """
-struct Geometry{T2,NQ}
-    N  ::NTuple{NQ,SVector{7,T2}}
-    ∇N ::Matrix{SMatrix{7,2,T2,14}}
+struct Geometry{T2,NN,NQ,L}
+    N  ::NTuple{NQ,SVector{NN,T2}}
+    ∇N ::Matrix{SMatrix{NN,2,T2,L}}
     dΩ ::Matrix{T2}
     xq ::Matrix{SVector{2,T2}}
 end
 
-function Geometry(mesh::TriMesh{T2}, ref::ReferenceElement) where {T2}
-    ip = ref.integration_points
-    NQ = length(ip.ω)
+function Geometry(mesh::TriMesh{T2}) where {T2}
+    sf = ReferenceElement(shape_element(mesh.element, T2))
+    ip = quadrature_rule(mesh.element, T2)
+    return geometry(mesh, sf, ip, Val(nodes_per_element(mesh.element)), Val(length(ip.ω)))
+end
+
+function geometry(mesh::TriMesh{T2}, sf, ip, ::Val{NN}, ::Val{NQ}) where {T2,NN,NQ}
     ne = size(mesh.e2n, 2)
-    N  = shape_function_values(ref)
-    Gr = ntuple(q -> reference_gradients(ref, ip.ξ[q], ip.η[q]), NQ)
-    ∇N = Matrix{SMatrix{7,2,T2,14}}(undef, NQ, ne)
+    N  = shape_function_values(sf, ip)
+    Gr = ntuple(q -> _gradient_matrix(eval_shape_function_gradient(sf, (ip.ξ[q], ip.η[q]))), Val(NQ))
+    ∇N = Matrix{SMatrix{NN,2,T2,2NN}}(undef, NQ, ne)
     dΩ = Matrix{T2}(undef, NQ, ne)
     xq = Matrix{SVector{2,T2}}(undef, NQ, ne)
+    st = is_straight(mesh.element)
+    G3 = SMatrix{3,2,T2,6}(-1, 1, 0, -1, 0, 1)                      # the linear map's reference gradients
     Threads.@threads for e ∈ 1:ne
-        X = element_coordinates(mesh, e)
+        X = element_coordinates(mesh, e, Val(NN))
         for q ∈ 1:NQ
-            Jq = X' * Gr[q]                                  # ∂x/∂ξ, 2 × 2
+            if st                                                  # straight: the corners' linear map
+                X3 = X[SVector(1, 2, 3), :]
+                Jq = X3' * G3
+                xq[q, e] = X3' * SVector(1 - ip.ξ[q] - ip.η[q], ip.ξ[q], ip.η[q])
+            else                                                   # isoparametric: every node
+                Jq = X' * Gr[q]
+                xq[q, e] = X' * N[q]
+            end
             dJ = det(Jq)
             dJ > 0 || throw(ArgumentError("element $e has non-positive area at quadrature point $q (det J = $dJ)"))
             ∇N[q, e] = Gr[q] * inv(Jq)
             dΩ[q, e] = dJ * ip.ω[q]
-            xq[q, e] = X' * N[q]
         end
     end
-    return Geometry{T2,NQ}(N, ∇N, dΩ, xq)
+    return Geometry{T2,NN,NQ,2NN}(N, ∇N, dΩ, xq)
 end
 
-# the 7 × 2 matrix of reference gradients `∂Nₐ/∂ξⱼ` at (ξ, η)
-@inline function reference_gradients(ref::ReferenceElement, ξ, η)
-    return _gradient_matrix(eval_shape_function_gradient(ref, (ξ, η)))
-end
-
-# the 7 × 2 matrix of an element's node coordinates
-@inline function element_coordinates(mesh::TriMesh{T2}, e::Int) where {T2}
+# the NN × 2 matrix of an element's node coordinates
+@inline function element_coordinates(mesh::TriMesh{T2}, e::Int, ::Val{NN}) where {T2,NN}
     x = mesh.x
     n = mesh.e2n
-    return SMatrix{7,2,T2,14}(x[n[1, e]][1], x[n[2, e]][1], x[n[3, e]][1], x[n[4, e]][1], x[n[5, e]][1], x[n[6, e]][1], x[n[7, e]][1],
-                              x[n[1, e]][2], x[n[2, e]][2], x[n[3, e]][2], x[n[4, e]][2], x[n[5, e]][2], x[n[6, e]][2], x[n[7, e]][2])
+    return SMatrix{NN,2,T2,2NN}(ntuple(k -> x[n[(k - 1) % NN + 1, e]][(k - 1) ÷ NN + 1], Val(2NN)))
 end

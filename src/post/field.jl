@@ -27,34 +27,69 @@ end
     recover(B, v; smooth=true) -> Matrix{T2}
 
 The values of the quadrature-point field `v` (`NQ × elements`) at each element's six quadratic nodes (corners 1–3, edge
-nodes 4–6), `6 × elements`: per element, the least-squares fit of the quadratic triangle (P2, FEMTools' `N1`–`N6`
-without the bubble) to its 7 quadrature values, exact when `v` is quadratic in the element. With `smooth`, the values
+nodes 4–6, the midpoints for a `T3Element`), `6 × elements`: per element, the least-squares fit of the quadratic triangle
+(P2, FEMTools' `N1`–`N6` without the bubble) to its 6 or 7 quadrature values, exact when `v` is quadratic in the
+element; for the 3-point rule of a `T3Element`, the linear fit (exact for a linear `v`). With `smooth`, the values
 of a node shared by elements are averaged, weighted by the elements' areas, so the field is continuous across the mesh.
 A stated choice for display: the nodal recovery of Zienkiewicz & Zhu (1992) fits over a patch of elements instead.
 """
 function recover(B::Body{T2}, v::AbstractMatrix; smooth::Bool=true) where {T2}
-    ip = B.ref.integration_points
+    ip = quadrature_rule(B.mesh.element, T2)
     NQ = length(ip.ω)
     size(v, 1) == NQ || throw(ArgumentError("recover: v must be $NQ × elements, got $(size(v))"))
-    A  = [p2_shape(ip.ξ[q], ip.η[q])[a] for q ∈ 1:NQ, a ∈ 1:6]
-    P  = pinv(A)                                             # 6 × NQ: the least-squares fit's node values
+    if NQ ≥ 6
+        A = [p2_shape(ip.ξ[q], ip.η[q])[a] for q ∈ 1:NQ, a ∈ 1:6]
+        P = pinv(A)                                          # 6 × NQ: the least-squares fit's node values
+    else                                                     # linear: the corners, then the edges' midpoints
+        A = [(1 - ip.ξ[q] - ip.η[q], ip.ξ[q], ip.η[q])[a] for q ∈ 1:NQ, a ∈ 1:3]
+        M = [1 0 0; 0 1 0; 0 0 1; 0.5 0.5 0; 0 0.5 0.5; 0.5 0 0.5]
+        P = M * pinv(A)
+    end
     w6 = P * v                                               # 6 × elements
     smooth || return w6
-    geo = Geometry(B.mesh, B.ref)
-    e2n = B.mesh.e2n
-    s   = zeros(T2, length(B.mesh.x))
-    a   = zeros(T2, length(B.mesh.x))
-    for e ∈ axes(e2n, 2)
+    geo = Geometry(B.mesh)
+    id  = display_nodes(B.mesh)                              # a T3 mesh's midpoints numbered by edge
+    s   = zeros(T2, maximum(id))
+    a   = zeros(T2, maximum(id))
+    for e ∈ axes(id, 2)
         Ae = sum(view(geo.dΩ, :, e))
         for k ∈ 1:6
-            s[e2n[k, e]] += Ae * w6[k, e]
-            a[e2n[k, e]] += Ae
+            s[id[k, e]] += Ae * w6[k, e]
+            a[id[k, e]] += Ae
         end
     end
-    for e ∈ axes(e2n, 2), k ∈ 1:6
-        w6[k, e] = s[e2n[k, e]] / a[e2n[k, e]]
+    for e ∈ axes(id, 2), k ∈ 1:6
+        w6[k, e] = s[id[k, e]] / a[id[k, e]]
     end
     return w6
+end
+
+"""
+    element_points(mesh, e) -> SVector{6,SVector{2,T2}}
+
+Element `e`'s corners and edge nodes (the edges' midpoints for a `T3Element`), what the plots draw it through.
+"""
+function element_points(mesh::TriMesh{T2}, e::Int) where {T2}
+    x, n = mesh.x, mesh.e2n
+    a, b, c = x[n[1, e]], x[n[2, e]], x[n[3, e]]
+    size(n, 1) ≥ 6 && return SVector(a, b, c, x[n[4, e]], x[n[5, e]], x[n[6, e]])
+    return SVector(a, b, c, (a + b) / 2, (b + c) / 2, (c + a) / 2)
+end
+
+# the six display points' shared numbering, `6 × elements`: the mesh's nodes, with a T3 mesh's edges numbered after its
+# vertices
+function display_nodes(mesh::TriMesh)
+    n = mesh.e2n
+    size(n, 1) ≥ 6 && return n[1:6, :]
+    id    = zeros(Int, 6, size(n, 2))
+    edges = Dict{Tuple{Int,Int},Int}()
+    for e ∈ axes(n, 2)
+        id[1:3, e] = n[1:3, e]
+        for (k, (i, j)) ∈ enumerate(((1, 2), (2, 3), (3, 1)))
+            id[3 + k, e] = get!(edges, minmax(n[i, e], n[j, e]), length(mesh.x) + length(edges) + 1)
+        end
+    end
+    return id
 end
 
 # the quadratic triangle's shape functions at (ξ, η): corners 1–3 at (0,0), (1,0), (0,1), edge nodes 4 (1–2), 5 (2–3),
@@ -68,7 +103,7 @@ end
     field_triangles(mesh, w6) -> (points, faces, values)
 
 What a plot needs to draw the field given at each element's six quadratic nodes (`w6`, from `recover`): every element
-split into four sub-triangles through its edge nodes, `(1,4,6)`, `(4,2,5)`, `(6,5,3)`, `(4,5,6)`, so that its curved
+split into four sub-triangles through its edge nodes (`element_points`), `(1,4,6)`, `(4,2,5)`, `(6,5,3)`, `(4,5,6)`, so that its curved
 edges are followed piecewise (as FEMTools' `plot_triangles` splits its Q4 and Q9 elements for Makie's `mesh!`, example
 `2D_Elasticiy_DR_KA.jl` @ 13837c7). The vertices are repeated per element, so a discontinuous field (`recover(…;
 smooth=false)`) shows as one; the plot interpolates linearly within each sub-triangle.
@@ -77,16 +112,16 @@ smooth=false)`) shows as one; the plot interpolates linearly within each sub-tri
 - `values ::Vector{T2}`: the field at `points`.
 """
 function field_triangles(mesh::TriMesh{T2}, w6::AbstractMatrix) where {T2}
-    e2n    = mesh.e2n
-    ne     = size(e2n, 2)
+    ne     = size(mesh.e2n, 2)
     points = Vector{SVector{2,T2}}(undef, 6ne)
     values = Vector{T2}(undef, 6ne)
     faces  = Matrix{Int}(undef, 4ne, 3)
     sub    = ((1, 4, 6), (4, 2, 5), (6, 5, 3), (4, 5, 6))
     for e ∈ 1:ne
-        o = 6(e - 1)
+        o  = 6(e - 1)
+        x6 = element_points(mesh, e)
         for k ∈ 1:6
-            points[o + k] = mesh.x[e2n[k, e]]
+            points[o + k] = x6[k]
             values[o + k] = w6[k, e]
         end
         for (j, (a, b, c)) ∈ enumerate(sub)

@@ -41,6 +41,9 @@ include(joinpath(@__DIR__, "post", "field.jl"))
 # cases: drawn in PFEMDraw's window (lib/PFEMDraw, a copy of EasyDraw) or written; meshed, built and run
 include(joinpath(@__DIR__, "case", "case.jl"))
 
+# the greeting, as ElastoPlasm's
+include(joinpath(@__DIR__, "welcome.jl"))
+
 # the window's first use compiled ahead (PrecompileTools)
 using PrecompileTools: @setup_workload, @compile_workload
 include(joinpath(@__DIR__, "precompile.jl"))

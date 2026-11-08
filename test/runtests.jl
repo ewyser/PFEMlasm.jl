@@ -375,6 +375,12 @@ const P = PFEMlasm
         @test rs isa AbstractVector && length(rs) == 2
     end
 
+    @testset "the greeting: the slump from its case to its video" begin
+        io = IOBuffer(); welcome_log(; io); w = String(take!(io))
+        @test all(occursin(w), ("draw_case(slump_case())", "run_case(case)", "using GLMakie", "video_window("))
+        @test findfirst("draw_case", w)[1] < findfirst("using GLMakie", w)[1]                 # the drawing window first
+    end
+
     @testset "a run recorded: frames for a video" begin
         c   = block_case(; h=2.0, element="T3", plastic=false)
         B   = case_body(c)

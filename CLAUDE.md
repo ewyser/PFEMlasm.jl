@@ -136,6 +136,13 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   the axes (`drawing`: linking copies one axis's default 0…10 limits). Checked by driving it from code
   (`dump/video/window_check.jl`, CairoMakie, pictures) and in GLMakie (`window_gl.jl`: Play cycles ~10 frames/s). Not
   in the test suite (Makie is not a test dependency).
+- **The greeting** (asked for: ElastoPlasm's `welcome_log`, "the whole procedure for the slump problem"):
+  `welcome_log()` (`src/welcome.jl`, printed by `__init__`): `draw_case(slump_case())`, `run_case(case)`,
+  `using GLMakie`, `video_window(<folder>/frames.jld2)`, in that order. **GLMakie loaded before the drawing window
+  makes it hang** (both drive macOS's event loop; seen with the window's screenshots on cocoa: `draw_case` never
+  returned; without GLMakie it returned in 14 s); GLMakie loaded after it works in the same session (the video window
+  opened and closed). `draw_case` warns when GLMakie is loaded. Not checked: the hang when the user closes the window by
+  hand.
 - A step that does not converge runs to `itmax` (1e6) before it is split; near the collapse a T7straight block at
   h = 0.5 m ran 18 min in one such solve with no output (the user's first run of a drawn case); `itmax=100_000` splits
   sooner.

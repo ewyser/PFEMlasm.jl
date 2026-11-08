@@ -386,7 +386,7 @@ is, where needed.
   decision): no PFEM reference in `refs/PFEM` uses them (Delaunay and alpha shapes give triangles; ESPFEM2D's three quads
   per triangle are smoothing cells).
 - **Case files for the tests** (`test/case/`, asked for by the user: reproducible and editable by hand or in the window):
-  `slump/slump_case.toml` (`slump_case()`, elastic, plots off), `column/column_case.toml` (Coombs' column held by its
+  `slump/slump_case.toml` (`slump_case()`: Drucker–Prager, plots on; its options equal `slump_case()`'s, tested), `column/column_case.toml` (Coombs' column held by its
   sides, T6, ~100 elements) and `column/column_groups_case.toml` (the same held by three roller groups). The tests read
   only the files (written once from code; a comment header says what each is): the column's error 1.74e-6 (128 T6, a
   Delaunay mesh), and sides and groups giving the same held nodes and stresses bit for bit.
@@ -429,7 +429,8 @@ is, where needed.
   static state). `run_case` returns `(B, its)` or `(B, (; load, dynamic))`; `plot_steps` titles and names time steps
   (`time_<k>.png`). Tested on a short elastic block (T3, 0.1 s), not yet on a full plastic run from the window.
   `slump_case` (and `test/case/slump/slump_case.toml`) sets `t_end = 5` s, ElastoPlasm's `tep`, and `dt = 0.05` s; the
-  catalog's defaults (1 s, 0.05 s) are generic.
+  catalog's defaults (1 s, 0.05 s) are generic. `slump_case` is plastic Drucker–Prager by default (asked for; it was
+  elastic): the `dump/` scripts that relied on the elastic default now pass `plastic=false`.
   Demo (`dump/groups/footing.jl`), quasi-static von Mises block (h = 0.5, T7straight), both failed: a fixed footing on
   the top stops converging at g ≈ 8.33, a fixed base patch x ∈ [0, 4] m at g ≈ 6.69 (also with `diverge=Inf` and a
   200k cap, so not the new stop). Not investigated: likely the shear concentrating without bound where pinned and free

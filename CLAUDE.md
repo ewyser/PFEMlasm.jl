@@ -387,7 +387,7 @@ is, where needed.
   per triangle are smoothing cells).
 - **Groups of nodes** (branch `feat-node-groups`): picked on the Mesh page of `draw_case` (a click: the nearest vertex,
   `Spot`; a drag: a box, `Block`, or a lasso, `Polygon`), stored as shapes in `Layout.groups` with their kind in
-  `Settings.groups` (`[[group]]`, `[settings.groups]`); kinds `fixed`, `fixed x`, `fixed z` (`get_group_kinds`).
+  `Settings.groups` (`[[group]]`, `[settings.groups]`); kinds `fixed`, `roller` (`get_group_kinds`; a roller slides along x if its nodes spread wider in x than in z, else along z; first `fixed x`/`fixed z`, the user asked for roller/fixed, the direction implied by the nodes).
   `case_pins` finds the vertices (`PFEMDraw.group_members`, the window's rule), `Body.pins` keeps them per particle
   through every remesh (an added particle pinned where both its edge's ends are), `node_fixed` adds them to the sides'
   fixity (edge and bubble nodes: where all their vertices are pinned). The user chose that a group follows the material.

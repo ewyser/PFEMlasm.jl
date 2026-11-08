@@ -12,7 +12,7 @@ What PFEMlasm's drawing window offers, as plain data shaped like PFEMDraw's cata
   page shows it, the Physics page the others), `E` [Pa], `nu`, `rho0` [kg/m³], and for plasticity `c0` [Pa] and, for
   Drucker–Prager, `phi` [rad];
 - boundary kinds: `free`, `roller` (the normal component fixed), `fixed` (both);
-- group kinds, for nodes picked on the Mesh page (`get_group_kinds`): `fixed`, `fixed x`, `fixed z`;
+- group kinds, for nodes picked on the Mesh page (`get_group_kinds`): `fixed`, `roller`;
 - options: `mesh.element` (`get_elements`), `mesh.alpha` (the alpha shape's `α`), `mesh.remesh` (remesh below this
   smallest angle [°], 0 never), `material.law` (`hencky`, `hypoelastic`), `material.behaviour` (`elastic`,
   `plastic`), `material.model` (`VM`, `DP`), `solver.formulation` (`displacement`, `mixed`), `solver.gamma` (the mixed
@@ -31,7 +31,7 @@ function get_catalog()
                    Dict("key" => "phi", "label" => "φ [°]", "scale" => 180 / π, "default" => 20π / 180,
                         "show_if" => Dict("material.behaviour" => ["plastic"], "material.model" => ["DP"]))],
         "boundary" => Dict("kinds" => ["free", "roller", "fixed"], "colors" => ["#cccccc", "#4682b4", "#b22222"], "default" => "free"),
-        "group" => Dict("kinds" => first.(get_group_kinds()), "colors" => ["#b22222", "#4682b4", "#2e8b57"]),
+        "group" => Dict("kinds" => get_group_kinds(), "colors" => ["#b22222", "#4682b4"]),
         "options" => [Dict("key" => "mesh.element", "kind" => "menu", "values" => collect(string.(keys(els))),
                            "names" => [element_label(e) for e ∈ els], "default" => "T7"),
                       Dict("key" => "mesh.alpha", "label" => "α [h]", "values" => [1.0, 1.2, 1.5], "default" => 1.2, "min" => 0.9),
@@ -165,13 +165,13 @@ function case_mesh(case::Case)
 end
 
 """
-    get_group_kinds() -> Vector{Pair{String,SVector{2,Bool}}}
+    get_group_kinds() -> Vector{String}
 
-The kinds a group of picked nodes may be, in the order offered, and the components each fixes: `fixed` both, `fixed x`
-the horizontal one, `fixed z` the vertical one. (No roller: off a side, a group has no normal.)
+The kinds a group of picked nodes may be, in the order offered: `fixed` (both components held) and `roller` (one held:
+which one from how the group's nodes lie, `case_pins`).
 """
 function get_group_kinds()
-    return ["fixed" => SVector(true, true), "fixed x" => SVector(true, false), "fixed z" => SVector(false, true)]
+    return ["fixed", "roller"]
 end
 
 """
@@ -182,18 +182,31 @@ their kinds in `case.settings.groups`, `get_group_kinds`), found among `xv` as t
 (`PFEMDraw.group_members`: a `Spot`'s nearest vertex, a `Block`'s within round-off, a `Polygon`'s inside). Several
 groups add up. The particles keep their pins through every remesh (`Body`'s `pins`): a group follows the material.
 
+A `fixed` group holds both components. A `roller` group slides along the direction its nodes spread over most: wider in
+x than in z (nodes on a horizontal surface), z is held; otherwise (a vertical one) x is. A node's two components are
+held separately, so a roller slides along x or z only; a group along a slope takes the nearer one (a stated choice).
+
 # Throws
-- `ArgumentError`: when a group's kind is not one of `get_group_kinds()`.
+- `ArgumentError`: when a group's kind is not one of `get_group_kinds()`, or a roller group has fewer than two nodes
+  (no direction: use `fixed`).
 """
 function case_pins(case::Case, xv)
     pins  = fill(SVector(false, false), length(xv))
     tol   = 1.0e-9 * maximum(case.layout.L)
-    kinds = Dict(get_group_kinds())
     for g ∈ case.layout.groups
         kind = get(case.settings.groups, g.name, "")
-        haskey(kinds, kind) || throw(ArgumentError("group \"$(g.name)\": kind \"$kind\" is not one of $(first.(get_group_kinds()))"))
-        for k ∈ PFEMDraw.group_members(g.shape, xv; tol)
-            pins[k] = pins[k] .| kinds[kind]
+        kind ∈ get_group_kinds() || throw(ArgumentError("group \"$(g.name)\": kind \"$kind\" is not one of $(get_group_kinds())"))
+        ks = PFEMDraw.group_members(g.shape, xv; tol)
+        held = SVector(true, true)
+        if kind == "roller"
+            length(ks) ≥ 2 || throw(ArgumentError("group \"$(g.name)\": a roller needs at least two nodes to slide along; " *
+                                                  "it has $(length(ks)) (use fixed)"))
+            dx = maximum(k -> xv[k][1], ks) - minimum(k -> xv[k][1], ks)
+            dz = maximum(k -> xv[k][2], ks) - minimum(k -> xv[k][2], ks)
+            held = dx ≥ dz ? SVector(false, true) : SVector(true, false)
+        end
+        for k ∈ ks
+            pins[k] = pins[k] .| held
         end
     end
     return pins

@@ -252,26 +252,30 @@ const P = PFEMlasm
         @test Bp.fixed[at(Bp.mesh.x, (0.5, 2.0))] == SVector(true, true)          # between two pinned particles
         @test Bp.fixed[at(Bp.mesh.x, (1.5, 2.0))] == SVector(false, false)        # beside a free one
         @test_throws ArgumentError Body(TriMesh(xv, tri), vm, 1000.0; pins=pins[1:3])
-        # the elastic §4.3 block with its top centre particle pinned (a click) and its top right corner held in x (a box)
+        # the elastic §4.3 block: its top centre particle fixed (a click), a roller along its free face (a box: nodes on a
+        # vertical line, so x held) and a roller along part of its top (nodes on a horizontal line, so z held)
         c  = block_case(; h=1.0, plastic=false)
         l, s = c.layout, c.settings
-        gc = Case(Layout(; L=l.L, nel=l.nel, ni=l.ni, zones=l.zones,
-                           groups=[Zone("top", Spot([4.1, 8.2])), Zone("corner", Block([7.5, 7.5], [9.0, 9.0]))]),
-                  Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides, options=s.options, run=s.run,
-                             groups=Dict("top" => "fixed", "corner" => "fixed x")))
+        withgroups(groups, kinds) = Case(Layout(; L=l.L, nel=l.nel, ni=l.ni, zones=l.zones, groups),
+                                         Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides, options=s.options, run=s.run, groups=kinds))
+        gc = withgroups([Zone("top", Spot([4.1, 8.2])), Zone("wall", Block([7.9, 4.9], [8.1, 8.1])), Zone("strip", Block([0.9, 7.9], [2.1, 8.1]))],
+                        Dict("top" => "fixed", "wall" => "roller", "strip" => "roller"))
         B  = case_body(gc)
         xs = B.mesh.x[1:B.mesh.nv]
-        it = at(xs, (4.0, 8.0)); ic = at(xs, (8.0, 8.0))
-        @test B.pins[it] == SVector(true, true) && B.pins[ic] == SVector(true, false) && count(any, B.pins) == 2
+        it, ic, is = at(xs, (4.0, 8.0)), at(xs, (8.0, 8.0)), at(xs, (1.0, 8.0))
+        wall = findall(x -> abs(x[1] - 8.0) < 1e-9 && 4.9 ≤ x[2] ≤ 8.1, xs)
+        @test B.pins[it] == SVector(true, true) && B.pins[is] == SVector(false, true) && length(wall) ≥ 4
+        @test all(k -> B.pins[k] == SVector(true, false), wall)
+        n0 = count(any, B.pins)
         load!(B; G=10.0, lstps=2, verbose=false)
-        @test B.u[it] == zero(B.u[it]) && B.u[ic][1] == 0 && B.u[ic][2] < 0       # held; the corner still settles
+        @test B.u[it] == zero(B.u[it]) && B.u[ic][1] == 0 && B.u[ic][2] < 0 && B.u[is][2] == 0   # held; the rollers slide
         remesh!(B; smooth=0.2)                                                     # the pins follow the particles
         xs = B.mesh.x[1:B.mesh.nv]
-        @test B.pins[at(xs, B.u[it] + SVector(4.0, 8.0))] == SVector(true, true) && count(any, B.pins) == 2
+        @test B.pins[at(xs, B.u[it] + SVector(4.0, 8.0))] == SVector(true, true) && count(any, B.pins) ≥ n0
         back = case_body(load_case(save_case(joinpath(mktempdir(), "g.toml"), gc)))   # the groups in the case file
         @test back.fixed == case_body(gc).fixed
-        bad = Case(gc.layout, Settings(; zones=s.zones, groups=Dict("top" => "roller")))
-        @test_throws ArgumentError case_body(bad)
+        @test_throws r"roller needs at least two nodes" case_body(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "roller")))
+        @test_throws ArgumentError case_body(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "slider")))
     end
 
     @testset "implicit dynamics: mass, static limit, free fall, rigid motion, remesh" begin

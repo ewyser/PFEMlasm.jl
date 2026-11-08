@@ -369,7 +369,7 @@ is, where needed.
   `itmax` in the run); on T6straight it rarely inverts (once) and stalls to `itmax` instead (nine times, 200k each,
   ~2M iterations wasted against 120k accepted). Accepted steps take at most 11k (T6straight) and 14k (T7straight)
   iterations, so `itmax = 40_000` splits sooner: same run to the bit (6.044 m, same steps and iterations), 477 → 122 s
-  (both measured in the same session). Why T6straight stalls rather than inverts is not known (a guess: three
+  (one run each; the first 200k run took 351 s, so wall times vary by ~30%). Why T6straight stalls rather than inverts is not known (a guess: three
   quadrature points check `det F` at fewer places). Open: an `itmax` tied to the accepted steps' counts in `load!`.
 - **Plastic slump (`dump/plastic/`)**: `slump_case(; plastic=true)`, Drucker–Prager c₀ = 20 kPa, φ = 20° (base 7.5°), no
   softening (ElastoPlasm's default softens with a nonlocal regularisation PFEMlasm lacks); elastic static state

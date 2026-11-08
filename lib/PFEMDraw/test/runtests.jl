@@ -127,6 +127,28 @@ end
         @test_throws r"bcs, material" load_case(other)
         @test_throws ArgumentError load_case(g, other)
     end
+    @testset "groups of nodes: shapes, kinds, files, the editor's values (PFEM)" begin
+        zs = [Zone("base", Block([0, 0], [10, 2]))]
+        gs = [Zone("footing", Block([4, 1.5], [6, 2])), Zone("pin", Spot([0, 0])), Zone("lasso", Polygon([[0, 0], [1, 0], [0, 1]]))]
+        l  = Layout(; L=[10, 5], nel=[10, 5], zones=zs, groups=gs)
+        c  = Case(l, Settings(; groups=Dict("footing" => "fixed", "pin" => "fixed x")))
+        @test !inside(Spot([1, 1]), (1.0, 1.0)) && Spot([2, 1]).at == [2.0, 1.0]
+        @test_throws ArgumentError Spot([1, 2, 3])
+        @test_throws ArgumentError Layout(; L=[10, 5], nel=[10, 5], groups=[gs[1], gs[1]])           # names unique
+        @test_throws ArgumentError Case(l, Settings(; groups=Dict("raft" => "fixed")))                 # no such group
+        back = load_case(save_case(joinpath(mktempdir(), "g.toml"), c))                               # TOML round trip
+        @test [g.name for g ∈ back.layout.groups] == ["footing", "pin", "lasso"]
+        @test back.layout.groups[2].shape isa Spot && back.layout.groups[2].shape.at == [0.0, 0.0]
+        @test back.layout.groups[1].shape.lo == [4.0, 1.5] && back.layout.groups[3].shape isa Polygon
+        @test back.settings.groups == c.settings.groups && isempty(partition(back).regions[1].holes)   # zones untouched
+        cat = Catalog(Dict("group" => Dict("kinds" => ["fixed", "fixed x", "fixed z"], "colors" => ["#b22222", "#4682b4", "#2e8b57"])))
+        @test cat.groups == ["fixed", "fixed x", "fixed z"] && read_catalog(write_catalog(joinpath(mktempdir(), "c.toml"), cat)).groups == cat.groups
+        @test_throws ArgumentError Catalog(; groups=["fixed"], group_colors=["#000", "#111"])
+        e  = ED.Editor(c; pages=[ED.PhysicsPage()], catalog=cat)                                      # the window keeps them
+        ce = ED.current_case(e)
+        @test [g.name for g ∈ ce.layout.groups] == ["footing", "pin", "lasso"] && ce.layout.groups[1].shape.hi == [6.0, 2.0]
+        @test ce.settings.groups == c.settings.groups
+    end
     @testset "a 3D layout in its x–z plane" begin
         zones = [Zone("base", Block([0, 0], [20, 4])), Zone("wedge", Polygon([[0, 4], [20, 4], [0, 8]])), Zone("lens", Ball([14, 3], 1.5))]
         flat, slab = Layout(; L=[20, 10], nel=[20, 10], zones), Layout(; L=[20, 3, 10], nel=[20, 6, 10], zones)

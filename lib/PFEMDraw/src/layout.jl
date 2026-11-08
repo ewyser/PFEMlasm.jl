@@ -55,14 +55,17 @@ model extruded along y. The window and the functions that work in the x–z plan
 - `ni::Int`: points per cell and axis, where the window previews points and [`points`](@ref) samples (`1`: the cell
   centres).
 - `zones::Vector{Zone}`: the zones, in order (where they overlap, the later one wins), each with its own name.
+- `groups::Vector{Zone}`: groups of nodes picked in the window (PFEM), each a name and the shape picked: a
+  [`Block`](@ref) (a box), a [`Polygon`](@ref) (a lasso) or a [`Spot`](@ref) (a click, the node nearest to it). Their
+  kinds are in the settings (`groups`). Names unique among the groups.
 - `folder::String`: the folder the layout was created in (the window's Create…) or read from; `""` otherwise.
 
 # Constructors
-    Layout(; L, nel, ni=2, zones=[], folder="")
+    Layout(; L, nel, ni=2, zones=[], groups=[], folder="")
 
 # Throws
 - `ArgumentError`: when `L` and `nel` do not have 2 or 3 entries each, a size or count is not positive, or two zones
-  have the same name.
+  (or two groups) have the same name.
 
 # Examples
 ```jldoctest
@@ -84,9 +87,10 @@ struct Layout
     nel    :: Vector{Int}
     ni     :: Int
     zones  :: Vector{Zone}
+    groups :: Vector{Zone}                                   # PFEM
     folder :: String
 end
-function Layout(; L, nel, ni::Integer=2, zones=Zone[], folder="")
+function Layout(; L, nel, ni::Integer=2, zones=Zone[], groups=Zone[], folder="")
     L, nel = Float64.(collect(L)), Int.(collect(nel))
     length(L) == length(nel) && length(L) ∈ (2, 3) ||
         throw(ArgumentError("L and nel need 2 entries (x, z) or 3 (x, y, z) each"))
@@ -94,7 +98,10 @@ function Layout(; L, nel, ni::Integer=2, zones=Zone[], folder="")
     names = [z.name for z ∈ zones]
     twice = unique(filter(n -> count(==(n), names) > 1, names))
     isempty(twice) || throw(ArgumentError("zone names must be unique: $(join(twice, ", ")) used twice or more"))
-    return Layout(L, nel, Int(ni), collect(Zone, zones), String(folder))
+    names = [g.name for g ∈ groups]
+    twice = unique(filter(n -> count(==(n), names) > 1, names))
+    isempty(twice) || throw(ArgumentError("group names must be unique: $(join(twice, ", ")) used twice or more"))
+    return Layout(L, nel, Int(ni), collect(Zone, zones), collect(Zone, groups), String(folder))
 end
 
 """
@@ -114,9 +121,10 @@ several layouts whose zones have the same names, and one layout several sets of 
 - `options::Dict{String,Any}`: the options set, nested by the parts of their keys: `"solver.method"` is
   `options["solver"]["method"]`. Only the options ticked in the window are there.
 - `run::Dict{String,Any}`: the run settings, by key.
+- `groups::Dict{String,String}`: each group of nodes' kind (PFEM), by group name.
 
 # Constructors
-    Settings(; zones=Dict(), defaults=Dict(), sides=Dict(), options=Dict(), run=Dict())
+    Settings(; zones=Dict(), defaults=Dict(), sides=Dict(), options=Dict(), run=Dict(), groups=Dict())
 
 A zone's values may be given as a `Dict` or a `NamedTuple`: `zones=Dict("rock" => (; E=5e7))`.
 
@@ -139,12 +147,14 @@ struct Settings
     sides    :: Dict{String,String}
     options  :: Dict{String,Any}
     run      :: Dict{String,Any}
+    groups   :: Dict{String,String}                          # PFEM
 end
-function Settings(; zones=Dict(), defaults=Dict(), sides=Dict(), options=Dict(), run=Dict())
+function Settings(; zones=Dict(), defaults=Dict(), sides=Dict(), options=Dict(), run=Dict(), groups=Dict())
     s = Dict{String,String}(String(k) => String(v) for (k, v) ∈ pairs(sides))
     all(∈(side_names(3)), keys(s)) || throw(ArgumentError("the sides are $(side_names(3))"))
     z = Dict{String,Dict{String,Any}}(String(name) => zone_values(v) for (name, v) ∈ pairs(zones))
-    return Settings(z, string_keys(defaults), s, string_keys(options), string_keys(run))
+    g = Dict{String,String}(String(k) => String(v) for (k, v) ∈ pairs(groups))
+    return Settings(z, string_keys(defaults), s, string_keys(options), string_keys(run), g)
 end
 
 # a zone's values: numbers as Float64, lists of numbers as Vector{Float64}, anything else as given
@@ -177,8 +187,8 @@ end
 """
     check_settings(layout, settings) -> nothing
 
-Whether `settings` suit `layout`: values only for zones it has, and only the sides its domain has (no `"front"` or
-`"back"` in 2D). The functions that take both check it ([`draw`](@ref), [`save_layout`](@ref), [`property`](@ref)).
+Whether `settings` suit `layout`: values only for zones it has, kinds only for groups it has, and only the sides its
+domain has (no `"front"` or `"back"` in 2D). The functions that take both check it ([`draw`](@ref), [`save_layout`](@ref), [`property`](@ref)).
 
 # Throws
 - `ArgumentError`: when they do not.
@@ -186,6 +196,8 @@ Whether `settings` suit `layout`: values only for zones it has, and only the sid
 function check_settings(l::Layout, s::Settings)
     unknown = setdiff(keys(s.zones), [z.name for z ∈ l.zones])
     isempty(unknown) || throw(ArgumentError("settings for zones the layout does not have: $(join(sort(collect(unknown)), ", "))"))
+    unknown = setdiff(keys(s.groups), [g.name for g ∈ l.groups])
+    isempty(unknown) || throw(ArgumentError("settings for groups the layout does not have: $(join(sort(collect(unknown)), ", "))"))
     names = side_names(length(l.L))
     all(∈(names), keys(s.sides)) || throw(ArgumentError("the sides of a $(length(l.L))D layout are $(names)"))
     return nothing
@@ -200,11 +212,13 @@ function layout_dict(l::Layout)
         d["name"] = z.name
         d
     end
-    return Dict{String,Any}("domain" => Dict{String,Any}("L" => l.L, "nel" => l.nel, "ni" => l.ni), "zone" => zones)
+    d = Dict{String,Any}("domain" => Dict{String,Any}("L" => l.L, "nel" => l.nel, "ni" => l.ni), "zone" => zones)
+    isempty(l.groups) || (d["group"] = [merge(shape_dict(g.shape), Dict{String,Any}("name" => g.name)) for g ∈ l.groups])
+    return d
 end
 function settings_dict(s::Settings)
     d = Dict{String,Any}("zones" => s.zones, "defaults" => s.defaults, "sides" => s.sides, "options" => s.options,
-                         "run" => s.run)
+                         "run" => s.run, "groups" => s.groups)
     return Dict{String,Any}("settings" => filter(((_, v),) -> !isempty(v), d))
 end
 function write_toml(file, d)
@@ -222,6 +236,8 @@ Write `layout` to `file` as TOML, with its `settings` when given (one model per 
 - `[domain]`: `L`, `nel` and `ni`;
 - one `[[zone]]` table per zone: its `name` and its shape (`shape = "polygon"` with `vertices`, or `rings` for several
   outlines; `"block"` with `lo` and `hi`; `"ball"` with `centre` and `radius`);
+- one `[[group]]` table per group of nodes (PFEM): its `name` and its shape (as a zone's, or `shape = "spot"` with
+  `at`);
 - with settings, the tables [`save_settings`](@ref) writes.
 
 The folder is not written: it is where the file is.
@@ -273,7 +289,7 @@ end
 
 # the top-level tables of a layout file: the geometry, the settings, and an older file's settings at the top level
 function layout_tables()
-    return ("domain", "zone", "settings", "sides", "defaults", "options", "run")
+    return ("domain", "zone", "group", "settings", "sides", "defaults", "options", "run")
 end
 """
     load_layout(file) -> Layout
@@ -305,7 +321,11 @@ function load_layout(file::AbstractString)
         name = String(get(z, "name", "zone $i"))
         Zone(name, parse_shape(z, name))
     end
-    return Layout(; L, nel, ni=get(dom, "ni", 2), zones, folder=dirname(abspath(file)))
+    groups = map(enumerate(get(d, "group", []))) do (i, g)
+        name = String(get(g, "name", "group $i"))
+        Zone(name, parse_shape(g, name))
+    end
+    return Layout(; L, nel, ni=get(dom, "ni", 2), zones, groups, folder=dirname(abspath(file)))
 end
 
 """
@@ -322,7 +342,7 @@ function load_settings(file::AbstractString)
     if haskey(d, "settings")
         t = d["settings"]
         return Settings(; zones=get(t, "zones", Dict()), defaults=get(t, "defaults", Dict()), sides=get(t, "sides", Dict()),
-                          options=get(t, "options", Dict()), run=get(t, "run", Dict()))
+                          options=get(t, "options", Dict()), run=get(t, "run", Dict()), groups=get(t, "groups", Dict()))
     end
     zones = Dict{String,Any}()                               # an older layout file, or a file without settings
     shape = ("name", "shape", "vertices", "rings", "lo", "hi", "centre", "radius")   # a zone's keys; the others, its values

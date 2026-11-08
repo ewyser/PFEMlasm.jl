@@ -68,7 +68,7 @@ function Editor(c::Case; pages, catalog=nothing, check::Function=c -> default_ch
         throw(ArgumentError("the Mesh page needs the host's mesh(case) and element(case)"))   # PFEM
     status = Ref("")
     geometry = Geometry(c.layout; status)
-    values = isnothing(catalog) ? nothing : Values(c.settings, catalog, ids(geometry); status)
+    values = isnothing(catalog) ? nothing : Values(c.settings, catalog, ids(geometry); groups=c.layout.groups, status)
     e = Editor(; pages, page=1, geometry, values, check, save, load, mesh, element, title=String(title), status,
                points=isnothing(mesh))                      # PFEM: with a mesh, its vertices are the particles, not the lattice
     return fit!(e)
@@ -177,7 +177,14 @@ end
 
 # ---- the case drawn, and finishing
 
-current_layout(e::Editor) = current_layout(e.geometry)
+# PFEM: the geometry's layout with the groups of nodes picked (kept with the values; none without a catalog)
+function current_layout(e::Editor)
+    l = current_layout(e.geometry)
+    return isnothing(e.values) ? l : with_groups(l, e.values.groups)
+end
+function with_groups(l::Layout, groups)
+    return Layout(; L=l.L, nel=l.nel, ni=l.ni, zones=l.zones, groups, folder=l.folder)
+end
 function current_settings(e::Editor)
     isnothing(e.values) && return Settings()
     return current_settings(e.values, e.geometry.regions, isnothing(e.geometry.width) ? 2 : 3)
@@ -302,11 +309,11 @@ function load!(e::Editor, file)
     try
         c = e.load(file)
         drawn = any(p -> p isa LayoutPage, e.pages)
-        c = drawn ? c : Case(current_layout(e), c.settings)
+        c = drawn ? c : Case(with_groups(current_layout(e.geometry), c.layout.groups), c.settings)
         g = Geometry(c.layout; e.status)
         g.backdrop, g.picture = e.geometry.backdrop, e.geometry.picture   # the picture stays: the layout is drawn on it
         e.geometry = g
-        isnothing(e.values) || (e.values = Values(c.settings, e.values.catalog, ids(g); e.status))
+        isnothing(e.values) || (e.values = Values(c.settings, e.values.catalog, ids(g); groups=c.layout.groups, e.status))
         fit!(e)
         e.status[] = "Loaded $file"
     catch err

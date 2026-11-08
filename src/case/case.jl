@@ -452,8 +452,14 @@ the pages Layout, Physics, Mesh (the element picked and drawn, `element_preview`
 case = draw_case()            # the §4.3 block to start from
 B, its = run_case(case)
 ```
+
+Open it before `using GLMakie`: with GLMakie loaded first the window hung (a warning says so); loaded after, GLMakie
+works in the same session (`welcome_log`).
 """
 function draw_case(case::Case=block_case(); kwargs...)
+    if any(id -> id.name == "GLMakie", keys(Base.loaded_modules))
+        @warn "GLMakie is loaded: the drawing window may hang (both drive the event loop). Draw first, then `using GLMakie`."
+    end
     return PFEMDraw.draw(case; catalog=get_catalog(), check=check_case, mesh=mesh_preview, element=element_preview,
                          boundary=boundary_preview, title="PFEMlasm", kwargs...)
 end

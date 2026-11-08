@@ -47,12 +47,7 @@ Item {
                         text: "Measure a scale bar: click its two ends on the picture, then type its length. Or type the picture's width. The domain follows the picture, from the origin to its far corner (a negative lower-left corner crops it). Then draw the zones on it." } } }
             Label { text: "Lx [m]"; Layout.topMargin: 6 } TextField { text: page.d.domain.Lx; Layout.fillWidth: true; onEditingFinished: page.frame.act(() => Julia.set_field("Lx", text)) }
             Label { text: "Lz [m]" } TextField { text: page.d.domain.Lz; Layout.fillWidth: true; onEditingFinished: page.frame.act(() => Julia.set_field("Lz", text)) }
-            Label { text: "cell size h [m]" } TextField { text: page.d.domain.h; Layout.fillWidth: true; onEditingFinished: page.frame.act(() => Julia.set_field("h", text)) }
-            Label { text: "width y [m], 3D" } TextField { text: page.d.domain.width; placeholderText: "none: 2D"; Layout.fillWidth: true
-                onEditingFinished: page.frame.act(() => Julia.set_field("width", text)) }
-            Label { text: page.d.domain.nel; Layout.columnSpan: 2 }
-            Label { text: "points per cell" } ComboBox { model: page.d.domain.nis; currentIndex: page.d.domain.ni; Layout.fillWidth: true
-                onActivated: (i) => page.frame.act(() => Julia.set_ni(i)) }
+            // PFEM: no cell size, points per cell or 3D width: the mesh follows each zone's number of elements (Mesh page)
         }
         GridLayout { Layout.fillWidth: true; columns: 3; columnSpacing: 8; Layout.topMargin: 8
             Label { text: "Zones"; font.bold: true; Layout.columnSpan: 3 }
@@ -95,7 +90,7 @@ Item {
                 CheckBox { text: "snap shapes"; checked: page.d.zones.shapes; onToggled: page.frame.act(() => Julia.snapping("shapes", checked)) } }
         }
         Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; opacity: 0.6
-            text: "Domain: drag the white handle, off its upper-right corner, or type its size; a width extrudes the drawing along y (blank: 2D). + New zone: draw a polygon (click vertices; first vertex or Enter: close), a rectangle (two corners), a triangle (three corners) or a circle (centre, then a point on it). Click inside a zone to select it. Drag a vertex (its coordinates are then typed above), a circle's centre or its handle; click an edge to insert a vertex, right-click one to delete it; Backspace/Esc: undo the last vertex / cancel; Cmd/Ctrl+Z: undo. A new zone is cut out of the zones under it (later zones win where they still overlap). Pan: drag the empty canvas, the middle button or two fingers; zoom: scroll or pinch; Fit view recentres." }
+            text: "Domain: drag the white handle, off its upper-right corner, or type its size. + New zone: draw a polygon (click vertices; first vertex or Enter: close), a rectangle (two corners), a triangle (three corners) or a circle (centre, then a point on it). Click inside a zone to select it. Drag a vertex (its coordinates are then typed above), a circle's centre or its handle; click an edge to insert a vertex, right-click one to delete it; Backspace/Esc: undo the last vertex / cancel; Cmd/Ctrl+Z: undo. A new zone is cut out of the zones under it (later zones win where they still overlap). Pan: drag the empty canvas, the middle button or two fingers; zoom: scroll or pinch; Fit view recentres." }
         Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: page.d.zones.summary }
     } }
 

@@ -4,7 +4,7 @@
 # everything here is testable without one. Coordinates are data coordinates (x, z in m) unless named `px`.
 
 """
-    Editor(case; pages, catalog=nothing, check, save, load, mesh=nothing, title="PFEMDraw")
+    Editor(case; pages, catalog=nothing, check, save, load, mesh=nothing, element=nothing, title="PFEMDraw")
 
 The state of a drawing window on `case` (a `Case`: a layout and its settings), showing `pages` (`AbstractPage`s, in
 order) with what `catalog` (a `Catalog`, or a `Dict` shaped like its TOML) offers. `draw` and `assign` make one.
@@ -18,8 +18,9 @@ order) with what `catalog` (a `Catalog`, or a `Dict` shaped like its TOML) offer
   (`(; errors, warnings, info)`, string lists), `save(case, folder)` what **Create…** writes (it returns the case
   written, which the window returns; anything else: the case as drawn), `load(file)` the case "Start from a file…"
   reads (a window without the Layout page takes its settings, on its own layout).
-- PFEM: `mesh::Union{Nothing,Function}`: the host's mesh of a case, for the Mesh page (`MeshPage`); `nothing` without
-  one.
+- PFEM: `mesh::Union{Nothing,Function}`: the host's mesh of a case, for the Mesh page (`MeshPage`), made on request
+  (`generate_mesh!`, the page's **Generate mesh**); `nothing` without one. `element::Union{Nothing,Function}`: the
+  host's description of a case's element, drawn on the Mesh page (cheap: no mesh).
 - `title::String`: the window's title.
 - `view::NTuple{4,Float64}`: the visible area (x0, x1, z0, z1); `grab`: the point grabbed while panning; `clicked`:
   the zone pressed in, selected on release unless the press became a pan.
@@ -44,6 +45,7 @@ Base.@kwdef mutable struct Editor
     load     :: Function
     title    :: String
     mesh     :: Union{Nothing,Function}                        = nothing   # PFEM: the host's mesh of a case
+    element  :: Union{Nothing,Function}                        = nothing   # PFEM: the host's element of a case
     view     :: NTuple{4,Float64}                              = (0.0, 1.0, 0.0, 1.0)   # x0, x1, z0, z1
     grab     :: Union{Nothing,Vector{Float64}}                 = nothing   # panning: the point grabbed, kept under the cursor
     clicked  :: Union{Nothing,Tuple{Int,NTuple{4,Float64}}}    = nothing   # the zone pressed in, and the view then
@@ -57,16 +59,17 @@ Base.@kwdef mutable struct Editor
     finished :: Bool                                           = false
 end
 function Editor(c::Case; pages, catalog=nothing, check::Function=c -> default_check(c.layout), save::Function=default_save,
-                load::Function=load_case, mesh=nothing, title::AbstractString="PFEMDraw")
+                load::Function=load_case, mesh=nothing, element=nothing, title::AbstractString="PFEMDraw")
     pages = collect(AbstractPage, pages)
     isempty(pages) && throw(ArgumentError("a window needs a page"))
     any(needs_values, pages) && isnothing(catalog) &&
         throw(ArgumentError("the pages $(join(page_label.(filter(needs_values, pages)), ", ")) need a catalog: what zones, sides and options offer"))
-    any(p -> p isa MeshPage, pages) && isnothing(mesh) && throw(ArgumentError("the Mesh page needs the host's mesh(case)"))   # PFEM
+    any(p -> p isa MeshPage, pages) && (isnothing(mesh) || isnothing(element)) &&
+        throw(ArgumentError("the Mesh page needs the host's mesh(case) and element(case)"))   # PFEM
     status = Ref("")
     geometry = Geometry(c.layout; status)
     values = isnothing(catalog) ? nothing : Values(c.settings, catalog, ids(geometry); status)
-    e = Editor(; pages, page=1, geometry, values, check, save, load, mesh, title=String(title), status,
+    e = Editor(; pages, page=1, geometry, values, check, save, load, mesh, element, title=String(title), status,
                points=isnothing(mesh))                      # PFEM: with a mesh, its vertices are the particles, not the lattice
     return fit!(e)
 end
@@ -216,13 +219,34 @@ function checks(e::Editor)
     end
 end
 """
-    case_mesh(editor) -> NamedTuple
+    case_mesh(editor) -> NamedTuple or nothing
 
-PFEM: the host's mesh of the edited case (`editor.mesh`), cached until the case changes; `(; error)` when it fails.
+PFEM: the host's mesh of the edited case (`editor.mesh`) as last generated (`generate_mesh!`): `nothing` before,
+`(; stale=true)` once the case has changed since, `(; error)` when it failed.
 """
 function case_mesh(e::Editor)
-    return cached!(e, :mesh, case_key(e)) do
-        try e.mesh(current_case(e)) catch err
+    c = get(e.cache, :mesh, nothing)
+    isnothing(c) && return nothing
+    c[1] == case_key(e) || return (; stale=true)
+    return c[2]
+end
+"""
+    generate_mesh!(editor)
+
+PFEM: the Mesh page's **Generate mesh**: the host's mesh of the edited case, kept until the case changes (`case_mesh`).
+"""
+function generate_mesh!(e::Editor)
+    m = try e.mesh(current_case(e)) catch err
+        (; error=sprint(showerror, err))
+    end
+    e.cache[:mesh] = (case_key(e), m)
+    e.status[] = haskey(m, :error) ? "Mesh not generated: $(m.error)" : "Mesh generated."
+    return e
+end
+"PFEM: the host's description of the edited case's element (`editor.element`), cached until the case changes."
+function case_element(e::Editor)
+    return cached!(e, :element, case_key(e)) do
+        try e.element(current_case(e)) catch err
             (; error=sprint(showerror, err))
         end
     end

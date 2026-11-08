@@ -437,7 +437,7 @@ end
         @test values(e) == Dict("E" => 5e7, "phi" => 30π/180)
         ED.set_page!(e, :physics); @test occursin("φ [°]", ED.panel_json(e)) && occursin("default 1.0", ED.panel_json(e))   # E's default, in MPa
         ED.set_default!(e.values, "E", "2"); @test e.values.defaults["E"] == 2e6 && occursin("default 2.0", ED.panel_json(e))   # the default, set
-        @test ED.current_settings(e).defaults["E"] == 2e6 && occursin("\"catalog\":\"catalog: 1.0\"", ED.panel_json(e))
+        @test ED.current_settings(e).defaults["E"] == 2e6
         ED.undo!(e); @test !haskey(e.values.defaults, "E"); ED.redo!(e)                             # an undo step (Physics: the values)
         ED.set_default!(e.values, "E", ""); @test !haskey(e.values.defaults, "E") && ED.current_settings(e).defaults["E"] == 1e6   # blank: the catalog's
         ED.set_option!(e.values, "model.kind", 2); @test e.values.options["model"]["kind"] == "cohesive"

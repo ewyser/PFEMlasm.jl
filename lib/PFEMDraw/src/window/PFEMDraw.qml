@@ -46,6 +46,11 @@ ApplicationWindow {
                 function clipInside(c, rs) { zone(c, rs); c.clip() }
                 function clipOutside(c, rs) { zone(c, rs); c.rect(-10, -10, width + 20, height + 20); c.clip() }
                 function applies(c, zs, k) { for (var i = 0; i < zs[k].later.length; i++) clipOutside(c, zs[zs[k].later[i]].rings) }
+                // PFEM: the domain (pixels: x0, z0, x1, z1), kept for the overlay; zones are drawn inside it only (the mesh is)
+                property var dom: null
+                function clipDomain(c) { if (dom) { c.beginPath(); c.rect(dom[0], dom[3], dom[2] - dom[0], dom[1] - dom[3]); c.clip() } }
+                function clipOutDomain(c) { if (dom) { c.beginPath(); c.rect(dom[0], dom[3], dom[2] - dom[0], dom[1] - dom[3])
+                    c.rect(-10, -10, width + 20, height + 20); c.clip() } }
                 onPaint: {
                     var s = JSON.parse(Julia.background(width, height))
                     var c = getContext("2d")
@@ -69,8 +74,8 @@ ApplicationWindow {
                     c.strokeRect(s.domain[0], s.domain[3], s.domain[2] - s.domain[0], s.domain[1] - s.domain[3])
                     for (var k = 0; k < s.sides.length; k++) seg(c, [s.sides[k].seg], s.sides[k].color, 4)
                     // the zones' fills, each where it applies (the selected one stronger), then the points to be created over them
-                    c.fillRule = Qt.OddEvenFill
-                    for (var f = 0; f < s.fills.length; f++) { c.save(); applies(c, s.fills, f); c.globalAlpha = s.fills[f].selected ? 0.35 : 0.12
+                    c.fillRule = Qt.OddEvenFill; dom = s.domain
+                    for (var f = 0; f < s.fills.length; f++) { c.save(); clipDomain(c); applies(c, s.fills, f); c.globalAlpha = s.fills[f].selected ? 0.35 : 0.12
                         zone(c, s.fills[f].rings); c.fillStyle = s.fills[f].color; c.fill(); c.restore() }
                     c.globalAlpha = 1.0
                     for (var q = 0; q < s.points.length; q++) { c.fillStyle = s.points[q].color; var xy = s.points[q].xy; c.beginPath()
@@ -103,6 +108,8 @@ ApplicationWindow {
                         for (var z = 0; z < zs.length; z++) if (!zs[z].selected) order.push(z)
                         for (var z2 = 0; z2 < zs.length; z2++) if (zs[z2].selected) order.push(z2)
                         for (var o = 0; o < order.length; o++) { var k = order[o], zn = zs[k], sel = zn.selected
+                            c.save(); canvas.clipOutDomain(c); c.strokeStyle = zn.color; c.lineWidth = 1; c.setLineDash([3, 4])   // PFEM: outside the domain, faint
+                            c.globalAlpha = 0.35; canvas.zone(c, zn.rings); c.stroke(); c.restore(); c.save(); canvas.clipDomain(c)
                             c.strokeStyle = zn.color; c.fillStyle = zn.color; c.lineWidth = 1.5; c.setLineDash([5, 4]); c.globalAlpha = sel ? 0.8 : 0.4
                             for (var i = 0; i < zn.later.length; i++) { c.save(); canvas.clipInside(c, zs[zn.later[i]].rings)
                                 canvas.zone(c, zn.rings); c.stroke(); c.restore() }
@@ -112,7 +119,7 @@ ApplicationWindow {
                                 for (var b = 0; b < bounds.length; b++) { canvas.zone(c, bounds[b])
                                     c.globalAlpha = 0.3; c.lineWidth = 16; c.stroke(); c.globalAlpha = 1.0; c.lineWidth = 6; c.stroke() } }
                             else { canvas.zone(c, zn.rings); c.globalAlpha = 0.7; c.stroke() }
-                            c.restore()
+                            c.restore(); c.restore()
                             var r = sel ? 5 : 3, hs = zn.handles; c.globalAlpha = sel ? 1.0 : 0.6
                             for (var v = 0; v < hs.length; v++) { c.fillRect(hs[v][0] - r, hs[v][1] - r, 2*r, 2*r)
                                 if (sel) { c.strokeStyle = "white"; c.lineWidth = 1.5; c.strokeRect(hs[v][0] - r, hs[v][1] - r, 2*r, 2*r) } }
@@ -184,6 +191,7 @@ ApplicationWindow {
                     Repeater { model: win.panel.tabs; TabButton { text: modelData } }
                 }
                 Button { text: "Start from a file…"; onClicked: loadDialog.open()                 // what the window edits, replaced
+                    visible: win.panel.tab === 0                                 // PFEM: on the first page only
                     ToolTip.visible: hovered; ToolTip.text: "open a file and start from what it holds" }
                 Label { text: win.panel.status; wrapMode: Text.WordWrap; Layout.fillWidth: true }
                 Loader { id: page; Layout.fillWidth: true; Layout.fillHeight: true }

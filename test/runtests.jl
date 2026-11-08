@@ -153,7 +153,8 @@ const P = PFEMlasm
         @test length(check_case(bad).errors) == 1                          # mixed needs a P2+ element
         PD = P.PFEMDraw                                                     # the window's Mesh page, as a user drives it
         e  = PD.Editor(c; pages=[PD.LayoutPage(), PD.PhysicsPage(), PD.MeshPage(), PD.OptionsPage(), PD.CreatePage()],
-                       catalog=get_catalog(), check=check_case, mesh=mesh_preview)
+                       catalog=get_catalog(), check=check_case, mesh=mesh_preview,
+                       element=element_preview)
         PD.set_page!(e, :mesh)
         d = PD.page_json(PD.MeshPage(), e)
         @test d.error == "" && length(d.element.nodes) == 7 && length(d.element.points) == 7 && isempty(d.element.pressure)
@@ -162,8 +163,38 @@ const P = PFEMlasm
         d = PD.page_json(PD.MeshPage(), e)
         @test length(d.element.points) == 6 && length(d.element.pressure) == 3
         @test P.case_element(PD.current_case(e)) isa T7StraightElement
+        @test d.state == "none" && isnothing(PD.page_background(PD.MeshPage(), e, PD.transform(e, 800.0, 600.0)))   # meshed on request only
+        PD.page_calls(PD.MeshPage()).generate_mesh                          # (registered for QML)
+        PD.generate_mesh!(e); @test PD.page_json(PD.MeshPage(), e).state == "ready"
         bg = PD.page_background(PD.MeshPage(), e, PD.transform(e, 800.0, 600.0))
         @test length(bg.vertices) == 2length(xv) && length(bg.bubble) == 2size(tri, 2)
         @test occursin("\"mesh\":{", PD.background_json(e, 800.0, 600.0))
+        d = PD.page_json(PD.MeshPage(), e)                                  # each zone's number of elements, set there
+        @test length(d.zones) == 1 && d.zones[1].value == "128"
+        PD.page_calls(PD.MeshPage()).set_elements                           # (registered for QML)
+        PD.set_prop!(e.values, e.geometry.regions[1].id, "mesh.elements", "300")
+        @test PD.page_json(PD.MeshPage(), e).state == "stale" && isnothing(PD.page_background(PD.MeshPage(), e, PD.transform(e, 800.0, 600.0)))
+        n = size(case_mesh(PD.current_case(e))[2], 2)
+        @test 0.9 * 300 ≤ n ≤ 1.15 * 300
+        @test all(f -> !startswith(f.key, "mesh."), [PD.field(e.values.catalog.zone, r.key) for r ∈ PD.page_json(PD.PhysicsPage(), e).props])
+        # two zones meshed at different sizes keep them through a remesh (each particle's spacing)
+        two = Case(Layout(; L=[8.0, 4.0], nel=[8, 4], ni=1, zones=[Zone("coarse", Block([0.0, 0.0], [4.0, 4.0])),
+                                                                     Zone("fine", Block([4.0, 0.0], [8.0, 4.0]))]),
+                   Settings(; zones=Dict("coarse" => Dict("mesh.elements" => 32), "fine" => Dict("mesh.elements" => 200)),
+                              sides=Dict("bottom" => "fixed")))
+        xv, tri, zone, sp = case_mesh(two)
+        @test 0.85 * 32 ≤ count(==(1), zone) ≤ 1.15 * 32 && 0.9 * 200 ≤ count(==(2), zone) ≤ 1.15 * 200
+        Bt = case_body(two)
+        remesh!(Bt; smooth=0.0)
+        right = count(x -> x[1] > 4.0 + 1e-9, Bt.mesh.x[1:Bt.mesh.nv])
+        @test right > 3 * count(x -> x[1] < 4.0 - 1e-9, Bt.mesh.x[1:Bt.mesh.nv])   # the fine zone keeps more particles
+        # a circle centred on the base, drawn over the block (which it cuts): its point at sin(π) lay 4e-16 m above the
+        # base, and the refinement never ended (the window froze)
+        click!(e, x, z) = (PD.move!(e, x, z); PD.press!(e, x, z); PD.release!(e))
+        e = PD.Editor(block_case(); pages=[PD.LayoutPage(), PD.MeshPage()], catalog=get_catalog(), check=check_case, mesh=mesh_preview,
+                       element=element_preview)
+        PD.new_zone!(e.geometry, :circle); click!(e, 6.0, 0.0); click!(e, 9.0, 0.0)
+        xv, tri, zone = case_mesh(PD.current_case(e))
+        @test all(x -> x[2] ≥ 0, xv) && count(==(2), zone) > 100
     end
 end

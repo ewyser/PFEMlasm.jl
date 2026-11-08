@@ -2,13 +2,14 @@
 # in code. PFEMlasm gives the settings their meaning (the catalog, `get_catalog`), meshes the zones, and builds the body
 # and the run from them.
 export Layout, Settings, Case, Zone, Polygon, Block, Ball, save_case, load_case
-export get_catalog, case_option, case_mesh, case_body, run_case, check_case, mesh_preview, draw_case, block_case
+export get_catalog, case_option, case_mesh, case_body, run_case, check_case, mesh_preview, element_preview, draw_case, block_case
 
 """
     get_catalog() -> Dict
 
 What PFEMlasm's drawing window offers, as plain data shaped like PFEMDraw's catalog TOML:
-- zone properties (SI; shown scaled): `E` [Pa], `nu`, `rho0` [kg/m³], and for plasticity `c0` [Pa] and, for
+- zone properties (SI; shown scaled): `mesh.elements` (about how many triangles the zone is meshed with: the Mesh
+  page shows it, the Physics page the others), `E` [Pa], `nu`, `rho0` [kg/m³], and for plasticity `c0` [Pa] and, for
   Drucker–Prager, `phi` [rad];
 - boundary kinds: `free`, `roller` (the normal component fixed), `fixed` (both);
 - options: `mesh.element` (`get_elements`), `mesh.alpha` (the alpha shape's `α`), `mesh.remesh` (remesh below this
@@ -21,7 +22,8 @@ function get_catalog()
     els = get_elements()
     plastic = Dict("material.behaviour" => ["plastic"])
     return Dict(
-        "zone" => [Dict("key" => "E", "label" => "E [MPa]", "scale" => 1.0e-6, "default" => 1.0e6),
+        "zone" => [Dict("key" => "mesh.elements", "kind" => "integer", "label" => "elements", "default" => 200, "min" => 1),
+                   Dict("key" => "E", "label" => "E [MPa]", "scale" => 1.0e-6, "default" => 1.0e6),
                    Dict("key" => "nu", "label" => "ν", "default" => 0.3),
                    Dict("key" => "rho0", "label" => "ρ₀ [kg/m³]", "default" => 1000.0),
                    Dict("key" => "c0", "label" => "c₀ [kPa]", "scale" => 1.0e-3, "default" => 2.0e4, "show_if" => plastic),
@@ -32,14 +34,14 @@ function get_catalog()
                            "names" => [element_label(e) for e ∈ els], "default" => "T7"),
                       Dict("key" => "mesh.alpha", "label" => "α [h]", "values" => [1.0, 1.2, 1.5], "default" => 1.2, "min" => 0.9),
                       Dict("key" => "mesh.remesh", "label" => "remesh below [°]", "values" => [0.0, 20.0, 90.0], "default" => 20.0, "min" => 0.0),
-                      Dict("key" => "material.law", "kind" => "menu", "values" => ["hencky", "hypoelastic"], "default" => "hencky"),
-                      Dict("key" => "material.behaviour", "kind" => "menu", "values" => ["elastic", "plastic"], "default" => "elastic"),
-                      Dict("key" => "material.model", "kind" => "menu", "values" => ["VM", "DP"],
+                      Dict("key" => "material.law", "label" => "law", "kind" => "menu", "values" => ["hencky", "hypoelastic"], "default" => "hencky"),
+                      Dict("key" => "material.behaviour", "label" => "behaviour", "kind" => "menu", "values" => ["elastic", "plastic"], "default" => "elastic"),
+                      Dict("key" => "material.model", "label" => "model", "kind" => "menu", "values" => ["VM", "DP"],
                            "names" => ["von Mises", "Drucker–Prager"], "default" => "VM"),
-                      Dict("key" => "solver.formulation", "kind" => "menu", "values" => ["displacement", "mixed"], "default" => "displacement"),
+                      Dict("key" => "solver.formulation", "label" => "formulation", "kind" => "menu", "values" => ["displacement", "mixed"], "default" => "displacement"),
                       Dict("key" => "solver.gamma", "label" => "γ / G (mixed)", "values" => [3.0, 10.0, 30.0], "default" => 10.0, "min" => 0.0),
-                      Dict("key" => "plot.status", "kind" => "menu", "values" => ["on", "off"], "default" => "on"),
-                      Dict("key" => "plot.what", "kind" => "list", "values" => collect(string.(keys(get_quantities()))),
+                      Dict("key" => "plot.status", "label" => "plots", "kind" => "menu", "values" => ["on", "off"], "default" => "on"),
+                      Dict("key" => "plot.what", "label" => "fields", "kind" => "list", "values" => collect(string.(keys(get_quantities()))),
                            "names" => [q.name for q ∈ get_quantities()], "default" => ["p", "ϵp"])],
         "run" => [Dict("key" => "G", "label" => "g [m/s²]", "default" => 9.81, "min" => 0.0),
                   Dict("key" => "lstps", "kind" => "integer", "label" => "load steps", "default" => 10, "min" => 1)])
@@ -69,47 +71,95 @@ function zone_value(case::Case, k::Int, key::String)
     return Float64(PFEMDraw.field(PFEMDraw.Catalog(get_catalog()).zone, key).default)
 end
 
-# the case's element and its typical element size, `h = min(L ./ nel)` (the layout's grid)
+# the case's element
 function case_element(case::Case)
     return getfield(get_elements(), Symbol(case_option(case, "mesh.element")))
 end
-function case_h(case::Case)
-    l = case.layout
-    length(l.L) == 2 || throw(ArgumentError("PFEMlasm is 2D (x–z): this layout is $(length(l.L))D"))
-    return minimum(l.L ./ l.nel)
+
+"""
+    zone_sizes(case, p=partition(case)) -> (; h, area, N)
+
+Each zone's element size `h = √(2A/N)` [m], from its area `A` where it applies (the partition's regions, holes taken
+out) and its number of elements `N` (the zone value `mesh.elements`): a right triangle of legs `h` has area `h²/2`.
+"""
+function zone_sizes(case::Case, p=PFEMDraw.partition(case; background=false))
+    nz   = length(case.layout.zones)
+    area = zeros(nz)
+    for r ∈ p.regions
+        r.zone > 0 || continue
+        area[r.zone] += abs(PFEMDraw.signed_area(p.vertices, r.outer)) -
+                        sum(hole -> abs(PFEMDraw.signed_area(p.vertices, hole)), r.holes; init=0.0)
+    end
+    N = [max(1.0, zone_value(case, k, "mesh.elements")) for k ∈ 1:nz]
+    return (; h=sqrt.(2 .* area ./ N), area, N)
 end
 
 """
-    case_mesh(case) -> (xv, tri, zone)
+    case_mesh(case) -> (xv, tri, zone, spacing)
 
 The zones meshed: the partition of the layout into disjoint regions (`PFEMDraw.partition`, without the background), its
 edges as constraints of a Delaunay triangulation (DelaunayTriangulation.jl), refined (Ruppert's refinement, its
-`refine!`) to triangles of area at most `h²/2` and angles of at least 25°, `h` the layout's cell size; the triangles
-outside every zone dropped. `xv` the vertices (the particles), `tri` 3 × elements, `zone` each element's zone (its
-centroid's, `zone_at`). Interfaces between zones and the zones' outlines are edges of the mesh. The sizes and the
-angle are a stated choice; the insertion order is seeded, so the mesh is reproducible.
+`refine!`) until each zone's triangles have an area of at most `a`, and angles of at least 25°; the triangles outside
+every zone dropped. `a` starts at the zone's `h²/2` (`zone_sizes`: its area over its `mesh.elements`), but the refinement
+stops below that bound (1.5 times the elements asked on the §4.3 block), so the zone is meshed again with `a` scaled by
+the count it got over the count asked: then within about 10% of `mesh.elements`. `xv` the
+vertices (the particles), `tri` 3 × elements, `zone` each element's zone (its centroid's, `zone_at`), `spacing` each
+particle's: the smallest `h` of the zones around it (what the remesh keeps, `remesh!`). Interfaces between zones and the
+zones' outlines are edges of the mesh. The area rule and the angle are a stated choice; the insertion order is seeded,
+so the mesh is reproducible.
 """
 function case_mesh(case::Case)
-    h   = case_h(case)
+    length(case.layout.L) == 2 || throw(ArgumentError("PFEMlasm is 2D (x–z): this layout is $(length(case.layout.L))D"))
     p   = PFEMDraw.partition(case; background=false)
     isempty(p.regions) && throw(ArgumentError("no zone to mesh: draw a zone"))
-    pts = [(v[1], v[2]) for v ∈ p.vertices]
+    zs  = zone_sizes(case, p)
+    hz  = zs.h
+    L   = case.layout.L
+    tol = 1.0e-9 * maximum(L)
+    side(x, l) = abs(x) < tol ? 0.0 : abs(x - l) < tol ? Float64(l) : Float64(x)
+    # a vertex within round-off of a side put on it: a circle's point at sin(π) = 1.2e-16 r left a sliver between the
+    # side and the zone's edge, which the refinement split without end
+    pts = [(side(v[1], L[1]), side(v[2], L[2])) for v ∈ p.vertices]
     seg = Set{NTuple{2,Int}}(minmax(a, b) for (a, b) ∈ p.edges)
-    tri = triangulate(pts; segments=seg, rng=Random.Xoshiro(0))
-    refine!(tri; max_area=h^2 / 2, min_angle=25.0, rng=Random.Xoshiro(0))
-    P   = get_points(tri)
-    keep, zone = NTuple{3,Int}[], Int[]
-    for T ∈ each_solid_triangle(tri)
+    function centroid(P, T)
         i, j, k = triangle_vertices(T)
-        c = ((P[i][1] + P[j][1] + P[k][1]) / 3, (P[i][2] + P[j][2] + P[k][2]) / 3)
-        z = PFEMDraw.zone_at(case, c)
-        z == 0 && continue
-        push!(keep, (i, j, k)); push!(zone, z)
+        return ((P[i][1] + P[j][1] + P[k][1]) / 3, (P[i][2] + P[j][2] + P[k][2]) / 3)
     end
+    function mesh(amax)                                      # the triangulation refined to each zone's area bound
+        tri = triangulate(copy(pts); segments=copy(seg), rng=Random.Xoshiro(0))   # refine! adds to both
+        function coarse(tri, T)
+            P = get_points(tri)
+            z = PFEMDraw.zone_at(case, centroid(P, T))
+            z == 0 && return false
+            i, j, k = triangle_vertices(T)
+            return abs((P[j][1] - P[i][1]) * (P[k][2] - P[i][2]) - (P[k][1] - P[i][1]) * (P[j][2] - P[i][2])) / 2 > amax[z]
+        end
+        cap = 10 * round(Int, sum(zs.N)) + 1000   # vertices: ~5 times what the counts asked need
+        refine!(tri; min_angle=25.0, custom_constraint=coarse, max_points=cap, rng=Random.Xoshiro(0))
+        num_solid_vertices(tri) ≥ cap && throw(ArgumentError("the mesh did not converge ($cap vertices): " *
+                                                               "zones' edges nearly touch or meet at a very small angle"))
+        P = get_points(tri)
+        keep, zone = NTuple{3,Int}[], Int[]
+        for T ∈ each_solid_triangle(tri)
+            z = PFEMDraw.zone_at(case, centroid(P, T))
+            z == 0 && continue
+            push!(keep, triangle_vertices(T)); push!(zone, z)
+        end
+        return P, keep, zone
+    end
+    amax = hz .^ 2 ./ 2
+    _, _, zone = mesh(amax)                                  # once, then scaled to the count asked
+    amax = [amax[k] * max(1, count(==(k), zone)) / zs.N[k] for k ∈ eachindex(amax)]
+    P, keep, zone = mesh(amax)
     used = sort(unique(Iterators.flatten(keep)))
     id   = Dict(v => n for (n, v) ∈ enumerate(used))
     xv   = [SVector{2,Float64}(P[i][1], P[i][2]) for i ∈ used]
-    return xv, [id[keep[e][r]] for r ∈ 1:3, e ∈ eachindex(keep)], zone
+    t    = [id[keep[e][r]] for r ∈ 1:3, e ∈ eachindex(keep)]
+    sp   = fill(Inf, length(xv))
+    for e ∈ eachindex(keep), r ∈ 1:3
+        sp[t[r, e]] = min(sp[t[r, e]], hz[zone[e]])
+    end
+    return xv, t, zone, sp
 end
 
 # a node's fixed components from the domain's sides it lies on: a roller side fixes the normal component, a fixed one
@@ -144,7 +194,7 @@ from its zone (`E`, `nu`, `rho0`, `c0`, `phi`; `material.model`), the elastic la
 fixed by the sides they lie on (`roller`: the normal component, `fixed`: both).
 """
 function case_body(case::Case)
-    xv, tri, _ = case_mesh(case)
+    xv, tri, _, sp = case_mesh(case)
     mesh  = TriMesh(xv, tri; element=case_element(case))
     law   = case_option(case, "material.law") == "hypoelastic" ? HypoelasticSolid() : HenckySolid()
     dp    = case_option(case, "material.model") == "DP"
@@ -159,7 +209,7 @@ function case_body(case::Case)
         return zone_value(case, max(PFEMDraw.zone_at(case, (x[1], x[2])), 1), "rho0")
     end
     isempty(zones) && throw(ArgumentError("no zone"))
-    return Body(mesh, model, density; law, fixed=case_fixity(case))
+    return Body(mesh, model, density; law, fixed=case_fixity(case), spacing=sp)
 end
 
 """
@@ -167,7 +217,7 @@ end
 
 The case solved: its body (`case_body`) under self-weight `G` in `lstps` load steps (`load!`), elastic or plastic
 (`material.behaviour`), displacement or mixed (`solver.formulation`, `γ = solver.gamma · G_max`), remeshed below the
-smallest angle `mesh.remesh` with the alpha shape's `mesh.alpha` and the layout's cell size as `h`; with `plot.status`
+smallest angle `mesh.remesh` with the alpha shape's `mesh.alpha` and each particle's zone's element size as spacing; with `plot.status`
 on and a Makie backend loaded, the quantities `plot.what` shown after each step and saved in the case's folder
 (`plot_steps`). `kwargs` go to `load!`, over these.
 """
@@ -187,15 +237,16 @@ function run_case(case::Case; kwargs...)
     its   = load!(B; G=Float64(case_option(case, "G")), lstps=Int(case_option(case, "lstps")),
                   plastic=case_option(case, "material.behaviour") == "plastic", mixed, γ,
                   remesh_angle=Float64(case_option(case, "mesh.remesh")), α=Float64(case_option(case, "mesh.alpha")),
-                  h=case_h(case), after, kwargs...)
+                  after, kwargs...)
     return B, its
 end
 
 """
     check_case(case) -> (; errors, warnings, info)
 
-What the drawing window's Create page lists: an error for the mixed formulation on an element without a pressure (T3,
-T6) or for nothing to mesh; the mesh's numbers.
+What the drawing window's Create page lists, without meshing (the Mesh page meshes on request): an error for the
+mixed formulation on an element without a pressure (T3, T6), for a 3D layout or for nothing to mesh; each zone's
+number of elements asked and its element size.
 """
 function check_case(case::Case)
     errors, warnings, info = String[], String[], String[]
@@ -204,8 +255,14 @@ function check_case(case::Case)
         push!(errors, "the mixed formulation needs a P2+ element (T7 or T7straight), not $(element_label(el))")
     end
     try
-        xv, tri, _ = case_mesh(case)
-        push!(info, "$(size(tri, 2)) elements of $(element_label(el)), $(length(xv)) particles")
+        length(case.layout.L) == 2 || throw(ArgumentError("PFEMlasm is 2D (x–z): this layout is $(length(case.layout.L))D"))
+        p = PFEMDraw.partition(case; background=false)
+        isempty(p.regions) && throw(ArgumentError("no zone to mesh: draw a zone"))
+        zs = zone_sizes(case, p)
+        push!(info, "$(round(Int, sum(zs.N))) elements of $(element_label(el)) asked")
+        for (k, z) ∈ enumerate(case.layout.zones)
+            push!(info, "$(z.name): $(round(Int, zs.N[k])) elements, h ≈ $(round(zs.h[k]; sigdigits=3)) m")
+        end
     catch err
         push!(errors, sprint(showerror, err))
     end
@@ -213,14 +270,31 @@ function check_case(case::Case)
 end
 
 """
+    element_preview(case) -> NamedTuple
+
+What the drawing window's Mesh page draws of the case's element (PFEMDraw's `MeshPage`, its `element` hook), without
+meshing: its name, a few lines, its nodes on the reference triangle, its quadrature points, and the discontinuous linear
+pressure's three points when the formulation is mixed (where it is drawn, not nodes).
+"""
+function element_preview(case::Case)
+    el   = case_element(case)
+    ip   = quadrature_rule(el, Float64)
+    kind = ["corner", "corner", "corner", "edge", "edge", "edge", "bubble"]
+    mix  = case_option(case, "solver.formulation") == "mixed" && has_pressure(el)
+    return (; label=element_label(el), text=element_text(el),
+              nodes=[(n[1], n[2], kind[a]) for (a, n) ∈ enumerate(reference_nodes(el))],
+              points=[(ip.ξ[q], ip.η[q]) for q ∈ eachindex(ip.ω)],
+              pressure=mix ? [(1 / 6, 1 / 6), (2 / 3, 1 / 6), (1 / 6, 2 / 3)] : Tuple{Float64,Float64}[])
+end
+
+"""
     mesh_preview(case) -> NamedTuple
 
-What the drawing window's Mesh page shows (PFEMDraw's `MeshPage`): the case's mesh (`case_mesh`) with its element's
-edge and bubble nodes, the element on its reference triangle (nodes, quadrature points, and the discontinuous linear
-pressure's three points when the formulation is mixed: where it is drawn, not nodes), and the mesh's numbers.
+What the drawing window's Mesh page shows once **Generate mesh** is clicked (PFEMDraw's `MeshPage`, its `mesh` hook):
+the case's mesh (`case_mesh`) with its element's edge and bubble nodes, and its numbers.
 """
 function mesh_preview(case::Case)
-    xv, tri, _ = case_mesh(case)
+    xv, tri, zone, _ = case_mesh(case)
     el   = case_element(case)
     m    = TriMesh(xv, tri; element=el)
     ne   = size(tri, 2)
@@ -228,23 +302,20 @@ function mesh_preview(case::Case)
     nb   = NN == 7 ? ne : 0
     edge = NN ≥ 6 ? m.x[m.nv+1:end-nb] : SVector{2,Float64}[]
     ip   = quadrature_rule(el, Float64)
-    kind = ["corner", "corner", "corner", "edge", "edge", "edge", "bubble"]
-    mix  = case_option(case, "solver.formulation") == "mixed" && has_pressure(el)
-    element = (; label=element_label(el), text=element_text(el),
-                 nodes=[(n[1], n[2], kind[a]) for (a, n) ∈ enumerate(reference_nodes(el))],
-                 points=[(ip.ξ[q], ip.η[q]) for q ∈ eachindex(ip.ω)],
-                 pressure=mix ? [(1 / 6, 1 / 6), (2 / 3, 1 / 6), (1 / 6, 2 / 3)] : Tuple{Float64,Float64}[])
-    info = ["$ne elements, $(m.nv) vertices (particles), $(length(m.x)) nodes, $(ne * length(ip.ω)) quadrature points",
-            "h = $(round(case_h(case); sigdigits=4)) m; smallest angle $(round(min_angle(m); digits=1))°"]
+    zs   = zone_sizes(case)
+    info = ["$ne elements, $(m.nv) vertices (particles), $(length(m.x)) nodes, $(ne * length(ip.ω)) quadrature points;" *
+            " smallest angle $(round(min_angle(m); digits=1))°";
+            ["$(z.name): $(count(==(k), zone)) elements (asked $(round(Int, zs.N[k]))), h = $(round(zs.h[k]; sigdigits=3)) m"
+             for (k, z) ∈ enumerate(case.layout.zones)]]
     return (; vertices=[collect(v) for v ∈ xv], triangles=[tri[:, e] for e ∈ 1:ne], edge=[collect(v) for v ∈ edge],
-              bubble=[collect(v) for v ∈ m.x[end-nb+1:end]], element, info)
+              bubble=[collect(v) for v ∈ m.x[end-nb+1:end]], info)
 end
 
 """
     draw_case(case=block_case(); kwargs...) -> Case or nothing
 
 PFEMDraw's window on a case, with PFEMlasm's catalog (`get_catalog`), checks (`check_case`) and mesh (`mesh_preview`):
-the pages Layout, Physics, Mesh (the element picked and drawn, the mesh on the canvas), Options and Create. `kwargs` go to
+the pages Layout, Physics, Mesh (the element picked and drawn, `element_preview`; the mesh on the canvas once generated), Options and Create. `kwargs` go to
 `PFEMDraw.draw` (`shots`, `startdir`, …).
 
 # Examples
@@ -254,20 +325,22 @@ B, its = run_case(case)
 ```
 """
 function draw_case(case::Case=block_case(); kwargs...)
-    return PFEMDraw.draw(case; catalog=get_catalog(), check=check_case, mesh=mesh_preview, title="PFEMlasm", kwargs...)
+    return PFEMDraw.draw(case; catalog=get_catalog(), check=check_case, mesh=mesh_preview, element=element_preview,
+                         title="PFEMlasm", kwargs...)
 end
 
 """
     block_case(; h=0.5, element="T7", plastic=true) -> Case
 
 Sutcliffe et al.'s §4.3 block (2026): an 8 × 8 m block on a smooth base (roller) beside a symmetry plane (roller), in a
-20 × 10 m domain with cells of `h`, von Mises with `c₀ = 20` kPa (the Lode reading), `E = 1` MPa, `ν = 0.3`,
+20 × 10 m domain, meshed at element size `h` (`2·64/h²` elements), von Mises with `c₀ = 20` kPa (the Lode reading), `E = 1` MPa, `ν = 0.3`,
 `ρ₀ = 1000` kg/m³, `g = 10` m/s² in 10 load steps.
 """
 function block_case(; h::Real=0.5, element::AbstractString="T7", plastic::Bool=true)
     layout = Layout(; L=[20.0, 10.0], nel=[round(Int, 20 / h), round(Int, 10 / h)], ni=1,
                       zones=[Zone("block", Block([0.0, 0.0], [8.0, 8.0]))])
-    settings = Settings(; zones=Dict("block" => Dict("E" => 1.0e6, "nu" => 0.3, "rho0" => 1000.0, "c0" => 2.0e4)),
+    settings = Settings(; zones=Dict("block" => Dict("mesh.elements" => round(Int, 2 * 64 / h^2), "E" => 1.0e6, "nu" => 0.3,
+                                                     "rho0" => 1000.0, "c0" => 2.0e4)),
                           sides=Dict("left" => "roller", "bottom" => "roller"),
                           options=Dict("mesh" => Dict("element" => element),
                                        "material" => Dict("behaviour" => plastic ? "plastic" : "elastic")),

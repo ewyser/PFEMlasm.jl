@@ -10,7 +10,7 @@ module PFEMlasm
 
 using LinearAlgebra, StaticArrays
 import Adapt.@adapt_structure as @adapt_struct
-import DelaunayTriangulation: triangulate, refine!, get_points, each_solid_triangle, triangle_vertices
+import DelaunayTriangulation: triangulate, refine!, get_points, each_solid_triangle, triangle_vertices, num_solid_vertices
 import PFEMDraw
 import PFEMDraw: Layout, Settings, Case, Zone, Polygon, Block, Ball, save_case, load_case
 import Random
@@ -38,5 +38,9 @@ include(joinpath(@__DIR__, "post", "field.jl"))
 
 # cases: drawn in PFEMDraw's window (lib/PFEMDraw, a copy of EasyDraw) or written; meshed, built and run
 include(joinpath(@__DIR__, "case", "case.jl"))
+
+# the window's first use compiled ahead (PrecompileTools)
+using PrecompileTools: @setup_workload, @compile_workload
+include(joinpath(@__DIR__, "precompile.jl"))
 
 end

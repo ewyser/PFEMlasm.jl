@@ -49,7 +49,7 @@ cutting it out of an earlier zone leaves that zone the slivers between them and 
 later, still wins (32 sides: fewer vertices to edit; their number changes no point).
 """
 function zone_rings(rg::DrawnRegion)
-    iscircle(rg) && return [[rg.centre .+ rg.radius .* [cos(2π*j/32), sin(2π*j/32)] for j ∈ 0:31]]
+    iscircle(rg) && return [[rg.centre .+ rg.radius .* reverse(collect(sincospi(j/16))) for j ∈ 0:31]]   # PFEM: sincospi, exact zeros at the quarters
     return polygon_rings(shape_of(rg))
 end
 # a zone's bounding box (x0, x1, z0, z1) [m], and whether two boxes overlap

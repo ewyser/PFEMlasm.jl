@@ -23,7 +23,7 @@ end
     alpha_triangles(xv, α, h) -> Matrix{Int}
 
 The Delaunay triangulation of the points `xv` (DelaunayTriangulation.jl), without the triangles whose circumradius
-exceeds `α·h` (`h` the particles' initial spacing): the alpha shape that recovers the body's outline from its
+exceeds `α·h` (`h` the particles' spacing, one value or one per point: then the mean of the triangle's three): the alpha shape that recovers the body's outline from its
 particles, as PFEM does (Zhang, Sloan & Oñate 2018, Fig 4; ESPFEM2D's `mesh/mesh_alpha_shape.m`; after
 Edelsbrunner & Mücke 1994, not yet in `refs/`); the circumradius test is Cremonesi et al.'s scheme as Zhang et al.
 (2013, Comput Geotech 54:133, §2.1) describe it. `remesh!`'s `α = 1.2` is theirs (§2.1.1: 0.9–1.3 gives the boundaries
@@ -33,7 +33,7 @@ anticlockwise. The insertion order's random generator
 is seeded, so that a remesh is reproducible: where four particles lie on a circle (a regular grid) either diagonal is
 Delaunay, and an unseeded run picked one at random (the §4.3 block remeshed every step varied by 2e-5 between runs).
 """
-function alpha_triangles(xv::Vector{SVector{2,T2}}, α::Real, h::Real) where {T2}
+function alpha_triangles(xv::Vector{SVector{2,T2}}, α::Real, h::Union{Real,AbstractVector}) where {T2}
     tri  = triangulate([(p[1], p[2]) for p ∈ xv]; rng=Random.Xoshiro(0))   # seeded: cocircular points (a square
                                                                           # grid) have two Delaunay diagonals
     keep = NTuple{3,Int}[]
@@ -43,7 +43,8 @@ function alpha_triangles(xv::Vector{SVector{2,T2}}, α::Real, h::Real) where {T2
         A2 = cross2(b - a, c - a)
         A2 > 0 || continue
         R  = norm(b - c) * norm(c - a) * norm(a - b) / (2A2)  # abc / (4 area)
-        R ≤ α * h && push!(keep, (i, j, k))
+        hT = h isa Real ? h : (h[i] + h[j] + h[k]) / 3
+        R ≤ α * hT && push!(keep, (i, j, k))
     end
     return [keep[e][r] for r ∈ 1:3, e ∈ eachindex(keep)]
 end
@@ -60,9 +61,12 @@ function body_mass(B)
 end
 
 """
-    remesh!(B; α=1.2, h, smooth=0.2, rmin=0.5, lmax=1.5) -> B
+    remesh!(B; α=1.2, h=B.spacing, smooth=0.2, rmin=0.5, lmax=1.5) -> B
 
-Rebuild `B`'s mesh from its particles (the vertices, `B.mesh.x[1:nv]`):
+Rebuild `B`'s mesh from its particles (the vertices, `B.mesh.x[1:nv]`), with `h` their spacing: one value, or one per
+particle (`B.spacing`, a zone's element size from `case_mesh`), where every threshold below takes the mean of the
+particles concerned, so that zones meshed at different sizes keep them; `B.spacing` follows the particles (an added one
+takes the mean of its edge's):
 1. optional Laplacian smoothing of a vertex closer than `smooth·h` to another (ESPFEM2D's `mesh/mesh_lap_smoothing.m`,
    threshold 0.2; 0 = off);
 2. one of two vertices joined by an edge shorter than `rmin·h` removed (the one with fewer fixed components);
@@ -97,7 +101,7 @@ Carried: the elastic strain (`vol`, `dev`), the Kirchhoff stress (`p`, `dev`), t
 constitutive model (the containing old element's). Vertices left in no triangle by the alpha shape keep their position
 and take no part until a later remesh includes them.
 """
-function remesh!(B; α::Real=1.2, h::Real, smooth::Real=0.2, rmin::Real=0.5, lmax::Real=1.5)
+function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5, lmax::Real=1.5)
     T2   = eltype(eltype(B.mesh.x))
     old  = B.mesh
     nv   = old.nv
@@ -118,39 +122,42 @@ function remesh!(B; α::Real=1.2, h::Real, smooth::Real=0.2, rmin::Real=0.5, lma
     end
     fits = [p1_fit(geo, e, state_fields(B, geo, e)) for e ∈ 1:neo]   # 3 × 17 coefficients about the element's centroid
     xv = old.x[1:nv]
+    hv = h isa Real ? fill(T2(h), nv) : T2.(h)
+    length(hv) == nv && all(>(0), hv) || throw(ArgumentError("remesh!: h must be positive, one value or one per particle ($nv)"))
     if smooth > 0
-        laplacian_smooth!(xv, old, T2(smooth * h), B.fixity)
+        laplacian_smooth!(xv, old, T2(smooth) .* hv, B.fixity)
     end
     keep = trues(nv)                                      # 2. too close: drop one
     for e ∈ 1:neo, (i, j) ∈ ((1, 2), (2, 3), (3, 1))
         a, b = old.e2n[i, e], old.e2n[j, e]
-        keep[a] && keep[b] && norm(xv[a] - xv[b]) < rmin * h || continue
+        keep[a] && keep[b] && norm(xv[a] - xv[b]) < rmin * (hv[a] + hv[b]) / 2 || continue
         keep[count(B.fixity(xv[a])) ≥ count(B.fixity(xv[b])) ? b : a] = false
     end
     ids = findall(keep)                                   # new vertex k is old vertex ids[k] (0: added)
     xk  = xv[ids]
     uk  = B.u[ids]
+    hk  = hv[ids]
     k   = zeros(Int, nv)                                  # old vertex → new
     k[ids] .= eachindex(ids)
     long = Set{Tuple{Int,Int}}()                          # 3. the old mesh's stretched edges: split
     for e ∈ 1:neo, (i, j) ∈ ((1, 2), (2, 3), (3, 1))
         a, b = k[old.e2n[i, e]], k[old.e2n[j, e]]
-        a > 0 && b > 0 && norm(xk[a] - xk[b]) > lmax * h && push!(long, minmax(a, b))
+        a > 0 && b > 0 && norm(xk[a] - xk[b]) > lmax * (hk[a] + hk[b]) / 2 && push!(long, minmax(a, b))
     end
     for (a, b) ∈ long
-        push!(xk, (xk[a] + xk[b]) / 2); push!(uk, (uk[a] + uk[b]) / 2); push!(ids, 0)
+        push!(xk, (xk[a] + xk[b]) / 2); push!(uk, (uk[a] + uk[b]) / 2); push!(hk, (hk[a] + hk[b]) / 2); push!(ids, 0)
     end
-    tri = alpha_triangles(xk, α, h)                       # 4.
+    tri = alpha_triangles(xk, α, hk)                      # 4.
     mids = Dict{Tuple{Int,Int},Nothing}()                 # still too long: split
     for e ∈ axes(tri, 2), (i, j) ∈ ((1, 2), (2, 3), (3, 1))
         a, b = tri[i, e], tri[j, e]
-        norm(xk[a] - xk[b]) > lmax * h && (mids[minmax(a, b)] = nothing)
+        norm(xk[a] - xk[b]) > lmax * (hk[a] + hk[b]) / 2 && (mids[minmax(a, b)] = nothing)
     end
     if !isempty(mids)
         for (a, b) ∈ keys(mids)
-            push!(xk, (xk[a] + xk[b]) / 2); push!(uk, (uk[a] + uk[b]) / 2); push!(ids, 0)
+            push!(xk, (xk[a] + xk[b]) / 2); push!(uk, (uk[a] + uk[b]) / 2); push!(hk, (hk[a] + hk[b]) / 2); push!(ids, 0)
         end
-        tri = alpha_triangles(xk, α, h)
+        tri = alpha_triangles(xk, α, hk)
     end
     mesh = TriMesh(xk, tri; element=old.element)
     curved = !is_straight(old.element)            # a straight element's nodes stay on its edges
@@ -197,6 +204,7 @@ function remesh!(B; α::Real=1.2, h::Real, smooth::Real=0.2, rmin::Real=0.5, lma
     B.mesh, B.ϵ, B.τ, B.ϵp, B.J, B.ρ₀, B.cmp = mesh, ϵ, τ, ϵp, J, ρ₀, cmp
     B.fixed = SVector{2,Bool}[B.fixity(x) for x ∈ mesh.x]
     B.u     = u
+    B.spacing = hk
     return B
 end
 
@@ -220,7 +228,7 @@ end
     return SVector(d[1] - m, d[2] - m, d[3] - m, d[4], d[5], d[6])
 end
 
-# move a vertex closer than `dmin` to another one to the mean of its neighbours (fixed components kept)
+# move a vertex closer than its `dmin` to another one to the mean of its neighbours (fixed components kept)
 function laplacian_smooth!(xv, mesh::TriMesh, dmin, fixity)
     nv  = length(xv)
     nbr = [Int[] for _ ∈ 1:nv]
@@ -230,7 +238,7 @@ function laplacian_smooth!(xv, mesh::TriMesh, dmin, fixity)
     end
     for i ∈ 1:nv
         isempty(nbr[i]) && continue
-        minimum(j -> norm(xv[j] - xv[i]), nbr[i]) < dmin || continue
+        minimum(j -> norm(xv[j] - xv[i]), nbr[i]) < dmin[i] || continue
         c  = sum(xv[j] for j ∈ unique(nbr[i])) / length(unique(nbr[i]))
         fx = fixity(xv[i])
         xv[i] = SVector(fx[1] ? xv[i][1] : c[1], fx[2] ? xv[i][2] : c[2])

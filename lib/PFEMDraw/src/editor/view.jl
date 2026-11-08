@@ -134,7 +134,7 @@ function background_json(e::Editor, w, h)
     tx, tz = nice_tick(x1 - x0), nice_tick(z1 - z0)
     ticks = (; x=[(; px=P(v, z0)[1], label=string(round(v; sigdigits=6))) for v ∈ ceil(x0/tx)*tx:tx:x1],
                z=[(; py=P(x0, v)[2], label=string(round(v; sigdigits=6))) for v ∈ ceil(z0/tz)*tz:tz:z1])
-    title = "$(num(L[1])) × $(num(L[2])) m, $(nel[1]) × $(nel[2]) cells, $(ni)×$(ni) points per cell"
+    title = "$(num(L[1])) × $(num(L[2])) m"                  # PFEM: no cells or points per cell (the mesh follows the zones)
     return json((; box=collect(t.box), sub, el, domain=[P(0, 0); P(L[1], L[2])], sides, fills, points=pts, mesh, backdrop, ticks, title))
 end
 function overlay_json(e::Editor, w, h)

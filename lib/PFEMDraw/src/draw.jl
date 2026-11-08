@@ -26,8 +26,8 @@ changing it, see [`assign`](@ref). See [Drawing in the window](@ref). The first 
   ([`save_case`](@ref)).
 - `load`: what "Start from a file…" opens: `load(file)` returns a layout ([`load_layout`](@ref) by default) or a case
   ([`load_case`](@ref)).
-- PFEM: `mesh`: for a case, the host's mesh of it, `mesh(case)`, which adds the **Mesh** page (`MeshPage`): the element
-  picked and drawn, the mesh on the canvas.
+- PFEM: `mesh`, `element`: for a case, the host's mesh of it, `mesh(case)`, and its element, `element(case)`, which
+  add the **Mesh** page (`MeshPage`): the element picked and drawn, the mesh on the canvas once generated.
 - `title`: the window's title.
 - `shots`: `(dir, pages)`: instead of waiting, save a picture of each listed page (`:layout`, `:physics`, `:mesh`,
   `:options`, `:create`) into `dir` (`layout.png`, …) and close. For tests and documentation, offscreen
@@ -54,10 +54,11 @@ function draw(; L=[10.0, 5.0], nel=[20, 10], ni::Integer=2, kwargs...)
     return draw(Layout(; L, nel, ni); kwargs...)
 end
 function draw(c::Case; catalog, check::Function=c -> default_check(c.layout), save::Function=default_save,
-              load::Function=load_case, mesh=nothing, title::AbstractString="PFEMDraw", shots=nothing, startdir=pwd())
+              load::Function=load_case, mesh=nothing, element=nothing, title::AbstractString="PFEMDraw", shots=nothing,
+              startdir=pwd())
     pages = isnothing(mesh) ? [LayoutPage(), PhysicsPage(), OptionsPage(), CreatePage()] :   # PFEM: and Mesh, with a mesh
                               [LayoutPage(), PhysicsPage(), MeshPage(), OptionsPage(), CreatePage()]
-    e = Editor(c; pages, catalog, check, save, load, mesh, title)
+    e = Editor(c; pages, catalog, check, save, load, mesh, element, title)
     window(e; shots, startdir)
     return e.result
 end

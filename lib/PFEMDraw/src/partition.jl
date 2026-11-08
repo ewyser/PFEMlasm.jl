@@ -32,7 +32,7 @@ end
 function outlines(s::AbstractShape, ngon)
     s isa Polygon && return polygon_rings(s)
     s isa Block && length(s.lo) == 2 && return [[[s.lo[1], s.lo[2]], [s.hi[1], s.lo[2]], [s.hi[1], s.hi[2]], [s.lo[1], s.hi[2]]]]
-    s isa Ball && length(s.centre) == 2 && return [[s.centre .+ s.radius .* [cos(2π*j/ngon), sin(2π*j/ngon)] for j ∈ 0:ngon-1]]
+    s isa Ball && length(s.centre) == 2 && return [[s.centre .+ s.radius .* reverse(collect(sincospi(2j/ngon))) for j ∈ 0:ngon-1]]   # PFEM: sincospi, exact zeros at the quarters
     throw(ArgumentError("a partition is made of x–z polygons, blocks and balls, not of a $(nameof(typeof(s))) like this one"))
 end
 # the signed area of an outline, a loop of vertex indices (counterclockwise: positive)

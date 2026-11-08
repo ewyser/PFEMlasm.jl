@@ -11,6 +11,7 @@ Item {
     required property var frame
     property var d: frame.panel.data
     property color ink: frame.palette.text                  // the window's text colour (dark mode too)
+    property bool busy: false                               // meshing
     onDChanged: diagram.requestPaint()
     ScrollView { anchors.fill: parent; contentWidth: availableWidth; clip: true
     ColumnLayout { width: parent.width
@@ -46,8 +47,23 @@ Item {
                   "<font color='#c43c6a'>✕</font> quadrature point &nbsp; <font color='#e0782b'>○</font> pressure (per element)" }
         Label { text: page.d.element ? page.d.element.label : ""; font.bold: true; Layout.topMargin: 4 }
         Label { text: page.d.element ? page.d.element.text.join("\n") : ""; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+        Label { text: "Elements per zone"; font.bold: true; Layout.topMargin: 8; visible: page.d.zones.length > 0 }
+        Repeater { model: page.d.zones                         // each zone's number of elements (blank: the default)
+            delegate: RowLayout { Layout.fillWidth: true
+                Rectangle { width: 14; height: 14; radius: 3; color: modelData.color }
+                Label { text: modelData.name; Layout.preferredWidth: 120 }
+                TextField { text: modelData.value; placeholderText: modelData.default; Layout.fillWidth: true
+                    onEditingFinished: page.frame.act(() => Julia.set_elements(index, text)) } } }
         Label { text: "Mesh"; font.bold: true; Layout.topMargin: 8 }
-        Label { text: page.d.info; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+        // PFEM: meshing only when asked; "Meshing…" is painted first (a timer: Julia holds the window while it meshes)
+        RowLayout { Layout.fillWidth: true
+            Button { id: generate; text: page.busy ? "Meshing…" : "Generate mesh"; highlighted: page.d.state !== "ready"
+                enabled: !page.busy && page.d.state !== "ready"
+                onClicked: { page.busy = true; meshing.start() } }
+            BusyIndicator { running: page.busy; visible: page.busy; Layout.preferredHeight: generate.height; Layout.preferredWidth: generate.height } }
+        Timer { id: meshing; interval: 50; onTriggered: { page.frame.act(() => Julia.generate_mesh()); page.busy = false } }
+        Label { text: page.d.info; wrapMode: Text.WordWrap; Layout.fillWidth: true
+            color: page.d.state === "error" ? "firebrick" : page.ink; opacity: page.d.state === "ready" ? 1.0 : 0.7 }
         Label { text: "The mesh's vertices are the particles; the canvas shows the elements, their edge and bubble nodes."
             opacity: 0.6; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.topMargin: 6 }
     } }

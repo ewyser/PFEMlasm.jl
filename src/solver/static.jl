@@ -19,14 +19,16 @@ load steps (updated Lagrangian: each step's configuration is the reference of th
 - `fixed ::Vector{SVector{2,Bool}}`: per node, whether each displacement component is held at zero.
 - `u ::Vector{SVector{2,T2}}`: the total displacement of each node [m].
 - `fixity ::FX`: `x -> SVector{2,Bool}`, a node's fixed components from its position; applied again after a remesh.
+- `spacing ::Vector{T2}`: each particle's (vertex's) spacing [m], what the remesh keeps (`remesh!`); NaN until set
+  (`case_body` sets each zone's element size, `load!(B; h)` one value).
 
 Mutable: a remesh (`remesh!`) replaces the mesh and the quadrature-point arrays. `T2` is the float type, `M` the mesh's
 type, `ST` the strain's, `CM` the constitutive model's, `EL` the elastic law's, `FX` the fixity function's.
 
 # Constructors
-- `Body(mesh, model, ρ₀; law=HenckySolid(), fixed=x -> SVector(false, false))`: `model` and `ρ₀` are values, or
-  functions of a quadrature point's position (zones); `fixed(x)` gives a node's fixed components; the element is the
-  mesh's (`TriMesh(…; element)`).
+- `Body(mesh, model, ρ₀; law=HenckySolid(), fixed=x -> SVector(false, false), spacing=nothing)`: `model` and `ρ₀`
+  are values, or functions of a quadrature point's position (zones); `fixed(x)` gives a node's fixed components;
+  `spacing` the particles' (one per vertex); the element is the mesh's (`TriMesh(…; element)`).
 """
 mutable struct Body{T2,M,ST,CM,EL,FX}
     mesh  ::M
@@ -40,9 +42,10 @@ mutable struct Body{T2,M,ST,CM,EL,FX}
     fixed ::Vector{SVector{2,Bool}}
     u     ::Vector{SVector{2,T2}}
     fixity::FX
+    spacing::Vector{T2}
 end
 
-function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVector(false, false)) where {T2}
+function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVector(false, false), spacing=nothing) where {T2}
     geo  = Geometry(mesh)
     function at(v, x)
         return v isa Function ? v(x) : v
@@ -54,7 +57,8 @@ function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVe
     τ    = fill(zero(KirchhoffStress{T2}), sz)
     fx   = SVector{2,Bool}[fixed(x) for x ∈ mesh.x]
     return Body{T2,typeof(mesh),eltype(ϵ),eltype(cmp),typeof(law),typeof(fixed)}(mesh, ϵ, τ, zeros(T2, sz), ones(T2, sz), ρ,
-                                                                                 cmp, law, fx, zeros(SVector{2,T2}, length(mesh.x)), fixed)
+                                                                                 cmp, law, fx, zeros(SVector{2,T2}, length(mesh.x)), fixed,
+                                                                                 isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing))
 end
 
 # the strain a law stores: Hencky's logarithmic strain; the hypoelastic law's, unused (it updates the stress)
@@ -370,7 +374,7 @@ end
 
 Self-weight in `lstps` uniform load steps, `g = (k/lstps)·G` downwards along z, as ElastoPlasm's
 `elastoquasistatic!`; the iterations of each accepted step (`relax!`, `kwargs` passed on). Before each step, PFEM's
-remesh (`remesh!`, with `α`, `h` the particles' initial spacing and `smooth`) when the smallest element angle is below
+remesh (`remesh!`, with `α`, `smooth` and the particles' spacing: `B.spacing`, or `h` if given, which sets it) when the smallest element angle is below
 `remesh_angle` degrees (ESPFEM2D's criterion, 20° there; 0 = never, 90 = every step). A step that `relax!` does not
 accept (an iterate inverted an element, or no convergence within `itmax`) is discarded and split in two, at most
 `split` times in a row (then an `ErrorException`): near the collapse load a small load increment can slide material
@@ -383,7 +387,9 @@ sooner.
 """
 function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, remesh_angle::Real=0, α::Real=1.2, h::Real=0,
                smooth::Real=0.2, after=nothing, verbose::Bool=true, kwargs...) where {T2}
-    remesh_angle > 0 && h ≤ 0 && throw(ArgumentError("load!: remeshing needs the particle spacing h"))
+    h > 0 && fill!(B.spacing, T2(h))
+    remesh_angle > 0 && !all(isfinite, B.spacing) &&
+        throw(ArgumentError("load!: remeshing needs the particles' spacing: h, or a body from case_body"))
     targets = collect(T2, (1:lstps) ./ lstps)
     its     = Int[]
     done, depth = zero(T2), 0
@@ -391,7 +397,7 @@ function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, remesh_an
     while !isempty(targets)
         f = first(targets)
         rm = min_angle(B.mesh) < remesh_angle
-        rm && remesh!(B; α, h, smooth)
+        rm && remesh!(B; α, smooth)
         t  = @elapsed (it, ok) = relax!(B, SVector(zero(T2), -T2(G * f)); kwargs...)
         if ok
             push!(its, it)

@@ -140,16 +140,46 @@ starts from a geometry that is not the one equilibrium was found on — a candid
 - A case is PFEMDraw's `Case` (a `Layout`: domain, grid, zones; and `Settings`: zone values, sides, options, run),
   re-exported. PFEMlasm gives it meaning: `get_catalog()` (zone `E`, `nu`, `rho0`, `c0`, `phi`; sides `free`/`roller`/
   `fixed`; options `mesh.element`, `mesh.alpha`, `mesh.remesh`, `material.law`, `material.behaviour`,
-  `material.model`, `solver.formulation`, `solver.gamma`; run `G`, `lstps`), `case_option`, `case_mesh` (PFEMDraw's
-  `partition` of the zones as constraints of a Delaunay triangulation, refined by DelaunayTriangulation.jl's `refine!` to
-  area ≤ h²/2 and angles ≥ 25°, `h` the layout's cell size, seeded; a stated choice), `case_body`, `run_case`,
+  `material.model`, `solver.formulation`, `solver.gamma`, `plot.*`; run `G`, `lstps`), `case_option`, `case_mesh`
+  (PFEMDraw's `partition` of the zones as constraints of a Delaunay triangulation, refined by DelaunayTriangulation.jl's
+  `refine!` with a per-zone area bound and angles ≥ 25°, seeded; a stated choice), `case_body`, `run_case`,
   `check_case`, `block_case()` (§4.3).
+- **Each zone's number of elements** (asked by the user: "the user should be able to define the number of element to
+  discretize zones"; the layout's cell size was useless for PFEM): the zone property `mesh.elements` (default 200), set
+  on the Mesh page. `zone_sizes`: `h = √(2A/N)`; `case_mesh` refines to area ≤ h²/2, counts, and meshes again with the
+  bound scaled by count/asked (Ruppert's refinement stops below the bound: 1.5× the count in one pass), so within
+  ~3–10% (block: 141/128, 544/512, 2110/2048). `refine!` adds to the points and the segment set it is given: each pass
+  gets copies. Each particle carries its spacing (`Body.spacing`, the smallest `h` of its zones), which `remesh!` uses
+  per particle (the mean of those concerned: smoothing, removal, splitting, the alpha shape's `α·h`), so zones keep
+  their sizes; an added particle takes its edge's mean. `load!(B; h)` still sets one value.
 - `draw_case(case)`: PFEMDraw's window with the pages Layout, Physics, **Mesh**, Options, Create. The Mesh page (new in
   PFEMDraw, `src/pages/mesh/`): the element picked (`mesh.element`), drawn on its reference triangle (numbered corner,
   edge and bubble nodes, quadrature points, and with the mixed formulation the pressure's three points), the host's
   mesh on the canvas (edges, vertices = particles, edge and bubble nodes), its numbers. The host gives it through one
   hook, `mesh(case)` (`mesh_preview`); with a mesh the lattice points are hidden by default (they are not PFEM's
-  particles). Other `PFEM:` changes: `case_key` shared by the checks and the mesh cache, a page's `page_points`/
+  particles). It also lists each zone's number of elements (`zone_counts`, `set_elements`); zone properties keyed
+  `mesh.…` show there, not on Physics (`mesh_field`). The Layout page shows only Lx and Lz (no cell size, points per
+  cell or 3D width; the grid stays as a drawing and snapping aid), and the canvas title only the domain. Physics lists each zone property once (EasyDraw's second list, the
+  settings' own defaults, is gone; a file's defaults still apply). Options shows every section at once under its
+  heading (no section drop-down), without `mesh.element`, picked on the Mesh page. "Start from a file…" shows on the
+  first page only; "Load catalog…" is gone (the host's catalog is fixed; `load_catalog!` stays, tested). Zones are drawn inside the domain only (fills
+  clipped; the part of an outline outside it faint and dashed, still draggable), as `case_mesh` meshes them.
+- **Meshing on request**: the Mesh page meshes only on **Generate mesh** (`generate_mesh!`, "Meshing…" painted
+  first through a 50 ms timer, since Julia holds the window while it meshes; no live progress bar for that reason); an
+  edit afterwards marks the mesh out of date (`case_mesh(editor)`: `nothing`, `(; stale)`, `(; error)` or the mesh). The
+  element diagram comes from a second, cheap host hook, `element(case)` (`element_preview`), and `check_case` no
+  longer meshes (it lists the counts asked). Asked for after opening the page froze the window (below).
+- **Meshing a case never hangs** (`case_mesh`): vertices within 1e-9·L of a side are put on it, and the refinement is
+  capped at 10× the asked element count + 1000 vertices (an error, shown on the Create page, instead of DelaunayTriangulation's
+  default cap of 10⁶). Found as a frozen window: a circle centred on the base and cut into the block had its point at
+  sin(π)·r = 4e-16 m above the base; the sliver between base and zone edge was refined without end. PFEMDraw's circle
+  polygons now use `sincospi` (exact zeros at the quarter points).
+- **Precompiled window** (`src/precompile.jl`, PrecompileTools): every page's panel and canvas, the checks and the mesh
+  preview on `block_case` for each element, run while the package precompiles (37 s, once per change). A session's first
+  `draw_case` went from 44 s to 19 s (offscreen, cold); the Julia side's first use from ~30 s to 0.5 s; `using PFEMlasm`
+  0.9 → 1.2 s. What is left is Qt (QML loads with the first window) and the window glue, which needs QML to compile.
+  An environment that develops PFEMlasm needs `Pkg.resolve()` after a dependency is added (else "does not have
+  PrecompileTools in its dependencies"). Other `PFEM:` changes: `case_key` shared by the checks and the mesh cache, a page's `page_points`/
   `page_background`, and the screenshots wait 300 ms after the canvas paints (a page's own Canvas is `available` only a
   render pass later: without it the diagram was blank in the shots).
 - Tests: PFEMlasm's suite drives the Mesh page through PFEMDraw's editor without Qt; PFEMDraw's copied suite

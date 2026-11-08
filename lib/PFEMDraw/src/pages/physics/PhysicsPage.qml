@@ -24,13 +24,6 @@ Item {
                 TextField { text: modelData.value; placeholderText: "default"; Layout.preferredWidth: 110
                     onEditingFinished: page.frame.act(() => Julia.set_prop(modelData.key, text)) }
                 Label { text: modelData.default; opacity: 0.6 } } }
-        Label { text: "Defaults"; font.bold: true; Layout.columnSpan: 3; Layout.topMargin: 8; visible: page.d.defaults.length > 0 }
-        Repeater { model: page.d.defaults                      // where a zone sets no value (blank: the catalog's)
-            delegate: RowLayout { Layout.columnSpan: 3
-                Label { text: modelData.label; Layout.preferredWidth: 90 }
-                TextField { text: modelData.value; placeholderText: "catalog's"; Layout.preferredWidth: 110
-                    onEditingFinished: page.frame.act(() => Julia.set_default(modelData.key, text)) }
-                Label { text: modelData.catalog; opacity: 0.6 } } }
         Label { text: "Boundaries"; font.bold: true; Layout.columnSpan: 3; Layout.topMargin: 8; visible: page.d.kinds.length > 0 }
         Repeater { model: page.d.bcs
             delegate: RowLayout { Layout.columnSpan: 3
@@ -41,6 +34,6 @@ Item {
             Button { text: "undo"; onClicked: page.frame.act(() => Julia.undo()) }
             Button { text: "redo"; onClicked: page.frame.act(() => Julia.redo()) } }
         Label { Layout.columnSpan: 3; Layout.fillWidth: true; wrapMode: Text.WordWrap; opacity: 0.6
-            text: "Click a zone on the canvas, or pick it in the list, to set its values; a blank value takes the default. The defaults apply wherever a zone sets no value; a blank default is the catalog's. Each side is drawn in its boundary kind's colour. Cmd/Ctrl+Z: undo." }
+            text: "Click a zone on the canvas, or pick it in the list, to set its values; a blank value takes the default. Each side is drawn in its boundary kind's colour. Cmd/Ctrl+Z: undo." }
     } }
 }

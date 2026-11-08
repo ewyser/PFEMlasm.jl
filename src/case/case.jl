@@ -303,14 +303,23 @@ end
     check_case(case) -> (; errors, warnings, info)
 
 What the drawing window's Create page lists, without meshing (the Mesh page meshes on request): an error for the
-mixed formulation on an element without a pressure (T3, T6), for a 3D layout or for nothing to mesh; each zone's
-number of elements asked and its element size.
+mixed formulation on an element without a pressure (T3, T6), for a 3D layout, for nothing to mesh, for a group of nodes
+of an unknown kind and for a roller group picked by a click (one node: no direction; a box or lasso holding one node is
+found only once meshed, by `case_groups`); each zone's number of elements asked and its element size.
 """
 function check_case(case::Case)
     errors, warnings, info = String[], String[], String[]
     el = case_element(case)
     if case_option(case, "solver.formulation") == "mixed" && !has_pressure(el)
         push!(errors, "the mixed formulation needs a P2+ element (T7 or T7straight), not $(element_label(el))")
+    end
+    for g ∈ case.layout.groups                                # what case_groups refuses, as far as known without the mesh
+        kind = get(case.settings.groups, g.name, "")
+        if kind ∉ get_group_kinds()
+            push!(errors, "group \"$(g.name)\": kind \"$kind\" is not one of $(join(get_group_kinds(), ", "))")
+        elseif kind == "roller" && g.shape isa Spot
+            push!(errors, "group \"$(g.name)\": a roller on one node has no direction to slide along (use fixed, or pick several nodes)")
+        end
     end
     try
         length(case.layout.L) == 2 || throw(ArgumentError("PFEMlasm is 2D (x–z): this layout is $(length(case.layout.L))D"))

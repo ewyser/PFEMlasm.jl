@@ -314,6 +314,31 @@ const P = PFEMlasm
         @test back.fixed == case_body(gc).fixed
         @test_throws r"roller needs at least two nodes" case_body(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "roller")))
         @test_throws ArgumentError case_body(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "slider")))
+        # the window's checks refuse them too, without meshing
+        @test any(e -> occursin("no direction", e), check_case(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "roller"))).errors)
+        @test any(e -> occursin("slider", e), check_case(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "slider"))).errors)
+        @test isempty(check_case(gc).errors)
+        # a remesh that adds and drops particles inside groups: the top of a 4 × 1 strip, x = 0, 1, 2 fixed, x = 3, 4 a
+        # roller (z held)
+        function strip()
+            xv, tri = rectangle_triangles((4.0, 1.0), (4, 1))
+            member = zeros(UInt64, length(xv))
+            foreach(x -> member[at(xv, (x, 1.0))] |= 1, 0:2)
+            foreach(x -> member[at(xv, (x, 1.0))] |= 2, 3:4)
+            return Body(TriMesh(xv, tri; element=T3Element()), vm, 1000.0; groups=(; member, held=[SVector(true, true), SVector(false, true)]))
+        end
+        Ba = strip()                                                               # stretched twice along x: every
+        Ba.mesh.x .= [SVector(2x[1], x[2]) for x ∈ Ba.mesh.x]                      # horizontal edge is split
+        remesh!(Ba; h=1.0, smooth=0.0)
+        xs, pv = Ba.mesh.x[1:Ba.mesh.nv], vertex_pins(Ba)
+        @test Ba.mesh.nv == 22
+        @test [pv[at(xs, (x, 1.0))] for x ∈ 0:8] == [fill(SVector(true, true), 5); [SVector(false, false)]; fill(SVector(false, true), 3)]
+        @test !any(k -> xs[k][2] < 1 && any(pv[k]), eachindex(xs))                # nothing below the top held
+        Bd = strip()                                                               # x = 1 moved next to x = 2: one of
+        Bd.mesh.x[at(Bd.mesh.x, (1.0, 1.0))] = SVector(1.95, 1.0)                  # them dropped, the edge left from 0
+        remesh!(Bd; h=1.0, smooth=0.0)                                             # split again
+        xs, pv = Bd.mesh.x[1:Bd.mesh.nv], vertex_pins(Bd)
+        @test isnothing(at(xs, (1.95, 1.0))) && [pv[at(xs, (x, 1.0))] for x ∈ 0:4] == [fill(SVector(true, true), 3); fill(SVector(false, true), 2)]
     end
 
     @testset "implicit dynamics: mass, static limit, free fall, rigid motion, remesh" begin

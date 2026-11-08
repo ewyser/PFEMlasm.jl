@@ -158,8 +158,10 @@ end
         ED.press!(e, 2.0, 2.0); @test isnothing(e.pick) && !isnothing(e.grab); ED.release!(e)
         ED.generate_mesh!(e)
         @test boundary_vertices(mesh(nothing).triangles, 9) == [true, true, true, true, false, true, true, true, true]
-        ED.press!(e, 4.6, 1.1); ED.release!(e)                                                         # a click: the nearest boundary
-        @test e.selection[1] isa Spot && e.selection[2] == [8]                                         # node (5, the centre, is inside)
+        ED.press!(e, 4.9, 1.95); ED.release!(e)                                                        # a click: the nearest boundary
+        @test e.selection[1] isa Spot && e.selection[2] == [8]                                         # node within the snap radius
+        ED.press!(e, 4.6, 1.1); ED.release!(e)                                                         # nearer the centre (inside) and
+        @test isnothing(e.selection) && occursin("No boundary node", e.status[])                       # far from (5, 2): nothing, cleared
         ED.press!(e, -1.0, 0.5); ED.move!(e, 11.0, 1.5); ED.release!(e)                                 # a box over the middle row:
         @test e.selection[2] == [4, 6]                                                                  # its ends only
         ED.press!(e, 4.0, 0.5); ED.move!(e, 6.0, 1.5); ED.release!(e)                                   # round the centre alone

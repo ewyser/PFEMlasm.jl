@@ -20,7 +20,7 @@ edge and bubble nodes. The host's `mesh(case)` (`draw(case; mesh, element)`) ret
 - `info`: lines about the mesh (its numbers of elements and nodes).
 
 Groups of nodes, when the catalog has group kinds (`Catalog`'s `groups`): once the mesh is generated, a click on the
-canvas picks the boundary vertex nearest to it, a drag the boundary vertices in a box or, with *Lasso* chosen, in the
+canvas picks the boundary vertex nearest to it within the snap radius (elsewhere it clears the pick), a drag the boundary vertices in a box or, with *Lasso* chosen, in the
 outline drawn (`group_members` among `boundary_vertices`: a node held inside the material is not a boundary condition); **New group** keeps the pick as a group of the kind chosen, its shape stored (a `Spot`, `Block` or
 `Polygon`), so that it outlives the mesh. The groups are listed (name, kind, number of nodes, delete) and drawn on the
 mesh in their kind's colour, the pick in orange. A drag no longer pans here: the middle button or a trackpad does.
@@ -91,8 +91,12 @@ function release!(::MeshPage, e)
         length(path) ≥ 3 ? Polygon(path) : nothing
     end
     nodes = isnothing(shape) ? Int[] : pick_members(e, shape)
+    if shape isa Spot && !isempty(nodes) && dist(case_mesh(e).vertices[nodes[1]], a) > tol(e)
+        nodes = Int[]                                         # a click away from the boundary picks nothing
+    end
     e.selection = isempty(nodes) ? nothing : (shape, nodes)
-    e.status[] = isempty(nodes) ? "No boundary node picked (only nodes on the boundary can be held)." : "$(length(nodes)) node$(length(nodes) == 1 ? "" : "s") picked: New group keeps them."
+    e.status[] = isempty(nodes) ? "No boundary node picked (only nodes on the boundary can be held; a click picks within the snap radius)." :
+                 "$(length(nodes)) node$(length(nodes) == 1 ? "" : "s") picked: New group keeps them."
     return e
 end
 # the drag being made: the box, or the lasso closed back to its start

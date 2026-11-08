@@ -398,9 +398,15 @@ is, where needed.
   group's components, `node_fixed` adds them to the sides' fixity (edge and bubble nodes: the groups all their vertices
   share). Checked by Coombs' column held by three roller groups instead of its sides: the same held nodes and stresses,
   bit for bit (T3, T6, T7). Only boundary nodes can be in a group (`PFEMDraw.boundary_vertices`: a vertex of an edge
-  of one triangle; the window and `case_groups` alike, a click takes the nearest boundary node), asked for by the user:
+  of one triangle; the window and `case_groups` alike, a click takes the nearest boundary node within the snap radius, else clears the pick), asked for by the user:
   a node held inside the material is no boundary condition. That test found the first rule wrong: with pins per particle, the diagonals' middle nodes,
   between the two walls' rollers, were held in x. The user chose that a group follows the material.
+  `check_case` refuses an unknown kind and a roller picked by a click (one node), without meshing; a box or lasso
+  roller holding one node is found only by `case_groups`, when the body is built (the checks do not mesh). Tested
+  through a remesh that adds particles (a strip stretched twice: midpoints between two members join the group, between
+  two groups none) and drops one (the survivor keeps its group). Open: a held particle that a remesh leaves inside the
+  material stays held; the drop rule keeps the particle with more held components, so on a tie between two groups one
+  group loses that particle; a roller's direction from an L-shaped or square pick is arbitrary.
   Demo (`dump/groups/footing.jl`), quasi-static von Mises block (h = 0.5, T7straight), both failed: a fixed footing on
   the top stops converging at g ≈ 8.33, a fixed base patch x ∈ [0, 4] m at g ≈ 6.69 (also with `diverge=Inf` and a
   200k cap, so not the new stop). Not investigated: likely the shear concentrating without bound where pinned and free

@@ -261,6 +261,7 @@ const P = PFEMlasm
         Bs = case_body(sl)
         x  = Bs.mesh.x
         @test [z.name for z ∈ sl.layout.zones] == ["slope", "base"] && case_option(sl, "material.behaviour") == "elastic"
+        @test case_option(sl, "t_end") == slump_case().settings.run["t_end"] == 5.0 && case_option(sl, "dt") == 0.05
         @test all(i -> Bs.fixed[i] == SVector(x[i][1] < 1e-9 || x[i][1] > sl.layout.L[1] - 1e-9, x[i][2] < 1e-9), eachindex(x))
         # Coombs' column (2018 §4.1) from its files: the error of Eq 44 (measured 1.74e-6, 128 T6), and the same held nodes
         # and stresses, bit for bit, whether its sides or three roller groups hold it

@@ -428,6 +428,8 @@ is, where needed.
   :strain`, `β = 0.05`, plastic as `material.behaviour` (the plastic slump's recipe; the user chose starting from the
   static state). `run_case` returns `(B, its)` or `(B, (; load, dynamic))`; `plot_steps` titles and names time steps
   (`time_<k>.png`). Tested on a short elastic block (T3, 0.1 s), not yet on a full plastic run from the window.
+  `slump_case` (and `test/case/slump/slump_case.toml`) sets `t_end = 5` s, ElastoPlasm's `tep`, and `dt = 0.05` s; the
+  catalog's defaults (1 s, 0.05 s) are generic.
   Demo (`dump/groups/footing.jl`), quasi-static von Mises block (h = 0.5, T7straight), both failed: a fixed footing on
   the top stops converging at g ≈ 8.33, a fixed base patch x ∈ [0, 4] m at g ≈ 6.69 (also with `diverge=Inf` and a
   200k cap, so not the new stop). Not investigated: likely the shear concentrating without bound where pinned and free

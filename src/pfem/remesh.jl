@@ -72,11 +72,14 @@ particles concerned, so that zones meshed at different sizes keep them; `B.spaci
 takes the mean of its edge's):
 1. optional Laplacian smoothing of a vertex closer than `smooth·h` to another (ESPFEM2D's `mesh/mesh_lap_smoothing.m`,
    threshold 0.2; 0 = off);
-2. one of two vertices joined by an edge shorter than `rmin·h` removed (the one with fewer fixed components);
+2. one of two vertices joined by an edge shorter than `rmin·h` removed (the one with fewer fixed components, its
+   position's and its groups');
 3. a vertex added at the midpoint of every edge of the old mesh longer than `lmax·h` (both ends kept);
 4. the alpha-shape Delaunay triangulation (`alpha_triangles`), then a vertex at the midpoint of every edge of it still
    longer than `lmax·h`, and the triangulation redone;
-5. new edge and bubble nodes (`TriMesh`), the fixed components from their positions (`B.fixity`), and the
+5. new edge and bubble nodes (`TriMesh`), the fixed components from their positions (`B.fixity`) and the particles'
+   groups (`B.member`, which follow the particles as the spacing does: an added one belongs to the groups both its edge's ends
+   are; `node_fixed`), and the
    quadrature-point state carried over.
 
 Steps 2 to 4 keep the particles' spacing near `h` as the body deforms: without them, Delaunay on the §4.3 block's
@@ -135,18 +138,20 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
     hv = h isa Real ? fill(T2(h), nv) : T2.(h)
     length(hv) == nv && all(>(0), hv) || throw(ArgumentError("remesh!: h must be positive, one value or one per particle ($nv)"))
     if smooth > 0
-        laplacian_smooth!(xv, old, T2(smooth) .* hv, B.fixity)
+        laplacian_smooth!(xv, old, T2(smooth) .* hv, B.fixity, vertex_pins(B))
     end
     keep = trues(nv)                                      # 2. too close: drop one
+    pv   = vertex_pins(B)
     for e ∈ 1:neo, (i, j) ∈ ((1, 2), (2, 3), (3, 1))
         a, b = old.e2n[i, e], old.e2n[j, e]
         keep[a] && keep[b] && norm(xv[a] - xv[b]) < rmin * (hv[a] + hv[b]) / 2 || continue
-        keep[count(B.fixity(xv[a])) ≥ count(B.fixity(xv[b])) ? b : a] = false
+        keep[count(B.fixity(xv[a]) .| pv[a]) ≥ count(B.fixity(xv[b]) .| pv[b]) ? b : a] = false
     end
     ids = findall(keep)                                   # new vertex k is old vertex ids[k] (0: added)
     xk  = xv[ids]
     uk  = B.u[ids]
     hk  = hv[ids]
+    mk  = B.member[ids]
     k   = zeros(Int, nv)                                  # old vertex → new
     k[ids] .= eachindex(ids)
     long = Set{Tuple{Int,Int}}()                          # 3. the old mesh's stretched edges: split
@@ -156,6 +161,7 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
     end
     for (a, b) ∈ long
         push!(xk, (xk[a] + xk[b]) / 2); push!(uk, (uk[a] + uk[b]) / 2); push!(hk, (hk[a] + hk[b]) / 2); push!(ids, 0)
+        push!(mk, mk[a] & mk[b])
     end
     tri = alpha_triangles(xk, α, hk)                      # 4.
     mids = Dict{Tuple{Int,Int},Nothing}()                 # still too long: split
@@ -166,6 +172,7 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
     if !isempty(mids)
         for (a, b) ∈ keys(mids)
             push!(xk, (xk[a] + xk[b]) / 2); push!(uk, (uk[a] + uk[b]) / 2); push!(hk, (hk[a] + hk[b]) / 2); push!(ids, 0)
+            push!(mk, mk[a] & mk[b])
         end
         tri = alpha_triangles(xk, α, hk)
     end
@@ -213,7 +220,8 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
     u[1:mesh.nv] .= uk
     v = remesh_velocity(B, old, mesh, ids, around)
     B.mesh, B.ϵ, B.τ, B.ϵp, B.J, B.ρ₀, B.cmp = mesh, ϵ, τ, ϵp, J, ρ₀, cmp
-    B.fixed = SVector{2,Bool}[B.fixity(x) for x ∈ mesh.x]
+    B.fixed  = node_fixed(mesh, B.fixity, mk, B.held)
+    B.member = mk
     B.u     = u
     B.v     = [v[n] .* .!B.fixed[n] for n ∈ eachindex(v)]
     B.spacing = hk
@@ -273,8 +281,9 @@ end
     return SVector(d[1] - m, d[2] - m, d[3] - m, d[4], d[5], d[6])
 end
 
-# move a vertex closer than its `dmin` to another one to the mean of its neighbours (fixed components kept)
-function laplacian_smooth!(xv, mesh::TriMesh, dmin, fixity)
+# move a vertex closer than its `dmin` to another one to the mean of its neighbours (fixed components kept: its
+# position's and its pins')
+function laplacian_smooth!(xv, mesh::TriMesh, dmin, fixity, pins)
     nv  = length(xv)
     nbr = [Int[] for _ ∈ 1:nv]
     for e ∈ axes(mesh.e2n, 2), (i, j) ∈ ((1, 2), (2, 3), (3, 1))
@@ -285,7 +294,7 @@ function laplacian_smooth!(xv, mesh::TriMesh, dmin, fixity)
         isempty(nbr[i]) && continue
         minimum(j -> norm(xv[j] - xv[i]), nbr[i]) < dmin[i] || continue
         c  = sum(xv[j] for j ∈ unique(nbr[i])) / length(unique(nbr[i]))
-        fx = fixity(xv[i])
+        fx = fixity(xv[i]) .| pins[i]
         xv[i] = SVector(fx[1] ? xv[i][1] : c[1], fx[2] ? xv[i][2] : c[2])
     end
     return xv

@@ -385,6 +385,32 @@ is, where needed.
   quadratics, or where they evaluate the error). Quadrilateral elements were considered and dropped (the user's
   decision): no PFEM reference in `refs/PFEM` uses them (Delaunay and alpha shapes give triangles; ESPFEM2D's three quads
   per triangle are smoothing cells).
+- **Case files for the tests** (`test/case/`, asked for by the user: reproducible and editable by hand or in the window):
+  `slump/slump_case.toml` (`slump_case()`, elastic, plots off), `column/column_case.toml` (Coombs' column held by its
+  sides, T6, ~100 elements) and `column/column_groups_case.toml` (the same held by three roller groups). The tests read
+  only the files (written once from code; a comment header says what each is): the column's error 1.74e-6 (128 T6, a
+  Delaunay mesh), and sides and groups giving the same held nodes and stresses bit for bit.
+- **Groups of nodes** (branch `feat-node-groups`): picked on the Mesh page of `draw_case` (a click: the nearest vertex,
+  `Spot`; a drag: a box, `Block`, or a lasso, `Polygon`), stored as shapes in `Layout.groups` with their kind in
+  `Settings.groups` (`[[group]]`, `[settings.groups]`); kinds `fixed`, `roller` (`get_group_kinds`; a roller slides along x if its nodes spread wider in x than in z, else along z; first `fixed x`/`fixed z`, the user asked for roller/fixed, the direction implied by the nodes).
+  `case_groups` finds the vertices (`PFEMDraw.group_members`, the window's rule); `Body.member` keeps each particle's
+  groups (bits) through every remesh (an added particle in the groups both its edge's ends are in), `Body.held` each
+  group's components, `node_fixed` adds them to the sides' fixity (edge and bubble nodes: the groups all their vertices
+  share). Checked by Coombs' column held by three roller groups instead of its sides: the same held nodes and stresses,
+  bit for bit (T3, T6, T7). Only boundary nodes can be in a group (`PFEMDraw.boundary_vertices`: a vertex of an edge
+  of one triangle; the window and `case_groups` alike, a click takes the nearest boundary node within the snap radius, else clears the pick), asked for by the user:
+  a node held inside the material is no boundary condition. That test found the first rule wrong: with pins per particle, the diagonals' middle nodes,
+  between the two walls' rollers, were held in x. The user chose that a group follows the material.
+  `check_case` refuses an unknown kind and a roller picked by a click (one node), without meshing; a box or lasso
+  roller holding one node is found only by `case_groups`, when the body is built (the checks do not mesh). Tested
+  through a remesh that adds particles (a strip stretched twice: midpoints between two members join the group, between
+  two groups none) and drops one (the survivor keeps its group). Open: a held particle that a remesh leaves inside the
+  material stays held; the drop rule keeps the particle with more held components, so on a tie between two groups one
+  group loses that particle; a roller's direction from an L-shaped or square pick is arbitrary.
+  Demo (`dump/groups/footing.jl`), quasi-static von Mises block (h = 0.5, T7straight), both failed: a fixed footing on
+  the top stops converging at g ≈ 8.33, a fixed base patch x ∈ [0, 4] m at g ≈ 6.69 (also with `diverge=Inf` and a
+  200k cap, so not the new stop). Not investigated: likely the shear concentrating without bound where pinned and free
+  particles meet, so that no quasi-static equilibrium exists there; the implicit dynamics (`run!`) may get through.
 - **Plastic slump (`dump/plastic/`)**: `slump_case(; plastic=true)`, Drucker–Prager c₀ = 20 kPa, φ = 20° (base 7.5°), no
   softening (ElastoPlasm's default softens with a nonlocal regularisation PFEMlasm lacks); elastic static state
   (`load!`), then `run!` with plasticity, displacement formulation (mixed took ~5× the DR iterations), remesh below 20°,

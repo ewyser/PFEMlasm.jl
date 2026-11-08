@@ -4,18 +4,21 @@
 # `DrawnRegion`'s), so that a zone's values follow it when it is renamed and come back when it is undone; the names
 # are the geometry's, read when the settings are written out (`current_settings`).
 
-# an undo step of the values: the zones' values, the defaults and the sides as they were
+# an undo step of the values: the zones' values, the defaults, the sides and the groups of nodes as they were
 struct ValuesSnapshot
     zones    :: Dict{Int,Dict{String,Any}}
     defaults :: Dict{String,Any}
     sides    :: Dict{String,String}
+    groups   :: Vector{Zone}                                 # PFEM
+    kinds    :: Dict{String,String}
 end
 
 """
-    Values(settings, catalog, ids; status=Ref(""))
+    Values(settings, catalog, ids; groups=[], status=Ref(""))
 
 The settings a window assigns, from `settings`, with what `catalog` (a `Catalog`, or a `Dict` shaped like its TOML)
-offers; `ids` maps each zone's name to its id in the window's geometry.
+offers; `ids` maps each zone's name to its id in the window's geometry; `groups` are the layout's groups of nodes
+(PFEM: picked on the Mesh page, so they live with the values and their undo, shapes and kinds together).
 
 # Fields
 - `catalog::Catalog`: what the window offers.
@@ -26,7 +29,9 @@ offers; `ids` maps each zone's name to its id in the window's geometry.
 - `options::Dict{String,Any}`: the options ticked, nested by the parts of their keys.
 - `run::Dict{String,Any}`: the run settings, by key.
 - `section::String`: the options page shown.
-- `history`, `future::Vector{ValuesSnapshot}`: undo and redo (the zones' values, the defaults, the sides).
+- `groups::Vector{Zone}`: the groups of nodes picked (PFEM), each a name and the shape picked.
+- `kinds::Dict{String,String}`: each group's kind, by name.
+- `history`, `future::Vector{ValuesSnapshot}`: undo and redo (the zones' values, the defaults, the sides, the groups).
 - `status::Base.RefValue{String}`: where its edits report (the window's status line).
 """
 Base.@kwdef mutable struct Values
@@ -37,22 +42,24 @@ Base.@kwdef mutable struct Values
     options  :: Dict{String,Any}
     run      :: Dict{String,Any}
     section  :: String
+    groups   :: Vector{Zone}                                   = Zone[]                  # PFEM
+    kinds    :: Dict{String,String}                            = Dict{String,String}()
     history  :: Vector{ValuesSnapshot}                         = ValuesSnapshot[]
     future   :: Vector{ValuesSnapshot}                         = ValuesSnapshot[]
     status   :: Base.RefValue{String}                          = Ref("")
 end
-function Values(s::Settings, catalog, ids::AbstractDict; status::Base.RefValue{String}=Ref(""))
+function Values(s::Settings, catalog, ids::AbstractDict; groups=Zone[], status::Base.RefValue{String}=Ref(""))
     catalog = Catalog(catalog)                               # a Catalog, or a Dict shaped like its TOML
     sides = isempty(catalog.boundary) ? copy(s.sides) : merge(Dict(side => catalog.side for side ∈ side_names(2)), s.sides)
     run   = merge(Dict{String,Any}(f.key => f.default for f ∈ catalog.run if !isnothing(f.default)), s.run)
     zones = Dict{Int,Dict{String,Any}}(ids[name] => copy(v) for (name, v) ∈ s.zones)
     secs  = sections(catalog)
     return Values(; catalog, zones, defaults=copy(s.defaults), sides, options=deepcopy(s.options), run,
-                    section=isempty(secs) ? "" : first(secs), status)
+                    section=isempty(secs) ? "" : first(secs), groups=collect(Zone, groups), kinds=copy(s.groups), status)
 end
 
 function snapshot(v::Values)
-    return ValuesSnapshot(deepcopy(v.zones), copy(v.defaults), copy(v.sides))
+    return ValuesSnapshot(deepcopy(v.zones), copy(v.defaults), copy(v.sides), copy(v.groups), copy(v.kinds))
 end
 function checkpoint!(v::Values, before=snapshot(v))
     push!(v.history, before); length(v.history) > 200 && popfirst!(v.history); empty!(v.future)
@@ -61,11 +68,60 @@ end
 function restore!(v::Values, from, to)
     isempty(from) && return v
     push!(to, snapshot(v)); s = pop!(from)
-    v.zones, v.defaults, v.sides = s.zones, s.defaults, s.sides
+    v.zones, v.defaults, v.sides, v.groups, v.kinds = s.zones, s.defaults, s.sides, s.groups, s.kinds
     return v
 end
 undo!(v::Values) = restore!(v, v.history, v.future)
 redo!(v::Values) = restore!(v, v.future, v.history)
+
+# ---- PFEM: groups of nodes (the Mesh page): each an undo step
+
+"Add a group of nodes picked with `shape`, of the catalog's group kind `j`, named `group n` (the first free n); its name."
+function add_group!(v::Values, shape::AbstractShape, j::Integer)
+    1 ≤ j ≤ length(v.catalog.groups) || throw(ArgumentError("no group kind $j"))
+    names = Set(g.name for g ∈ v.groups)
+    n = 1
+    while "group $n" ∈ names
+        n += 1
+    end
+    checkpoint!(v)
+    name = "group $n"
+    v.groups = [v.groups; Zone(name, shape)]
+    v.kinds = merge(v.kinds, Dict(name => v.catalog.groups[j]))
+    return name
+end
+"Set group `k`'s kind to the catalog's group kind `j`."
+function set_group_kind!(v::Values, k::Integer, j::Integer)
+    (1 ≤ k ≤ length(v.groups) && 1 ≤ j ≤ length(v.catalog.groups)) || return v
+    checkpoint!(v)
+    v.kinds = merge(v.kinds, Dict(v.groups[k].name => v.catalog.groups[j]))
+    return v
+end
+"Rename group `k` to `text` (stripped); refused, with a status message, when blank or another group's name."
+function rename_group!(v::Values, k::Integer, text::AbstractString)
+    1 ≤ k ≤ length(v.groups) || return v
+    name, old = strip(text), v.groups[k].name
+    name == old && return v
+    if isempty(name) || any(g -> g.name == name, v.groups)
+        v.status[] = isempty(name) ? "A group needs a name." : "There is already a group \"$name\"."
+        return v
+    end
+    checkpoint!(v)
+    v.groups = [i == k ? Zone(name, g.shape) : g for (i, g) ∈ enumerate(v.groups)]
+    kinds = copy(v.kinds)
+    haskey(kinds, old) && (kinds[name] = pop!(kinds, old))
+    v.kinds = kinds
+    return v
+end
+"Delete group `k`."
+function delete_group!(v::Values, k::Integer)
+    1 ≤ k ≤ length(v.groups) || return v
+    checkpoint!(v)
+    name = v.groups[k].name
+    v.groups = [g for (i, g) ∈ enumerate(v.groups) if i != k]
+    v.kinds = filter(((n, _),) -> n != name, v.kinds)
+    return v
+end
 
 # the zone values' defaults: the catalog's, the settings' own over them
 zone_defaults(v::Values) = merge(Dict{String,Any}(f.key => f.default for f ∈ v.catalog.zone if !isnothing(f.default)), v.defaults)
@@ -215,5 +271,6 @@ options and the run settings.
 function current_settings(v::Values, regions, D)
     zones = Dict(rg.name => copy(zone_values(v, rg.id)) for rg ∈ regions)
     return Settings(; zones=filter(((_, x),) -> !isempty(x), zones), defaults=zone_defaults(v),
-                      sides=filter(((s, _),) -> s ∈ side_names(D), v.sides), options=deepcopy(v.options), run=copy(v.run))
+                      sides=filter(((s, _),) -> s ∈ side_names(D), v.sides), options=deepcopy(v.options), run=copy(v.run),
+                      groups=filter(((g, _),) -> any(z -> z.name == g, v.groups), v.kinds))
 end

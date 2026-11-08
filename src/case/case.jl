@@ -1,8 +1,8 @@
 # A case for PFEMlasm: PFEMDraw's `Case` (a layout, its zones, and its settings), drawn in PFEMDraw's window or written
 # in code. PFEMlasm gives the settings their meaning (the catalog, `get_catalog`), meshes the zones, and builds the body
 # and the run from them.
-export Layout, Settings, Case, Zone, Polygon, Block, Ball, save_case, load_case
-export get_catalog, case_option, case_mesh, case_body, run_case, check_case, mesh_preview, element_preview, draw_case, block_case, slump_case
+export Layout, Settings, Case, Zone, Polygon, Block, Ball, Spot, save_case, load_case
+export get_catalog, get_group_kinds, case_option, case_mesh, case_groups, case_body, run_case, check_case, mesh_preview, element_preview, draw_case, block_case, slump_case
 
 """
     get_catalog() -> Dict
@@ -12,6 +12,7 @@ What PFEMlasm's drawing window offers, as plain data shaped like PFEMDraw's cata
   page shows it, the Physics page the others), `E` [Pa], `nu`, `rho0` [kg/m³], and for plasticity `c0` [Pa] and, for
   Drucker–Prager, `phi` [rad];
 - boundary kinds: `free`, `roller` (the normal component fixed), `fixed` (both);
+- group kinds, for nodes picked on the Mesh page (`get_group_kinds`): `fixed`, `roller`;
 - options: `mesh.element` (`get_elements`), `mesh.alpha` (the alpha shape's `α`), `mesh.remesh` (remesh below this
   smallest angle [°], 0 never), `material.law` (`hencky`, `hypoelastic`), `material.behaviour` (`elastic`,
   `plastic`), `material.model` (`VM`, `DP`), `solver.formulation` (`displacement`, `mixed`), `solver.gamma` (the mixed
@@ -30,6 +31,7 @@ function get_catalog()
                    Dict("key" => "phi", "label" => "φ [°]", "scale" => 180 / π, "default" => 20π / 180,
                         "show_if" => Dict("material.behaviour" => ["plastic"], "material.model" => ["DP"]))],
         "boundary" => Dict("kinds" => ["free", "roller", "fixed"], "colors" => ["#cccccc", "#4682b4", "#b22222"], "default" => "free"),
+        "group" => Dict("kinds" => get_group_kinds(), "colors" => ["#b22222", "#4682b4"]),
         "options" => [Dict("key" => "mesh.element", "kind" => "menu", "values" => collect(string.(keys(els))),
                            "names" => [element_label(e) for e ∈ els], "default" => "T7"),
                       Dict("key" => "mesh.alpha", "label" => "α [h]", "values" => [1.0, 1.2, 1.5], "default" => 1.2, "min" => 0.9),
@@ -162,6 +164,61 @@ function case_mesh(case::Case)
     return xv, t, zone, sp
 end
 
+"""
+    get_group_kinds() -> Vector{String}
+
+The kinds a group of picked nodes may be, in the order offered: `fixed` (both components held) and `roller` (one held:
+which one from how the group's nodes lie, `case_groups`).
+"""
+function get_group_kinds()
+    return ["fixed", "roller"]
+end
+
+"""
+    case_groups(case, xv, tri) -> (; member, held)
+
+The case's groups of nodes (`case.layout.groups`, their kinds in `case.settings.groups`, `get_group_kinds`) on the
+particles (vertices `xv` of the triangles `tri`, 3 × triangles), as `Body` takes them: `member`, each particle's groups
+as bits (group `g`: bit `g`), found among the boundary vertices as the window shows them
+(`PFEMDraw.boundary_vertices`, `PFEMDraw.group_members`: a `Spot`'s nearest boundary vertex, a `Block`'s within
+round-off, a `Polygon`'s inside): a node held inside the material is not a boundary condition, so a group never holds
+one; `held`, the components each group holds. The particles keep their groups through every remesh:
+a group follows the material.
+
+A `fixed` group holds both components. A `roller` group slides along the direction its nodes spread over most: wider in
+x than in z (nodes on a horizontal surface), z is held; otherwise (a vertical one) x is. A node's two components are
+held separately, so a roller slides along x or z only; a group along a slope takes the nearer one (a stated choice).
+
+# Throws
+- `ArgumentError`: when a group's kind is not one of `get_group_kinds()`, a roller group has fewer than two nodes
+  (no direction: use `fixed`), or there are more than 64 groups.
+"""
+function case_groups(case::Case, xv, tri)
+    member = zeros(UInt64, length(xv))
+    held   = SVector{2,Bool}[]
+    tol    = 1.0e-9 * maximum(case.layout.L)
+    bnd    = PFEMDraw.boundary_vertices(tri, length(xv))
+    length(case.layout.groups) ≤ 64 || throw(ArgumentError("at most 64 groups of nodes, got $(length(case.layout.groups))"))
+    for (j, g) ∈ enumerate(case.layout.groups)
+        kind = get(case.settings.groups, g.name, "")
+        kind ∈ get_group_kinds() || throw(ArgumentError("group \"$(g.name)\": kind \"$kind\" is not one of $(get_group_kinds())"))
+        ks = PFEMDraw.group_members(g.shape, xv, bnd; tol)
+        h = SVector(true, true)
+        if kind == "roller"
+            length(ks) ≥ 2 || throw(ArgumentError("group \"$(g.name)\": a roller needs at least two nodes to slide along; " *
+                                                  "it has $(length(ks)) (use fixed)"))
+            dx = maximum(k -> xv[k][1], ks) - minimum(k -> xv[k][1], ks)
+            dz = maximum(k -> xv[k][2], ks) - minimum(k -> xv[k][2], ks)
+            h = dx ≥ dz ? SVector(false, true) : SVector(true, false)
+        end
+        push!(held, h)
+        for k ∈ ks
+            member[k] |= one(UInt64) << (j - 1)
+        end
+    end
+    return (; member, held)
+end
+
 # a node's fixed components from the domain's sides it lies on: a roller side fixes the normal component, a fixed one
 # both, a free one none
 function case_fixity(case::Case)
@@ -191,7 +248,8 @@ end
 
 The case's body: its zones meshed (`case_mesh`) with its element (`mesh.element`), each quadrature point's material
 from its zone (`E`, `nu`, `rho0`, `c0`, `phi`; `material.model`), the elastic law (`material.law`), and the nodes
-fixed by the sides they lie on (`roller`: the normal component, `fixed`: both).
+fixed by the sides they lie on (`roller`: the normal component, `fixed`: both) and the particles pinned by its groups of
+nodes (`case_groups`).
 """
 function case_body(case::Case)
     xv, tri, _, sp = case_mesh(case)
@@ -209,7 +267,7 @@ function case_body(case::Case)
         return zone_value(case, max(PFEMDraw.zone_at(case, (x[1], x[2])), 1), "rho0")
     end
     isempty(zones) && throw(ArgumentError("no zone"))
-    return Body(mesh, model, density; law, fixed=case_fixity(case), spacing=sp)
+    return Body(mesh, model, density; law, fixed=case_fixity(case), spacing=sp, groups=case_groups(case, xv, tri))
 end
 
 """
@@ -245,14 +303,23 @@ end
     check_case(case) -> (; errors, warnings, info)
 
 What the drawing window's Create page lists, without meshing (the Mesh page meshes on request): an error for the
-mixed formulation on an element without a pressure (T3, T6), for a 3D layout or for nothing to mesh; each zone's
-number of elements asked and its element size.
+mixed formulation on an element without a pressure (T3, T6), for a 3D layout, for nothing to mesh, for a group of nodes
+of an unknown kind and for a roller group picked by a click (one node: no direction; a box or lasso holding one node is
+found only once meshed, by `case_groups`); each zone's number of elements asked and its element size.
 """
 function check_case(case::Case)
     errors, warnings, info = String[], String[], String[]
     el = case_element(case)
     if case_option(case, "solver.formulation") == "mixed" && !has_pressure(el)
         push!(errors, "the mixed formulation needs a P2+ element (T7 or T7straight), not $(element_label(el))")
+    end
+    for g ∈ case.layout.groups                                # what case_groups refuses, as far as known without the mesh
+        kind = get(case.settings.groups, g.name, "")
+        if kind ∉ get_group_kinds()
+            push!(errors, "group \"$(g.name)\": kind \"$kind\" is not one of $(join(get_group_kinds(), ", "))")
+        elseif kind == "roller" && g.shape isa Spot
+            push!(errors, "group \"$(g.name)\": a roller on one node has no direction to slide along (use fixed, or pick several nodes)")
+        end
     end
     try
         length(case.layout.L) == 2 || throw(ArgumentError("PFEMlasm is 2D (x–z): this layout is $(length(case.layout.L))D"))

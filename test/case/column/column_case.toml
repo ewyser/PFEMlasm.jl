@@ -1,0 +1,40 @@
+# Coombs et al. (2018, CMAME 333, §4.1) elastic column under self weight: 2 × 50 m, E = 1 MPa, ν = 0, ρ₀ = 80 kg/m³,
+# g = 10 m/s² in 50 load steps, held by its sides (rollers on left, right and bottom). Exact σzz = −ρ₀g(l₀ − Z).
+# PFEMlasm's tests read this file (test/runtests.jl, "case files"). SI units.
+
+[domain]
+L = [2.0, 50.0]
+nel = [1, 25]
+ni = 1
+
+[settings.options.material]
+behaviour = "elastic"
+
+[settings.options.mesh]
+element = "T6"
+remesh = 0.0
+
+[settings.options.plot]
+status = "off"
+
+[settings.run]
+G = 10.0
+lstps = 50
+
+[settings.sides]
+bottom = "roller"
+left = "roller"
+right = "roller"
+top = "free"
+
+[settings.zones.column]
+E = 1.0e6
+"mesh.elements" = 100.0
+nu = 0.0
+rho0 = 80.0
+
+[[zone]]
+hi = [2.0, 50.0]
+lo = [0.0, 0.0]
+name = "column"
+shape = "block"

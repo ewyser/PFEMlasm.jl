@@ -82,20 +82,33 @@ const P = PFEMlasm
         W, l0, ρ = 2.0, 50.0, 80.0
         Kc, Gc = get_elastic_moduli(1.0e6, 0.0)
         el_model = VonMises{Float64,2}(Gc, Kc, 0.0, 1.0e12, 1.0e12)
-        function coombs_error(el, nz)
+        # held by its sides, or by three roller groups picked on the case (walls and base, the domain's sides free): the
+        # rollers' directions from their nodes, the corners held by two groups, the diagonals' middle nodes between the
+        # two walls' groups left free; then the same nodes held and the same stresses, bit for bit
+        e = 1.0e-6
+        rollers = Case(Layout(; L=[W, l0], nel=[1, 8], zones=[Zone("column", Block([0, 0], [W, l0]))],
+                              groups=[Zone("left", Block([-e, -e], [e, l0 + e])), Zone("right", Block([W - e, -e], [W + e, l0 + e])),
+                                      Zone("base", Block([-e, -e], [W + e, e]))]),
+                       Settings(; groups=Dict("left" => "roller", "right" => "roller", "base" => "roller")))
+        function coombs_column(el, nz; groups=false)
             xv, tri = rectangle_triangles((W, l0), (1, nz))
-            B   = Body(TriMesh(xv, tri; element=el), el_model, ρ; fixed=roll(W))
+            mesh = TriMesh(xv, tri; element=el)
+            B   = groups ? Body(mesh, el_model, ρ; groups=case_groups(rollers, xv, tri)) : Body(mesh, el_model, ρ; fixed=roll(W))
             geo = Geometry(B.mesh)
             Z, V = vec(getindex.(geo.xq, 2)), vec(geo.dΩ)
             load!(B; G=10.0, lstps=50, verbose=false)
             σzz = [get_tensor(B.τ[i], Val(2))[2, 2] / B.J[i] for i ∈ eachindex(B.τ)]
-            return sum(abs.(σzz .+ ρ * 10.0 .* (l0 .- Z)) .* V) / (ρ * 10.0 * l0 * W * l0)
+            return B, sum(abs.(σzz .+ ρ * 10.0 .* (l0 .- Z)) .* V) / (ρ * 10.0 * l0 * W * l0)
         end
         for (el, rate, e8) ∈ ((T3Element(), 1.03, 0.0336), (T6Element(), 2.04, 6.18e-5))
-            e4, e = coombs_error(el, 4), coombs_error(el, 8)
+            (_, e4), (Bs, e) = coombs_column(el, 4), coombs_column(el, 8)
             @test log2(e4 / e) ≈ rate atol=0.05
             @test e ≈ e8 rtol=0.02
+            Bg, eg = coombs_column(el, 8; groups=true)
+            @test Bg.fixed == Bs.fixed && Bg.τ == Bs.τ && eg == e
         end
+        Bg, eg = coombs_column(T7Element(), 8; groups=true)                              # bubble nodes too
+        @test Bg.fixed == coombs_column(T7Element(), 8)[1].fixed
     end
 
     @testset "remesh" begin
@@ -240,6 +253,92 @@ const P = PFEMlasm
         Bl = case_body(sl)
         @test sort(unique(zone)) == [1, 2] && all(==(2430.0), Bl.ρ₀)
         @test all(i -> Bl.fixed[i][2] == (Bl.mesh.x[i][2] < 1e-9), eachindex(Bl.mesh.x))
+    end
+
+    @testset "case files (test/case): the slump, Coombs' column by its sides and by groups" begin
+        cases = joinpath(@__DIR__, "case")
+        sl = load_case(joinpath(cases, "slump", "slump_case.toml"))
+        Bs = case_body(sl)
+        x  = Bs.mesh.x
+        @test [z.name for z ∈ sl.layout.zones] == ["slope", "base"] && case_option(sl, "material.behaviour") == "elastic"
+        @test all(i -> Bs.fixed[i] == SVector(x[i][1] < 1e-9 || x[i][1] > sl.layout.L[1] - 1e-9, x[i][2] < 1e-9), eachindex(x))
+        # Coombs' column (2018 §4.1) from its files: the error of Eq 44 (measured 1.74e-6, 128 T6), and the same held nodes
+        # and stresses, bit for bit, whether its sides or three roller groups hold it
+        function column(file)
+            c   = load_case(joinpath(cases, "column", file))
+            B   = case_body(c)
+            geo = Geometry(B.mesh)
+            Z, V = vec(getindex.(geo.xq, 2)), vec(geo.dΩ)
+            load!(B; G=case_option(c, "G"), lstps=Int(case_option(c, "lstps")), verbose=false)
+            σzz = [get_tensor(B.τ[i], Val(2))[2, 2] / B.J[i] for i ∈ eachindex(B.τ)]
+            ρg, l0 = case_option(c, "G") * 80.0, c.layout.L[2]
+            return B, sum(abs.(σzz .+ ρg .* (l0 .- Z)) .* V) / (ρg * l0 * prod(c.layout.L))
+        end
+        (B1, e1), (B2, e2) = column("column_case.toml"), column("column_groups_case.toml")
+        @test e1 < 2.5e-6 && B1.fixed == B2.fixed && B1.τ == B2.τ && e1 == e2
+    end
+
+    @testset "groups of nodes: they follow the particles" begin
+        # an edge node is pinned where both its edge's vertices are
+        xv, tri = rectangle_triangles((2.0, 2.0), (2, 2))
+        at(xs, p) = findfirst(x -> norm(x - SVector(p...)) < 1e-12, xs)
+        member = zeros(UInt64, length(xv))
+        member[at(xv, (0.0, 2.0))] = member[at(xv, (1.0, 2.0))] = 1
+        Bp = Body(TriMesh(xv, tri; element=T6Element()), vm, 1000.0; groups=(; member, held=[SVector(true, true)]))
+        @test Bp.fixed[at(Bp.mesh.x, (0.5, 2.0))] == SVector(true, true)          # between two pinned particles
+        @test Bp.fixed[at(Bp.mesh.x, (1.5, 2.0))] == SVector(false, false)        # beside a free one
+        @test_throws ArgumentError Body(TriMesh(xv, tri), vm, 1000.0; groups=(; member=member[1:3], held=[SVector(true, true)]))
+        # the elastic §4.3 block: its top centre particle fixed (a click), a roller along its free face (a box: nodes on a
+        # vertical line, so x held) and a roller along part of its top (nodes on a horizontal line, so z held)
+        c  = block_case(; h=1.0, plastic=false)
+        l, s = c.layout, c.settings
+        withgroups(groups, kinds) = Case(Layout(; L=l.L, nel=l.nel, ni=l.ni, zones=l.zones, groups),
+                                         Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides, options=s.options, run=s.run, groups=kinds))
+        gc = withgroups([Zone("top", Spot([4.1, 8.2])), Zone("wall", Block([7.9, 4.9], [8.1, 8.1])), Zone("strip", Block([0.9, 7.9], [2.1, 8.1]))],
+                        Dict("top" => "fixed", "wall" => "roller", "strip" => "roller"))
+        B  = case_body(gc)
+        xs = B.mesh.x[1:B.mesh.nv]
+        it, ic, is = at(xs, (4.0, 8.0)), at(xs, (8.0, 8.0)), at(xs, (1.0, 8.0))
+        wall = findall(x -> abs(x[1] - 8.0) < 1e-9 && 4.9 ≤ x[2] ≤ 8.1, xs)
+        pv = vertex_pins(B)
+        @test pv[it] == SVector(true, true) && pv[is] == SVector(false, true) && length(wall) ≥ 4
+        @test all(k -> pv[k] == SVector(true, false), wall)
+        n0 = count(any, pv)
+        load!(B; G=10.0, lstps=2, verbose=false)
+        @test B.u[it] == zero(B.u[it]) && B.u[ic][1] == 0 && B.u[ic][2] < 0 && B.u[is][2] == 0   # held; the rollers slide
+        remesh!(B; smooth=0.2)                                                     # the pins follow the particles
+        xs = B.mesh.x[1:B.mesh.nv]
+        pv = vertex_pins(B)
+        @test pv[at(xs, B.u[it] + SVector(4.0, 8.0))] == SVector(true, true) && count(any, pv) ≥ n0
+        back = case_body(load_case(save_case(joinpath(mktempdir(), "g.toml"), gc)))   # the groups in the case file
+        @test back.fixed == case_body(gc).fixed
+        @test_throws r"roller needs at least two nodes" case_body(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "roller")))
+        @test_throws ArgumentError case_body(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "slider")))
+        # the window's checks refuse them too, without meshing
+        @test any(e -> occursin("no direction", e), check_case(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "roller"))).errors)
+        @test any(e -> occursin("slider", e), check_case(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "slider"))).errors)
+        @test isempty(check_case(gc).errors)
+        # a remesh that adds and drops particles inside groups: the top of a 4 × 1 strip, x = 0, 1, 2 fixed, x = 3, 4 a
+        # roller (z held)
+        function strip()
+            xv, tri = rectangle_triangles((4.0, 1.0), (4, 1))
+            member = zeros(UInt64, length(xv))
+            foreach(x -> member[at(xv, (x, 1.0))] |= 1, 0:2)
+            foreach(x -> member[at(xv, (x, 1.0))] |= 2, 3:4)
+            return Body(TriMesh(xv, tri; element=T3Element()), vm, 1000.0; groups=(; member, held=[SVector(true, true), SVector(false, true)]))
+        end
+        Ba = strip()                                                               # stretched twice along x: every
+        Ba.mesh.x .= [SVector(2x[1], x[2]) for x ∈ Ba.mesh.x]                      # horizontal edge is split
+        remesh!(Ba; h=1.0, smooth=0.0)
+        xs, pv = Ba.mesh.x[1:Ba.mesh.nv], vertex_pins(Ba)
+        @test Ba.mesh.nv == 22
+        @test [pv[at(xs, (x, 1.0))] for x ∈ 0:8] == [fill(SVector(true, true), 5); [SVector(false, false)]; fill(SVector(false, true), 3)]
+        @test !any(k -> xs[k][2] < 1 && any(pv[k]), eachindex(xs))                # nothing below the top held
+        Bd = strip()                                                               # x = 1 moved next to x = 2: one of
+        Bd.mesh.x[at(Bd.mesh.x, (1.0, 1.0))] = SVector(1.95, 1.0)                  # them dropped, the edge left from 0
+        remesh!(Bd; h=1.0, smooth=0.0)                                             # split again
+        xs, pv = Bd.mesh.x[1:Bd.mesh.nv], vertex_pins(Bd)
+        @test isnothing(at(xs, (1.95, 1.0))) && [pv[at(xs, (x, 1.0))] for x ∈ 0:4] == [fill(SVector(true, true), 3); fill(SVector(false, true), 2)]
     end
 
     @testset "implicit dynamics: mass, static limit, free fall, rigid motion, remesh" begin

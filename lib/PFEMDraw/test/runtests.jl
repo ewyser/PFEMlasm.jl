@@ -127,6 +127,68 @@ end
         @test_throws r"bcs, material" load_case(other)
         @test_throws ArgumentError load_case(g, other)
     end
+    @testset "groups of nodes: shapes, kinds, files, the editor's values (PFEM)" begin
+        zs = [Zone("base", Block([0, 0], [10, 2]))]
+        gs = [Zone("footing", Block([4, 1.5], [6, 2])), Zone("pin", Spot([0, 0])), Zone("lasso", Polygon([[0, 0], [1, 0], [0, 1]]))]
+        l  = Layout(; L=[10, 5], nel=[10, 5], zones=zs, groups=gs)
+        c  = Case(l, Settings(; groups=Dict("footing" => "fixed", "pin" => "fixed x")))
+        @test !inside(Spot([1, 1]), (1.0, 1.0)) && Spot([2, 1]).at == [2.0, 1.0]
+        @test_throws ArgumentError Spot([1, 2, 3])
+        @test_throws ArgumentError Layout(; L=[10, 5], nel=[10, 5], groups=[gs[1], gs[1]])           # names unique
+        @test_throws ArgumentError Case(l, Settings(; groups=Dict("raft" => "fixed")))                 # no such group
+        back = load_case(save_case(joinpath(mktempdir(), "g.toml"), c))                               # TOML round trip
+        @test [g.name for g ∈ back.layout.groups] == ["footing", "pin", "lasso"]
+        @test back.layout.groups[2].shape isa Spot && back.layout.groups[2].shape.at == [0.0, 0.0]
+        @test back.layout.groups[1].shape.lo == [4.0, 1.5] && back.layout.groups[3].shape isa Polygon
+        @test back.settings.groups == c.settings.groups && isempty(partition(back).regions[1].holes)   # zones untouched
+        cat = Catalog(Dict("group" => Dict("kinds" => ["fixed", "fixed x", "fixed z"], "colors" => ["#b22222", "#4682b4", "#2e8b57"])))
+        @test cat.groups == ["fixed", "fixed x", "fixed z"] && read_catalog(write_catalog(joinpath(mktempdir(), "c.toml"), cat)).groups == cat.groups
+        @test_throws ArgumentError Catalog(; groups=["fixed"], group_colors=["#000", "#111"])
+        e  = ED.Editor(c; pages=[ED.PhysicsPage()], catalog=cat)                                      # the window keeps them
+        ce = ED.current_case(e)
+        @test [g.name for g ∈ ce.layout.groups] == ["footing", "pin", "lasso"] && ce.layout.groups[1].shape.hi == [6.0, 2.0]
+        @test ce.settings.groups == c.settings.groups
+        # picked on the Mesh page: a host's mesh of 9 vertices on a 2 × 2 grid of [0, 10] × [0, 2]
+        xs = [[x, z] for z ∈ (0.0, 1.0, 2.0) for x ∈ (0.0, 5.0, 10.0)]
+        mesh(c) = (; vertices=xs, triangles=[[1, 2, 5], [1, 5, 4], [2, 3, 6], [2, 6, 5], [4, 5, 8], [4, 8, 7], [5, 6, 9], [5, 9, 8]],
+                    edge=Vector{Float64}[], bubble=Vector{Float64}[], info=["8 elements"])
+        element(c) = (; label="T3", text=String[], nodes=[], points=[], pressure=[])
+        e  = ED.Editor(Case(Layout(; L=[10, 5], nel=[10, 5], zones=zs)); pages=[ED.MeshPage()], catalog=cat, mesh, element)
+        @test !ED.page_json(ED.MeshPage(), e).pick                                                     # no mesh yet: a drag pans
+        ED.press!(e, 2.0, 2.0); @test isnothing(e.pick) && !isnothing(e.grab); ED.release!(e)
+        ED.generate_mesh!(e)
+        @test boundary_vertices(mesh(nothing).triangles, 9) == [true, true, true, true, false, true, true, true, true]
+        ED.press!(e, 4.9, 1.95); ED.release!(e)                                                        # a click: the nearest boundary
+        @test e.selection[1] isa Spot && e.selection[2] == [8]                                         # node within the snap radius
+        ED.press!(e, 4.6, 1.1); ED.release!(e)                                                         # nearer the centre (inside) and
+        @test isnothing(e.selection) && occursin("No boundary node", e.status[])                       # far from (5, 2): nothing, cleared
+        ED.press!(e, -1.0, 0.5); ED.move!(e, 11.0, 1.5); ED.release!(e)                                 # a box over the middle row:
+        @test e.selection[2] == [4, 6]                                                                  # its ends only
+        ED.press!(e, 4.0, 0.5); ED.move!(e, 6.0, 1.5); ED.release!(e)                                   # round the centre alone
+        @test isnothing(e.selection) && occursin("No boundary node", e.status[])
+        ED.press!(e, -1.0, 1.5); ED.move!(e, 6.0, 1.5); ED.move!(e, 11.0, 2.5)                          # a box: the top row
+        @test length(ED.page_overlay(ED.MeshPage(), e, (x, z) -> [x, z]).sketch) == 5                  # the band drawn
+        ED.release!(e)
+        @test e.selection[1] isa Block && e.selection[2] == [7, 8, 9]
+        ED.page_calls(ED.MeshPage()).add_group                                                         # (registered for QML)
+        ED.add_group!(e.values, e.selection[1], 1); e.selection = nothing                               # what add_group does
+        e.pickmode = :lasso                                                                             # a lasso round the left column
+        ED.press!(e, -1.0, -1.0); ED.move!(e, 1.0, -1.0); ED.move!(e, 1.0, 3.0); ED.move!(e, -1.0, 3.0); ED.release!(e)
+        @test e.selection[1] isa Polygon && e.selection[2] == [1, 4, 7]
+        ED.add_group!(e.values, e.selection[1], 3)
+        d = ED.page_json(ED.MeshPage(), e)
+        @test [g.name for g ∈ d.groups] == ["group 1", "group 2"] && [g.count for g ∈ d.groups] == ["3", "3"]
+        @test [g.kind for g ∈ d.groups] == [0, 2] && d.groups[1].color == "#b22222"
+        bg = ED.page_background(ED.MeshPage(), e, ED.transform(e, 800.0, 600.0))
+        @test length(bg.marks) == 3 && length(bg.marks[3].xy) == 6                                     # two groups and the pick
+        ED.rename_group!(e.values, 1, "top"); ED.set_group_kind!(e.values, 1, 2)
+        ED.rename_group!(e.values, 2, "top")                                                            # taken: refused
+        cg = ED.current_case(e)
+        @test [g.name for g ∈ cg.layout.groups] == ["top", "group 2"] && cg.settings.groups == Dict("top" => "fixed x", "group 2" => "fixed z")
+        ED.delete_group!(e.values, 1); @test [g.name for g ∈ e.values.groups] == ["group 2"]
+        ED.undo!(e); @test [g.name for g ∈ e.values.groups] == ["top", "group 2"]                       # the values' undo
+        ED.undo!(e); ED.undo!(e); @test e.values.kinds["group 1"] == "fixed"
+    end
     @testset "a 3D layout in its x–z plane" begin
         zones = [Zone("base", Block([0, 0], [20, 4])), Zone("wedge", Polygon([[0, 4], [20, 4], [0, 8]])), Zone("lens", Ball([14, 3], 1.5))]
         flat, slab = Layout(; L=[20, 10], nel=[20, 10], zones), Layout(; L=[20, 3, 10], nel=[20, 6, 10], zones)

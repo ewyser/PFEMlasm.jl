@@ -194,6 +194,37 @@ struct Region{F} <: AbstractShape
     f::F
 end
 
+# PFEM: new in PFEMDraw (not in EasyDraw)
+"""
+    Spot <: AbstractShape
+
+A point picked in the window: what a group of nodes picked by a click holds. It contains nothing (`inside` is false);
+a program reads it as the node nearest to it.
+
+# Fields
+- `at::Vector{Float64}`: its coordinates, `[x, z]`.
+
+# Constructors
+    Spot(at)
+
+# Examples
+```jldoctest
+julia> Spot([2, 1]).at
+2-element Vector{Float64}:
+ 2.0
+ 1.0
+```
+
+See also [`Layout`](@ref)'s `groups`.
+"""
+struct Spot <: AbstractShape
+    at::Vector{Float64}
+    function Spot(at)
+        length(at) == 2 || throw(ArgumentError("a Spot has two coordinates, x and z"))
+        return new(Float64.(collect(at)))
+    end
+end
+
 # a point's (x, z): what a two-coordinate shape reads of a 3D point
 xz(x) = (x[1], x[end])
 """
@@ -243,6 +274,7 @@ function inside(s::Ball, x)
     return sqrt(d2) ≤ s.radius
 end
 inside(s::Region, x) = s.f(x)::Bool
+inside(::Spot, x) = false                                    # PFEM: a point contains nothing
 
 # ---- shapes in files: a `[[zone]]` table holds its shape as `shape = "polygon"` with `vertices` (or `rings`),
 # `"block"` with `lo`/`hi`, or `"ball"` with `centre`/`radius`
@@ -254,6 +286,7 @@ function shape_dict(s::AbstractShape)
     end
     s isa Block     && return Dict{String,Any}("shape" => "block", "lo" => s.lo, "hi" => s.hi)
     s isa Ball    && return Dict{String,Any}("shape" => "ball", "centre" => s.centre, "radius" => s.radius)
+    s isa Spot    && return Dict{String,Any}("shape" => "spot", "at" => s.at)                 # PFEM
     throw(ArgumentError("a $(nameof(typeof(s))) zone (a Julia predicate) cannot be written to TOML"))
 end
 function parse_shape(z::AbstractDict, name)
@@ -261,7 +294,8 @@ function parse_shape(z::AbstractDict, name)
     kind == "polygon" && return Polygon(haskey(z, "rings") ? z["rings"] : z["vertices"])
     kind == "block"     && return Block(z["lo"], z["hi"])
     kind == "ball"    && return Ball(z["centre"], z["radius"])
-    throw(ArgumentError("zone \"$name\": shape = \"$kind\" is not one of (\"polygon\", \"block\", \"ball\")"))
+    kind == "spot"    && return Spot(z["at"])                                                   # PFEM
+    throw(ArgumentError("zone \"$name\": shape = \"$kind\" is not one of (\"polygon\", \"block\", \"ball\", \"spot\")"))
 end
 
 # whether a shape reaches outside the domain [0, L] (the x–z plane for two-coordinate shapes)
@@ -270,5 +304,6 @@ function outside(shape::AbstractShape, L)
     shape isa Polygon && return any(v -> !(0 ≤ v[1] ≤ L[1] && 0 ≤ v[2] ≤ L[end]), shape.vertices)
     shape isa Block     && return any(shape.lo .< 0) || any(shape.hi .> lims(shape.lo))
     shape isa Ball    && return any(shape.centre .- shape.radius .< 0) || any(shape.centre .+ shape.radius .> lims(shape.centre))
+    shape isa Spot    && return !(0 ≤ shape.at[1] ≤ L[1] && 0 ≤ shape.at[2] ≤ L[end])          # PFEM
     return false
 end

@@ -1,0 +1,61 @@
+# The same column as column_case.toml, its sides free, held instead by three roller groups of nodes (left, right,
+# base: boxes round each side). Must give the same held nodes and stresses as column_case.toml, bit for bit.
+# PFEMlasm's tests read this file (test/runtests.jl, "case files"). SI units.
+
+[domain]
+L = [2.0, 50.0]
+nel = [1, 25]
+ni = 1
+
+[[group]]
+hi = [1.0e-6, 50.000001]
+lo = [-1.0e-6, -1.0e-6]
+name = "left"
+shape = "block"
+[[group]]
+hi = [2.000001, 50.000001]
+lo = [1.999999, -1.0e-6]
+name = "right"
+shape = "block"
+[[group]]
+hi = [2.000001, 1.0e-6]
+lo = [-1.0e-6, -1.0e-6]
+name = "base"
+shape = "block"
+
+[settings.groups]
+base = "roller"
+left = "roller"
+right = "roller"
+
+[settings.options.material]
+behaviour = "elastic"
+
+[settings.options.mesh]
+element = "T6"
+remesh = 0.0
+
+[settings.options.plot]
+status = "off"
+
+[settings.run]
+G = 10.0
+lstps = 50
+
+[settings.sides]
+bottom = "free"
+left = "free"
+right = "free"
+top = "free"
+
+[settings.zones.column]
+E = 1.0e6
+"mesh.elements" = 100.0
+nu = 0.0
+rho0 = 80.0
+
+[[zone]]
+hi = [2.0, 50.0]
+lo = [0.0, 0.0]
+name = "column"
+shape = "block"

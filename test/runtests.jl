@@ -76,6 +76,28 @@ const P = PFEMlasm
         @test length(load!(Bc; G=g, lstps=2, stall=0.5, itmax=1_000_000, verbose=false)) == 2
     end
 
+    @testset "Coombs et al. (2018) §4.1 elastic column: convergence rates" begin
+        # 50 × 2 m, E = 1 MPa, ν = 0, ρ₀ = 80, g = 10 in 50 steps; error Eq 44. Measured (dump/column/coombs.jl):
+        # T3 0.0688 → 0.0336 (rate 1.03; Coombs' Q4 ≈ 0.071 → 0.035), T6 2.54e-4 → 6.18e-5 (rate 2.04)
+        W, l0, ρ = 2.0, 50.0, 80.0
+        Kc, Gc = get_elastic_moduli(1.0e6, 0.0)
+        el_model = VonMises{Float64,2}(Gc, Kc, 0.0, 1.0e12, 1.0e12)
+        function coombs_error(el, nz)
+            xv, tri = rectangle_triangles((W, l0), (1, nz))
+            B   = Body(TriMesh(xv, tri; element=el), el_model, ρ; fixed=roll(W))
+            geo = Geometry(B.mesh)
+            Z, V = vec(getindex.(geo.xq, 2)), vec(geo.dΩ)
+            load!(B; G=10.0, lstps=50, verbose=false)
+            σzz = [get_tensor(B.τ[i], Val(2))[2, 2] / B.J[i] for i ∈ eachindex(B.τ)]
+            return sum(abs.(σzz .+ ρ * 10.0 .* (l0 .- Z)) .* V) / (ρ * 10.0 * l0 * W * l0)
+        end
+        for (el, rate, e8) ∈ ((T3Element(), 1.03, 0.0336), (T6Element(), 2.04, 6.18e-5))
+            e4, e = coombs_error(el, 4), coombs_error(el, 8)
+            @test log2(e4 / e) ≈ rate atol=0.05
+            @test e ≈ e8 rtol=0.02
+        end
+    end
+
     @testset "remesh" begin
         xv, tri = rectangle_triangles((2.0, 2.0), (4, 4))
         B  = Body(TriMesh(xv, tri), vm, 1000.0; fixed=roll(2.0))

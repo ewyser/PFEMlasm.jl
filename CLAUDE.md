@@ -377,6 +377,14 @@ is, where needed.
   times the most iterations an accepted step took, and `diverge = 10` (`solve!` stops once `‖r‖` exceeds 10 times its
   start). Same runs to the bit (accepted steps and iterations); refused steps now stop after 700–16,000 iterations.
   Wall time with both (cap 200k before): T6straight 477 → 68 s, T7straight 185 → 90 s, mixed 746 → 345 s.
+- **Coombs' elastic column, convergence** (`dump/column/coombs.jl`, `coombs_figure.jl`, `coombs_convergence.png`; test
+  in `runtests.jl`): Coombs et al. (2018, CMAME 333, §4.1), 50 × 2 m, E = 1 MPa, ν = 0, ρ₀ = 80, g = 10 in 50 load steps,
+  rollers, one cell across (a stated choice), error Eq 44 over the quadrature points. T3 converges at h¹ and matches
+  their Q4 (read off Fig 4(i): 0.139 against ~0.15 at h = 25 m, ~20% below at h = 0.78); T6, T6straight, T7 and
+  T7straight at h², 8–9× below their Q8 at every h (same slope; not explained: serendipity Q8 against complete
+  quadratics, or where they evaluate the error). Quadrilateral elements were considered and dropped (the user's
+  decision): no PFEM reference in `refs/PFEM` uses them (Delaunay and alpha shapes give triangles; ESPFEM2D's three quads
+  per triangle are smoothing cells).
 - **Plastic slump (`dump/plastic/`)**: `slump_case(; plastic=true)`, Drucker–Prager c₀ = 20 kPa, φ = 20° (base 7.5°), no
   softening (ElastoPlasm's default softens with a nonlocal regularisation PFEMlasm lacks); elastic static state
   (`load!`), then `run!` with plasticity, displacement formulation (mixed took ~5× the DR iterations), remesh below 20°,

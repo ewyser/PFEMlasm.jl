@@ -1,4 +1,4 @@
-export Body, relax!, load!
+export Body, relax!, load!, vertex_pins
 
 """
     Body{T2,M,ST,CM,EL,FX}
@@ -17,23 +17,25 @@ load steps (updated Lagrangian: each step's configuration is the reference of th
 - `cmp ::Matrix{CM}`: the constitutive model (moduli, strength).
 - `law ::EL`: the elastic law, `HenckySolid()` or `HypoelasticSolid()`.
 - `fixed ::Vector{SVector{2,Bool}}`: per node, whether each displacement component is held at zero: by its position
-  (`fixity`), or by the pins of the particles it is built from (`node_fixed`).
+  (`fixity`), or by the groups of the particles it is built from (`node_fixed`).
 - `u ::Vector{SVector{2,T2}}`: the total displacement of each node [m].
 - `v ::Vector{SVector{2,T2}}`: the velocity of each node [m/s] (the dynamic solve's, `step!`/`run!`; zero otherwise).
 - `fixity ::FX`: `x -> SVector{2,Bool}`, a node's fixed components from its position; applied again after a remesh.
 - `spacing ::Vector{T2}`: each particle's (vertex's) spacing [m], what the remesh keeps (`remesh!`); NaN until set
   (`case_body` sets each zone's element size, `load!(B; h)` one value).
-- `pins ::Vector{SVector{2,Bool}}`: each particle's (vertex's) own fixed components, which it keeps through every remesh
-  (a group of nodes picked on the case, `case_pins`), whatever its position.
+- `member ::Vector{UInt64}`: the groups of nodes each particle (vertex) belongs to, bit `g` for group `g` (a case's
+  groups, `case_groups`), kept through every remesh, whatever its position.
+- `held ::Vector{SVector{2,Bool}}`: the components each group holds (`member`'s bit `g`: `held[g]`); at most 64 groups.
+  A particle's own held components: `vertex_pins`.
 
 Mutable: a remesh (`remesh!`) replaces the mesh and the quadrature-point arrays. `T2` is the float type, `M` the mesh's
 type, `ST` the strain's, `CM` the constitutive model's, `EL` the elastic law's, `FX` the fixity function's.
 
 # Constructors
-- `Body(mesh, model, ρ₀; law=HenckySolid(), fixed=x -> SVector(false, false), spacing=nothing, pins=nothing)`:
+- `Body(mesh, model, ρ₀; law=HenckySolid(), fixed=x -> SVector(false, false), spacing=nothing, groups=nothing)`:
   `model` and `ρ₀` are values, or functions of a quadrature point's position (zones); `fixed(x)` gives a node's fixed
-  components; `spacing` and `pins` the particles' (one per vertex; no pins: none); the element is the mesh's
-  (`TriMesh(…; element)`).
+  components; `spacing` the particles' (one per vertex); `groups` a `(; member, held)` (`case_groups`; none: no
+  group); the element is the mesh's (`TriMesh(…; element)`).
 """
 mutable struct Body{T2,M,ST,CM,EL,FX}
     mesh  ::M
@@ -49,11 +51,12 @@ mutable struct Body{T2,M,ST,CM,EL,FX}
     v     ::Vector{SVector{2,T2}}
     fixity::FX
     spacing::Vector{T2}
-    pins  ::Vector{SVector{2,Bool}}
+    member ::Vector{UInt64}
+    held   ::Vector{SVector{2,Bool}}
 end
 
 function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVector(false, false), spacing=nothing,
-              pins=nothing) where {T2}
+              groups=nothing) where {T2}
     geo  = Geometry(mesh)
     function at(v, x)
         return v isa Function ? v(x) : v
@@ -63,28 +66,33 @@ function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVe
     sz   = size(geo.dΩ)
     ϵ    = fill(zero(strain_type(law, T2)), sz)
     τ    = fill(zero(KirchhoffStress{T2}), sz)
-    pn   = isnothing(pins) ? fill(SVector(false, false), mesh.nv) : SVector{2,Bool}.(pins)
-    length(pn) == mesh.nv || throw(ArgumentError("Body: one pin per vertex ($(mesh.nv)), got $(length(pn))"))
-    fx   = node_fixed(mesh, fixed, pn)
+    mb   = isnothing(groups) ? zeros(UInt64, mesh.nv) : UInt64.(groups.member)
+    hd   = isnothing(groups) ? SVector{2,Bool}[] : SVector{2,Bool}.(groups.held)
+    length(mb) == mesh.nv || throw(ArgumentError("Body: one group membership per vertex ($(mesh.nv)), got $(length(mb))"))
+    length(hd) ≤ 64 || throw(ArgumentError("Body: at most 64 groups of nodes, got $(length(hd))"))
+    fx   = node_fixed(mesh, fixed, mb, hd)
     return Body{T2,typeof(mesh),eltype(ϵ),eltype(cmp),typeof(law),typeof(fixed)}(mesh, ϵ, τ, zeros(T2, sz), ones(T2, sz), ρ,
                                                                                  cmp, law, fx, zeros(SVector{2,T2}, length(mesh.x)),
                                                                                  zeros(SVector{2,T2}, length(mesh.x)), fixed,
                                                                                  isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing),
-                                                                                 pn)
+                                                                                 mb, hd)
 end
 
 """
-    node_fixed(mesh, fixity, pins) -> Vector{SVector{2,Bool}}
+    node_fixed(mesh, fixity, member, held) -> Vector{SVector{2,Bool}}
 
-Each node's fixed components: those of its position (`fixity(x)`), and those its particles are pinned in (`pins`, one
-per vertex): a vertex's own; an edge node's, the components both its edge's vertices are pinned in; a bubble node's,
-those all three are. A node between a pinned and a free particle is free (a stated choice: the pin covers the material
-between pinned particles only).
+Each node's fixed components: those of its position (`fixity(x)`), and those of the groups of nodes it belongs to
+(`held[g]` for each group `g` in its `member` bits): a vertex's own groups; an edge node's, the groups both its edge's
+vertices belong to; a bubble node's, those all three do. So a node between particles of different groups, or beside a
+free one, is free: in a column one element wide, the diagonals' middle nodes lie between the two walls' rollers and
+stay free (with pins per particle rather than per group they were held, a stated choice made the first time, found by
+Coombs' column set by groups).
 """
-function node_fixed(mesh::TriMesh, fixity, pins)
+function node_fixed(mesh::TriMesh, fixity, member, held)
     fx = SVector{2,Bool}[fixity(x) for x ∈ mesh.x]
+    pin(m) = group_pin(m, held)
     for n ∈ 1:mesh.nv
-        fx[n] = fx[n] .| pins[n]
+        fx[n] = fx[n] .| pin(member[n])
     end
     NN = size(mesh.e2n, 1)
     for e ∈ axes(mesh.e2n, 2)
@@ -92,15 +100,33 @@ function node_fixed(mesh::TriMesh, fixity, pins)
         if NN ≥ 6
             for (k, (i, j)) ∈ enumerate(((a, b), (b, c), (c, a)))
                 n = mesh.e2n[3 + k, e]
-                fx[n] = fx[n] .| (pins[i] .& pins[j])
+                fx[n] = fx[n] .| pin(member[i] & member[j])
             end
         end
         if NN == 7
             n = mesh.e2n[7, e]
-            fx[n] = fx[n] .| (pins[a] .& pins[b] .& pins[c])
+            fx[n] = fx[n] .| pin(member[a] & member[b] & member[c])
         end
     end
     return fx
+end
+
+# the components held by the groups whose bits are set in `m`
+function group_pin(m::UInt64, held)
+    p = SVector(false, false)
+    for g ∈ eachindex(held)
+        (m >> (g - 1)) & one(UInt64) == 1 && (p = p .| held[g])
+    end
+    return p
+end
+
+"""
+    vertex_pins(B) -> Vector{SVector{2,Bool}}
+
+The components each particle (vertex) of `B` is held in by its groups of nodes, whatever its position.
+"""
+function vertex_pins(B)
+    return [group_pin(m, B.held) for m ∈ B.member]
 end
 
 # the strain a law stores: Hencky's logarithmic strain; the hypoelastic law's, unused (it updates the stress)

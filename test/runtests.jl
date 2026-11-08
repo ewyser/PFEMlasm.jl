@@ -82,20 +82,33 @@ const P = PFEMlasm
         W, l0, ρ = 2.0, 50.0, 80.0
         Kc, Gc = get_elastic_moduli(1.0e6, 0.0)
         el_model = VonMises{Float64,2}(Gc, Kc, 0.0, 1.0e12, 1.0e12)
-        function coombs_error(el, nz)
+        # held by its sides, or by three roller groups picked on the case (walls and base, the domain's sides free): the
+        # rollers' directions from their nodes, the corners held by two groups, the diagonals' middle nodes between the
+        # two walls' groups left free; then the same nodes held and the same stresses, bit for bit
+        e = 1.0e-6
+        rollers = Case(Layout(; L=[W, l0], nel=[1, 8], zones=[Zone("column", Block([0, 0], [W, l0]))],
+                              groups=[Zone("left", Block([-e, -e], [e, l0 + e])), Zone("right", Block([W - e, -e], [W + e, l0 + e])),
+                                      Zone("base", Block([-e, -e], [W + e, e]))]),
+                       Settings(; groups=Dict("left" => "roller", "right" => "roller", "base" => "roller")))
+        function coombs_column(el, nz; groups=false)
             xv, tri = rectangle_triangles((W, l0), (1, nz))
-            B   = Body(TriMesh(xv, tri; element=el), el_model, ρ; fixed=roll(W))
+            mesh = TriMesh(xv, tri; element=el)
+            B   = groups ? Body(mesh, el_model, ρ; groups=case_groups(rollers, xv)) : Body(mesh, el_model, ρ; fixed=roll(W))
             geo = Geometry(B.mesh)
             Z, V = vec(getindex.(geo.xq, 2)), vec(geo.dΩ)
             load!(B; G=10.0, lstps=50, verbose=false)
             σzz = [get_tensor(B.τ[i], Val(2))[2, 2] / B.J[i] for i ∈ eachindex(B.τ)]
-            return sum(abs.(σzz .+ ρ * 10.0 .* (l0 .- Z)) .* V) / (ρ * 10.0 * l0 * W * l0)
+            return B, sum(abs.(σzz .+ ρ * 10.0 .* (l0 .- Z)) .* V) / (ρ * 10.0 * l0 * W * l0)
         end
         for (el, rate, e8) ∈ ((T3Element(), 1.03, 0.0336), (T6Element(), 2.04, 6.18e-5))
-            e4, e = coombs_error(el, 4), coombs_error(el, 8)
+            (_, e4), (Bs, e) = coombs_column(el, 4), coombs_column(el, 8)
             @test log2(e4 / e) ≈ rate atol=0.05
             @test e ≈ e8 rtol=0.02
+            Bg, eg = coombs_column(el, 8; groups=true)
+            @test Bg.fixed == Bs.fixed && Bg.τ == Bs.τ && eg == e
         end
+        Bg, eg = coombs_column(T7Element(), 8; groups=true)                              # bubble nodes too
+        @test Bg.fixed == coombs_column(T7Element(), 8)[1].fixed
     end
 
     @testset "remesh" begin
@@ -242,16 +255,16 @@ const P = PFEMlasm
         @test all(i -> Bl.fixed[i][2] == (Bl.mesh.x[i][2] < 1e-9), eachindex(Bl.mesh.x))
     end
 
-    @testset "groups of nodes: pins follow the particles" begin
+    @testset "groups of nodes: they follow the particles" begin
         # an edge node is pinned where both its edge's vertices are
         xv, tri = rectangle_triangles((2.0, 2.0), (2, 2))
         at(xs, p) = findfirst(x -> norm(x - SVector(p...)) < 1e-12, xs)
-        pins = fill(SVector(false, false), length(xv))
-        pins[at(xv, (0.0, 2.0))] = pins[at(xv, (1.0, 2.0))] = SVector(true, true)
-        Bp = Body(TriMesh(xv, tri; element=T6Element()), vm, 1000.0; pins)
+        member = zeros(UInt64, length(xv))
+        member[at(xv, (0.0, 2.0))] = member[at(xv, (1.0, 2.0))] = 1
+        Bp = Body(TriMesh(xv, tri; element=T6Element()), vm, 1000.0; groups=(; member, held=[SVector(true, true)]))
         @test Bp.fixed[at(Bp.mesh.x, (0.5, 2.0))] == SVector(true, true)          # between two pinned particles
         @test Bp.fixed[at(Bp.mesh.x, (1.5, 2.0))] == SVector(false, false)        # beside a free one
-        @test_throws ArgumentError Body(TriMesh(xv, tri), vm, 1000.0; pins=pins[1:3])
+        @test_throws ArgumentError Body(TriMesh(xv, tri), vm, 1000.0; groups=(; member=member[1:3], held=[SVector(true, true)]))
         # the elastic §4.3 block: its top centre particle fixed (a click), a roller along its free face (a box: nodes on a
         # vertical line, so x held) and a roller along part of its top (nodes on a horizontal line, so z held)
         c  = block_case(; h=1.0, plastic=false)
@@ -264,14 +277,16 @@ const P = PFEMlasm
         xs = B.mesh.x[1:B.mesh.nv]
         it, ic, is = at(xs, (4.0, 8.0)), at(xs, (8.0, 8.0)), at(xs, (1.0, 8.0))
         wall = findall(x -> abs(x[1] - 8.0) < 1e-9 && 4.9 ≤ x[2] ≤ 8.1, xs)
-        @test B.pins[it] == SVector(true, true) && B.pins[is] == SVector(false, true) && length(wall) ≥ 4
-        @test all(k -> B.pins[k] == SVector(true, false), wall)
-        n0 = count(any, B.pins)
+        pv = vertex_pins(B)
+        @test pv[it] == SVector(true, true) && pv[is] == SVector(false, true) && length(wall) ≥ 4
+        @test all(k -> pv[k] == SVector(true, false), wall)
+        n0 = count(any, pv)
         load!(B; G=10.0, lstps=2, verbose=false)
         @test B.u[it] == zero(B.u[it]) && B.u[ic][1] == 0 && B.u[ic][2] < 0 && B.u[is][2] == 0   # held; the rollers slide
         remesh!(B; smooth=0.2)                                                     # the pins follow the particles
         xs = B.mesh.x[1:B.mesh.nv]
-        @test B.pins[at(xs, B.u[it] + SVector(4.0, 8.0))] == SVector(true, true) && count(any, B.pins) ≥ n0
+        pv = vertex_pins(B)
+        @test pv[at(xs, B.u[it] + SVector(4.0, 8.0))] == SVector(true, true) && count(any, pv) ≥ n0
         back = case_body(load_case(save_case(joinpath(mktempdir(), "g.toml"), gc)))   # the groups in the case file
         @test back.fixed == case_body(gc).fixed
         @test_throws r"roller needs at least two nodes" case_body(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "roller")))

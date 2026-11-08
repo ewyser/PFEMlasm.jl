@@ -235,6 +235,18 @@ const P = PFEMlasm
         out = run!(Bt; t_end=0.3, Δt=0.1, G=0.0, adaptive=false)
         @test all(u -> isapprox(u, SVector(0.3, 0.15); rtol=1e-6), Bt.u) && out.t[end] ≈ 0.3
         @test out.kinetic[end] ≈ 0.5 * 2000.0 * 1.25 rtol = 1e-6
+        # the strain limit does not limit a rigid motion, the displacement limit does
+        nsteps = map((:strain, :displacement)) do limit           # 0.1 m per step, elements 0.5 m: β = 0.1 halves Δt
+            Bl = Body(TriMesh(xv, tri), vm, 1000.0); fill!(Bl.v, SVector(1.0, 0.0))
+            length(run!(Bl; t_end=0.3, Δt=0.1, G=0.0, limit).Δt)
+        end
+        @test nsteps == (3, 6)
+        @test P.strain_increment(Geometry(Bt.mesh), Bt.mesh.e2n, fill(SVector(1.0, 2.0), length(Bt.mesh.x))) < 1e-12
+        # the predictor changes the iteration's start, not the step's solution
+        Bp = Body(TriMesh(xv, tri), vm, 1000.0; fixed=roll(1.0)); Bp.v .= [SVector(0.0, -1.0) .* .!f for f ∈ Bp.fixed]
+        Bq = deepcopy(Bp)
+        step!(Bp, SVector(0.0, -10.0), 0.02; predict=true); step!(Bq, SVector(0.0, -10.0), 0.02; predict=false)
+        @test maximum(norm.(Bp.u .- Bq.u)) < 1e-7 * maximum(norm, Bp.u)
         # a remesh carries a rigid motion's velocity exactly (a linear field), translation and rotation
         for el ∈ (T7Element(), T7StraightElement())
             xr, tr = rectangle_triangles((2.0, 2.0), (4, 4))

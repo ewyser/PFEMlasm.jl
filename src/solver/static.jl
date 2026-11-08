@@ -328,7 +328,9 @@ again every `nλ` iterations at the current `Δu`, because the tangent changes w
 re-evaluate the Gershgorin bound every 100 iterations). A stated choice: `λmax` is the smaller of the Gershgorin bound
 at rest and `λmax_safety` times a power iteration (`power_λmax`, as FEMTools' `measure_λmax`), every 500 iterations by
 default. The cap assumes the tangent does not exceed the elastic one at rest: true where plasticity softens it; Hencky's
-geometric stiffness under strong compression could exceed it slightly (then a smaller `c_cfl`). Returns the number of iterations; stops early with `inverted[]` set if an iterate inverts a
+geometric stiffness under strong compression could exceed it slightly (then a smaller `c_cfl`). `λstart`, a vector of the nodes' length, is the power iteration's start and receives its last vector:
+passed from one time step to the next (`run!`), the measure converges in a few residuals instead of ~30 (a warm start, as
+within a solve). `Δu` on entry is the starting iterate. Returns the number of iterations; stops early with `inverted[]` set if an iterate inverts a
 quadrature point (`residual!`). With `mixed`, the mixed formulation's inner solve at its pressure `mixed.π`. With
 `dynamic`, an implicit time step (`residual!`); the residual's scale is then also the out-of-balance at `Δu = 0`, so that
 a step with no gravity (a body moving at `vₙ`) has one.
@@ -336,7 +338,7 @@ a step with no gravity (a body moving at `vₙ`) has one.
 function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2}, g::SVector{2,T2}, ϵ, τ, ϵp, J;
                 tol::Real=1.0e-9, itmax::Int=1_000_000, c_cfl::Real=0.98, c_damp::Real=0.9, ncheck::Int=10, nλ::Int=500,
                 λmax_safety::Real=1.2, plastic::Bool=false, inverted::Base.RefValue{Bool}=Ref(false),
-                mixed=nothing, dynamic=nothing) where {T2}
+                mixed=nothing, dynamic=nothing, λstart=nothing) where {T2}
     dg, rs = stiffness_estimate(B, geo; γ=mixed === nothing ? Inf : mixed.γ, dynamic)
     nn     = length(Δu)
     r      = similar(Δu)
@@ -344,11 +346,11 @@ function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2}, g::S
     res!   = (r, x) -> residual!(r, B, geo, x, g, ϵ, τ, ϵp, J; plastic, inverted, mixed, dynamic)
     nf     = external_norm(B, geo, g)
     if dynamic !== nothing                                   # the step's own scale: also the inertia of vₙ (no gravity)
-        res!(r, zero(Δu))
+        res!(r, zero(Δu))                                    # at Δu = 0, whatever the starting iterate
         nf = max(nf, sqrt(sum(y -> sum(abs2, y), r)))
     end
     λg     = maximum(n -> maximum(rs[n] ./ dg[n]), 1:nn)
-    v      = [SVector{2,T2}(sin(T2(1.3) * n + 1), sin(T2(1.3) * n + 2)) for n ∈ 1:nn]
+    v      = λstart !== nothing && length(λstart) == nn ? λstart : power_start(SVector{2,T2}, nn)
     λnow   = x -> min(λg, T2(λmax_safety) * power_λmax(x, res!, dg, h; start=v))
     return dyrel!(Δu, res!, r, dg, λnow(Δu), nf; tol=T2(tol), itmax, c_cfl=T2(c_cfl), c_damp=T2(c_damp), ncheck,
                   name="solve!", λmax_update=λnow, nλ, stop=x -> inverted[])
@@ -382,15 +384,16 @@ solve (Duretz et al. 2026, Algorithm 1; Popov et al. use Newton iterations inste
 then `π ← p*`,
 until the projected continuity residual `max|Π(pₜ − p*)/K| < tol_c` (Popov et al.'s Eq 34 in weak form, Eq 62).
 With `dynamic` (a `Dynamic`), one implicit time step (`residual!`), and `B.v` updated (Zhang et al. 2013, Eq 9).
-`admissible(Δu)`, if given, may refuse the converged increment (`B` unchanged; the dynamic time step's size control).
+`guess`, if given, is the iteration's starting `Δu` (only the start: the solution is the same to the tolerance).
+`admissible(Δu, geo)`, if given, may refuse the converged increment (`B` unchanged; the dynamic time step's size control).
 `γ` defaults to `10 G_max`, a stated choice (Duretz et al. take 15 times the mean viscosity, §6.1.1, whose elastic
 counterpart would be `15⟨G⟩`). `iterations` sums the inner DR iterations; `outer` counts the Powell–Hestenes
 iterations (1 without `mixed`).
 """
 function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, tol_c::Real=1.0e-9, outer_max::Int=200,
-                dynamic=nothing, admissible=nothing, kwargs...) where {T2}
+                dynamic=nothing, admissible=nothing, guess=nothing, kwargs...) where {T2}
     geo     = Geometry(B.mesh)
-    Δu      = zeros(SVector{2,T2}, length(B.mesh.x))
+    Δu      = guess === nothing ? zeros(SVector{2,T2}, length(B.mesh.x)) : copy(guess)
     ϵ, τ, ϵp, J = copy(B.ϵ), copy(B.τ), copy(B.ϵp), copy(B.J)
     inv     = Ref(false)
     itmax   = get(kwargs, :itmax, 1_000_000)
@@ -423,7 +426,7 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, to
         rc < tol_c && break
         outer ≥ outer_max && (@warn "relax!: max|r_c| = $rc after $outer_max outer iterations"; break)
     end
-    admissible === nothing || admissible(Δu) || return it, false, outer
+    admissible === nothing || admissible(Δu, geo) || return it, false, outer
     copyto!(B.ϵ, ϵ); copyto!(B.τ, τ); copyto!(B.ϵp, ϵp); copyto!(B.J, J)
     if dynamic !== nothing                                   # vₙ₊₁ = (Δu/Δt − (1 − θ₂)vₙ)/θ₂ (Zhang et al. Eq 9)
         θ₂, Δt = dynamic.θ₂, dynamic.Δt

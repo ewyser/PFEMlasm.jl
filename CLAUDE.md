@@ -334,5 +334,27 @@ is, where needed.
   ElastoPlasm's ramped runs oscillate about it (toe 1.36–1.42, corner −1.25 to −1.35 at 20 s, monitor particles up to
   a sub-cell from the points). PFEMlasm converged in mesh: h = 1 → 0.5 m changes the ramped run's toe at 20 s by
   0.001 m (1.331 → 1.330) and the static toe by 0.001 m; wall time at h = 0.5: 108 s static, 200–220 s ramped, 345 s
-  (θ = 1) and 934 s (θ = ½) for the sudden load (adaptive Δt), against ElastoPlasm's 13–28 s at 80×20.
+  (θ = 1) and 934 s (θ = ½) for the sudden load (adaptive Δt), against ElastoPlasm's 13–28 s at 80×20 (before the cost
+  work below).
+- **Cost (plan S9, `dump/cost/`, 2026-11-08).** Profile (h = 0.5 m, 9,695 nodes, 1 thread): a residual 4.3 ms at rest,
+  ~7 ms moving (the Hencky update's `eigen`/`log`/`exp` dominate); the λmax power iteration restarted from scratch every
+  step, 31 residuals, up to 64% of a step at Δt = 0.01. Now: `solve!(…; λstart)`, the power iteration's vector kept
+  between steps by `run!` (anew after a remesh); `step!(…; predict=true)`, DR starts from `Δu = vₙΔt` (−15% iterations
+  per step), retried from 0 if an iterate inverts an element (the start changes which iterates invert; without the
+  retry the plastic slump stalled at t = 0.38 s); `limit = :strain`. Elastic slump, gravity at once, θ = ½, 0–4 s, 8
+  threads (`cost_h*.png`, error against Δt = 0.0125 fixed): h = 1 m old code 17.0 s → 10.9 s with the same limit and
+  error (0.25%); fixed Δt = 0.05 / 0.025: 1.2% / 0.35% at both h (the error is Δt's, not h's); h = 0.5 m, displacement
+  limit 448 steps (old ~880) in 87 s. Some steps near an element close to inverting take thousands of DR iterations.
+  On this soft slope (c ≈ 23.5 m/s) the explicit step 0.5h/c is already about the Δt accuracy needs (T/40), so the
+  implicit scheme cannot save steps; it stays several times slower than ElastoPlasm (open: see the plan).
+- **Plastic slump (`dump/plastic/`)**: `slump_case(; plastic=true)`, Drucker–Prager c₀ = 20 kPa, φ = 20° (base 7.5°), no
+  softening (ElastoPlasm's default softens with a nonlocal regularisation PFEMlasm lacks); elastic static state
+  (`load!`), then `run!` with plasticity, displacement formulation (mixed took ~5× the DR iterations), remesh below 20°,
+  strain limit β = 0.05, θ = ½, 10 s. ElastoPlasm (`ep_slump.jl`): its elastic stage (ramp 10 s, damping 0.1, ends at
+  rest), then `elastoplastic!` without damping, Hp = 0, nonlocal off, B-splines + F-bar, std and APIC. Agreement
+  (`compare.png`): the surface's RMS difference from ElastoPlasm 80×20 APIC is 0.11 / 0.32 / 0.25 m at 2.5 / 5 / 10 s for
+  PFEMlasm h = 1 m, against 0.57–0.73 m for ElastoPlasm's own 40×10; height at the left wall after 10 s 5.58 m (PFEMlasm),
+  4.93–5.03 (EP 80×20), 3.98–4.38 (EP 40×10). The outer shape barely changes from h = 1 to 0.5 m; the shear bands
+  narrow with h (no length scale), peak ϵp 3.6 → 8.0 (`final_state*_h*.png`). Wall time of the plastic stage: 73 s
+  (h = 1, 800 steps), 448 s (h = 0.5, 1,179 steps, 64 DR iterations per step), against ~6 s for ElastoPlasm 80×20.
 

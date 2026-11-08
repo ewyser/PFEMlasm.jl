@@ -159,3 +159,47 @@ end
 function group_members(s::AbstractShape, x; tol::Real=0)
     return [k for (k, p) ∈ enumerate(x) if inside(s, (p[1], p[2]))]
 end
+
+# PFEM: new in PFEMDraw (not in EasyDraw)
+"""
+    boundary_vertices(triangles, n) -> Vector{Bool}
+
+Which of a mesh's `n` vertices lie on its boundary: those of an edge that belongs to one triangle only. `triangles`:
+each triangle's three vertices (tuples, vectors, or the columns of a 3 × triangles matrix).
+
+# Examples
+```jldoctest
+julia> boundary_vertices([[1, 2, 5], [2, 3, 5], [3, 4, 5], [4, 1, 5]], 5)   # a square around its centre
+5-element Vector{Bool}:
+ 1
+ 1
+ 1
+ 1
+ 0
+```
+"""
+function boundary_vertices(triangles, n::Integer)
+    tris  = triangles isa AbstractMatrix ? collect(eachcol(triangles)) : triangles
+    count = Dict{Tuple{Int,Int},Int}()
+    for t ∈ tris, (a, b) ∈ ((1, 2), (2, 3), (3, 1))
+        k = minmax(Int(t[a]), Int(t[b]))
+        count[k] = get(count, k, 0) + 1
+    end
+    on = fill(false, n)
+    for ((a, b), c) ∈ count
+        c == 1 && (on[a] = on[b] = true)
+    end
+    return on
+end
+
+"""
+    group_members(shape, x, boundary; tol=0) -> Vector{Int}
+
+The nodes of a group picked with `shape` among the boundary nodes only (`boundary[k]`: node `k` lies on the boundary,
+`boundary_vertices`): a group holds nodes, which only a boundary node may be; a [`Spot`](@ref) is then the nearest
+boundary node.
+"""
+function group_members(s::AbstractShape, x, boundary::AbstractVector{Bool}; tol::Real=0)
+    idx = findall(boundary)
+    return idx[group_members(s, x[idx]; tol)]
+end

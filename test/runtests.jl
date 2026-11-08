@@ -93,7 +93,7 @@ const P = PFEMlasm
         function coombs_column(el, nz; groups=false)
             xv, tri = rectangle_triangles((W, l0), (1, nz))
             mesh = TriMesh(xv, tri; element=el)
-            B   = groups ? Body(mesh, el_model, ρ; groups=case_groups(rollers, xv)) : Body(mesh, el_model, ρ; fixed=roll(W))
+            B   = groups ? Body(mesh, el_model, ρ; groups=case_groups(rollers, xv, tri)) : Body(mesh, el_model, ρ; fixed=roll(W))
             geo = Geometry(B.mesh)
             Z, V = vec(getindex.(geo.xq, 2)), vec(geo.dΩ)
             load!(B; G=10.0, lstps=50, verbose=false)

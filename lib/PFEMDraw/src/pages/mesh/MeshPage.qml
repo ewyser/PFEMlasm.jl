@@ -68,7 +68,7 @@ Item {
             opacity: 0.6; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.topMargin: 6 }
         // PFEM: groups of nodes, picked on the generated mesh: a click (nearest vertex), a box or a lasso
         Label { text: "Groups of nodes"; font.bold: true; Layout.topMargin: 8; visible: page.d.kinds.length > 0 }
-        Label { text: page.d.pick ? "Click a node, or drag a box or a lasso on the canvas; then New group."
+        Label { text: page.d.pick ? "Click a boundary node, or drag a box or a lasso on the canvas; then New group. Only nodes on the boundary are picked."
                                   : "Generate the mesh to pick nodes."
             visible: page.d.kinds.length > 0; opacity: 0.6; wrapMode: Text.WordWrap; Layout.fillWidth: true }
         RowLayout { visible: page.d.kinds.length > 0 && page.d.pick; Layout.fillWidth: true

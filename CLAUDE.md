@@ -392,7 +392,9 @@ is, where needed.
   groups (bits) through every remesh (an added particle in the groups both its edge's ends are in), `Body.held` each
   group's components, `node_fixed` adds them to the sides' fixity (edge and bubble nodes: the groups all their vertices
   share). Checked by Coombs' column held by three roller groups instead of its sides: the same held nodes and stresses,
-  bit for bit (T3, T6, T7). That test found the first rule wrong: with pins per particle, the diagonals' middle nodes,
+  bit for bit (T3, T6, T7). Only boundary nodes can be in a group (`PFEMDraw.boundary_vertices`: a vertex of an edge
+  of one triangle; the window and `case_groups` alike, a click takes the nearest boundary node), asked for by the user:
+  a node held inside the material is no boundary condition. That test found the first rule wrong: with pins per particle, the diagonals' middle nodes,
   between the two walls' rollers, were held in x. The user chose that a group follows the material.
   Demo (`dump/groups/footing.jl`), quasi-static von Mises block (h = 0.5, T7straight), both failed: a fixed footing on
   the top stops converging at g ≈ 8.33, a fixed base patch x ∈ [0, 4] m at g ≈ 6.69 (also with `diverge=Inf` and a

@@ -20,8 +20,8 @@ edge and bubble nodes. The host's `mesh(case)` (`draw(case; mesh, element)`) ret
 - `info`: lines about the mesh (its numbers of elements and nodes).
 
 Groups of nodes, when the catalog has group kinds (`Catalog`'s `groups`): once the mesh is generated, a click on the
-canvas picks the vertex nearest to it, a drag the vertices in a box or, with *Lasso* chosen, in the outline drawn
-(`group_members`); **New group** keeps the pick as a group of the kind chosen, its shape stored (a `Spot`, `Block` or
+canvas picks the boundary vertex nearest to it, a drag the boundary vertices in a box or, with *Lasso* chosen, in the
+outline drawn (`group_members` among `boundary_vertices`: a node held inside the material is not a boundary condition); **New group** keeps the pick as a group of the kind chosen, its shape stored (a `Spot`, `Block` or
 `Polygon`), so that it outlives the mesh. The groups are listed (name, kind, number of nodes, delete) and drawn on the
 mesh in their kind's colour, the pick in orange. A drag no longer pans here: the middle button or a trackpad does.
 """
@@ -49,6 +49,15 @@ function can_pick(e)
 end
 # a box's members within round-off of it
 pick_tol(e) = 1.0e-9 * maximum(e.geometry.L)
+# the mesh's boundary vertices, cached with the mesh
+function mesh_boundary(e)
+    m = case_mesh(e)
+    return cached!(e, :boundary, UInt(objectid(m))) do
+        boundary_vertices(m.triangles, length(m.vertices))
+    end
+end
+# a pick's members: the mesh's boundary vertices it holds
+pick_members(e, shape) = group_members(shape, case_mesh(e).vertices, mesh_boundary(e); tol=pick_tol(e))
 function group_color(v::Values, kind)
     j = something(findfirst(==(kind), v.catalog.groups), 1)
     return isempty(v.catalog.group_colors) ? zone_color(j) : v.catalog.group_colors[j]
@@ -81,9 +90,9 @@ function release!(::MeshPage, e)
     else
         length(path) ≥ 3 ? Polygon(path) : nothing
     end
-    nodes = isnothing(shape) ? Int[] : group_members(shape, case_mesh(e).vertices; tol=pick_tol(e))
+    nodes = isnothing(shape) ? Int[] : pick_members(e, shape)
     e.selection = isempty(nodes) ? nothing : (shape, nodes)
-    e.status[] = isempty(nodes) ? "No node picked." : "$(length(nodes)) node$(length(nodes) == 1 ? "" : "s") picked: New group keeps them."
+    e.status[] = isempty(nodes) ? "No boundary node picked (only nodes on the boundary can be held)." : "$(length(nodes)) node$(length(nodes) == 1 ? "" : "s") picked: New group keeps them."
     return e
 end
 # the drag being made: the box, or the lasso closed back to its start
@@ -101,10 +110,8 @@ function page_overlay(::MeshPage, e, P)
 end
 # each group's nodes on the mesh (and the pick's), with its colour
 function group_marks(e)
-    m = case_mesh(e)
     v = e.values
-    marks = [(; color=group_color(v, get(v.kinds, g.name, "")), nodes=group_members(g.shape, m.vertices; tol=pick_tol(e)))
-             for g ∈ v.groups]
+    marks = [(; color=group_color(v, get(v.kinds, g.name, "")), nodes=pick_members(e, g.shape)) for g ∈ v.groups]
     isnothing(e.selection) || push!(marks, (; color="#ff8c00", nodes=e.selection[2]))
     return marks
 end

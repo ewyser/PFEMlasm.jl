@@ -157,8 +157,13 @@ end
         @test !ED.page_json(ED.MeshPage(), e).pick                                                     # no mesh yet: a drag pans
         ED.press!(e, 2.0, 2.0); @test isnothing(e.pick) && !isnothing(e.grab); ED.release!(e)
         ED.generate_mesh!(e)
-        ED.press!(e, 4.6, 1.1); ED.release!(e)                                                         # a click: the nearest node
-        @test e.selection[1] isa Spot && e.selection[2] == [5]
+        @test boundary_vertices(mesh(nothing).triangles, 9) == [true, true, true, true, false, true, true, true, true]
+        ED.press!(e, 4.6, 1.1); ED.release!(e)                                                         # a click: the nearest boundary
+        @test e.selection[1] isa Spot && e.selection[2] == [8]                                         # node (5, the centre, is inside)
+        ED.press!(e, -1.0, 0.5); ED.move!(e, 11.0, 1.5); ED.release!(e)                                 # a box over the middle row:
+        @test e.selection[2] == [4, 6]                                                                  # its ends only
+        ED.press!(e, 4.0, 0.5); ED.move!(e, 6.0, 1.5); ED.release!(e)                                   # round the centre alone
+        @test isnothing(e.selection) && occursin("No boundary node", e.status[])
         ED.press!(e, -1.0, 1.5); ED.move!(e, 6.0, 1.5); ED.move!(e, 11.0, 2.5)                          # a box: the top row
         @test length(ED.page_overlay(ED.MeshPage(), e, (x, z) -> [x, z]).sketch) == 5                  # the band drawn
         ED.release!(e)

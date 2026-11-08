@@ -175,12 +175,14 @@ function get_group_kinds()
 end
 
 """
-    case_groups(case, xv) -> (; member, held)
+    case_groups(case, xv, tri) -> (; member, held)
 
 The case's groups of nodes (`case.layout.groups`, their kinds in `case.settings.groups`, `get_group_kinds`) on the
-particles (vertices `xv`), as `Body` takes them: `member`, each particle's groups as bits (group `g`: bit `g`), found
-among `xv` as the window shows them (`PFEMDraw.group_members`: a `Spot`'s nearest vertex, a `Block`'s within round-off,
-a `Polygon`'s inside); `held`, the components each group holds. The particles keep their groups through every remesh:
+particles (vertices `xv` of the triangles `tri`, 3 × triangles), as `Body` takes them: `member`, each particle's groups
+as bits (group `g`: bit `g`), found among the boundary vertices as the window shows them
+(`PFEMDraw.boundary_vertices`, `PFEMDraw.group_members`: a `Spot`'s nearest boundary vertex, a `Block`'s within
+round-off, a `Polygon`'s inside): a node held inside the material is not a boundary condition, so a group never holds
+one; `held`, the components each group holds. The particles keep their groups through every remesh:
 a group follows the material.
 
 A `fixed` group holds both components. A `roller` group slides along the direction its nodes spread over most: wider in
@@ -191,15 +193,16 @@ held separately, so a roller slides along x or z only; a group along a slope tak
 - `ArgumentError`: when a group's kind is not one of `get_group_kinds()`, a roller group has fewer than two nodes
   (no direction: use `fixed`), or there are more than 64 groups.
 """
-function case_groups(case::Case, xv)
+function case_groups(case::Case, xv, tri)
     member = zeros(UInt64, length(xv))
     held   = SVector{2,Bool}[]
     tol    = 1.0e-9 * maximum(case.layout.L)
+    bnd    = PFEMDraw.boundary_vertices(tri, length(xv))
     length(case.layout.groups) ≤ 64 || throw(ArgumentError("at most 64 groups of nodes, got $(length(case.layout.groups))"))
     for (j, g) ∈ enumerate(case.layout.groups)
         kind = get(case.settings.groups, g.name, "")
         kind ∈ get_group_kinds() || throw(ArgumentError("group \"$(g.name)\": kind \"$kind\" is not one of $(get_group_kinds())"))
-        ks = PFEMDraw.group_members(g.shape, xv; tol)
+        ks = PFEMDraw.group_members(g.shape, xv, bnd; tol)
         h = SVector(true, true)
         if kind == "roller"
             length(ks) ≥ 2 || throw(ArgumentError("group \"$(g.name)\": a roller needs at least two nodes to slide along; " *
@@ -264,7 +267,7 @@ function case_body(case::Case)
         return zone_value(case, max(PFEMDraw.zone_at(case, (x[1], x[2])), 1), "rho0")
     end
     isempty(zones) && throw(ArgumentError("no zone"))
-    return Body(mesh, model, density; law, fixed=case_fixity(case), spacing=sp, groups=case_groups(case, xv))
+    return Body(mesh, model, density; law, fixed=case_fixity(case), spacing=sp, groups=case_groups(case, xv, tri))
 end
 
 """

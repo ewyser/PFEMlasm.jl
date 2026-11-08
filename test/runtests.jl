@@ -203,4 +203,41 @@ const P = PFEMlasm
         xv, tri, zone = case_mesh(PD.current_case(e))
         @test all(x -> x[2] ≥ 0, xv) && count(==(2), zone) > 100
     end
+
+    @testset "implicit dynamics: mass, static limit, free fall, rigid motion, remesh" begin
+        xv, tri = rectangle_triangles((1.0, 2.0), (2, 4))
+        for el ∈ (T3Element(), T6Element(), T7Element(), T7StraightElement())   # consistent mass: the body's mass
+            Bm  = Body(TriMesh(xv, tri; element=el), vm, 1000.0)
+            geo = Geometry(Bm.mesh)
+            Ms  = [P.element_mass(Bm, geo, e) for e ∈ axes(Bm.mesh.e2n, 2)]
+            @test sum(sum, Ms) ≈ 2000.0 && all(M -> M ≈ M', Ms)
+        end
+        # Δt → ∞ with backward Euler: the static step
+        Bs = Body(TriMesh(xv, tri), vm, 1000.0; fixed=roll(1.0)); Bd = deepcopy(Bs)
+        relax!(Bs, SVector(0.0, -10.0)); step!(Bd, SVector(0.0, -10.0), 1.0e6; θ₁=1, θ₂=1)
+        @test maximum(norm.(Bs.u .- Bd.u)) < 1e-9 * maximum(norm, Bs.u)
+        # free fall, average acceleration: exact for a constant acceleration (u = ½gt², v = gt), no stress
+        Bf = Body(TriMesh(xv, tri), vm, 1000.0)
+        for _ ∈ 1:4
+            step!(Bf, SVector(0.0, -10.0), 0.05)
+        end
+        @test all(u -> isapprox(u, SVector(0.0, -0.5 * 10 * 0.2^2); rtol=1e-6), Bf.u)
+        @test all(v -> isapprox(v, SVector(0.0, -2.0); rtol=1e-6), Bf.v)
+        @test maximum(τ -> abs(τ.p), Bf.τ) < 1e-3
+        # a rigid translation without gravity keeps its velocity
+        Bt = Body(TriMesh(xv, tri), vm, 1000.0); fill!(Bt.v, SVector(1.0, 0.5))
+        out = run!(Bt; t_end=0.3, Δt=0.1, G=0.0, adaptive=false)
+        @test all(u -> isapprox(u, SVector(0.3, 0.15); rtol=1e-6), Bt.u) && out.t[end] ≈ 0.3
+        @test out.kinetic[end] ≈ 0.5 * 2000.0 * 1.25 rtol = 1e-6
+        # a remesh carries a rigid motion's velocity exactly (a linear field), translation and rotation
+        for el ∈ (T7Element(), T7StraightElement())
+            xr, tr = rectangle_triangles((2.0, 2.0), (4, 4))
+            xr[13] += SVector(0.2, 0.0)                         # a vertex off the grid: Delaunay changes the mesh
+            Br = Body(TriMesh(xr, tr; element=el), vm, 1000.0; spacing=fill(0.5, length(xr)))
+            rigid(x) = SVector(0.3, -0.1) + 0.7 * SVector(-(x[2] - 1.0), x[1] - 1.0)
+            Br.v .= rigid.(Br.mesh.x)
+            remesh!(Br; smooth=0.0)
+            @test maximum(norm.(Br.v .- rigid.(Br.mesh.x))) < 1e-12
+        end
+    end
 end

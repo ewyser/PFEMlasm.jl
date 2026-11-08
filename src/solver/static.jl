@@ -18,6 +18,7 @@ load steps (updated Lagrangian: each step's configuration is the reference of th
 - `law ::EL`: the elastic law, `HenckySolid()` or `HypoelasticSolid()`.
 - `fixed ::Vector{SVector{2,Bool}}`: per node, whether each displacement component is held at zero.
 - `u ::Vector{SVector{2,T2}}`: the total displacement of each node [m].
+- `v ::Vector{SVector{2,T2}}`: the velocity of each node [m/s] (the dynamic solve's, `step!`/`run!`; zero otherwise).
 - `fixity ::FX`: `x -> SVector{2,Bool}`, a node's fixed components from its position; applied again after a remesh.
 - `spacing ::Vector{T2}`: each particle's (vertex's) spacing [m], what the remesh keeps (`remesh!`); NaN until set
   (`case_body` sets each zone's element size, `load!(B; h)` one value).
@@ -41,6 +42,7 @@ mutable struct Body{T2,M,ST,CM,EL,FX}
     law   ::EL
     fixed ::Vector{SVector{2,Bool}}
     u     ::Vector{SVector{2,T2}}
+    v     ::Vector{SVector{2,T2}}
     fixity::FX
     spacing::Vector{T2}
 end
@@ -57,7 +59,8 @@ function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVe
     τ    = fill(zero(KirchhoffStress{T2}), sz)
     fx   = SVector{2,Bool}[fixed(x) for x ∈ mesh.x]
     return Body{T2,typeof(mesh),eltype(ϵ),eltype(cmp),typeof(law),typeof(fixed)}(mesh, ϵ, τ, zeros(T2, sz), ones(T2, sz), ρ,
-                                                                                 cmp, law, fx, zeros(SVector{2,T2}, length(mesh.x)), fixed,
+                                                                                 cmp, law, fx, zeros(SVector{2,T2}, length(mesh.x)),
+                                                                                 zeros(SVector{2,T2}, length(mesh.x)), fixed,
                                                                                  isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing))
 end
 
@@ -124,13 +127,19 @@ With `mixed` (a `Mixed`), the mixed formulation in Popov, Berlie & Kaus's trial-
 Duretz et al. 2021): the element's pressure `p*` (`mixed_pressure`) replaces the elastic law's trial pressure before the
 return map, which then gives the stress's true pressure (different from `p*` only where the return changes the pressure,
 the Drucker–Prager apex). Writes the trial pressures into `mixed.pt` and `mixed.ps`.
+
+With `dynamic` (a `Dynamic`), one implicit time step of Zhang et al.'s θ-scheme (2013, Comput Geotech 54:133, Eqs 6–9):
+`r = fᵉˣᵗ/θ₁ − fⁱⁿᵗ(Δu) − ((1 − θ₁)/θ₁) fⁱⁿᵗₙ + M̃ (vₙΔt − Δu)/Δt²`, `M̃ = M/(θ₁θ₂)` with the consistent mass `M`
+(`element_mass`) and `fⁱⁿᵗₙ` the internal force at the step's start (`dynamic.fₙ`, used only if `θ₁ < 1`).
 """
 function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2,NN,NQ,L}, Δu, g::SVector{2,T2}, ϵ, τ, ϵp, J;
-                   plastic::Bool=false, inverted::Base.RefValue{Bool}=Ref(false), mixed=nothing) where {T2,NN,NQ,L}
+                   plastic::Bool=false, inverted::Base.RefValue{Bool}=Ref(false), mixed=nothing,
+                   dynamic=nothing) where {T2,NN,NQ,L}
     e2n = B.mesh.e2n
     ne  = size(e2n, 2)
     fe  = Matrix{SVector{2,T2}}(undef, NN, ne)
     bad = zeros(Bool, ne)
+    gθ  = dynamic === nothing ? g : g / dynamic.θ₁             # the dynamic step's body force, b/θ₁
     Threads.@threads for e ∈ 1:ne
         f   = zero(SMatrix{NN,2,T2,L})
         U   = SMatrix{NN,2,T2,L}(ntuple(k -> Δu[e2n[(k - 1) % NN + 1, e]][(k - 1) ÷ NN + 1], Val(L)))
@@ -164,7 +173,11 @@ function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2,NN,NQ
             ∇ₓN = geo.∇N[q, e] * inv(ΔFs[q])                 # ∂Nₐ/∂x on the current configuration
             dΩ  = det(ΔFs[q]) * geo.dΩ[q, e]                  # the current volume of the point
             ρ   = B.ρ₀[q, e] / J[q, e]
-            f  += (geo.N[q] * (ρ * g)' - ∇ₓN * σ) * dΩ
+            f  += (geo.N[q] * (ρ * gθ)' - ∇ₓN * σ) * dΩ
+        end
+        if dynamic !== nothing                               # inertia: M̃ (vₙΔt − Δu)/Δt², M̃ = M/(θ₁θ₂)
+            V  = SMatrix{NN,2,T2,L}(ntuple(k -> dynamic.v[e2n[(k - 1) % NN + 1, e]][(k - 1) ÷ NN + 1], Val(L)))
+            f += element_mass(B, geo, e) * (V * dynamic.Δt - U) / (dynamic.θ₁ * dynamic.θ₂ * dynamic.Δt^2)
         end
         for a ∈ 1:NN
             fe[a, e] = SVector(f[a, 1], f[a, 2])
@@ -180,10 +193,31 @@ function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2,NN,NQ
         n     = e2n[a, e]
         r[n] += fe[a, e]
     end
+    if dynamic !== nothing && dynamic.θ₁ < 1                 # the previous internal force, −((1 − θ₁)/θ₁) fⁱⁿᵗₙ
+        c = (one(T2) - dynamic.θ₁) / dynamic.θ₁
+        for n ∈ eachindex(r)
+            r[n] -= c * dynamic.fₙ[n]
+        end
+    end
     for n ∈ eachindex(r)
         r[n] = r[n] .* .!B.fixed[n]
     end
     return r
+end
+
+"""
+    element_mass(B, geo, e) -> SMatrix{NN,NN,T2}
+
+Element `e`'s consistent mass `∫ ρ NᵀN dΩ` on `geo`, with `ρ = ρ₀/J`: the mass is the same on every configuration
+(`ρ dΩ = ρ₀ dΩ₀`), so the step's start geometry gives it for the whole step. Not lumped: row sums give a quadratic
+element zero or negative corner masses.
+"""
+function element_mass(B::Body{T2}, geo::Geometry{T2,NN,NQ}, e::Int) where {T2,NN,NQ}
+    M = zero(SMatrix{NN,NN,T2,NN * NN})
+    for q ∈ 1:NQ
+        M += (B.ρ₀[q, e] / B.J[q, e] * geo.dΩ[q, e]) * (geo.N[q] * geo.N[q]')
+    end
+    return M
 end
 
 """
@@ -247,9 +281,9 @@ on `λmax(M⁻¹K)` (Duretz et al. 2026, Eq 20). A stated choice: Duretz et al.'
 current Jacobian, `diag(∂r/∂u)` (Eq 22, by automatic differentiation); this one is the elastic tangent's at rest, built
 once per solve, exact for the linear elastic step and not updated as the tangent changes (only λmax is, `solve!`). A component held fixed gets `dg = 1`, `rs = 0`. With a finite `γ`, the bulk modulus is the mixed inner
 solve's `Kγ/(K + γ)` (`mixed_pressure`), taken pointwise: the projection only lowers the stiffness, so the row sums
-stay a bound.
+stay a bound. With `dynamic`, the consistent mass `M̃/Δt²` added (`residual!`), which raises the diagonal.
 """
-function stiffness_estimate(B::Body{T2}, geo::Geometry{T2,NN,NQ}; γ::Real=Inf) where {T2,NN,NQ}
+function stiffness_estimate(B::Body{T2}, geo::Geometry{T2,NN,NQ}; γ::Real=Inf, dynamic=nothing) where {T2,NN,NQ}
     e2n = B.mesh.e2n
     nn  = length(B.mesh.x)
     dg  = zeros(SVector{2,T2}, nn)
@@ -264,6 +298,11 @@ function stiffness_estimate(B::Body{T2}, geo::Geometry{T2,NN,NQ}; γ::Real=Inf) 
             ∂x, ∂z = geo.∇N[q, e][:, 1], geo.∇N[q, e][:, 2]
             Bq = vcat(hcat(∂x', zero(∂z')), hcat(zero(∂x'), ∂z'), hcat(∂z', ∂x'))
             Ke += Bq' * C * Bq * geo.dΩ[q, e]
+        end
+        if dynamic !== nothing                               # the dynamic step's M̃/Δt², on both components
+            Me = element_mass(B, geo, e) / (dynamic.θ₁ * dynamic.θ₂ * dynamic.Δt^2)
+            Z  = zero(Me)
+            Ke += vcat(hcat(Me, Z), hcat(Z, Me))
         end
         for a ∈ 1:NN
             n      = e2n[a, e]
@@ -290,18 +329,24 @@ re-evaluate the Gershgorin bound every 100 iterations). A stated choice: `λmax`
 at rest and `λmax_safety` times a power iteration (`power_λmax`, as FEMTools' `measure_λmax`), every 500 iterations by
 default. The cap assumes the tangent does not exceed the elastic one at rest: true where plasticity softens it; Hencky's
 geometric stiffness under strong compression could exceed it slightly (then a smaller `c_cfl`). Returns the number of iterations; stops early with `inverted[]` set if an iterate inverts a
-quadrature point (`residual!`). With `mixed`, the mixed formulation's inner solve at its pressure `mixed.π`.
+quadrature point (`residual!`). With `mixed`, the mixed formulation's inner solve at its pressure `mixed.π`. With
+`dynamic`, an implicit time step (`residual!`); the residual's scale is then also the out-of-balance at `Δu = 0`, so that
+a step with no gravity (a body moving at `vₙ`) has one.
 """
 function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2}, g::SVector{2,T2}, ϵ, τ, ϵp, J;
                 tol::Real=1.0e-9, itmax::Int=1_000_000, c_cfl::Real=0.98, c_damp::Real=0.9, ncheck::Int=10, nλ::Int=500,
                 λmax_safety::Real=1.2, plastic::Bool=false, inverted::Base.RefValue{Bool}=Ref(false),
-                mixed=nothing) where {T2}
-    dg, rs = stiffness_estimate(B, geo; γ=mixed === nothing ? Inf : mixed.γ)
+                mixed=nothing, dynamic=nothing) where {T2}
+    dg, rs = stiffness_estimate(B, geo; γ=mixed === nothing ? Inf : mixed.γ, dynamic)
     nn     = length(Δu)
     r      = similar(Δu)
-    nf     = external_norm(B, geo, g)
     h      = sqrt(sum(geo.dΩ) / size(geo.dΩ, 2))             # a typical element size, for power_λmax's finite difference
-    res!   = (r, x) -> residual!(r, B, geo, x, g, ϵ, τ, ϵp, J; plastic, inverted, mixed)
+    res!   = (r, x) -> residual!(r, B, geo, x, g, ϵ, τ, ϵp, J; plastic, inverted, mixed, dynamic)
+    nf     = external_norm(B, geo, g)
+    if dynamic !== nothing                                   # the step's own scale: also the inertia of vₙ (no gravity)
+        res!(r, zero(Δu))
+        nf = max(nf, sqrt(sum(y -> sum(abs2, y), r)))
+    end
     λg     = maximum(n -> maximum(rs[n] ./ dg[n]), 1:nn)
     v      = [SVector{2,T2}(sin(T2(1.3) * n + 1), sin(T2(1.3) * n + 2)) for n ∈ 1:nn]
     λnow   = x -> min(λg, T2(λmax_safety) * power_λmax(x, res!, dg, h; start=v))
@@ -336,12 +381,14 @@ it, so Drucker–Prager as well as von Mises), starting from the step's start; P
 solve (Duretz et al. 2026, Algorithm 1; Popov et al. use Newton iterations instead): `solve!` the displacement at `π`,
 then `π ← p*`,
 until the projected continuity residual `max|Π(pₜ − p*)/K| < tol_c` (Popov et al.'s Eq 34 in weak form, Eq 62).
+With `dynamic` (a `Dynamic`), one implicit time step (`residual!`), and `B.v` updated (Zhang et al. 2013, Eq 9).
+`admissible(Δu)`, if given, may refuse the converged increment (`B` unchanged; the dynamic time step's size control).
 `γ` defaults to `10 G_max`, a stated choice (Duretz et al. take 15 times the mean viscosity, §6.1.1, whose elastic
 counterpart would be `15⟨G⟩`). `iterations` sums the inner DR iterations; `outer` counts the Powell–Hestenes
 iterations (1 without `mixed`).
 """
 function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, tol_c::Real=1.0e-9, outer_max::Int=200,
-                kwargs...) where {T2}
+                dynamic=nothing, admissible=nothing, kwargs...) where {T2}
     geo     = Geometry(B.mesh)
     Δu      = zeros(SVector{2,T2}, length(B.mesh.x))
     ϵ, τ, ϵp, J = copy(B.ϵ), copy(B.τ), copy(B.ϵp), copy(B.J)
@@ -360,10 +407,10 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, to
     end
     it, outer = 0, 0
     while true
-        n   = solve!(Δu, B, geo, g, ϵ, τ, ϵp, J; inverted=inv, mixed=mx, kwargs...)
+        n   = solve!(Δu, B, geo, g, ϵ, τ, ϵp, J; inverted=inv, mixed=mx, dynamic, kwargs...)
         it += n
         (inv[] || n ≥ itmax) && return it, false, outer
-        residual!(r, B, geo, Δu, g, ϵ, τ, ϵp, J; plastic, mixed=mx)   # the state of Δu; mixed: its trial pressures
+        residual!(r, B, geo, Δu, g, ϵ, τ, ϵp, J; plastic, mixed=mx, dynamic)   # the state of Δu; mixed: its trial pressures
         outer += 1
         mixed || break
         rc  = zero(T2)
@@ -376,7 +423,14 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, to
         rc < tol_c && break
         outer ≥ outer_max && (@warn "relax!: max|r_c| = $rc after $outer_max outer iterations"; break)
     end
+    admissible === nothing || admissible(Δu) || return it, false, outer
     copyto!(B.ϵ, ϵ); copyto!(B.τ, τ); copyto!(B.ϵp, ϵp); copyto!(B.J, J)
+    if dynamic !== nothing                                   # vₙ₊₁ = (Δu/Δt − (1 − θ₂)vₙ)/θ₂ (Zhang et al. Eq 9)
+        θ₂, Δt = dynamic.θ₂, dynamic.Δt
+        for n ∈ eachindex(B.v)
+            B.v[n] = ((Δu[n] / Δt - (one(T2) - θ₂) * dynamic.v[n]) / θ₂) .* .!B.fixed[n]
+        end
+    end
     B.mesh.x .+= Δu
     straighten!(B.mesh)
     B.u      .+= Δu

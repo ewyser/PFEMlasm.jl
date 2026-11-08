@@ -208,11 +208,44 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
     end
     u = zeros(SVector{2,T2}, length(mesh.x))
     u[1:mesh.nv] .= uk
+    v = remesh_velocity(B, old, mesh, ids, around)
     B.mesh, B.ϵ, B.τ, B.ϵp, B.J, B.ρ₀, B.cmp = mesh, ϵ, τ, ϵp, J, ρ₀, cmp
     B.fixed = SVector{2,Bool}[B.fixity(x) for x ∈ mesh.x]
     B.u     = u
+    B.v     = [v[n] .* .!B.fixed[n] for n ∈ eachindex(v)]
     B.spacing = hk
     return B
+end
+
+# each new node's velocity: a particle (a kept vertex) keeps its own; an added vertex, an edge or a bubble node takes the
+# old field at its position, interpolated in the old element containing it (its shape functions, at the reference
+# coordinates of the straight triangle: exact for a straight element; for a curved one, the curvature neglected). The
+# nodal counterpart of the UEM's step (c) (Zhang et al. 2017, §5: "similar steps apply for mapping variables at mesh
+# nodes"); a rigid motion (a linear field) is carried exactly
+function remesh_velocity(B, old::TriMesh{T2}, mesh::TriMesh{T2}, ids, around) where {T2}
+    v   = zeros(SVector{2,T2}, length(mesh.x))
+    any(!iszero, B.v) || return v
+    ref = ReferenceElement(shape_element(old.element, T2))
+    NN  = nodes_per_element(old.element)
+    for k ∈ 1:mesh.nv                                     # particles keep theirs
+        ids[k] > 0 && (v[k] = B.v[ids[k]])
+    end
+    done = falses(length(mesh.x))
+    done[1:mesh.nv] .= ids .> 0
+    for e ∈ axes(mesh.e2n, 2), a ∈ 1:size(mesh.e2n, 1)
+        n = mesh.e2n[a, e]
+        done[n] && continue
+        done[n] = true
+        x    = mesh.x[n]
+        cand = unique(vcat((ids[k] > 0 ? around[ids[k]] : Int[] for k ∈ mesh.e2n[1:3, e])...))
+        isempty(cand) && (cand = collect(axes(old.e2n, 2)))
+        eo   = cand[argmax([inside(old, c, x) for c ∈ cand])]
+        p, q, r = old.x[old.e2n[1, eo]], old.x[old.e2n[2, eo]], old.x[old.e2n[3, eo]]
+        ξη   = SMatrix{2,2,T2}(hcat(q - p, r - p)) \ (x - p)
+        N    = eval_shape_function(ref, (ξη[1], ξη[2]))
+        v[n] = sum(N[b] * B.v[old.e2n[b, eo]] for b ∈ 1:NN)
+    end
+    return v
 end
 
 # an element's 17 quadrature-point fields, `NQ × 17`: the elastic strain (vol, dev), the Kirchhoff stress (p, dev), ϵp,

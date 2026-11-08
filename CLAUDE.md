@@ -364,8 +364,13 @@ is, where needed.
   displacement), 6.073 (T7straight mixed, Popov et al.'s); the same shear bands and smooth pressure (element-mean jump
   across edges 12.2–12.6% of the mean in all three, a gradient on coarse elements, no checkerboard). No locking at this
   resolution. Cost, quasi-static: T6straight 351 s, T7straight 136 s, mixed 746 s, though T6straight's accepted steps
-  took fewer DR iterations (120k against 164k): the difference is in steps not accepted (split, up to `itmax` each),
-  not looked into.
+  took fewer DR iterations (120k against 164k). The difference is in the load steps not accepted (`verbose_*.log`):
+  a step too large for T7straight inverts an element after 900–14,000 iterations and is split at once (one stall to
+  `itmax` in the run); on T6straight it rarely inverts (once) and stalls to `itmax` instead (nine times, 200k each,
+  ~2M iterations wasted against 120k accepted). Accepted steps take at most 11k (T6straight) and 14k (T7straight)
+  iterations, so `itmax = 40_000` splits sooner: same run to the bit (6.044 m, same steps and iterations), 477 → 122 s
+  (both measured in the same session). Why T6straight stalls rather than inverts is not known (a guess: three
+  quadrature points check `det F` at fewer places). Open: an `itmax` tied to the accepted steps' counts in `load!`.
 - **Plastic slump (`dump/plastic/`)**: `slump_case(; plastic=true)`, Drucker–Prager c₀ = 20 kPa, φ = 20° (base 7.5°), no
   softening (ElastoPlasm's default softens with a nonlocal regularisation PFEMlasm lacks); elastic static state
   (`load!`), then `run!` with plasticity, displacement formulation (mixed took ~5× the DR iterations), remesh below 20°,

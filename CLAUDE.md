@@ -67,7 +67,9 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     step-start `∇N`, `dΩₙ` (fixed during the DR iterations), as the user asked it to read; until then it was written
     pulled back, `∫ P̂∇N dΩₙ` with `P̂ = τΔF⁻ᵀ/Jₙ` (Sutcliffe et al.'s and ElastoPlasm's `dr_fint` form): the same
     integral, results equal to round-off (≤2e-12 relative, same iterations; `dump/elements/baseline.jl`);
-  - Duretz's DR (`dyrel!`) with λmax re-measured every 500 iterations (the SPHlasm lesson);
+  - Duretz's DR (`dyrel!`, Eqs 14–21) with λmax re-measured every 500 iterations by a power iteration (FEMTools'
+    `measure_λmax`), capped by the Gershgorin bound at rest: a stated choice (Duretz §7.3 re-evaluates the Gershgorin
+    bound every 100 iterations);
   - the Jacobi diagonal and Gershgorin bound from the exact small-strain elastic element stiffness
     (`stiffness_estimate`), not ForwardDiff as the plan said: exact at rest, and the re-measure follows the nonlinear
     tangent.
@@ -78,15 +80,16 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
 - **Mixed P2+/P1disc** (`relax!(…; mixed=true, γ)`, `load!` passes it on; a `T7Element` or `T7StraightElement` mesh;
   `Mixed`, `mixed_pressure`, `project_p1`, `p1_fit` in `static.jl`; `p1_fit`, the dΩ-weighted linear fit about an
   element's centroid, also maps the state in `remesh!`): the pressure `π`, linear and discontinuous per element, is an
-  unknown (Crouzeix & Raviart's stable pair: no stabilisation, unlike SPHlasm's equal-order pair), in the law's measure
+  unknown (Crouzeix & Raviart's stable pair: no stabilisation), in the law's measure
   (`law_pressure`: Kirchhoff for Hencky, Cauchy for the hypoelastic law). **Popov et al.'s trial-pressure scheme**
-  (2025, §3.3–3.4, after Duretz et al. 2021): the element's pressure `p* = Π[(π + (γ/K)pₜ)/(1 + γ/K)]` replaces the
+  (2025, §3.3–3.4, after Duretz et al. 2021): the element's pressure `p* = pₙ + Π[(π + (γ/K)pₜ)/(1 + γ/K) − pₙ]`
+  (their Eq 59: the step-start pressure `pₙ` kept point by point, only the increment linear) replaces the
   elastic law's trial pressure `pₜ` *before* the return map, which gives the true pressure (≠ p* only where the return
   moves the pressure: the Drucker–Prager apex); the continuity residual is `Π(pₜ − p*)/K` (their Eq 34: the plastic
   volume change cancels), so Drucker–Prager works as well as von Mises (they found it more robust than the "true
-  pressure" scheme). Powell–Hestenes around the DR as SPHlasm's `relax_mixed!` (Duretz et al. 2026, Algorithm 1),
+  pressure" scheme). Powell–Hestenes around the DR (Duretz et al. 2026, Algorithm 1; Popov et al. use Newton),
   `π ← p*`; the update is local (a 3 × 3 solve per element), no global pressure solve. Converges when
-  `max|Π(pₜ − p*)/K| < tol_c` (1e-9). `γ = 10G` by default. For von Mises it is the earlier scheme (pressure replaced
+  `max|Π(pₜ − p*)/K| < tol_c` (1e-9). `γ = 10 G_max` by default, a stated choice (Duretz: 15 × the mean viscosity). For von Mises it is the earlier scheme (pressure replaced
   after the return map) but for the strain a yielding point stores: the return map now rebuilds it from `p*` (changes of
   up to 6% in `ϵ.vol` at yielding points after one step; the stress and displacements to round-off).
   - **Reference: Popov, Berlie & Kaus (2025), GMD 18:7035** (`../refs/PFEM/gmd-18-7035-2025.pdf`), the Crouzeix–Raviart
@@ -129,7 +132,9 @@ element, fit its values). Two alpha-shape effects:
   circumradius 0.79 m > α h = 0.75 m), a notch: the stretched edge was split only if its triangle was kept. Now the old
   mesh's stretched edges are split *before* the alpha shape (`remesh!` step 3);
 - with α = 1.5 it **bridged a concave kink** of the free surface (0.07 m² added, state extrapolated). The default is
-  now Zhang et al.'s (2013, §2.1.1) α = 1.2 (0.9–1.3; above 1.3 separate point groups merge); it was ESPFEM2D's 1.5.
+  now α = 1.2, a stated choice: the value of Zhang et al.'s illustration (2013, §2.1.1, Fig 3: 0.9–1.3; above 1.3
+  separate point groups merge), while for their own problems they used 1.4–1.6 (Oñate et al. 1.3–1.5); it was
+  ESPFEM2D's 1.5, which bridged the user's slope's kink.
 
 After both, the remesh leaves 0.6‖fᵉˣᵗ‖ and the step is accepted. The remaining 0.6 and the 0.09 before any remesh are
 open: the straight T7's edge nodes are put back on straight edges after each step (`straighten!`), so the next step
@@ -230,7 +235,7 @@ the figures are copied into `docs/report/elastic/fig/`. New in that run: the col
 converge in 2·10⁶ iterations in the displacement form (mixed: 10,519).
 
 - **Elastic column**, uniaxial strain, `σzz = −ρ₀g(H−Z)` exact for any law (`dump/column/`): L2 error 1.2e-5 / 3.0e-6 /
-  7.6e-7 at nz = 8 / 16 / 32, second order. SPHlasm's DR: 0.59 / 0.21%.
+  7.6e-7 at nz = 8 / 16 / 32, second order.
 - **§4.3 block, elastic** (Hencky, E = 1 MPa, g = 10; `dump/elastic/`, figures `elastic_block.png`, `pressure.png`):
   - toe u_x 0.18989 / 0.18975 / 0.18972 m and top-left u_z −0.28866 m at n = 8 / 16 / 32 (10 load steps); DR iterations
     per step ~650 / 1,300 / 2,600;
@@ -285,3 +290,18 @@ converge in 2·10⁶ iterations in the displacement form (mixed: 10,519).
 ## Branches
 
 `main` (skeleton) / `dev` (work). Commit only when asked.
+
+## Audit against the papers and FEMTools (2026-11-08)
+
+Read-only audit, each equation matched to a code line (`dump/audit/`). Copies identical to their sources (FEMTools
+@ 13837c7, SPHlasm @ 3b154d9). Faithful: Duretz Eqs 14–21 (`dyrel.jl`), Popov Eqs 32, 34 and §3.7 (straight edges,
+6-point rule), Zhang 2013 §2.1 (Cremonesi's alpha scheme), Zhang 2017 §5 (UEM steps a–c). Fixed: the mixed pressure
+projected the whole pressure, not Popov's increment (Eq 59; von Mises unchanged to round-off, a remeshed Drucker–Prager
+block's pressure by up to 34 Pa of 44.5 kPa, positions 5 µm; `dump/audit/mixed_increment.jl`). Documented as stated
+choices: α = 1.2 (Zhang used 1.4–1.6), UEM's interpolation (Hu & Randolph 1998 not in `refs/`; a linear fit, which
+smooths 6/7-point fields), the DR preconditioner (elastic at rest, Duretz: diag ∂r/∂u) and λmax (power iteration,
+capped), γ = 10 G_max. Measured: re-straightening T7straight leaves the next step out of balance by 8e-4 (g = 2) to
+4e-3 (g = 10) of ‖fᵉˣᵗ‖ on the elastic block (T7 curved: 1e-9; `dump/audit/straighten.jl`); a likely part of the
+out-of-balance seen in plastic runs. SPHlasm is no longer a reference for comparisons (the user, 2026-11-08); ElastoPlasm
+is, where needed.
+

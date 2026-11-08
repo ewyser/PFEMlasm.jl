@@ -94,13 +94,16 @@ law's pressure measure (`law_pressure`: Kirchhoff for Hencky, Cauchy for the hyp
 - `π ::Matrix{T2}`: the element's pressure unknown, linear in each element (P1disc) [Pa].
 - `γ ::T2`: the Powell–Hestenes penalty [Pa].
 - `pt ::Matrix{T2}`: the elastic law's trial pressure [Pa].
-- `ps ::Matrix{T2}`: the trial pressure the return map starts from, `p* = Π[(π + (γ/K) pt)/(1 + γ/K)]` (`mixed_pressure`) [Pa].
+- `ps ::Matrix{T2}`: the trial pressure the return map starts from, `p* = pₙ + Π[(π + (γ/K) pt)/(1 + γ/K) − pₙ]`
+  (`mixed_pressure`) [Pa].
+- `pn ::Matrix{T2}`: the true pressure at the step's start, kept point by point (Popov et al.'s `pₙ`, Eq 59) [Pa].
 """
 struct Mixed{T2}
     π  ::Matrix{T2}
     γ  ::T2
     pt ::Matrix{T2}
     ps ::Matrix{T2}
+    pn ::Matrix{T2}
 end
 
 """
@@ -113,7 +116,7 @@ start (`elastic_step`: the Hencky push-forward of the stored strain, or the hypo
 (`det F`); `fⁱⁿᵗₐ = ∫ σ ∇ₓNₐ dΩ` on the current configuration, with the Cauchy stress `σ = τ/J`, the current
 gradient `∇ₓN = ∇N ΔF⁻¹` and volume `dΩ = det ΔF dΩₙ` from the step's start (`geo`, fixed during the iterations);
 `fᵉˣᵗₐ = ∫ ρ g Nₐ dΩ` with `ρ = ρ₀/J`. (Pulled back to the step's start, the same integral is `∫ P̂ ∇N dΩₙ` with
-`P̂ = τ ΔF⁻ᵀ/Jₙ`, as SPHlasm and ElastoPlasm's `dr_fint` write it.) Components held fixed get `r = 0`. If `Δu`
+`P̂ = τ ΔF⁻ᵀ/Jₙ`, as ElastoPlasm's `dr_fint` writes it.) Components held fixed get `r = 0`. If `Δu`
 inverts a quadrature point (`det ΔF ≤ 0`, where the Hencky strain has no logarithm), `inverted[]` is set and `r` is
 NaN: the increment is too large for the step's start mesh.
 
@@ -144,7 +147,8 @@ function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2,NN,NQ
         bad[e] && continue
         if mixed !== nothing                                 # the element's pressure replaces the trial pressure
             pt = ntuple(q -> law_pressure(B.law, τ[q, e], J[q, e]), Val(NQ))
-            ps = mixed_pressure(geo, e, ntuple(q -> mixed.π[q, e], Val(NQ)), pt, ntuple(q -> B.cmp[q, e].Kc, Val(NQ)), mixed.γ)
+            ps = mixed_pressure(geo, e, ntuple(q -> mixed.π[q, e], Val(NQ)), pt, ntuple(q -> mixed.pn[q, e], Val(NQ)),
+                                ntuple(q -> B.cmp[q, e].Kc, Val(NQ)), mixed.γ)
             for q ∈ 1:NQ
                 mixed.pt[q, e], mixed.ps[q, e] = pt[q], ps[q]
                 τ[q, e] = with_pressure(B.law, τ[q, e], ps[q], J[q, e])
@@ -183,21 +187,27 @@ function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2,NN,NQ
 end
 
 """
-    mixed_pressure(geo, e, π, pt, K, γ) -> NTuple{NQ,T2}
+    mixed_pressure(geo, e, π, pt, pn, K, γ) -> NTuple{NQ,T2}
 
 The trial pressure `p*` (positive in compression) at element `e`'s quadrature points in the mixed formulation's inner
-solve: the L2 projection onto the linear functions of the element (P1disc, `project_p1`) of SPHlasm's implicit
-Powell–Hestenes pressure `(π + (γ/K) pₜ)/(1 + γ/K)` (`augmented_pressure` there, written with the elastic law's trial
-pressure `pₜ`: `−Kθ` for Hencky, `θ = ln Jₑ`; `pₙ − K tr Δϵ` for the hypoelastic law), `π` the element's pressure
-unknown. At the outer fixed point `π = p* = Π(pₜ)` (`K` constant in the element) for any `γ`: the mixed P2+/P1disc
-element, Crouzeix & Raviart's stable pair (Crouzeix & Raviart 1973, RAIRO R-3:33; LBB-stable, as Popov et al. 2025, GMD
-18:7035, use it for nearly incompressible plasticity), and Popov et al.'s continuity equation (their Eq 34: the global
-pressure is the trial pressure, so the plastic volume change does not enter it). `γ = Inf` gives that element in one
-solve, with the conditioning of the displacement form.
+solve, as Popov, Berlie & Kaus (2025, GMD 18:7035) write it: the step's start pressure `pₙ`, kept point by point, plus an
+increment linear in the element (their Eq 59, `p* = pₙ + N_p Δp*`): `p* = pₙ + Π(s − pₙ)`, `Π` the L2 projection onto
+the element's linear functions (P1disc, `project_p1`) and `s = (π + (γ/K) pₜ)/(1 + γ/K)` the Powell–Hestenes pressure
+of the inner solve (Duretz et al. 2026, Algorithm 1), written with the elastic law's trial pressure `pₜ` (`−K ln Jₑ`
+for Hencky; `pₙ − K tr Δϵ` for the hypoelastic law) and `π` the pressure unknown. At the outer fixed point
+`π = p* = pₙ + Π(pₜ − pₙ)` for any `γ`, which is Popov et al.'s continuity equation in weak form (Eq 62: `pₜ − pₙ = −KΔθ`;
+their `1/K` weight changes nothing while `K` is constant in an element, as it is here, each element in one zone). The
+P2+/P1disc element: Crouzeix & Raviart's stable pair (1973, RAIRO R-3:33). `γ = Inf` gives it in one solve.
+
+Projecting the whole pressure instead (`Π(s)`, until the audit of 2026-11-08) replaced `pₙ` by its linear fit at every
+step: the same while `pₙ` is linear in each element, not after a Drucker–Prager return that moves the pressure or after
+a remesh.
 """
-function mixed_pressure(geo::Geometry{T2,NN,NQ}, e::Int, π::NTuple{NQ,T2}, pt::NTuple{NQ,T2}, K::NTuple{NQ,T2}, γ::T2) where {T2,NN,NQ}
-    s = ntuple(q -> isinf(γ) ? pt[q] : (π[q] + γ / K[q] * pt[q]) / (one(T2) + γ / K[q]), Val(NQ))
-    return project_p1(geo, e, s)
+function mixed_pressure(geo::Geometry{T2,NN,NQ}, e::Int, π::NTuple{NQ,T2}, pt::NTuple{NQ,T2}, pn::NTuple{NQ,T2},
+                        K::NTuple{NQ,T2}, γ::T2) where {T2,NN,NQ}
+    s  = ntuple(q -> isinf(γ) ? pt[q] : (π[q] + γ / K[q] * pt[q]) / (one(T2) + γ / K[q]), Val(NQ))
+    Δp = project_p1(geo, e, ntuple(q -> s[q] - pn[q], Val(NQ)))
+    return ntuple(q -> pn[q] + Δp[q], Val(NQ))
 end
 
 """
@@ -232,10 +242,10 @@ end
 
 The diagonal `dg` and the absolute row sums `rs` of the small-strain elastic stiffness on `geo`, per node and component
 (the element stiffness `Σ_q Bᵀ C B dΩ`, plane strain, with the quadrature points' `K`, `G`; the row sums element by
-element, so an upper bound). `dg` is
-the dynamic relaxation's Jacobi preconditioner, `max(rs/dg)` its Gershgorin bound on `λmax(M⁻¹K)` (Duretz et al. 2026,
-Eq 20). Exact for the linear elastic tangent at rest; the nonlinear tangent is followed by re-measuring λmax
-(`solve!`). A component held fixed gets `dg = 1`, `rs = 0`. With a finite `γ`, the bulk modulus is the mixed inner
+element, so an upper bound). `dg` is the dynamic relaxation's Jacobi preconditioner, `max(rs/dg)` its Gershgorin bound
+on `λmax(M⁻¹K)` (Duretz et al. 2026, Eq 20). A stated choice: Duretz et al.'s preconditioner is the diagonal of the
+current Jacobian, `diag(∂r/∂u)` (Eq 22, by automatic differentiation); this one is the elastic tangent's at rest, built
+once per solve, exact for the linear elastic step and not updated as the tangent changes (only λmax is, `solve!`). A component held fixed gets `dg = 1`, `rs = 0`. With a finite `γ`, the bulk modulus is the mixed inner
 solve's `Kγ/(K + γ)` (`mixed_pressure`), taken pointwise: the projection only lowers the stiffness, so the row sums
 stay a bound.
 """
@@ -274,10 +284,12 @@ end
            λmax_safety=1.2, plastic=false, inverted=Ref(false), mixed=nothing) -> Int
 
 Iterate the load step's displacement increment `Δu` until `‖r‖/‖fᵉˣᵗ‖ < tol` by Duretz et al.'s dynamic relaxation
-(`dyrel!`, copied from SPHlasm): Jacobi preconditioner `dg` (`stiffness_estimate`), the pseudo-time step from `λmax`,
-the smaller of the Gershgorin bound and `λmax_safety` times a power iteration (`power_λmax`), measured again every
-`nλ` iterations at the current `Δu`, as Duretz et al. re-evaluate it for plasticity (§7.3; SPHlasm's plastic steps
-stalled with a fixed one). Returns the number of iterations; stops early with `inverted[]` set if an iterate inverts a
+(`dyrel!`, Eqs 14–21): Jacobi preconditioner `dg` (`stiffness_estimate`), the pseudo-time step from `λmax`, measured
+again every `nλ` iterations at the current `Δu`, because the tangent changes with plasticity (Duretz et al. §7.3, who
+re-evaluate the Gershgorin bound every 100 iterations). A stated choice: `λmax` is the smaller of the Gershgorin bound
+at rest and `λmax_safety` times a power iteration (`power_λmax`, as FEMTools' `measure_λmax`), every 500 iterations by
+default. The cap assumes the tangent does not exceed the elastic one at rest: true where plasticity softens it; Hencky's
+geometric stiffness under strong compression could exceed it slightly (then a smaller `c_cfl`). Returns the number of iterations; stops early with `inverted[]` set if an iterate inverts a
 quadrature point (`residual!`). With `mixed`, the mixed formulation's inner solve at its pressure `mixed.π`.
 """
 function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2}, g::SVector{2,T2}, ϵ, τ, ϵp, J;
@@ -321,9 +333,11 @@ point (the increment too large for the step's start mesh) or the iteration did n
 With `mixed`, the P2+/P1disc mixed formulation (`mixed_pressure`; a `T7Element` or `T7StraightElement` mesh): the
 pressure `π`, linear in each element, is an unknown, in Popov et al.'s trial-pressure scheme (the return map starts from
 it, so Drucker–Prager as well as von Mises), starting from the step's start; Powell–Hestenes iterations around the DR
-solve (Duretz et al. 2026, Algorithm 1, as SPHlasm's `relax_mixed!`): `solve!` the displacement at `π`, then `π ← p*`,
-until the projected continuity residual `max|Π(pₜ − p*)/K| < tol_c` (Popov et al.'s Eq 34; `−θ − p/K` for Hencky).
-`γ` defaults to `10G` (SPHlasm's choice). `iterations` sums the inner DR iterations; `outer` counts the Powell–Hestenes
+solve (Duretz et al. 2026, Algorithm 1; Popov et al. use Newton iterations instead): `solve!` the displacement at `π`,
+then `π ← p*`,
+until the projected continuity residual `max|Π(pₜ − p*)/K| < tol_c` (Popov et al.'s Eq 34 in weak form, Eq 62).
+`γ` defaults to `10 G_max`, a stated choice (Duretz et al. take 15 times the mean viscosity, §6.1.1, whose elastic
+counterpart would be `15⟨G⟩`). `iterations` sums the inner DR iterations; `outer` counts the Powell–Hestenes
 iterations (1 without `mixed`).
 """
 function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, tol_c::Real=1.0e-9, outer_max::Int=200,
@@ -342,7 +356,7 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, to
     if mixed
         γm = γ === nothing ? T2(10.0) * maximum(c -> c.Gc, B.cmp) : T2(γ)
         π0 = [law_pressure(B.law, B.τ[i], B.J[i]) for i ∈ CartesianIndices(B.τ)]
-        mx = Mixed(π0, γm, similar(π0), similar(π0))
+        mx = Mixed(π0, γm, similar(π0), similar(π0), copy(π0))
     end
     it, outer = 0, 0
     while true

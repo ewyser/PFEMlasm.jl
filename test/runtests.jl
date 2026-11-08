@@ -135,6 +135,12 @@ const P = PFEMlasm
         geo = Geometry(Bm.mesh)                      # a linear field projects onto itself
         lin = ntuple(q -> 2.0 + 3geo.xq[q, 5][1] - geo.xq[q, 5][2], Val(7))
         @test maximum(abs.(P.project_p1(geo, 5, lin) .- lin)) < 1e-12
+        # only the increment is projected (Popov et al. Eq 59): a step-start pressure that is not linear in the element
+        # stays where the trial pressure equals it; a linear increment is added to it exactly
+        pn  = ntuple(q -> 1.0e4 * geo.xq[q, 5][1]^2, Val(7))
+        K7  = ntuple(_ -> Km, Val(7))
+        @test all(P.mixed_pressure(geo, 5, pn, pn, pn, K7, Inf) .== pn)
+        @test maximum(abs.(P.mixed_pressure(geo, 5, pn, pn .+ lin, pn, K7, Inf) .- (pn .+ lin))) < 1e-9
     end
 
     @testset "cases: mesh, body, checks and the Mesh page (without Qt)" begin

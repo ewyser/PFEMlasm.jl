@@ -68,6 +68,13 @@ end
 
 For an element with straight edges (`is_straight`), its edge nodes put back at the midpoints of the corners and its
 bubble node at the centroid, after the nodes moved by a displacement; nothing for the others.
+
+Our extension: Popov et al. (2025, §3.7) keep the edges straight on a mesh that does not follow the material; here the
+mesh moves with it (updated Lagrangian), so each step's quadratic displacement is straightened away. The geometry of a
+straight element comes from its corners only, so the next step's reference is the straight triangle while the step
+balanced the curved one: it starts slightly out of balance, by an amount that grows with the curvature. Measured on
+the elastic §4.3 block (h = 1 m, one step, `dump/audit/straighten.jl`): ‖r‖/‖fᵉˣᵗ‖ at the next step's start 8e-4 after
+g = 2 and 4e-3 after g = 10 (T7, curved: 1e-9, the solver's tolerance).
 """
 function straighten!(mesh::TriMesh)
     is_straight(mesh.element) || return mesh

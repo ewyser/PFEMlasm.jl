@@ -26,9 +26,12 @@ The Delaunay triangulation of the points `xv` (DelaunayTriangulation.jl), withou
 exceeds `α·h` (`h` the particles' spacing, one value or one per point: then the mean of the triangle's three): the alpha shape that recovers the body's outline from its
 particles, as PFEM does (Zhang, Sloan & Oñate 2018, Fig 4; ESPFEM2D's `mesh/mesh_alpha_shape.m`; after
 Edelsbrunner & Mücke 1994, not yet in `refs/`); the circumradius test is Cremonesi et al.'s scheme as Zhang et al.
-(2013, Comput Geotech 54:133, §2.1) describe it. `remesh!`'s `α = 1.2` is theirs (§2.1.1: 0.9–1.3 gives the boundaries
-expected, above 1.3 separate groups of points merge): with 1.5 (ESPFEM2D's) a remesh of the user's drawn slope bridged a
-concave kink of its free surface with a new triangle (0.07 m² added, its state extrapolated). 3 × triangles,
+(2013, Comput Geotech 54:133, §2.1) describe it. `remesh!`'s `α = 1.2` is a stated choice: Zhang et al. show it in their
+illustration (§2.1.1, Fig 3: 0.9–1.3 gives the boundaries expected, above 1.3 separate groups of points merge), but for
+their own static and dynamic problems they found 1.4–1.6 appropriate (Oñate et al.: 1.3–1.5). Chosen because with 1.5
+(ESPFEM2D's) a remesh of the user's drawn slope bridged a concave kink of its free surface with a new triangle
+(0.07 m² added, its state extrapolated); with its spacing `h` from each zone's element size here, not a mean particle
+distance, the values are not directly comparable. 3 × triangles,
 anticlockwise. The insertion order's random generator
 is seeded, so that a remesh is reproducible: where four particles lie on a circle (a regular grid) either diagonal is
 Delaunay, and an unseeded run picked one at random (the §4.3 block remeshed every step varied by 2e-5 between runs).
@@ -86,13 +89,17 @@ particles is PFEM practice (Oñate, Idelsohn et al.); the thresholds are a state
 `refs/`. The state lives at the quadrature points, so particles carry only positions (and `u`, averaged for an added
 one).
 
-What is carried over (a stated choice until Zhang et al.'s procedure is in `refs/`):
+What is carried over: the unique element method (UEM) as Zhang et al. (2017, §5, after Hu & Randolph 1998, not in
+`refs/`) describe it: (a) the old mesh moved by the displacement, (b) the old element containing each new quadrature
+point found, (c) its state interpolated from that element. How (c) interpolates is Hu & Randolph's, so here a stated
+choice:
 - an element whose three vertices formed an old element keeps that element's state and, for an isoparametric element,
   its edge and bubble nodes' positions (curved edges included), so where the triangulation does not change nothing
   changes;
 - an edge that existed keeps its node's position (isoparametric elements; a straight element's are at the midpoints);
 - a new element's quadrature points take, field by field, the value of a linear least-squares fit (`p1_fit`) over the
-  quadrature points of the old element containing the point (searched among the old elements around its vertices;
+  quadrature points of the old element containing the point (exact for T3's linear fields; for the 6- and 7-point
+  elements it drops the field's quadratic part within the element, a smoothing at each remesh) (searched among the old elements around its vertices;
   the one it lies most inside when none contains it, at the free surface). A first version projected every field onto
   the vertices (lumped L2) and interpolated linearly: on the §4.3 block at g = 7.5 a remesh that changed nothing left
   an out-of-balance force of 0.56‖fᵉˣᵗ‖.

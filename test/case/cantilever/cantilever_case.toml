@@ -1,0 +1,64 @@
+# Coombs & Augarde (2020, Adv. Eng. Softw. 139:102748, AMPLE), §5.2: the large deformation of an elastic cantilever
+# under a point load at its free end. The beam is l = 10 m long and d = 1 m deep (here z from 10 to 11 m in a 12 × 12 m
+# domain, room for it to bend down), E = 12 MPa, ν = 0.2, Hencky, plane strain. The root: a roller side (x held at
+# x = 0) and the node at mid-depth fixed (a group, "pin"), as AMPLE's roller at X = 0 and its node fixed at mid-depth.
+# The load: f = 100 kN/m downwards, a dead load shared by the nodes of the end face (a force group, "tip"; AMPLE splits
+# it between the two material points nearest the end either side of the neutral axis), in 50 load steps with no
+# gravity (G = 0); f l²/EI = 10 with EI = E d³/12. Their Fig 12 compares the tip's displacements with the elastica
+# (Molstad); dump/cantilever/run.jl does the same. SI units. PFEMlasm's tests read this file (test/runtests.jl).
+
+[domain]
+L = [12.0, 12.0]
+nel = [48, 48]
+ni = 1
+
+[[group]]
+at = [0.0, 10.5]
+name = "pin"
+shape = "spot"
+[[group]]
+hi = [10.000012, 11.000012]
+lo = [9.999988, 9.999988]
+name = "tip"
+shape = "block"
+
+[settings.group_values.tip]
+fz = -100000.0
+
+[settings.groups]
+pin = "fixed"
+tip = "force"
+
+[settings.options.material]
+behaviour = "elastic"
+law = "hencky"
+
+[settings.options.mesh]
+element = "T6"
+remesh = 0.0
+sizing = "elements"
+
+[settings.options.plot]
+what = ["σxx", "σzz"]
+
+[settings.run]
+G = 0.0
+analysis = "static"
+lstps = 50
+
+[settings.sides]
+bottom = "free"
+left = "roller"
+right = "free"
+top = "free"
+
+[settings.zones.beam]
+E = 1.2e7
+"mesh.elements" = 320.0
+nu = 0.2
+rho0 = 1.0
+
+[[zone]]
+name = "beam"
+shape = "polygon"
+vertices = [[0.0, 10.0], [10.0, 10.0], [10.0, 10.5], [10.0, 11.0], [0.0, 11.0], [0.0, 10.5]]

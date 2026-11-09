@@ -15,7 +15,8 @@ What PFEMlasm's drawing window offers, as plain data shaped like PFEMDraw's cata
   Popov et al.'s 0D test);
 - boundary kinds: `free`, `roller` (the normal component fixed), `fixed` (both);
 - group kinds, for nodes picked on the Boundaries page (`get_group_kinds`): `free`, `roller`, `fixed` in the sides'
-  colours, and `displacement`, with its values `ux`, `uz` [m] (blank: that component free);
+  colours, `displacement`, with its values `ux`, `uz` [m] (blank: that component free), and `force`, with `fx`, `fz`
+  [N/m] (shown in kN/m; blank: zero);
 - options: `mesh.element` (`get_elements`), `mesh.sizing` (`elements`: each zone's `mesh.elements`; `h`: one element
   size `mesh.h` [m], each zone's count following from its area, `zone_sizes`), `mesh.alpha` (the alpha shape's `α`), `mesh.remesh` (remesh below this
   smallest angle [°], 0 never), `material.law` (`hencky`, `hypoelastic`), `material.behaviour` (`elastic`,
@@ -43,9 +44,10 @@ function get_catalog()
                    Dict("key" => "sigma_t", "label" => "σₜ [kPa]", "scale" => 1.0e-3, "default" => 1.0e4, "min" => 0.0,
                         "show_if" => Dict("material.behaviour" => ["plastic"], "material.model" => ["DPC"]))],
         "boundary" => Dict("kinds" => ["free", "roller", "fixed"], "colors" => ["#cccccc", "#4682b4", "#b22222"], "default" => "free"),
-        "group" => Dict("kinds" => get_group_kinds(), "colors" => ["#cccccc", "#4682b4", "#b22222", "#2e8b57"],
-                        "fields" => [Dict("key" => k, "label" => "$l [m]", "show_if" => Dict("kind" => ["displacement"]))
-                                     for (k, l) ∈ (("ux", "ux"), ("uz", "uz"))]),
+        "group" => Dict("kinds" => get_group_kinds(), "colors" => ["#cccccc", "#4682b4", "#b22222", "#2e8b57", "#d2691e"],
+                        "fields" => [[Dict("key" => k, "label" => "$k [m]", "show_if" => Dict("kind" => ["displacement"])) for k ∈ ("ux", "uz")];
+                                     [Dict("key" => k, "label" => "$k [kN/m]", "scale" => 1.0e-3, "show_if" => Dict("kind" => ["force"]))
+                                      for k ∈ ("fx", "fz")]]),
         "options" => [Dict("key" => "mesh.element", "kind" => "menu", "values" => collect(string.(keys(els))),
                            "names" => [element_label(e) for e ∈ els], "default" => "T7"),
                       Dict("key" => "mesh.sizing", "label" => "sizing", "kind" => "menu", "values" => ["elements", "h"],
@@ -201,15 +203,17 @@ end
 The kinds a group of picked nodes may be, in the order offered, the sides' kinds: `free` (nothing held), `roller` (one
 component held: which one from how the group's nodes lie, `case_groups`) and `fixed` (both); then `displacement`: the
 components the group's values give (`ux`, `uz` [m], the group's settings, `case.settings.group_values`) held at those
-values at full load, `load!` applying them in proportion to the load (a blank one is free). A group replaces what the
+values at full load, `load!` applying them in proportion to the load (a blank one is free); `force`: a dead load, the
+force `fx`, `fz` [N/m, per unit thickness] (the group's values) on the group at full load, shared equally by its nodes
+(`node_force`), applied likewise; it holds nothing, so its nodes keep what the sides give them. A group replaces what the
 sides give its nodes (`node_fixed`), so a `free` group releases nodes on a held side.
 """
 function get_group_kinds()
-    return ["free", "roller", "fixed", "displacement"]
+    return ["free", "roller", "fixed", "displacement", "force"]
 end
 
 """
-    case_groups(case, xv, tri) -> (; member, held, shift)
+    case_groups(case, xv, tri) -> (; member, held, shift, force)
 
 The case's groups of nodes (`case.layout.groups`, their kinds in `case.settings.groups`, `get_group_kinds`) on the
 particles (vertices `xv` of the triangles `tri`, 3 × triangles), as `Body` takes them: `member`, each particle's groups
@@ -217,7 +221,8 @@ as bits (group `g`: bit `g`), found among the boundary vertices as the window sh
 (`PFEMDraw.boundary_vertices`, `PFEMDraw.group_members`: a `Spot`'s nearest boundary vertex, a `Block`'s within
 round-off, a `Polygon`'s inside): a node held inside the material is not a boundary condition, so a group never holds
 one; `held`, the components each group holds; `shift`, the displacement [m] each holds them at, at full load (zero but
-for a `displacement` group). The particles keep their groups through every remesh:
+for a `displacement` group); `force`, the force [N/m] on each at full load (zero but for a `force` group). The
+particles keep their groups through every remesh:
 a group follows the material. A group's nodes take its condition instead of their sides' (`node_fixed`).
 
 A `free` group holds nothing, a `fixed` one both components, a `displacement` one those it has a value for (`ux`, `uz`). A `roller` group slides along the direction its nodes spread over most: wider in
@@ -226,12 +231,14 @@ held separately, so a roller slides along x or z only; a group along a slope tak
 
 # Throws
 - `ArgumentError`: when a group's kind is not one of `get_group_kinds()`, a roller group has fewer than two nodes
-  (no direction: use `fixed`), a displacement group has neither `ux` nor `uz`, or there are more than 64 groups.
+  (no direction: use `fixed`), a displacement group has neither `ux` nor `uz`, a force group neither `fx` nor `fz`, or
+  there are more than 64 groups.
 """
 function case_groups(case::Case, xv, tri)
     member = zeros(UInt64, length(xv))
     held   = SVector{2,Bool}[]
     shift  = SVector{2,Float64}[]
+    force  = SVector{2,Float64}[]
     tol    = 1.0e-9 * maximum(case.layout.L)
     bnd    = PFEMDraw.boundary_vertices(tri, length(xv))
     length(case.layout.groups) ≤ 64 || throw(ArgumentError("at most 64 groups of nodes, got $(length(case.layout.groups))"))
@@ -239,8 +246,16 @@ function case_groups(case::Case, xv, tri)
         kind = get(case.settings.groups, g.name, "")
         kind ∈ get_group_kinds() || throw(ArgumentError("group \"$(g.name)\": kind \"$kind\" is not one of $(get_group_kinds())"))
         ks = PFEMDraw.group_members(g.shape, xv, bnd; tol)
-        h = kind == "free" ? SVector(false, false) : SVector(true, true)
+        h = kind ∈ ("free", "force") ? SVector(false, false) : SVector(true, true)
         s = SVector(0.0, 0.0)
+        f = SVector(0.0, 0.0)
+        if kind == "force"                                   # a dead load: nothing held, the sides' kept
+            vals = get(case.settings.group_values, g.name, Dict{String,Any}())
+            fx, fz = get(vals, "fx", nothing), get(vals, "fz", nothing)
+            (isnothing(fx) && isnothing(fz)) &&
+                throw(ArgumentError("group \"$(g.name)\": a force group needs a value for fx or fz (or both)"))
+            f = SVector(Float64(something(fx, 0.0)), Float64(something(fz, 0.0)))
+        end
         if kind == "displacement"
             vals = get(case.settings.group_values, g.name, Dict{String,Any}())
             ux, uz = get(vals, "ux", nothing), get(vals, "uz", nothing)
@@ -258,11 +273,12 @@ function case_groups(case::Case, xv, tri)
         end
         push!(held, h)
         push!(shift, s)
+        push!(force, f)
         for k ∈ ks
             member[k] |= one(UInt64) << (j - 1)
         end
     end
-    return (; member, held, shift)
+    return (; member, held, shift, force)
 end
 
 # a node's fixed components from the domain's sides it lies on: a roller side fixes the normal component, a fixed one
@@ -399,6 +415,9 @@ function check_case(case::Case)
         if kind == "displacement" && !haskey(vals, "ux") && !haskey(vals, "uz")
             push!(errors, "group \"$(g.name)\": a displacement group needs a value for ux or uz (or both)")
         end
+        if kind == "force" && !haskey(vals, "fx") && !haskey(vals, "fz")
+            push!(errors, "group \"$(g.name)\": a force group needs a value for fx or fz (or both)")
+        end
         if kind ∉ get_group_kinds()
             push!(errors, "group \"$(g.name)\": kind \"$kind\" is not one of $(join(get_group_kinds(), ", "))")
         elseif kind == "roller" && g.shape isa Spot
@@ -453,7 +472,7 @@ function dofs_line(case::Case, m::TriMesh, xv, tri)
     n    = 2length(m.x)
     free = try
         g = case_groups(case, xv, tri)
-        n - sum(h -> count(h), node_fixed(m, case_fixity(case), g.member, g.held))
+        n - sum(h -> count(h), node_fixed(m, case_fixity(case), g.member, g.held; force=g.force))
     catch
         nothing                                              # groups the case cannot hold: the checks say why
     end
@@ -505,8 +524,10 @@ function boundary_preview(case::Case, mesh)
     tri = reduce(hcat, [collect(Int, t) for t ∈ mesh.triangles])
     g   = case_groups(case, xv, tri)
     fix = case_fixity(case)
+    hm  = holding(g.held, g.force)                           # a load's group holds nothing of its own
     return map(eachindex(xv)) do k
-        h = g.member[k] == 0 ? fix(xv[k]) : group_pin(g.member[k], g.held)
+        m = g.member[k] & hm
+        h = m == 0 ? fix(xv[k]) : group_pin(m, g.held)
         (h[1], h[2])
     end
 end

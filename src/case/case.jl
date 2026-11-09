@@ -10,14 +10,17 @@ export get_catalog, get_group_kinds, case_option, case_mesh, case_groups, case_b
 What PFEMlasm's drawing window offers, as plain data shaped like PFEMDraw's catalog TOML:
 - zone properties (SI; shown scaled): `mesh.elements` (about how many triangles the zone is meshed with: the Mesh
   page shows it, the Physics page the others; used when `mesh.sizing` is `elements`), `E` [Pa], `nu`, `rho0` [kg/m³], and for plasticity `c0` [Pa] and, for
-  Drucker–Prager, `phi` [rad];
+  Drucker–Prager, `phi` [rad], and for its capped form also `psi` [rad] (dilation) and `sigma_t` [Pa] (the tensile
+  strength, positive: the cap's tip is at the pressure `−sigma_t`; its default, half the default `c0`, is the ratio of
+  Popov et al.'s 0D test);
 - boundary kinds: `free`, `roller` (the normal component fixed), `fixed` (both);
 - group kinds, for nodes picked on the Boundaries page (`get_group_kinds`): `free`, `roller`, `fixed`, in the sides'
   colours;
 - options: `mesh.element` (`get_elements`), `mesh.sizing` (`elements`: each zone's `mesh.elements`; `h`: one element
   size `mesh.h` [m], each zone's count following from its area, `zone_sizes`), `mesh.alpha` (the alpha shape's `α`), `mesh.remesh` (remesh below this
   smallest angle [°], 0 never), `material.law` (`hencky`, `hypoelastic`), `material.behaviour` (`elastic`,
-  `plastic`), `material.model` (`VM`, `DP`), `solver.formulation` (`displacement`, `mixed`), `solver.gamma` (the mixed
+  `plastic`), `material.model` (`VM`, `DP`, `DPC`: Drucker–Prager with Popov et al.'s (2025)
+  tensile cap, `CappedDruckerPrager`), `solver.formulation` (`displacement`, `mixed`), `solver.gamma` (the mixed
   penalty `γ/G`), `plot.status` (`on`, `off`: record the run's frames, `run_case`), `plot.every` (a dynamic run's frame
   interval [s]), `plot.format` (the video's, `mp4` or `gif`) `plot.what` (the quantities shown, `get_quantities`) and `plot.logscale` (those drawn on a log colour scale, e.g. `ϵp`);
 - run settings: `analysis` (`static`: the load steps; `dynamic`: the load steps elastic, then the implicit dynamics
@@ -34,7 +37,11 @@ function get_catalog()
                    Dict("key" => "rho0", "label" => "ρ₀ [kg/m³]", "default" => 1000.0),
                    Dict("key" => "c0", "label" => "c₀ [kPa]", "scale" => 1.0e-3, "default" => 2.0e4, "show_if" => plastic),
                    Dict("key" => "phi", "label" => "φ [°]", "scale" => 180 / π, "default" => 20π / 180,
-                        "show_if" => Dict("material.behaviour" => ["plastic"], "material.model" => ["DP"]))],
+                        "show_if" => Dict("material.behaviour" => ["plastic"], "material.model" => ["DP", "DPC"])),
+                   Dict("key" => "psi", "label" => "ψ [°]", "scale" => 180 / π, "default" => 0.0,
+                        "show_if" => Dict("material.behaviour" => ["plastic"], "material.model" => ["DPC"])),
+                   Dict("key" => "sigma_t", "label" => "σₜ [kPa]", "scale" => 1.0e-3, "default" => 1.0e4, "min" => 0.0,
+                        "show_if" => Dict("material.behaviour" => ["plastic"], "material.model" => ["DPC"]))],
         "boundary" => Dict("kinds" => ["free", "roller", "fixed"], "colors" => ["#cccccc", "#4682b4", "#b22222"], "default" => "free"),
         "group" => Dict("kinds" => get_group_kinds(), "colors" => ["#cccccc", "#4682b4", "#b22222"]),
         "options" => [Dict("key" => "mesh.element", "kind" => "menu", "values" => collect(string.(keys(els))),
@@ -46,8 +53,8 @@ function get_catalog()
                       Dict("key" => "mesh.remesh", "label" => "remesh below [°]", "values" => [0.0, 20.0, 90.0], "default" => 20.0, "min" => 0.0),
                       Dict("key" => "material.law", "label" => "law", "kind" => "menu", "values" => ["hencky", "hypoelastic"], "default" => "hencky"),
                       Dict("key" => "material.behaviour", "label" => "behaviour", "kind" => "menu", "values" => ["elastic", "plastic"], "default" => "elastic"),
-                      Dict("key" => "material.model", "label" => "model", "kind" => "menu", "values" => ["VM", "DP"],
-                           "names" => ["von Mises", "Drucker–Prager"], "default" => "VM"),
+                      Dict("key" => "material.model", "label" => "model", "kind" => "menu", "values" => ["VM", "DP", "DPC"],
+                           "names" => ["von Mises", "Drucker–Prager", "Drucker–Prager, tensile cap"], "default" => "VM"),
                       Dict("key" => "solver.formulation", "label" => "formulation", "kind" => "menu", "values" => ["displacement", "mixed"], "default" => "displacement"),
                       Dict("key" => "solver.gamma", "label" => "γ / G (mixed)", "values" => [3.0, 10.0, 30.0], "default" => 10.0, "min" => 0.0),
                       Dict("key" => "plot.status", "label" => "record", "kind" => "menu", "values" => ["on", "off"], "default" => "on"),
@@ -270,7 +277,7 @@ end
     case_body(case) -> Body
 
 The case's body: its zones meshed (`case_mesh`) with its element (`mesh.element`), each quadrature point's material
-from its zone (`E`, `nu`, `rho0`, `c0`, `phi`; `material.model`), the elastic law (`material.law`), and the nodes
+from its zone (`E`, `nu`, `rho0`, `c0`, `phi`, `psi`, `sigma_t`; `material.model`), the elastic law (`material.law`), and the nodes
 fixed by the sides they lie on (`roller`: the normal component, `fixed`: both) and the particles pinned by its groups of
 nodes (`case_groups`).
 """
@@ -278,13 +285,16 @@ function case_body(case::Case)
     xv, tri, _, sp = case_mesh(case)
     mesh  = TriMesh(xv, tri; element=case_element(case))
     law   = case_option(case, "material.law") == "hypoelastic" ? HypoelasticSolid() : HenckySolid()
-    dp    = case_option(case, "material.model") == "DP"
+    kind  = case_option(case, "material.model")
     zones = case.layout.zones
     function model(x)
         k = max(PFEMDraw.zone_at(case, (x[1], x[2])), 1)
         K, G = get_elastic_moduli(zone_value(case, k, "E"), zone_value(case, k, "nu"))
         c = zone_value(case, k, "c0")
-        return dp ? DruckerPrager{Float64,2}(G, K, 0.0, c, c, zone_value(case, k, "phi")) : VonMises{Float64,2}(G, K, 0.0, c, c)
+        kind == "VM" && return VonMises{Float64,2}(G, K, 0.0, c, c)
+        φ = zone_value(case, k, "phi")
+        kind == "DP" && return DruckerPrager{Float64,2}(G, K, 0.0, c, c, φ)
+        return CappedDruckerPrager{Float64,2}(G, K, 0.0, c, c, φ, zone_value(case, k, "psi"), -zone_value(case, k, "sigma_t"))
     end
     function density(x)
         return zone_value(case, max(PFEMDraw.zone_at(case, (x[1], x[2])), 1), "rho0")

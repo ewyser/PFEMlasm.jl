@@ -40,3 +40,5 @@ end
 # Copied from SPHlasm.jl @ 3b154d9 : src/solver/step.jl lines 100-101 (the model dispatch plastic_step calls); verbatim
 @inline return_map(σ, ϵ, ϵpII, cmp::DruckerPrager) = drucker_prager(σ, ϵ, ϵpII, cmp)
 @inline return_map(σ, ϵ, ϵpII, cmp::VonMises)      = von_mises(σ, ϵ, ϵpII, cmp)
+# PFEM: Popov et al. (2025)'s capped cone, new in PFEMlasm
+@inline return_map(σ, ϵ, ϵpII, cmp::CappedDruckerPrager) = capped_drucker_prager(σ, ϵ, ϵpII, cmp)

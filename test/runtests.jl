@@ -394,6 +394,49 @@ const P = PFEMlasm
         @test_throws ArgumentError boundary_preview(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "roller")), mp)
     end
 
+    @testset "Popov et al. (2025): Drucker–Prager with a tensile cap" begin
+        g = cap_geometry(30π / 180, 10π / 180, 1.0e6, -5.0e5)       # their 0D test (Table 1)
+        @test first(cap_yield(g, 0.0, -5.0e5)) ≈ 0 atol = 1e-6           # the cap's tip is pT
+        @test g.τd ≈ g.Ry / g.a && isapprox(first(cap_yield(g, g.τd, g.pd)), 0; atol=1e-6)
+        for t ∈ (0.9, 1.0, 1.1)                                          # continuous across both boundaries
+            τ, p = g.py + t * (g.pd - g.py), t * g.τd
+            @test cap_yield(g, τ * (1 + 1e-9), p)[1] ≈ cap_yield(g, τ * (1 - 1e-9), p)[1] rtol = 1e-6
+            τq, pq = t * g.τd, g.pq + t * (g.pd - g.pq)
+            a1, a2 = cap_flow(g, τq * (1 + 1e-9), pq), cap_flow(g, τq * (1 - 1e-9), pq)
+            @test isapprox(a1[1], a2[1]; rtol=1e-6) && isapprox(a1[2], a2[2]; rtol=1e-6)
+        end
+        Gp, Kp = 1.0e10, 2.0e11
+        for (τtr, ptr) ∈ ((3.0e6, 1.0e6), (1.0e6, -2.0e6), (2.0e5, -9.0e5), (0.0, -1.0e6), (5.0e6, -3.0e6))
+            r = capped_return(τtr, ptr, Gp, Kp, g)
+            Aτ, Ap = cap_flow(g, r.τII, r.p)
+            @test 0 < r.it ≤ 50 && r.Δλ > 0 && abs(first(cap_yield(g, r.τII, r.p))) < 1e-6 &&
+                  isapprox(r.τII, τtr - 2Gp * r.Δλ * Aτ; atol=1e-5) && isapprox(r.p, ptr + Kp * r.Δλ * Ap; atol=1e-5)
+        end
+        g0 = cap_geometry(30π / 180, 0.0, 1.0e6, -5.0e5)                 # ψ = 0 on the cone: p kept, Δλ = F/G
+        r  = capped_return(3.0e6, 1.0e6, Gp, Kp, g0)
+        @test r.p ≈ 1.0e6 && r.Δλ ≈ first(cap_yield(g0, 3.0e6, 1.0e6)) / Gp
+        @test capped_return(1.0e5, 1.0e6, Gp, Kp, g).it == 0             # elastic: unchanged
+        @test_throws ArgumentError CappedDruckerPrager{Float64,2}(G, K, 0.0, 2.0e4, 2.0e4, 20π / 180, 0.0, 1.0)
+        @test_throws ArgumentError CappedDruckerPrager{Float64,2}(G, K, 0.0, 2.0e4, 2.0e4, 20π / 180, 0.0, -6.0e4)
+        # their Fig 5a: the pressure of a volumetric extension stops at pT
+        yr = 365.25 * 24 * 3600
+        τ = KirchhoffStress(0.0, zero(SVector{6,Float64}))
+        m = CappedDruckerPrager{Float64,2}(Gp, Kp, 0.0, 1.0e6, 1.0e6, 30π / 180, 10π / 180, -5.0e5)
+        for s ∈ 1:10
+            τ = KirchhoffStress(τ.p - Kp * 7.0e-15 * 2yr, τ.dev)
+            _, τ, = capped_drucker_prager(τ, P._elastic_strain(τ, m), MVector(0.0, 0.0), m)
+        end
+        @test τ.p ≈ -5.0e5 && get_τII(τ) == 0
+        # a body: the block, capped, under its weight; every point on or inside the surface
+        c = block_case(; h=2.0)
+        c.settings.options["material"]["model"] = "DPC"
+        B = case_body(c)
+        @test B.cmp[1] isa CappedDruckerPrager && B.cmp[1].pT == -1.0e4
+        load!(B; G=10.0, lstps=10, plastic=true, verbose=false)
+        F = [first(cap_yield(cap_geometry(B.cmp[q].ϕ₀, B.cmp[q].ψ₀, B.cmp[q].c₀, B.cmp[q].pT), get_τII(B.τ[q]), B.τ[q].p)) for q ∈ eachindex(B.τ)]
+        @test maximum(F) < 1e-6 * 2.0e4 && maximum(B.ϵp) > 0
+    end
+
     @testset "load!: a load it cannot reach stops with a clear message" begin
         Bn = case_body(block_case(; h=2.0))
         err = try load!(Bn; G=10.0, lstps=2, itmax=5, split=2, verbose=false); nothing catch e; e end

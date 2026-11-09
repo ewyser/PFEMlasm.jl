@@ -495,8 +495,10 @@ friction angle and temperature), rollers on the left, right and bottom (ElastoPl
 `n₀ = 0.1`. Each zone meshed at element size `h` (`2·area/h²` elements). Drucker–Prager (`plastic`, the default; `plastic=false`: elastic)
 with ElastoPlasm's default cohesion `c0` and friction angles (`phi`, `phi_base` in the base layer) and no softening
 (ElastoPlasm's default softens, `Hp = −30 kPa` to `cᵣ = 4 kPa`, regularised by its nonlocal plastic strain, which
-PFEMlasm does not have); `remesh` is the case's `mesh.remesh` [°]. A dynamic analysis (`analysis = "dynamic"`) runs
-`t_end = 5` s, ElastoPlasm's plastic stage (`tep`), from `dt = 0.05` s (the plastic slump's, `dump/plastic/slump.jl`).
+PFEMlasm does not have); `remesh` is the case's `mesh.remesh` [°]. Plastic, its analysis is dynamic (`analysis`): the
+slope cannot stand under full gravity (a static analysis stalls near g ≈ 3.4 m/s², no equilibrium beyond), so it is
+loaded elastic, then flows for `t_end = 5` s, ElastoPlasm's plastic stage (`tep`), from `dt = 0.05` s (the plastic
+slump's, `dump/plastic/slump.jl`); elastic, static.
 """
 function slump_case(; L=[64.1584, 16.0396], nel=[40, 10], ni::Integer=2, lz::Real=12.8, h::Real=1.0,
                     element::AbstractString="T7straight", E::Real=1.0e6, nu::Real=0.3, rho::Real=2430.0,
@@ -516,6 +518,7 @@ function slump_case(; L=[64.1584, 16.0396], nel=[40, 10], ni::Integer=2, lz::Rea
     settings = Settings(; zones=Dict("slope" => values(N(area(slope) - area(base)), phi), "base" => values(N(area(base)), phi_base)),
                           sides=Dict("left" => "roller", "right" => "roller", "bottom" => "roller", "top" => "free"),
                           options=Dict("mesh" => Dict("element" => element, "remesh" => Float64(remesh)), "material" => behaviour),
-                          run=Dict("G" => 9.81, "lstps" => 10, "t_end" => 5.0, "dt" => 0.05))
+                          run=Dict("analysis" => plastic ? "dynamic" : "static", "G" => 9.81, "lstps" => 10,
+                                   "t_end" => 5.0, "dt" => 0.05))
     return Case(layout, settings)
 end

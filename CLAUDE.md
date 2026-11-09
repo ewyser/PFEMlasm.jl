@@ -461,7 +461,10 @@ is, where needed.
   (`time_<k>.png`). Tested on a short elastic block (T3, 0.1 s), not yet on a full plastic run from the window.
   `slump_case` (and `test/case/slump/slump_case.toml`) sets `t_end = 5` s, ElastoPlasm's `tep`, and `dt = 0.05` s; the
   catalog's defaults (1 s, 0.05 s) are generic. `slump_case` is plastic Drucker–Prager by default (asked for; it was
-  elastic): the `dump/` scripts that relied on the elastic default now pass `plastic=false`.
+  elastic): the `dump/` scripts that relied on the elastic default now pass `plastic=false`. Plastic, its analysis is
+  `dynamic` by default (elastic, `static`): statically the slope has no equilibrium under full gravity, so a static
+  plastic run stalled near g ≈ 3.4 m/s², splitting steps without end (the user's report, "before, it worked perfectly",
+  after the plastic default; the default slump since: 10 elastic load steps of ~1,900 iterations, then flow).
   Demo (`dump/groups/footing.jl`), quasi-static von Mises block (h = 0.5, T7straight), both failed: a fixed footing on
   the top stops converging at g ≈ 8.33, a fixed base patch x ∈ [0, 4] m at g ≈ 6.69 (also with `diverge=Inf` and a
   200k cap, so not the new stop). Not investigated: likely the shear concentrating without bound where pinned and free

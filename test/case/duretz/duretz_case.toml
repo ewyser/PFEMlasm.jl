@@ -60,9 +60,6 @@ element = "T6straight"
 remesh = 0.0
 sizing = "elements"
 
-[settings.options.plot]
-what = ["p", "ϵp"]
-
 [settings.run]
 G = 0.0
 analysis = "static"

@@ -196,7 +196,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
 
 - `get_quantities()` (`src/post/field.jl`), as ElastoPlasm's `quantities()`: per key (`p`, `σxx`, `σzz`, `σxz`, `ϵp`,
   `J`, `u`, `ux`, `uz`) its extractor at the quadrature points, readable name, unit and display scale, colour map and
-  whether its range is centred on zero; `quadrature_field`, the plots and the case's `plot.what` option read it.
+  whether its range is centred on zero; `quadrature_field`, the plots and `video_window`'s quantities read it.
 - `load!(B; after)` calls `after(B, (; step, g))` on the initial state and after each accepted step, and prints a line
   per step (`verbose`). The Makie extension's `plot_steps(what; folder, show)` is such an `after`: the quantities on
   the deformed mesh (`plot_fields`), titled with the step and `g`, displayed and saved as `<folder>/step_<k>.png`.
@@ -209,8 +209,11 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   take a `Frame` as a body. The Makie extension's `animate_frames(file; what, out, framerate, size, limits)` writes the
   video (`.mp4`/`.gif` by `out`'s extension), one colour range per quantity over all frames and fixed axes (by default
   every frame's extent + 3%); `plot_frame(file, k)`. `run_case` with `plot.status` on records into
-  `<folder>/frames.jld2` (the case's folder, else `./run`) and, with Makie loaded, writes `<folder>/video.<plot.format>`;
-  new options `plot.every` [s] (0.1) and `plot.format` (`mp4`, `gif`). JLD2 is now a dependency. Checked on a 0.5 s
+  `<folder>/frames.jld2` (the case's folder, else `./run`), every `plot.every` [s] (0.1), and makes **no video**: a
+  frame is the whole state, so every quantity is drawn afterwards, and what to show is chosen then (`video_window`).
+  The case's `plot.what` and `plot.format` (the automatic video's quantities and format, the Options page) were
+  removed, as `plot.logscale` before them (the user: "if everything is exported, it does not make sense to ask user
+  during draw_case"); a case file still setting them loads (unknown options are ignored). JLD2 is now a dependency. Checked on a 0.5 s
   dynamic plastic slump (h = 2 m, `dump/video/try.jl`): 10 frames, the video's frames drawn with the run's final colour
   ranges.
 - **The video window** (asked for: "a gui similarly to draw_case to edit and create the video", "edit dynamically the

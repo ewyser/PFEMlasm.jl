@@ -500,6 +500,14 @@ const P = PFEMlasm
                                 run=merge(run, Dict("analysis" => "static"))))
         Bs, rs = run_case(sc)
         @test rs isa AbstractVector && length(rs) == 2
+        # recorded: the frames only, no video (what is shown is chosen after the run, video_window); the case asks
+        # only what must be decided before it
+        @test [f["key"] for f ∈ get_catalog()["options"] if startswith(f["key"], "plot.")] == ["plot.status", "plot.every"]
+        rc = Case(l, Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides, options=s.options,
+                                run=merge(run, Dict("analysis" => "static"))))
+        dir = mktempdir()
+        cd(() -> run_case(rc), dir)
+        @test readdir(joinpath(dir, "run")) == ["frames.jld2"] && length(load_frames(joinpath(dir, "run", "frames.jld2"))) == 3
     end
 
     @testset "the greeting: the slump from its case to its video" begin

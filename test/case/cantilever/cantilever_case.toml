@@ -38,9 +38,6 @@ element = "T6"
 remesh = 0.0
 sizing = "elements"
 
-[settings.options.plot]
-what = ["σxx", "σzz"]
-
 [settings.run]
 G = 0.0
 analysis = "static"

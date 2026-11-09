@@ -23,8 +23,8 @@ What PFEMlasm's drawing window offers, as plain data shaped like PFEMDraw's cata
   `plastic`), `material.model` (`VM`, `DP`, `DPC`: Drucker–Prager with Popov et al.'s (2025)
   tensile cap, `CappedDruckerPrager`), `solver.formulation` (`displacement`, `mixed`), `solver.gamma` (the mixed
   penalty `γ/G`), `plot.status` (`on`, `off`: record the run's frames, `run_case`), `plot.every` (a dynamic run's frame
-  interval [s]), `plot.format` (the video's, `mp4` or `gif`) and `plot.what` (the quantities shown, `get_quantities`). A colour scale (linear or log) is
-  not a case's: it is picked after the run, in `video_window` (or `animate_frames`'s `logscale`);
+  interval [s]). Only what must be decided before the run: the frames hold the whole state, so what is shown
+  (quantities, colour scales, extent, video format) is picked after it, in `video_window` (or `animate_frames`);
 - run settings: `analysis` (`static`: the load steps; `dynamic`: the load steps elastic, then the implicit dynamics
   from that state, `run_case`), `G` [m/s²], `lstps` (the load steps), and for a dynamic analysis `t_end` [s] (its
   duration) and `dt` [s] (its first and largest time step).
@@ -63,10 +63,7 @@ function get_catalog()
                       Dict("key" => "solver.formulation", "label" => "formulation", "kind" => "menu", "values" => ["displacement", "mixed"], "default" => "displacement"),
                       Dict("key" => "solver.gamma", "label" => "γ / G (mixed)", "values" => [3.0, 10.0, 30.0], "default" => 10.0, "min" => 0.0),
                       Dict("key" => "plot.status", "label" => "record", "kind" => "menu", "values" => ["on", "off"], "default" => "on"),
-                      Dict("key" => "plot.every", "label" => "frame every [s]", "values" => [0.05, 0.1, 0.25], "default" => 0.1, "min" => 0.0),
-                      Dict("key" => "plot.format", "label" => "video", "kind" => "menu", "values" => ["mp4", "gif"], "default" => "mp4"),
-                      Dict("key" => "plot.what", "label" => "fields", "kind" => "list", "values" => collect(string.(keys(get_quantities()))),
-                           "names" => [q.name for q ∈ get_quantities()], "default" => ["p", "ϵp"])],
+                      Dict("key" => "plot.every", "label" => "frame every [s]", "values" => [0.05, 0.1, 0.25], "default" => 0.1, "min" => 0.0)],
         "run" => [Dict("key" => "analysis", "kind" => "menu", "label" => "analysis", "values" => ["static", "dynamic"], "default" => "static"),
                   Dict("key" => "G", "label" => "g [m/s²]", "default" => 9.81, "min" => 0.0),
                   Dict("key" => "lstps", "kind" => "integer", "label" => "load steps", "default" => 10, "min" => 1),
@@ -343,8 +340,9 @@ smallest angle `mesh.remesh` with the alpha shape's `mesh.alpha` and each partic
 
 With `plot.status` on, the run is recorded (`record_frames`) into `<folder>/frames.jld2`, `folder` the case's (its
 layout's folder, else `run` in the current directory): every load step, and a dynamic run's steps every `plot.every`
-seconds; then, with a Makie backend loaded, the video of the quantities `plot.what` is made from it
-(`animate_frames`, `<folder>/video.<plot.format>`). Without one, the frames stay for `animate_frames` later. Nothing
+seconds: the whole state of each (`Frame`), from which every quantity (`get_quantities`) is drawn afterwards. No
+video is made: what to show is chosen after the run, in `video_window(<folder>/frames.jld2)` (GLMakie: quantities,
+colour scales, extent, Save video) or with `animate_frames` from code (any Makie backend); a line says so. Nothing
 is shown during the run.
 
 A `dynamic` analysis (`analysis`) first finds the static state that way, elastic (the plastic slump's start, a stated
@@ -365,13 +363,8 @@ function run_case(case::Case; kwargs...)
     after   = record ? record_frames(frames; every=Float64(case_option(case, "plot.every")), t_end) : nothing
     B, res  = solve_case(case, B, mixed, γ, after, dynamic, t_end; kwargs...)
     if record
-        if isempty(methods(animate_frames))                   # the Makie extension not loaded
-            @info "run_case: frames recorded in $frames; load a Makie backend (using CairoMakie) and call animate_frames(\"$frames\") for the video"
-        else
-            out = animate_frames(frames; what=Symbol.(case_option(case, "plot.what")),
-                                 out=joinpath(folder, "video.$(case_option(case, "plot.format"))"))
-            @info "run_case: video $out (frames in $frames)"
-        end
+        @info "run_case: frames recorded in $frames; to look at them, using GLMakie and video_window(\"$frames\") " *
+              "(quantities, colour scales, extent, Save video), or animate_frames(\"$frames\"; what, logscale) from code"
     end
     return B, res
 end

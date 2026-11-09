@@ -152,8 +152,23 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   At h = 25 m the means agree with h = 40 m to 0.2% (σ̄ 27.21 against 27.25 MPa, ϵ̄p 3.81 against 3.76e-4; 211k DR
   iterations, 30 min), but by 1.75e-3 one band (upper left to lower right) dominates, its reflections closing into a
   parallelogram, as in their finest FEM (76,594 elements, Figs 4f/5f); the pressure along it is noisy point to point.
+  **As a case:** `test/case/duretz/duretz_case.toml` (written by `dump/duretz/make_case.jl`), the pure shear by four
+  `displacement` groups (below); through `run_case` it gives σ̄ = 27.28 MPa, ϵ̄p = 3.75e-4 at the end (`from_case.jl`,
+  322 s; the script's 27.25 / 3.76e-4 applied each increment to the current box, the case the total to the initial one).
   Not compared: the plastic work (not recorded); their εᵖ is plotted with our κ = √(½ εᵖ:εᵖ), the same measure as far
   as the paper defines it (εᵖ_II).
+
+- **Prescribed displacements: `displacement` groups of nodes** (asked for: "prescribe displacement on nodes in
+  draw_case"). A group kind (`get_group_kinds`) whose values `ux`, `uz` [m] (PFEMDraw: `Settings.group_values`, TOML
+  `[settings.group_values.<group>]`; the catalog's `group.fields`, a `Field` each, shown for the kinds its `show_if`
+  lists under `"kind"`; the Boundaries page lists them under the groups, blank = free; `set_group_value!`, an undo
+  step) hold the components they give at those values at full load, the other free. `case_groups` returns them as
+  `shift` per group, `Body.shift`; `node_shift(B)` gives each node's (the groups' rule of `node_fixed`, now
+  `node_members`; the last group holding a component gives its value); `load!` applies them with the load, each step's
+  share `(f − done)·U` passed to `relax!` as `guess`, which DR keeps on held components (`solve!`'s scale with no
+  gravity: the held values' residual). A dynamic analysis then holds them where the static stage left them. Not yet:
+  the window's legend draws a displaced component like one held at zero; displacements varying along a group
+  (a pure shear's side is uniform, so not needed for Duretz); prescribed velocities in `run!`.
 
 ## Plots of a run (`get_quantities`, `plot_steps`, `record_frames`)
 

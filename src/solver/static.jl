@@ -1,4 +1,4 @@
-export Body, relax!, load!, vertex_pins
+export Body, relax!, load!, vertex_pins, node_shift
 
 """
     Body{T2,M,ST,CM,EL,FX}
@@ -27,6 +27,8 @@ load steps (updated Lagrangian: each step's configuration is the reference of th
   groups, `case_groups`), kept through every remesh, whatever its position.
 - `held ::Vector{SVector{2,Bool}}`: the components each group holds (`member`'s bit `g`: `held[g]`); at most 64 groups.
   A particle's own held components: `vertex_pins`.
+- `shift ::Vector{SVector{2,T2}}`: the displacement [m] each group holds its components at, at full load (`load!`
+  applies it in proportion to the load; zero but for a case's `displacement` groups): `node_shift`.
 
 Mutable: a remesh (`remesh!`) replaces the mesh and the quadrature-point arrays. `T2` is the float type, `M` the mesh's
 type, `ST` the strain's, `CM` the constitutive model's, `EL` the elastic law's, `FX` the fixity function's.
@@ -53,6 +55,7 @@ mutable struct Body{T2,M,ST,CM,EL,FX}
     spacing::Vector{T2}
     member ::Vector{UInt64}
     held   ::Vector{SVector{2,Bool}}
+    shift  ::Vector{SVector{2,T2}}
 end
 
 function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVector(false, false), spacing=nothing,
@@ -68,6 +71,8 @@ function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVe
     τ    = fill(zero(KirchhoffStress{T2}), sz)
     mb   = isnothing(groups) ? zeros(UInt64, mesh.nv) : UInt64.(groups.member)
     hd   = isnothing(groups) ? SVector{2,Bool}[] : SVector{2,Bool}.(groups.held)
+    sh   = isnothing(groups) || !hasproperty(groups, :shift) ? zeros(SVector{2,T2}, length(hd)) : SVector{2,T2}.(groups.shift)
+    length(sh) == length(hd) || throw(ArgumentError("Body: one shift per group ($(length(hd))), got $(length(sh))"))
     length(mb) == mesh.nv || throw(ArgumentError("Body: one group membership per vertex ($(mesh.nv)), got $(length(mb))"))
     length(hd) ≤ 64 || throw(ArgumentError("Body: at most 64 groups of nodes, got $(length(hd))"))
     fx   = node_fixed(mesh, fixed, mb, hd)
@@ -75,7 +80,7 @@ function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVe
                                                                                  cmp, law, fx, zeros(SVector{2,T2}, length(mesh.x)),
                                                                                  zeros(SVector{2,T2}, length(mesh.x)), fixed,
                                                                                  isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing),
-                                                                                 mb, hd)
+                                                                                 mb, hd, sh)
 end
 
 """
@@ -91,27 +96,48 @@ element wide, the diagonals' middle nodes lie between the two walls' rollers and
 rather than per group they were held, a stated choice made the first time, found by Coombs' column set by groups).
 """
 function node_fixed(mesh::TriMesh, fixity, member, held)
-    fx = SVector{2,Bool}[fixity(x) for x ∈ mesh.x]
-    function set!(n, m)
-        m == 0 || (fx[n] = group_pin(m, held))
-        return nothing
-    end
-    for n ∈ 1:mesh.nv
-        set!(n, member[n])
-    end
+    nm = node_members(mesh, member)
+    return SVector{2,Bool}[nm[n] == 0 ? fixity(x) : group_pin(nm[n], held) for (n, x) ∈ enumerate(mesh.x)]
+end
+
+# each node's groups as bits: a vertex's own; an edge node's, those both its edge's vertices belong to; a bubble
+# node's, those all three do (`node_fixed`'s rule)
+function node_members(mesh::TriMesh, member)
+    nm = zeros(UInt64, length(mesh.x))
+    nm[1:mesh.nv] .= member
     NN = size(mesh.e2n, 1)
     for e ∈ axes(mesh.e2n, 2)
         a, b, c = mesh.e2n[1, e], mesh.e2n[2, e], mesh.e2n[3, e]
         if NN ≥ 6
             for (k, (i, j)) ∈ enumerate(((a, b), (b, c), (c, a)))
-                set!(mesh.e2n[3 + k, e], member[i] & member[j])
+                nm[mesh.e2n[3 + k, e]] = member[i] & member[j]
             end
         end
         if NN == 7
-            set!(mesh.e2n[7, e], member[a] & member[b] & member[c])
+            nm[mesh.e2n[7, e]] = member[a] & member[b] & member[c]
         end
     end
-    return fx
+    return nm
+end
+
+"""
+    node_shift(B) -> Vector{SVector{2,T2}}
+
+The displacement [m] each node of `B` is held at, at full load: by its groups (`node_members`, `node_fixed`'s rule),
+each held component the value of the last of its groups that holds it (`B.shift`); zero for the others. `load!`
+applies it in proportion to the load.
+"""
+function node_shift(B::Body{T2}) where {T2}
+    nm = node_members(B.mesh, B.member)
+    function value(m)
+        u = zero(SVector{2,T2})
+        for g ∈ eachindex(B.held)
+            (m >> (g - 1)) & one(UInt64) == 1 || continue
+            u = SVector(B.held[g][1] ? B.shift[g][1] : u[1], B.held[g][2] ? B.shift[g][2] : u[2])
+        end
+        return u
+    end
+    return [value(m) for m ∈ nm]
 end
 
 # the components held by the groups whose bits are set in `m`
@@ -571,7 +597,10 @@ end
           verbose=true, kwargs...) -> Vector{Int}
 
 Self-weight in `lstps` uniform load steps, `g = (k/lstps)·G` downwards along z, as ElastoPlasm's
-`elastoquasistatic!`; the iterations of each accepted step (`relax!`, `kwargs` passed on). Before each step, PFEM's
+`elastoquasistatic!`; the iterations of each accepted step (`relax!`, `kwargs` passed on). The displacements held by
+groups (`node_shift`: a case's `displacement` groups) are applied with the load, the same fraction of their full value
+per step, each step's share given to `relax!` as the start (`guess`), which DR keeps on the held components; with
+`G = 0` they are the only load (Duretz et al.'s pure shear, `test/case/duretz/`). Before each step, PFEM's
 remesh (`remesh!`, with `α`, `smooth` and the particles' spacing: `B.spacing`, or `h` if given, which sets it) when the smallest element angle is below
 `remesh_angle` degrees (ESPFEM2D's criterion, 20° there; 0 = never, 90 = every step). A step that `relax!` does not
 accept (an iterate inverted an element, or no convergence within `itmax`) is discarded and the load increment halved;
@@ -622,7 +651,9 @@ function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, stall::Re
             ceil(Int, stall * maximum(its))
         end
         dv = Ref(false)
-        t  = @elapsed (it, ok) = relax!(B, SVector(zero(T2), -T2(G * f)); itmax=cap, diverge, diverged=dv, kwargs...)
+        U  = node_shift(B)                                   # the held displacements' share of this step, as the start
+        guess = any(!iszero, U) ? (f - done) .* U : nothing
+        t  = @elapsed (it, ok) = relax!(B, SVector(zero(T2), -T2(G * f)); itmax=cap, diverge, diverged=dv, guess, kwargs...)
         if ok
             push!(its, it)
             f == first(targets) && popfirst!(targets)

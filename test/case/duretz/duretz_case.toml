@@ -1,0 +1,107 @@
+# Duretz, Souche, de Borst & Le Pourhiet (2018, G-cubed 19:4904), Test 1: shear banding from a soft inclusion in a
+# 4 × 2 km box in pure shear, plane strain, elastoplastic non-associated Drucker–Prager (their Eqs 11-12: φ = 30°,
+# ψ = 10°, C = 30 MPa, ideal; G = 10 GPa, K = 20 GPa; the inclusion, r = 100 m, G = 2.5 GPa). The model is
+# CappedDruckerPrager (DPC), whose cone is theirs exactly; its tensile cap sits next to the apex (sigma_t = 0.99 C cot φ),
+# never reached. The pure shear: four displacement groups, one per side, each holding the normal component at its value
+# for the total strain 1.75e-3 (x shortened, z extended) and leaving the other free (free slip), applied in 35 load
+# steps of 5e-5 with no gravity (G = 0). SI units. PFEMlasm's tests read this file (test/runtests.jl, "case files");
+# dump/duretz/ compares a run with the paper's Figs 3-5 (about 4 min with 8 threads).
+
+[domain]
+L = [4000.0, 2000.0]
+nel = [100, 50]
+ni = 1
+
+[[group]]
+hi = [0.004, 2000.004]
+lo = [-0.004, -0.004]
+name = "left"
+shape = "block"
+[[group]]
+hi = [4000.004, 2000.004]
+lo = [3999.996, -0.004]
+name = "right"
+shape = "block"
+[[group]]
+hi = [4000.004, 0.004]
+lo = [-0.004, -0.004]
+name = "bottom"
+shape = "block"
+[[group]]
+hi = [4000.004, 2000.004]
+lo = [-0.004, 1999.996]
+name = "top"
+shape = "block"
+
+[settings.group_values.bottom]
+uz = -1.75
+
+[settings.group_values.left]
+ux = 3.5
+
+[settings.group_values.right]
+ux = -3.5
+
+[settings.group_values.top]
+uz = 1.75
+
+[settings.groups]
+bottom = "displacement"
+left = "displacement"
+right = "displacement"
+top = "displacement"
+
+[settings.options.material]
+behaviour = "plastic"
+model = "DPC"
+
+[settings.options.mesh]
+element = "T6straight"
+remesh = 0.0
+sizing = "elements"
+
+[settings.options.plot]
+logscale = ["ϵp"]
+what = ["p", "ϵp"]
+
+[settings.run]
+G = 0.0
+analysis = "static"
+lstps = 35
+
+[settings.sides]
+bottom = "free"
+left = "free"
+right = "free"
+top = "free"
+
+[settings.zones.inclusion]
+E = 7.2e9
+c0 = 3.0e7
+"mesh.elements" = 628.0
+nu = 0.44
+phi = 0.5235987755982988
+psi = 0.17453292519943295
+rho0 = 1.0
+sigma_t = 5.144190898479567e7
+
+[settings.zones.matrix]
+E = 2.5714285714285713e10
+c0 = 3.0e7
+"mesh.elements" = 9961.0
+nu = 0.2857142857142857
+phi = 0.5235987755982988
+psi = 0.17453292519943295
+rho0 = 1.0
+sigma_t = 5.144190898479567e7
+
+[[zone]]
+hi = [4000.0, 2000.0]
+lo = [0.0, 0.0]
+name = "matrix"
+shape = "block"
+[[zone]]
+centre = [2000.0, 1000.0]
+name = "inclusion"
+radius = 100.0
+shape = "ball"

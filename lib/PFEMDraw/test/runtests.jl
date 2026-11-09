@@ -188,6 +188,28 @@ end
         ED.delete_group!(e.values, 1); @test [g.name for g ∈ e.values.groups] == ["group 2"]
         ED.undo!(e); @test [g.name for g ∈ e.values.groups] == ["top", "group 2"]                       # the values' undo
         ED.undo!(e); ED.undo!(e); @test e.values.kinds["group 1"] == "fixed"
+        # a group's values (here a displacement's): shown for its kind only, kept with the case, undone
+        cv = Catalog(Dict("group" => Dict("kinds" => ["fixed", "displacement"],
+                                          "fields" => [Dict("key" => "ux", "label" => "ux [m]", "show_if" => Dict("kind" => ["displacement"]))])))
+        @test read_catalog(write_catalog(joinpath(mktempdir(), "c.toml"), cv)).group_fields[1].key == "ux"
+        e = ED.Editor(Case(Layout(; L=[10, 5], nel=[10, 5], zones=zs)); pages=[ED.BoundariesPage()], catalog=cv, mesh)
+        ED.generate_mesh!(e)
+        ED.add_group!(e.values, Block([-1.0, -1.0], [1.0, 3.0]), 1)
+        @test isempty(ED.page_json(ED.BoundariesPage(), e).groups[1].fields)                          # fixed: no value
+        ED.set_group_kind!(e.values, 1, 2)
+        @test [f.key for f ∈ ED.page_json(ED.BoundariesPage(), e).groups[1].fields] == ["ux"]
+        ED.page_calls(ED.BoundariesPage()).set_group_value                                                  # (registered for QML)
+        ED.set_group_value!(e.values, 1, "ux", "0.25")
+        ED.set_group_value!(e.values, 1, "ux", "abc"); @test occursin("not a number", e.status[])
+        @test ED.page_json(ED.BoundariesPage(), e).groups[1].fields[1].text == "0.25"
+        ED.rename_group!(e.values, 1, "left")
+        cg = ED.current_case(e)
+        @test cg.settings.group_values == Dict("left" => Dict{String,Any}("ux" => 0.25))
+        f = joinpath(mktempdir(), "g_case.toml"); save_case(f, cg)
+        @test load_case(f).settings.group_values == cg.settings.group_values
+        ED.set_group_value!(e.values, 1, "ux", ""); @test isempty(ED.current_case(e).settings.group_values)
+        ED.undo!(e); @test e.values.gvalues["left"]["ux"] == 0.25
+        @test_throws ArgumentError Case(Layout(; L=[10, 5], nel=[10, 5], zones=zs), Settings(; group_values=Dict("nope" => Dict("ux" => 1.0))))
         # with the host's conditions (x held at x = 0, z at z = 0) and side kinds: each boundary node drawn by its condition
         boundary(c, m) = [(v[1] == 0.0, v[2] == 0.0) for v ∈ m.vertices]
         cb = Catalog(Dict("boundary" => Dict("kinds" => ["free", "roller", "fixed"], "default" => "free"),

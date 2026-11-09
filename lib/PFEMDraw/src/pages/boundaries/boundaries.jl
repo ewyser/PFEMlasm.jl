@@ -11,7 +11,8 @@ groups of nodes. A click on the canvas picks the boundary vertex nearest to it w
 clears the pick), a drag the boundary vertices in a box or, with *Lasso* chosen, in the outline drawn
 (`group_members` among `boundary_vertices`: a node held inside the material is not a boundary condition); **New group**
 keeps the pick as a group of the kind chosen (the catalog's `group` kinds), its shape stored (a `Spot`, `Block` or
-`Polygon`), so that it outlives the mesh. The groups are listed (name, kind, number of nodes, delete).
+`Polygon`), so that it outlives the mesh. The groups are listed (name, kind, number of nodes, delete), each with the values its kind takes (the catalog's
+`group_fields`, e.g. a prescribed displacement; blank: not set).
 
 On the canvas, with the host's `boundary(case, mesh)` (`draw(case; boundary)`: each mesh vertex's held components,
 `(x, z)`), every boundary vertex is drawn with its condition: free (a grey ring), x held (a horizontal purple bar: it
@@ -106,7 +107,7 @@ function or a mesh. Cached until the mesh, the sides or the groups change.
 function node_conditions(e)
     (isnothing(e.boundary) || !mesh_ready(e)) && return nothing
     v, m = e.values, case_mesh(e)
-    return cached!(e, :conditions, hash((objectid(m), v.groups, v.kinds, v.sides))) do
+    return cached!(e, :conditions, hash((objectid(m), v.groups, v.kinds, v.gvalues, v.sides))) do
         try (; held=[(Bool(h[1]), Bool(h[2])) for h ∈ e.boundary(current_case(e), m)]) catch err
             (; error=sprint(showerror, err))
         end
@@ -138,7 +139,7 @@ function page_background(::BoundariesPage, e, t)
     isnothing(mesh) && return nothing
     m = case_mesh(e)
     px(p) = round.(collect(t.topx(p[1], p[2])); digits=1)
-    marks = cached!(e, :marks_px, hash((objectid(m), e.view, t.box, e.values.groups, e.values.kinds, e.values.sides, e.selection))) do
+    marks = cached!(e, :marks_px, hash((objectid(m), e.view, t.box, e.values.groups, e.values.kinds, e.values.gvalues, e.values.sides, e.selection))) do
         [(; mk.color, mk.shape, xy=isempty(mk.nodes) ? Float64[] : reduce(vcat, px.(m.vertices[mk.nodes]))) for mk ∈ boundary_marks(e)]
     end
     return merge(mesh, (; vertices=Float64[], edge=Float64[], bubble=Float64[], marks))   # the edges only: the symbols stand out
@@ -152,8 +153,14 @@ function page_json(::BoundariesPage, e)
     state, info = mesh_state(e)
     pick = can_pick(e)
     counts = pick ? [length(pick_members(e, g.shape)) for g ∈ v.groups] : Int[]
+    function fields(g)                                       # the group's values its kind takes, as typed
+        kind = get(v.kinds, g.name, "")
+        vals = get(v.gvalues, g.name, Dict{String,Any}())
+        return [(; f.key, f.label, text=haskey(vals, f.key) ? fmt(vals[f.key] * f.scale) : "")
+                for f ∈ c.group_fields if group_field_shown(v, f, kind)]
+    end
     groups = [(; name=g.name, kind=qml_index(something(findfirst(==(get(v.kinds, g.name, "")), c.groups), 1)),
-                 color=group_color(v, get(v.kinds, g.name, "")), count=pick ? string(counts[k]) : "")
+                 color=group_color(v, get(v.kinds, g.name, "")), count=pick ? string(counts[k]) : "", fields=fields(g))
               for (k, g) ∈ enumerate(v.groups)]
     cond = node_conditions(e)
     legend = if !isnothing(cond) && haskey(cond, :held)
@@ -178,5 +185,6 @@ function page_calls(::BoundariesPage)
                                                  (add_group!(e.values, e.selection[1], julia_index(j)); e.selection = nothing)),
               set_group_kind = act((e, k, j) -> set_group_kind!(e.values, julia_index(k), julia_index(j))),
               rename_group   = act((e, k, text) -> rename_group!(e.values, julia_index(k), text)),
-              delete_group   = act((e, k) -> delete_group!(e.values, julia_index(k))))
+              delete_group   = act((e, k) -> delete_group!(e.values, julia_index(k))),
+              set_group_value = act((e, k, key, text) -> set_group_value!(e.values, julia_index(k), key, text)))
 end

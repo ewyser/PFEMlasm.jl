@@ -11,6 +11,7 @@ struct ValuesSnapshot
     sides    :: Dict{String,String}
     groups   :: Vector{Zone}                                 # PFEM
     kinds    :: Dict{String,String}
+    gvalues  :: Dict{String,Dict{String,Any}}
 end
 
 """
@@ -31,6 +32,7 @@ offers; `ids` maps each zone's name to its id in the window's geometry; `groups`
 - `section::String`: the options page shown.
 - `groups::Vector{Zone}`: the groups of nodes picked (PFEM), each a name and the shape picked.
 - `kinds::Dict{String,String}`: each group's kind, by name.
+- `gvalues::Dict{String,Dict{String,Any}}`: each group's values, by name, then by key (the catalog's `group_fields`).
 - `history`, `future::Vector{ValuesSnapshot}`: undo and redo (the zones' values, the defaults, the sides, the groups).
 - `status::Base.RefValue{String}`: where its edits report (the window's status line).
 """
@@ -44,6 +46,7 @@ Base.@kwdef mutable struct Values
     section  :: String
     groups   :: Vector{Zone}                                   = Zone[]                  # PFEM
     kinds    :: Dict{String,String}                            = Dict{String,String}()
+    gvalues  :: Dict{String,Dict{String,Any}}                  = Dict{String,Dict{String,Any}}()
     history  :: Vector{ValuesSnapshot}                         = ValuesSnapshot[]
     future   :: Vector{ValuesSnapshot}                         = ValuesSnapshot[]
     status   :: Base.RefValue{String}                          = Ref("")
@@ -55,11 +58,12 @@ function Values(s::Settings, catalog, ids::AbstractDict; groups=Zone[], status::
     zones = Dict{Int,Dict{String,Any}}(ids[name] => copy(v) for (name, v) ∈ s.zones)
     secs  = sections(catalog)
     return Values(; catalog, zones, defaults=copy(s.defaults), sides, options=deepcopy(s.options), run,
-                    section=isempty(secs) ? "" : first(secs), groups=collect(Zone, groups), kinds=copy(s.groups), status)
+                    section=isempty(secs) ? "" : first(secs), groups=collect(Zone, groups), kinds=copy(s.groups),
+                    gvalues=deepcopy(s.group_values), status)
 end
 
 function snapshot(v::Values)
-    return ValuesSnapshot(deepcopy(v.zones), copy(v.defaults), copy(v.sides), copy(v.groups), copy(v.kinds))
+    return ValuesSnapshot(deepcopy(v.zones), copy(v.defaults), copy(v.sides), copy(v.groups), copy(v.kinds), deepcopy(v.gvalues))
 end
 function checkpoint!(v::Values, before=snapshot(v))
     push!(v.history, before); length(v.history) > 200 && popfirst!(v.history); empty!(v.future)
@@ -68,7 +72,7 @@ end
 function restore!(v::Values, from, to)
     isempty(from) && return v
     push!(to, snapshot(v)); s = pop!(from)
-    v.zones, v.defaults, v.sides, v.groups, v.kinds = s.zones, s.defaults, s.sides, s.groups, s.kinds
+    v.zones, v.defaults, v.sides, v.groups, v.kinds, v.gvalues = s.zones, s.defaults, s.sides, s.groups, s.kinds, s.gvalues
     return v
 end
 undo!(v::Values) = restore!(v, v.history, v.future)
@@ -111,6 +115,9 @@ function rename_group!(v::Values, k::Integer, text::AbstractString)
     kinds = copy(v.kinds)
     haskey(kinds, old) && (kinds[name] = pop!(kinds, old))
     v.kinds = kinds
+    gv = copy(v.gvalues)
+    haskey(gv, old) && (gv[name] = pop!(gv, old))
+    v.gvalues = gv
     return v
 end
 "Delete group `k`."
@@ -120,7 +127,36 @@ function delete_group!(v::Values, k::Integer)
     name = v.groups[k].name
     v.groups = [g for (i, g) ∈ enumerate(v.groups) if i != k]
     v.kinds = filter(((n, _),) -> n != name, v.kinds)
+    v.gvalues = filter(((n, _),) -> n != name, v.gvalues)
     return v
+end
+
+"""
+    set_group_value!(values, k, key, text) -> values
+
+Set group `k`'s value `key` (one of the catalog's `group_fields`) to the number `text` holds, in the field's shown unit
+(divided by its `scale`); a blank `text` removes it. A text that is not a finite number is refused with a status
+message. An undo step.
+"""
+function set_group_value!(v::Values, k::Integer, key::AbstractString, text::AbstractString)
+    1 ≤ k ≤ length(v.groups) || return v
+    f = field(v.catalog.group_fields, key)
+    name, t = v.groups[k].name, strip(text)
+    x = isempty(t) ? nothing : tryparse(Float64, t)
+    if !isempty(t) && (isnothing(x) || !isfinite(x))
+        v.status[] = "$(f.label): \"$t\" is not a number."
+        return v
+    end
+    checkpoint!(v)
+    vals = copy(get(v.gvalues, name, Dict{String,Any}()))
+    isnothing(x) ? delete!(vals, String(key)) : (vals[String(key)] = x / f.scale)
+    v.gvalues = merge(v.gvalues, Dict(name => vals))
+    return v
+end
+
+# whether a group's value is shown: its field's `show_if` lists the group's kind under "kind" (or nothing)
+function group_field_shown(v::Values, f::Field, kind)
+    return all(((k, vs),) -> k == "kind" ? kind ∈ vs : current(v, k) ∈ vs, f.show_if)
 end
 
 # the zone values' defaults: the catalog's, the settings' own over them
@@ -272,5 +308,6 @@ function current_settings(v::Values, regions, D)
     zones = Dict(rg.name => copy(zone_values(v, rg.id)) for rg ∈ regions)
     return Settings(; zones=filter(((_, x),) -> !isempty(x), zones), defaults=zone_defaults(v),
                       sides=filter(((s, _),) -> s ∈ side_names(D), v.sides), options=deepcopy(v.options), run=copy(v.run),
-                      groups=filter(((g, _),) -> any(z -> z.name == g, v.groups), v.kinds))
+                      groups=filter(((g, _),) -> any(z -> z.name == g, v.groups), v.kinds),
+                      group_values=filter(((g, x),) -> !isempty(x) && any(z -> z.name == g, v.groups), v.gvalues))
 end

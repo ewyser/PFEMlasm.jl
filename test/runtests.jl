@@ -322,6 +322,25 @@ const P = PFEMlasm
         end
         (B1, e1), (B2, e2) = column("column_case.toml"), column("column_groups_case.toml")
         @test e1 < 2.5e-6 && B1.fixed == B2.fixed && B1.τ == B2.τ && e1 == e2
+        # Duretz et al.'s Test 1 (2018) from its file: pure shear by four displacement groups, each side's normal
+        # component held at its value, the other free; on a coarse mesh, elastic, in two steps: the sides reach their
+        # values, and far from the inclusion the stress is the homogeneous pure shear's, √J₂ = 2Gε
+        dz = load_case(joinpath(cases, "duretz", "duretz_case.toml"))
+        @test dz.settings.groups == Dict(n => "displacement" for n ∈ ("left", "right", "bottom", "top"))
+        dz.settings.zones["matrix"]["mesh.elements"], dz.settings.zones["inclusion"]["mesh.elements"] = 400.0, 40.0
+        Bd = case_body(dz)
+        Lx, Lz = dz.layout.L
+        U, xd = node_shift(Bd), Bd.mesh.x
+        side(x) = (x[1] < 1e-6, x[1] > Lx - 1e-6, x[2] < 1e-6, x[2] > Lz - 1e-6)
+        @test all(n -> side(xd[n])[1] ? Bd.fixed[n][1] && U[n][1] == 3.5 : true, eachindex(xd))
+        @test all(n -> side(xd[n])[4] ? Bd.fixed[n][2] && U[n][2] == 1.75 : true, eachindex(xd))
+        @test all(n -> any(side(xd[n])) || Bd.fixed[n] == SVector(false, false), eachindex(xd))
+        @test all(n -> side(xd[n])[1] && !side(xd[n])[3] && !side(xd[n])[4] ? !Bd.fixed[n][2] : true, eachindex(xd))   # free slip
+        load!(Bd; G=0.0, lstps=2, verbose=false)
+        @test all(n -> side(xd[n] - Bd.u[n])[2] ? isapprox(Bd.u[n][1], -3.5; atol=1e-9) : true, 1:Bd.mesh.nv)
+        far = [i for i ∈ CartesianIndices(Bd.τ) if norm(Geometry(Bd.mesh).xq[i] - SVector(Lx / 2, Lz / 2)) > 1500]
+        Gd  = Bd.cmp[first(far)].Gc
+        @test maximum(i -> abs(get_τII(Bd.τ[i]) / Bd.J[i] / (2Gd * 1.75e-3) - 1), far) < 0.02
     end
 
     @testset "groups of nodes: they follow the particles" begin

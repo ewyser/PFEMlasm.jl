@@ -66,12 +66,22 @@ Item {
         Repeater { model: page.d.groups                        // each group: its kind's colour, name, kind, nodes on this mesh, delete
             delegate: RowLayout { Layout.fillWidth: true
                 Rectangle { width: 14; height: 14; radius: 7; color: "transparent"; border.color: modelData.color; border.width: 2 }
-                TextField { text: modelData.name; Layout.preferredWidth: 110
+                TextField { text: modelData.name; Layout.preferredWidth: 80
                     onEditingFinished: page.frame.act(() => Julia.rename_group(index, text)) }
                 ComboBox { model: page.d.kinds; currentIndex: modelData.kind; Layout.fillWidth: true
                     onActivated: (j) => page.frame.act(() => Julia.set_group_kind(index, j)) }
                 Label { text: modelData.count === "" ? "" : modelData.count + " nodes"; opacity: 0.7 }
                 Button { text: "×"; flat: true; onClicked: page.frame.act(() => Julia.delete_group(index)) } } }
+        // PFEM: each group's values its kind takes (the catalog's group fields), under the group list
+        Repeater { model: page.d.groups
+            delegate: RowLayout { id: grow; Layout.fillWidth: true; visible: modelData.fields.length > 0
+                property int group: index
+                Label { text: modelData.name + ":"; Layout.preferredWidth: 90; opacity: 0.8 }
+                Repeater { model: modelData.fields
+                    delegate: RowLayout {
+                        Label { text: modelData.label }
+                        TextField { text: modelData.text; placeholderText: "free"; Layout.preferredWidth: 80
+                            onEditingFinished: page.frame.act(() => Julia.set_group_value(grow.group, modelData.key, text)) } } } } }
         RowLayout { Layout.topMargin: 8
             Button { text: "undo"; onClicked: page.frame.act(() => Julia.undo()) }
             Button { text: "redo"; onClicked: page.frame.act(() => Julia.redo()) } }

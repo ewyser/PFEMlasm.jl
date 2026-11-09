@@ -122,9 +122,10 @@ several layouts whose zones have the same names, and one layout several sets of 
   `options["solver"]["method"]`. Only the options ticked in the window are there.
 - `run::Dict{String,Any}`: the run settings, by key.
 - `groups::Dict{String,String}`: each group of nodes' kind (PFEM), by group name.
+- `group_values::Dict{String,Dict{String,Any}}`: each group's values (PFEM), by group name, then by key, as a zone's.
 
 # Constructors
-    Settings(; zones=Dict(), defaults=Dict(), sides=Dict(), options=Dict(), run=Dict(), groups=Dict())
+    Settings(; zones=Dict(), defaults=Dict(), sides=Dict(), options=Dict(), run=Dict(), groups=Dict(), group_values=Dict())
 
 A zone's values may be given as a `Dict` or a `NamedTuple`: `zones=Dict("rock" => (; E=5e7))`.
 
@@ -148,13 +149,15 @@ struct Settings
     options  :: Dict{String,Any}
     run      :: Dict{String,Any}
     groups   :: Dict{String,String}                          # PFEM
+    group_values :: Dict{String,Dict{String,Any}}            # PFEM
 end
-function Settings(; zones=Dict(), defaults=Dict(), sides=Dict(), options=Dict(), run=Dict(), groups=Dict())
+function Settings(; zones=Dict(), defaults=Dict(), sides=Dict(), options=Dict(), run=Dict(), groups=Dict(), group_values=Dict())
     s = Dict{String,String}(String(k) => String(v) for (k, v) ∈ pairs(sides))
     all(∈(side_names(3)), keys(s)) || throw(ArgumentError("the sides are $(side_names(3))"))
     z = Dict{String,Dict{String,Any}}(String(name) => zone_values(v) for (name, v) ∈ pairs(zones))
     g = Dict{String,String}(String(k) => String(v) for (k, v) ∈ pairs(groups))
-    return Settings(z, string_keys(defaults), s, string_keys(options), string_keys(run), g)
+    gv = Dict{String,Dict{String,Any}}(String(name) => zone_values(v) for (name, v) ∈ pairs(group_values))
+    return Settings(z, string_keys(defaults), s, string_keys(options), string_keys(run), g, gv)
 end
 
 # a zone's values: numbers as Float64, lists of numbers as Vector{Float64}, anything else as given
@@ -196,7 +199,7 @@ domain has (no `"front"` or `"back"` in 2D). The functions that take both check 
 function check_settings(l::Layout, s::Settings)
     unknown = setdiff(keys(s.zones), [z.name for z ∈ l.zones])
     isempty(unknown) || throw(ArgumentError("settings for zones the layout does not have: $(join(sort(collect(unknown)), ", "))"))
-    unknown = setdiff(keys(s.groups), [g.name for g ∈ l.groups])
+    unknown = setdiff(union(keys(s.groups), keys(s.group_values)), [g.name for g ∈ l.groups])
     isempty(unknown) || throw(ArgumentError("settings for groups the layout does not have: $(join(sort(collect(unknown)), ", "))"))
     names = side_names(length(l.L))
     all(∈(names), keys(s.sides)) || throw(ArgumentError("the sides of a $(length(l.L))D layout are $(names)"))
@@ -218,7 +221,7 @@ function layout_dict(l::Layout)
 end
 function settings_dict(s::Settings)
     d = Dict{String,Any}("zones" => s.zones, "defaults" => s.defaults, "sides" => s.sides, "options" => s.options,
-                         "run" => s.run, "groups" => s.groups)
+                         "run" => s.run, "groups" => s.groups, "group_values" => s.group_values)
     return Dict{String,Any}("settings" => filter(((_, v),) -> !isempty(v), d))
 end
 function write_toml(file, d)
@@ -342,7 +345,8 @@ function load_settings(file::AbstractString)
     if haskey(d, "settings")
         t = d["settings"]
         return Settings(; zones=get(t, "zones", Dict()), defaults=get(t, "defaults", Dict()), sides=get(t, "sides", Dict()),
-                          options=get(t, "options", Dict()), run=get(t, "run", Dict()), groups=get(t, "groups", Dict()))
+                          options=get(t, "options", Dict()), run=get(t, "run", Dict()), groups=get(t, "groups", Dict()),
+                          group_values=get(t, "group_values", Dict()))
     end
     zones = Dict{String,Any}()                               # an older layout file, or a file without settings
     shape = ("name", "shape", "vertices", "rings", "lo", "hi", "centre", "radius")   # a zone's keys; the others, its values

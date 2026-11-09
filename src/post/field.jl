@@ -6,7 +6,7 @@ export get_quantities, quadrature_field, recover, field_triangles, plot_field, p
 What can be shown or plotted of a body, by key, each `(; data, name, unit, scale, colormap, centred)`: `data(B)` its values at
 the quadrature points (`NQ × elements`, SI), `name` what it is, `unit` and `scale` how it is shown (`data · scale` in
 `unit`), `colormap` Makie's, `centred` whether its colour range is symmetric about zero (a signed quantity). As ElastoPlasm's `quantities()`, the one table of the plots, `quadrature_field` and the
-case's `plot.what` option.
+window's quantities (`video_window`).
 - `p`: the Cauchy pressure, positive in compression; `σxx`, `σzz`, `σxz`: the Cauchy stress;
 - `ϵp`: the equivalent plastic strain; `J`: `det F`;
 - `u`, `ux`, `uz`: the displacement, its magnitude and components (the nodes' interpolated to the points).

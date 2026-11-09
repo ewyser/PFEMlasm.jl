@@ -62,7 +62,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   - `ΔF = I + ∇Δu`;
   - the elastic step (`elastic_step`): Hencky's push-forward, or the hypoelastic Jaumann update
     (`law=HypoelasticSolid()`: the stress updated, `B.ϵ` an `InfinitesimalStrain` left at zero; tested on the column,
-    displacement and mixed), then the return map (`plastic_step`, VM/DP);
+    displacement and mixed), then the return map (`plastic_step`, VM/DP/DPC);
   - `fⁱⁿᵗ = ∫ σ ∇ₓN dΩ` on the current configuration, `σ = τ/J`, `∇ₓN = ∇N ΔF⁻¹`, `dΩ = det ΔF dΩₙ` from the
     step-start `∇N`, `dΩₙ` (fixed during the DR iterations), as the user asked it to read; until then it was written
     pulled back, `∫ P̂∇N dΩₙ` with `P̂ = τΔF⁻ᵀ/Jₙ` (Sutcliffe et al.'s and ElastoPlasm's `dr_fint` form): the same
@@ -101,6 +101,32 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     residual is `θ + (p* − pₙ)/K` (the plastic volumetric strain cancels), found more robust than the "true pressure"
     scheme (global pressure as the stress's pressure, plastic dilatancy in the continuity residual). For von Mises the
     two coincide, which is what `relax!` does now. Needs finite `K` with dilatancy.
+
+- **Drucker–Prager with a tensile cap, Popov, Berlie & Kaus (2025) §2.4, §3.6** (`CappedDruckerPrager`,
+  `src/constitutive/capped_drucker_prager.jl`; `material.model = "DPC"`, zone properties `phi`, `psi`, `sigma_t`
+  (positive; the cap's tip at `pT = −sigma_t`), default `sigma_t = 10 kPa`, half the default `c0` as in their 0D test):
+  - the cone `τII = sin φ · p + c cos φ` (their Eq 13; τII = √J₂, p positive in compression), Mohr–Coulomb's own
+    plane-strain limit for ψ = 0; a circle through `pT` tangent to it (Eqs 14–16); the potential built alike with
+    `sin ψ` (Eqs 17, 19). Surface and potential are C¹ everywhere, so there is no apex or corner case;
+  - two readings of the PDF: Eq 15 is `py = (pT + c cos φ/a)/(1 − k/a)` (the text extraction loses the bracket; the
+    tangent circle confirms it), and the cap's yield function is `a(R̂y − Ry)` (Eq 18 prints `a R̂y − Ry`, which is not
+    zero on the circle; Eq A18's derivatives are those of `a(R̂y − Ry)`);
+  - the return (`capped_return`): Newton on `(τII, p, Δλ)` (Eqs 42–47), rate-independent (`ηᵛᵖ = 0`), no creep,
+    the rows scaled to pascals (a stated choice: the paper mixes rates and stresses; Newton's step is unchanged), the
+    paper's back-tracking line search (γ = 0.9, α ≥ 0.1; halving is a stated choice), `τII ≥ 0` kept (a safeguard);
+    `ϵp += Δλ·Aτ` (Eq 50); cohesion softening between steps (Eq 24; no friction softening; `χ`, the volumetric plastic
+    strain of Eqs 25/51, which marks tensile failure, is not stored: the body has one plastic strain);
+  - finite strain: the same return on Kirchhoff stress and the elastic log strain rebuilt (as `drucker_prager`), a
+    stated choice (the paper is small-strain); works with the mixed formulation unchanged (the trial-pressure scheme
+    above is the paper's own);
+  - **checked:** their 0D test (§4.1, Fig 5, Table 1's values, linear creep folded in as an effective shear modulus;
+    `dump/popov/fig5.jl`, `fig5_repro.png`) reproduced: the extension's pressure stops at pT = −0.5 MPa at 12 yr, the
+    shear meets the cap at p = 0, τII = 0.85 MPa at 20 yr and then follows the cone with p rising (0.30 MPa at 26 yr),
+    the mixed path's pressure is lowest (−0.40 MPa) at 10 yr; Newton converged on all 43,884 plastic trial states of a
+    meridional grid, ≤ 8 iterations (mean 1.9); tests: continuity across both boundaries, the return's equations at
+    the converged state, the ψ = 0 closed form, the block loaded with every point on or inside the surface.
+  - **Not done:** the Perzyna regularisation (`ηᵛᵖ > 0`: `F = ηᵛᵖ Δλ/Δt`, the paper's mesh-independence cure, needs a
+    time step, so dynamic runs only), storing `χ`, a 2D run compared with the paper's (§4.3–4.4 are visco-plastic).
 
 ## Plots of a run (`get_quantities`, `plot_steps`, `record_frames`)
 

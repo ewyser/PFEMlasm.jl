@@ -66,3 +66,59 @@ struct VonMises{T2,D} <: AbstractConstitutiveModel{T2,D}
     c₀ ::T2
     cᵣ ::T2
 end
+
+# PFEM: new in PFEMlasm (not in ElastoPlasm).
+export CappedDruckerPrager
+
+"""
+    CappedDruckerPrager{T2,D} <: AbstractConstitutiveModel{T2,D}
+
+A point's constants for the model of Popov, Berlie & Kaus (2025, *Geosci. Model Dev.* 18:7035, `refs/PFEM/
+gmd-18-7035-2025.pdf`), `material.model = "DPC"`: a Drucker–Prager cone fitted to Mohr–Coulomb, joined smoothly to a
+circular tensile cap, and a flow potential built the same way. Surface and potential are continuous and
+differentiable everywhere, so a trial stress has one return direction (`capped_return`). The rate-independent limit
+of their Perzyna model (`ηᵛᵖ = 0`).
+
+# Fields
+- `Gc::T2`, `Kc::T2`: the shear and bulk moduli [Pa].
+- `Hp::T2`: the softening modulus [Pa]: the Mohr–Coulomb cohesion is `max(cᵣ, c₀ + Hp·ϵp)`, `ϵp` at the step's start
+  (applied between steps, as their Eq 24 is).
+- `c₀::T2`, `cᵣ::T2`: the initial and residual Mohr–Coulomb cohesion [Pa].
+- `ϕ₀::T2`: the friction angle [rad].
+- `ψ₀::T2`: the dilation angle [rad].
+- `pT::T2`: the tensile strength as a pressure [Pa], ≤ 0 (pressure is positive in compression): the cap's tip, the
+  most tensile mean stress. It must lie above the cone's apex, `pT > −c·cot φ` (`c` the residual cohesion), for the
+  cap to meet the cone.
+
+`T2` is the float type, `D` the dimension.
+
+# Constructors
+    CappedDruckerPrager{T2,D}(Gc, Kc, Hp, c₀, cᵣ, ϕ₀, ψ₀, pT)
+
+# Throws
+- `ArgumentError`: `pT > 0`, or `pT` at or beyond the cone's apex.
+
+See also: `DruckerPrager`, `cap_geometry`, `capped_return`.
+"""
+struct CappedDruckerPrager{T2,D} <: AbstractConstitutiveModel{T2,D}
+    Gc ::T2
+    Kc ::T2
+    Hp ::T2
+    c₀ ::T2
+    cᵣ ::T2
+    ϕ₀ ::T2
+    ψ₀ ::T2
+    pT ::T2
+    function CappedDruckerPrager{T2,D}(Gc, Kc, Hp, c₀, cᵣ, ϕ₀, ψ₀, pT) where {T2,D}
+        if pT > 0
+            throw(ArgumentError("CappedDruckerPrager: the tensile strength pT = $pT Pa must be ≤ 0 (a tension)"))
+        end
+        c = min(c₀, cᵣ)
+        apex = -c * cos(ϕ₀) / sin(ϕ₀)
+        if sin(ϕ₀) > 0 && pT ≤ apex
+            throw(ArgumentError("CappedDruckerPrager: pT = $pT Pa lies at or beyond the cone's apex, −c·cot φ = $apex Pa " *
+                                "(c = $c Pa): the tensile strength must be smaller"))
+        end
+        return new{T2,D}(Gc, Kc, Hp, c₀, cᵣ, ϕ₀, ψ₀, pT)
+    end
+end

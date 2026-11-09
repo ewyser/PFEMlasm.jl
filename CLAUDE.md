@@ -135,6 +135,26 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   - **Not done:** the Perzyna regularisation (`ηᵛᵖ > 0`: `F = ηᵛᵖ Δλ/Δt`, the paper's mesh-independence cure, needs a
     time step, so dynamic runs only), storing `χ`, a 2D run compared with the paper's (§4.3–4.4 are visco-plastic).
 
+- **Shear banding, Duretz, Souche, de Borst & Le Pourhiet (2018), Test 1** (`../refs/benchmarks/Duretz_etal_2018_
+  consistent_tangent_operator.pdf`; `dump/duretz/`: `setup.jl`, `run.jl`, `plots.jl`, `duretz_test1.png`): a 4 × 2 km
+  box in pure shear (Δε = 5e-5 per increment to 1.75e-3, free slip), non-associated Drucker–Prager `√J₂ − C cos φ −
+  P sin φ`, `Q = √J₂ − P sin ψ` (φ = 30°, ψ = 10°, C = 30 MPa; G = 10 GPa, K = 20 GPa; an inclusion r = 100 m with G =
+  2.5 GPa). Their F and Q are `CappedDruckerPrager`'s cone exactly (the cap moved next to the apex, σₜ = 0.99 C cot φ,
+  unreached); the older `DruckerPrager` has neither this fit nor ψ. Each increment is `relax!` (plastic) from the
+  homogeneous pure-shear field, the sides' normal components held at it: **a body loaded by held displacements only**,
+  for which `solve!` now takes the residual of the held values alone as the convergence scale (it was `‖fᵉˣᵗ‖ = 0`, so
+  never converged; nothing else changes). T6straight, h = 40 m (10 m in the inclusion), 10.5k elements: 244 s, ~1,000
+  DR iterations per elastic increment, 2–5k plastic; h = 25 m (6 m), 27k elements: ~30 min. Against their Figs 3–5:
+  mean √J₂ elastic at 2Gε, plateau ≈ 26 MPa from ε ≈ 1.3e-3 (C cos φ = 25.98); mean plastic strain from ε = 0.7e-3
+  (theirs ≈ 0.65e-3 FEM) to 3.8e-4 (10^−3.42; theirs ≈ 10^−3.4, read off the plot); bands leave the inclusion at ε ≈
+  1.25e-3, reach the free-slip sides by 1.35e-3 and reflect into their diamond pattern by 1.7e-3; their angle to the
+  compression axis 35.8° (median of the most strained 2%; Coulomb π/4 − (φ+ψ)/4 = 35°); lower pressure in the bands.
+  At h = 25 m the means agree with h = 40 m to 0.2% (σ̄ 27.21 against 27.25 MPa, ϵ̄p 3.81 against 3.76e-4; 211k DR
+  iterations, 30 min), but by 1.75e-3 one band (upper left to lower right) dominates, its reflections closing into a
+  parallelogram, as in their finest FEM (76,594 elements, Figs 4f/5f); the pressure along it is noisy point to point.
+  Not compared: the plastic work (not recorded); their εᵖ is plotted with our κ = √(½ εᵖ:εᵖ), the same measure as far
+  as the paper defines it (εᵖ_II).
+
 ## Plots of a run (`get_quantities`, `plot_steps`, `record_frames`)
 
 - `get_quantities()` (`src/post/field.jl`), as ElastoPlasm's `quantities()`: per key (`p`, `σxx`, `σzz`, `σxz`, `ϵp`,

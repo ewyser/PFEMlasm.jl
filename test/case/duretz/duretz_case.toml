@@ -61,7 +61,6 @@ remesh = 0.0
 sizing = "elements"
 
 [settings.options.plot]
-logscale = ["ϵp"]
 what = ["p", "ϵp"]
 
 [settings.run]

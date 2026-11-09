@@ -453,15 +453,39 @@ case = draw_case()            # the §4.3 block to start from
 B, its = run_case(case)
 ```
 
-Open it before `using GLMakie`: with GLMakie loaded first the window hung (a warning says so); loaded after, GLMakie
-works in the same session (`welcome_log`).
+With GLMakie loaded (`separate`, by default then), the window opens in another Julia process: GLMakie and Qt share
+macOS's event loop, and in one process the window hung or Qt's script engine overflowed its stack ("Maximum call stack
+size exceeded"). The case goes there as a TOML file (`save_case`) and comes back as the file Create… wrote, so its
+folder is the one chosen; it takes that process's start (~20 s, the first window's). `kwargs` must then be written as
+Julia literals (strings, numbers, tuples, vectors of symbols).
 """
-function draw_case(case::Case=block_case(); kwargs...)
-    if any(id -> id.name == "GLMakie", keys(Base.loaded_modules))
-        @warn "GLMakie is loaded: the drawing window may hang (both drive the event loop). Draw first, then `using GLMakie`."
-    end
+function draw_case(case::Case=block_case(); separate::Bool=glmakie_loaded(), kwargs...)
+    separate && return draw_apart(case; kwargs...)
     return PFEMDraw.draw(case; catalog=get_catalog(), check=check_case, mesh=mesh_preview, element=element_preview,
                          boundary=boundary_preview, title="PFEMlasm", kwargs...)
+end
+function glmakie_loaded()
+    return any(id -> id.name == "GLMakie", keys(Base.loaded_modules))
+end
+# draw_case in another Julia process, of this project: the case written there and the case file Create… wrote read back
+function draw_apart(case::Case; kwargs...)
+    dir = mktempdir()
+    src, res = joinpath(dir, "case.toml"), joinpath(dir, "created.txt")
+    save_case(src, case)
+    kws  = join(("$k=$(repr(v))" for (k, v) ∈ kwargs), ", ")
+    code = """
+           using PFEMlasm
+           c = draw_case(load_case(ARGS[1]); separate=false, $kws)
+           if !isnothing(c)
+               f = joinpath(c.layout.folder, basename(c.layout.folder) * "_case.toml")
+               isfile(f) || save_case(f, c)
+               write(ARGS[2], f)
+           end
+           """
+    @info "draw_case: GLMakie is loaded, so the drawing window opens in another Julia process (its start takes a while)"
+    cmd = `$(Base.julia_cmd()) --project=$(Base.active_project()) --startup-file=no -e $code $src $res`
+    run(addenv(cmd, "PFEMLASM_QUIET" => "1"))
+    return isfile(res) ? load_case(read(res, String)) : nothing
 end
 
 """

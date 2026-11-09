@@ -128,7 +128,7 @@ function PFEMlasm.video_window(file::AbstractString; what=[:p, :ϵp], framerate:
     full   = frames_extent(frames)
     sel    = Observable(Symbol.(collect(what)))               # the quantities shown, in the table's order
     ext    = Observable(full)                                 # the extent (x0, x1, z0, z1) [m]
-    fig    = Figure(; size=(1660, 900))
+    fig    = Figure(; size=(1600, 800))                       # fits a laptop's screen
     title  = Label(fig[1, 1], frame_title(frames[1]); fontsize=18, font=:bold, tellwidth=false)
     plots  = fig[2, 1] = GridLayout()
     ctrl   = fig[1:2, 2] = GridLayout(; valign=:top, tellheight=false)
@@ -265,19 +265,45 @@ function PFEMlasm.video_window(file::AbstractString; what=[:p, :ϵp], framerate:
     fps    = Textbox(ctrl[16, 2]; placeholder="$framerate fps", validator=Int, width=100)
     save   = Button(ctrl[16, 3]; label="Save video")
     status = Label(ctrl[17, 1:3], ""; halign=:left, fontsize=12)
+    saving = Ref(false)
     on(save.clicks) do _
+        saving[] && return
         isempty(sel[]) && (status.text[] = "Pick a field first."; return)
         out = joinpath(dirname(file), "video.$(format.selection[])")
         status.text[] = "Writing $(basename(out))…"
         r = something(tryparse(Int, something(fps.stored_string[], "")), framerate)
-        animate_frames(file; what=sel[], out, framerate=r, limits=ext[], ranges=Dict(v => ranges[v] for v ∈ sel[]))
-        status.text[] = "Saved $(basename(out)) beside the frames"
+        what, lims, rs = copy(sel[]), ext[], Dict(v => ranges[v] for v ∈ sel[])
+        saving[] = true
+        @async try                                           # not in the click's callback: GLMakie runs that in its
+            animate_frames(file; what, out, framerate=r, limits=lims, ranges=rs)   # render loop, which an error ends,
+            status.text[] = "Saved $(basename(out)) beside the frames"            # closing the window
+        catch err
+            status.text[] = "Not saved: " * first(sprint(showerror, err), 120)
+            @error "video_window: Save video failed" exception = (err, catch_backtrace())
+        finally
+            saving[] = false
+        end
     end
 
+    rowgap!(ctrl, 4)
+    rowgap!(fields, 2)
     build!()
     show_range!()
-    show && display(fig)
+    if show
+        GL = Makie.GridLayoutBase
+        need = ceil(Int, GL.determinedirsize(ctrl, GL.Row())) + 40     # the controls' height, with the figure's padding
+        min_window!(display(fig), 420 + 400, need)
+    end
     return fig
+end
+
+# a window the user cannot make smaller than (w, h) (figure units, GLMakie's window's too), with GLMakie (another
+# backend's screen is left as it is)
+function min_window!(screen, w, h)
+    hasfield(typeof(screen), :glscreen) || return screen
+    GLFW = parentmodule(typeof(screen)).GLFW
+    GLFW.SetWindowSizeLimits(screen.glscreen, round(Int, w), round(Int, h), GLFW.DONT_CARE, GLFW.DONT_CARE)
+    return screen
 end
 
 function extent_text(e)

@@ -3,10 +3,9 @@ export welcome_log
 """
     welcome_log(; io=stdout) -> Nothing
 
-The greeting `using PFEMlasm` prints, as ElastoPlasm's: the slump, the whole way from its case to its video. The drawing
-window (`draw_case`) comes before `using GLMakie`: with GLMakie loaded first it hangs (both drive macOS's event loop;
-seen with the window's screenshots), while GLMakie loaded after it opens the video window (`video_window`) in the same
-session. Without the drawing window, `run_case(slump_case())` runs the case as written, into `./run`.
+The greeting `using PFEMlasm` prints, as ElastoPlasm's: the slump, the whole way from its case to its video. With GLMakie
+loaded, `draw_case` opens its window in another Julia process (GLMakie and Qt share macOS's event loop). Not printed in
+that process (`PFEMLASM_QUIET=1`). Without the drawing window, `run_case(slump_case())` runs the case as written, into `./run`.
 """
 function welcome_log(; io::IO=stdout)
     bar(c) = printstyled(io, c; color=:green, bold=true)
@@ -14,7 +13,7 @@ function welcome_log(; io::IO=stdout)
     lines = ["New comer ? Try slumping out",
              "  case = draw_case(slump_case())    # look, edit; Create… picks a folder (plastic: dynamic)",
              "  B, r = run_case(case)             # its frames recorded there, frames.jld2",
-             "  using GLMakie                     # after the drawing window: loaded before, it hangs",
+             "  using GLMakie                     # the video window's",
              "  video_window(joinpath(case.layout.folder, \"frames.jld2\"))   # fields, ranges, extent; Save video"]
     for (k, l) ∈ enumerate(lines)
         bar(k == length(lines) ? "└" : "│")
@@ -24,6 +23,6 @@ function welcome_log(; io::IO=stdout)
 end
 
 function __init__()
-    welcome_log()
+    get(ENV, "PFEMLASM_QUIET", "") == "1" || welcome_log()
     return nothing
 end

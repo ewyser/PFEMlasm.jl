@@ -135,14 +135,20 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   `autolimitaspect` widens: feeding those back made the extent drift), ignored while the window itself draws or links
   the axes (`drawing`: linking copies one axis's default 0…10 limits). Checked by driving it from code
   (`dump/video/window_check.jl`, CairoMakie, pictures) and in GLMakie (`window_gl.jl`: Play cycles ~10 frames/s). Not
-  in the test suite (Makie is not a test dependency).
+  in the test suite (Makie is not a test dependency). **Save video runs in a task of its own** (`@async`, errors in the
+  status line): clicked, its callback runs in GLMakie's render loop, which an error ends, closing the window (the
+  user's report: the window exited, no video; from a script the click worked). **Size:** controls with small row
+  gaps (776 → 488 px), a default 1600 × 800 figure (900 did not fit a laptop: macOS opened it at 847), and the window
+  not made smaller than the controls (`min_window!`, GLFW's size limits; a forced `SetWindowSize` ignores them, a drag
+  should not: not checked by hand). Checked at 1400 × 560: every control shown.
 - **The greeting** (asked for: ElastoPlasm's `welcome_log`, "the whole procedure for the slump problem"):
   `welcome_log()` (`src/welcome.jl`, printed by `__init__`): `draw_case(slump_case())`, `run_case(case)`,
-  `using GLMakie`, `video_window(<folder>/frames.jld2)`, in that order. **GLMakie loaded before the drawing window
-  makes it hang** (both drive macOS's event loop; seen with the window's screenshots on cocoa: `draw_case` never
-  returned; without GLMakie it returned in 14 s); GLMakie loaded after it works in the same session (the video window
-  opened and closed). `draw_case` warns when GLMakie is loaded. Not checked: the hang when the user closes the window by
-  hand.
+  `using GLMakie`, `video_window(<folder>/frames.jld2)`. **With GLMakie loaded, `draw_case` opens its window in
+  another Julia process** (`separate`, `draw_apart`): in one process GLMakie and Qt share macOS's event loop, and the
+  window hung (screenshots on cocoa) or Qt's script engine overflowed ("Maximum call stack size exceeded", the user's
+  session). The case goes as TOML, comes back as the file Create… wrote (so its folder); that process prints no
+  greeting (`PFEMLASM_QUIET=1`). Checked on cocoa with GLMakie loaded first: the window drawn, no Qt warning, 26 s.
+  Not checked: Create… through it (a click), so the read-back path is untested.
 - A step that does not converge runs to `itmax` (1e6) before it is split; near the collapse a T7straight block at
   h = 0.5 m ran 18 min in one such solve with no output (the user's first run of a drawn case); `itmax=100_000` splits
   sooner.

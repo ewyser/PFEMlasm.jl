@@ -14,8 +14,8 @@ What PFEMlasm's drawing window offers, as plain data shaped like PFEMDraw's cata
   strength, positive: the cap's tip is at the pressure `−sigma_t`; its default, half the default `c0`, is the ratio of
   Popov et al.'s 0D test);
 - boundary kinds: `free`, `roller` (the normal component fixed), `fixed` (both);
-- group kinds, for nodes picked on the Boundaries page (`get_group_kinds`): `free`, `roller`, `fixed`, in the sides'
-  colours;
+- group kinds, for nodes picked on the Boundaries page (`get_group_kinds`): `free`, `roller`, `fixed` in the sides'
+  colours, and `displacement`, with its values `ux`, `uz` [m] (blank: that component free);
 - options: `mesh.element` (`get_elements`), `mesh.sizing` (`elements`: each zone's `mesh.elements`; `h`: one element
   size `mesh.h` [m], each zone's count following from its area, `zone_sizes`), `mesh.alpha` (the alpha shape's `α`), `mesh.remesh` (remesh below this
   smallest angle [°], 0 never), `material.law` (`hencky`, `hypoelastic`), `material.behaviour` (`elastic`,
@@ -43,7 +43,9 @@ function get_catalog()
                    Dict("key" => "sigma_t", "label" => "σₜ [kPa]", "scale" => 1.0e-3, "default" => 1.0e4, "min" => 0.0,
                         "show_if" => Dict("material.behaviour" => ["plastic"], "material.model" => ["DPC"]))],
         "boundary" => Dict("kinds" => ["free", "roller", "fixed"], "colors" => ["#cccccc", "#4682b4", "#b22222"], "default" => "free"),
-        "group" => Dict("kinds" => get_group_kinds(), "colors" => ["#cccccc", "#4682b4", "#b22222"]),
+        "group" => Dict("kinds" => get_group_kinds(), "colors" => ["#cccccc", "#4682b4", "#b22222", "#2e8b57"],
+                        "fields" => [Dict("key" => k, "label" => "$l [m]", "show_if" => Dict("kind" => ["displacement"]))
+                                     for (k, l) ∈ (("ux", "ux"), ("uz", "uz"))]),
         "options" => [Dict("key" => "mesh.element", "kind" => "menu", "values" => collect(string.(keys(els))),
                            "names" => [element_label(e) for e ∈ els], "default" => "T7"),
                       Dict("key" => "mesh.sizing", "label" => "sizing", "kind" => "menu", "values" => ["elements", "h"],
@@ -197,35 +199,39 @@ end
     get_group_kinds() -> Vector{String}
 
 The kinds a group of picked nodes may be, in the order offered, the sides' kinds: `free` (nothing held), `roller` (one
-component held: which one from how the group's nodes lie, `case_groups`) and `fixed` (both). A group replaces what the
+component held: which one from how the group's nodes lie, `case_groups`) and `fixed` (both); then `displacement`: the
+components the group's values give (`ux`, `uz` [m], the group's settings, `case.settings.group_values`) held at those
+values at full load, `load!` applying them in proportion to the load (a blank one is free). A group replaces what the
 sides give its nodes (`node_fixed`), so a `free` group releases nodes on a held side.
 """
 function get_group_kinds()
-    return ["free", "roller", "fixed"]
+    return ["free", "roller", "fixed", "displacement"]
 end
 
 """
-    case_groups(case, xv, tri) -> (; member, held)
+    case_groups(case, xv, tri) -> (; member, held, shift)
 
 The case's groups of nodes (`case.layout.groups`, their kinds in `case.settings.groups`, `get_group_kinds`) on the
 particles (vertices `xv` of the triangles `tri`, 3 × triangles), as `Body` takes them: `member`, each particle's groups
 as bits (group `g`: bit `g`), found among the boundary vertices as the window shows them
 (`PFEMDraw.boundary_vertices`, `PFEMDraw.group_members`: a `Spot`'s nearest boundary vertex, a `Block`'s within
 round-off, a `Polygon`'s inside): a node held inside the material is not a boundary condition, so a group never holds
-one; `held`, the components each group holds. The particles keep their groups through every remesh:
+one; `held`, the components each group holds; `shift`, the displacement [m] each holds them at, at full load (zero but
+for a `displacement` group). The particles keep their groups through every remesh:
 a group follows the material. A group's nodes take its condition instead of their sides' (`node_fixed`).
 
-A `free` group holds nothing, a `fixed` one both components. A `roller` group slides along the direction its nodes spread over most: wider in
+A `free` group holds nothing, a `fixed` one both components, a `displacement` one those it has a value for (`ux`, `uz`). A `roller` group slides along the direction its nodes spread over most: wider in
 x than in z (nodes on a horizontal surface), z is held; otherwise (a vertical one) x is. A node's two components are
 held separately, so a roller slides along x or z only; a group along a slope takes the nearer one (a stated choice).
 
 # Throws
 - `ArgumentError`: when a group's kind is not one of `get_group_kinds()`, a roller group has fewer than two nodes
-  (no direction: use `fixed`), or there are more than 64 groups.
+  (no direction: use `fixed`), a displacement group has neither `ux` nor `uz`, or there are more than 64 groups.
 """
 function case_groups(case::Case, xv, tri)
     member = zeros(UInt64, length(xv))
     held   = SVector{2,Bool}[]
+    shift  = SVector{2,Float64}[]
     tol    = 1.0e-9 * maximum(case.layout.L)
     bnd    = PFEMDraw.boundary_vertices(tri, length(xv))
     length(case.layout.groups) ≤ 64 || throw(ArgumentError("at most 64 groups of nodes, got $(length(case.layout.groups))"))
@@ -234,6 +240,15 @@ function case_groups(case::Case, xv, tri)
         kind ∈ get_group_kinds() || throw(ArgumentError("group \"$(g.name)\": kind \"$kind\" is not one of $(get_group_kinds())"))
         ks = PFEMDraw.group_members(g.shape, xv, bnd; tol)
         h = kind == "free" ? SVector(false, false) : SVector(true, true)
+        s = SVector(0.0, 0.0)
+        if kind == "displacement"
+            vals = get(case.settings.group_values, g.name, Dict{String,Any}())
+            ux, uz = get(vals, "ux", nothing), get(vals, "uz", nothing)
+            (isnothing(ux) && isnothing(uz)) &&
+                throw(ArgumentError("group \"$(g.name)\": a displacement group needs a value for ux or uz (or both)"))
+            h = SVector(!isnothing(ux), !isnothing(uz))
+            s = SVector(Float64(something(ux, 0.0)), Float64(something(uz, 0.0)))
+        end
         if kind == "roller"
             length(ks) ≥ 2 || throw(ArgumentError("group \"$(g.name)\": a roller needs at least two nodes to slide along; " *
                                                   "it has $(length(ks)) (use fixed)"))
@@ -242,11 +257,12 @@ function case_groups(case::Case, xv, tri)
             h = dx ≥ dz ? SVector(false, true) : SVector(true, false)
         end
         push!(held, h)
+        push!(shift, s)
         for k ∈ ks
             member[k] |= one(UInt64) << (j - 1)
         end
     end
-    return (; member, held)
+    return (; member, held, shift)
 end
 
 # a node's fixed components from the domain's sides it lies on: a roller side fixes the normal component, a fixed one
@@ -379,6 +395,10 @@ function check_case(case::Case)
     end
     for g ∈ case.layout.groups                                # what case_groups refuses, as far as known without the mesh
         kind = get(case.settings.groups, g.name, "")
+        vals = get(case.settings.group_values, g.name, Dict{String,Any}())
+        if kind == "displacement" && !haskey(vals, "ux") && !haskey(vals, "uz")
+            push!(errors, "group \"$(g.name)\": a displacement group needs a value for ux or uz (or both)")
+        end
         if kind ∉ get_group_kinds()
             push!(errors, "group \"$(g.name)\": kind \"$kind\" is not one of $(join(get_group_kinds(), ", "))")
         elseif kind == "roller" && g.shape isa Spot

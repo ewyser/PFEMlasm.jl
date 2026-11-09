@@ -232,7 +232,7 @@ end
 "The host's checks of the edited case (errors, warnings, info)."
 function checks(e::Editor)
     v = e.values                                              # PFEM: the groups too (not the mesh's key: a group
-    key = hash((case_key(e), isnothing(v) ? nothing : (v.groups, v.kinds)))   # does not change the mesh)
+    key = hash((case_key(e), isnothing(v) ? nothing : (v.groups, v.kinds, v.gvalues)))   # does not change the mesh)
     return cached!(e, :checks, key) do
         try e.check(current_case(e)) catch err
             (; errors=[sprint(showerror, err)], warnings=String[], info=String[])

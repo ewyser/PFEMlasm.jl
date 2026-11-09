@@ -69,10 +69,12 @@ step.
 - `options::Vector{Field}`: the options, shown on pages by the first part of their keys.
 - `run::Vector{Field}`: the run settings.
 - `groups::Vector{String}`: the kinds a group of picked nodes may be (PFEM); none: the Mesh page picks no nodes.
+- `group_fields::Vector{Field}`: the values a group may set (PFEM), each shown for the kinds its `show_if` lists under
+  `"kind"` (`Field("ux"; show_if=Dict("kind" => ["displacement"]))`); a blank value is not set.
 - `group_colors::Vector{String}`: the colour each group kind is drawn in, or none.
 
 # Constructors
-    Catalog(; zone=[], boundary=[], colors=[], side="", options=[], run=[], groups=[], group_colors=[])
+    Catalog(; zone=[], boundary=[], colors=[], side="", options=[], run=[], groups=[], group_colors=[], group_fields=[])
     Catalog(dict)   # plain data shaped like the catalog's TOML (write_catalog), so a host builds no PFEMDraw type
     Catalog(file)   # that TOML file, as read_catalog
 
@@ -99,15 +101,16 @@ struct Catalog
     run      :: Vector{Field}
     groups       :: Vector{String}                           # PFEM
     group_colors :: Vector{String}
+    group_fields :: Vector{Field}
 end
 function Catalog(; zone=Field[], boundary=String[], colors=String[], side="", options=Field[], run=Field[], groups=String[],
-                   group_colors=String[])
+                   group_colors=String[], group_fields=Field[])
     length(colors) ∈ (0, length(boundary)) || throw(ArgumentError("a colour per boundary kind, or none"))
     length(group_colors) ∈ (0, length(groups)) || throw(ArgumentError("a colour per group kind, or none"))
     side = isempty(side) && !isempty(boundary) ? first(boundary) : String(side)
     isempty(boundary) || side ∈ boundary || throw(ArgumentError("the default side \"$side\" is not one of $(boundary)"))
     return Catalog(collect(Field, zone), String.(boundary), String.(colors), side, collect(Field, options), collect(Field, run),
-                   String.(groups), String.(group_colors))
+                   String.(groups), String.(group_colors), collect(Field, group_fields))
 end
 Catalog(c::Catalog) = c
 Catalog(file::AbstractString) = read_catalog(file)
@@ -116,7 +119,8 @@ function Catalog(d::AbstractDict)
     g = get(d, "group", Dict{String,Any}())
     return Catalog(; zone=parse_field.(get(d, "zone", [])), options=parse_field.(get(d, "options", [])), run=parse_field.(get(d, "run", [])),
                      boundary=get(b, "kinds", String[]), colors=get(b, "colors", String[]), side=get(b, "default", ""),
-                     groups=get(g, "kinds", String[]), group_colors=get(g, "colors", String[]))
+                     groups=get(g, "kinds", String[]), group_colors=get(g, "colors", String[]),
+                     group_fields=parse_field.(get(g, "fields", [])))
 end
 "The pages of a catalog's options: the first parts of their keys, in the catalog's order."
 sections(c::Catalog) = unique(first(split(f.key, ".")) for f ∈ c.options)
@@ -202,7 +206,7 @@ end
 Write `catalog` (a [`Catalog`](@ref), or a `Dict` shaped like one) to `file` as TOML, making its folder if needed:
 
 - `[boundary]`: `kinds`, `colors` and `default`;
-- `[group]` (PFEM): `kinds` and `colors`;
+- `[group]` (PFEM): `kinds`, `colors` and `[[group.fields]]`, a table per field as below;
 - one `[[zone]]`, `[[options]]` or `[[run]]` table per field: `key`, `kind`, `label`, `values`, `default`, `scale`,
   `min`, `show_if`, `names`, all but `key` optional when written by hand.
 
@@ -222,7 +226,10 @@ function write_catalog(file::AbstractString, catalog)
     c = Catalog(catalog)
     d = Dict{String,Any}("zone" => field_dict.(c.zone), "options" => field_dict.(c.options), "run" => field_dict.(c.run))
     isempty(c.boundary) || (d["boundary"] = Dict{String,Any}("kinds" => c.boundary, "colors" => c.colors, "default" => c.side))
-    isempty(c.groups) || (d["group"] = Dict{String,Any}("kinds" => c.groups, "colors" => c.group_colors))
+    if !isempty(c.groups)
+        d["group"] = Dict{String,Any}("kinds" => c.groups, "colors" => c.group_colors)
+        isempty(c.group_fields) || (d["group"]["fields"] = field_dict.(c.group_fields))
+    end
     mkpath(dirname(abspath(file)))
     open(io -> TOML.print(io, d), file, "w")
     return file

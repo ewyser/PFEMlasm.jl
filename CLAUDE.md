@@ -194,6 +194,13 @@ starts from a geometry that is not the one equilibrium was found on — a candid
   gets copies. Each particle carries its spacing (`Body.spacing`, the smallest `h` of its zones), which `remesh!` uses
   per particle (the mean of those concerned: smoothing, removal, splitting, the alpha shape's `α·h`), so zones keep
   their sizes; an added particle takes its edge's mean. `load!(B; h)` still sets one value.
+- **Or one element size** (asked for: "either define number of element per region OR define global h"): the option
+  `mesh.sizing` (`elements`, the default, as above; `h`, `mesh.h` [m] for every zone, `N = 2A/h²`), in `zone_sizes`
+  only, so everything downstream is unchanged. On the Mesh page (a Size drop-down; with `h`, its field and each
+  zone's resulting count, `editor_zone_areas`, the counts typed kept for switching back); the Options page leaves
+  both out, as the element. The zones' areas are PFEMDraw's `zone_areas(partition, nz)`, shared by both. Slump at
+  h = 0.5: 3,129 elements asked, 3,146 made. Chosen over editing one zone's count rescaling the others (surprising,
+  and it would undo local refinement).
 - `draw_case(case)`: PFEMDraw's window with the pages Layout, Physics, **Mesh**, **Boundaries**, Options, Create. The Mesh page (new in
   PFEMDraw, `src/pages/mesh/`): the element picked (`mesh.element`), drawn on its reference triangle (numbered corner,
   edge and bubble nodes, quadrature points, and with the mixed formulation the pressure's three points), the host's

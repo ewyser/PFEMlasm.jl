@@ -47,13 +47,22 @@ Item {
                   "<font color='#c43c6a'>✕</font> quadrature point &nbsp; <font color='#e0782b'>○</font> pressure (per element)" }
         Label { text: page.d.element ? page.d.element.label : ""; font.bold: true; Layout.topMargin: 4 }
         Label { text: page.d.element ? page.d.element.text.join("\n") : ""; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-        Label { text: "Elements per zone"; font.bold: true; Layout.topMargin: 8; visible: page.d.zones.length > 0 }
+        Label { text: page.d.sizing.has ? "Size" : "Elements per zone"; font.bold: true; Layout.topMargin: 8; visible: page.d.zones.length > 0 }
+        // PFEM: elements per zone, or one element size h whose counts follow from the zones' areas
+        ComboBox { model: page.d.sizing.names; currentIndex: page.d.sizing.index; visible: page.d.sizing.has; Layout.fillWidth: true
+            onActivated: (i) => page.frame.act(() => Julia.set_sizing(i)) }
+        RowLayout { visible: page.d.sizing.uniform; Layout.fillWidth: true
+            Label { text: page.d.sizing.label ? page.d.sizing.label : ""; Layout.preferredWidth: 134 }
+            TextField { text: page.d.sizing.h; Layout.fillWidth: true
+                onEditingFinished: page.frame.act(() => Julia.set_size(text)) } }
         Repeater { model: page.d.zones                         // each zone's number of elements (blank: the default)
             delegate: RowLayout { Layout.fillWidth: true
                 Rectangle { width: 14; height: 14; radius: 3; color: modelData.color }
                 Label { text: modelData.name; Layout.preferredWidth: 120 }
                 TextField { text: modelData.value; placeholderText: modelData.default; Layout.fillWidth: true
-                    onEditingFinished: page.frame.act(() => Julia.set_elements(index, text)) } } }
+                    visible: !page.d.sizing.uniform
+                    onEditingFinished: page.frame.act(() => Julia.set_elements(index, text)) }
+                Label { text: modelData.derived; visible: page.d.sizing.uniform; opacity: 0.7; Layout.fillWidth: true } } }
         Label { text: "Mesh"; font.bold: true; Layout.topMargin: 8 }
         // PFEM: meshing only when asked; "Meshing…" is painted first (a timer: Julia holds the window while it meshes)
         RowLayout { Layout.fillWidth: true

@@ -32,6 +32,19 @@ page_points(::MeshPage)  = false                             # the mesh's vertic
 # the catalog option the page picks the element with, and the zone property it sets the number of elements with
 element_option() = "mesh.element"
 elements_field() = "mesh.elements"
+# PFEM: the catalog options choosing how the zones are sized: `elements` (each zone's `mesh.elements`) or `h` (one
+# element size, `mesh.h` [m], each zone's count following from its area); the page shows both, the Options page neither
+sizing_option() = "mesh.sizing"
+size_option()   = "mesh.h"
+function sizing_field(v::Values, key)
+    i = findfirst(f -> f.key == key, v.catalog.options)
+    return isnothing(i) ? nothing : v.catalog.options[i]
+end
+# whether the zones are sized by one element size h
+function uniform_size(v::Values)
+    return !isnothing(sizing_field(v, sizing_option())) && !isnothing(sizing_field(v, size_option())) &&
+           string(current(v, sizing_option())) == "h"
+end
 # a zone property the Mesh page shows rather than the Physics page: its key starts with "mesh."
 mesh_field(f::Field) = startswith(f.key, "mesh.")
 
@@ -46,7 +59,15 @@ function page_json(::MeshPage, e)
     err = haskey(el, :error) ? el.error : ""
     element = haskey(el, :error) ? nothing : el
     state, info = mesh_state(e)
-    return (; choices, index, error=err, element, state, info, zones)
+    return (; choices, index, error=err, element, state, info, zones, sizing=sizing_json(v))
+end
+# the sizing choice: its names, the one picked, and h (blank: no such options in the catalog)
+function sizing_json(v::Values)
+    f, fh = sizing_field(v, sizing_option()), sizing_field(v, size_option())
+    (isnothing(f) || isnothing(fh)) && return (; has=false, names=String[], index=-1, uniform=false, h="")
+    names = isempty(f.names) ? string.(f.values) : f.names
+    index = qml_index(something(findfirst(==(string(current(v, f.key))), string.(f.values)), 1))
+    return (; has=true, names, index, uniform=uniform_size(v), h=fmt(current(v, fh.key)), label=fh.label)
 end
 # the mesh's state (`none`, `stale`, `error`, `ready`) and what to say of it
 function mesh_state(e)
@@ -86,21 +107,39 @@ function mesh_ready(e)
 end
 
 # each zone's number of elements (the zone property `mesh.elements`): its name, colour, value (blank: the default) and
-# the default
+# the default; PFEM: with one element size h, the count it gives instead (`derived`, about 2A/h², not editable)
 function zone_counts(e)
     v, g = e.values, e.geometry
     i = findfirst(f -> f.key == elements_field(), v.catalog.zone)
     isnothing(i) && return []
     d = get(zone_defaults(v), elements_field(), nothing)
+    area = uniform_size(v) ? editor_zone_areas(e) : nothing
+    h = uniform_size(v) ? Float64(current(v, size_option())) : NaN
     return map(enumerate(g.regions)) do (k, rg)
         x = get(zone_values(v, rg.id), elements_field(), nothing)
+        derived = isnothing(area) ? "" : "≈ $(max(1, round(Int, 2 * area[k] / h^2))) elements"
         (; name=rg.name, color=zone_color(k), value=x isa Real ? string(round(Int, x)) : "",
-           default=d isa Real ? "default $(round(Int, d))" : "")
+           default=d isa Real ? "default $(round(Int, d))" : "", derived)
+    end
+end
+# PFEM: the zones' areas where they apply (`zone_areas`), cached until the geometry changes; nothing while the
+# geometry cannot be partitioned
+function editor_zone_areas(e)
+    g = e.geometry
+    key = hash((g.L, g.nel, g.width, [(rg.id, rg.vertices, rg.sizes, rg.centre, rg.radius) for rg ∈ g.regions]))
+    return cached!(e, :zone_areas, key) do
+        try
+            zone_areas(partition(current_layout(g); background=false), length(g.regions))
+        catch
+            nothing
+        end
     end
 end
 
 function page_calls(::MeshPage)
     return (; generate_mesh = act(e -> generate_mesh!(e)),
               set_element  = act((e, j) -> set_option!(e.values, element_option(), julia_index(j))),
-              set_elements = act((e, k, text) -> set_prop!(e.values, e.geometry.regions[julia_index(k)].id, elements_field(), text)))
+              set_elements = act((e, k, text) -> set_prop!(e.values, e.geometry.regions[julia_index(k)].id, elements_field(), text)),
+              set_sizing   = act((e, j) -> set_option!(e.values, sizing_option(), julia_index(j))),
+              set_size     = act((e, text) -> type_option!(e.values, size_option(), text)))
 end

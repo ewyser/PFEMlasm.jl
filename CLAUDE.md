@@ -170,6 +170,28 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   the window's legend draws a displaced component like one held at zero; displacements varying along a group
   (a pure shear's side is uniform, so not needed for Duretz); prescribed velocities in `run!`.
 
+- **Point loads: `force` groups of nodes** (for the AMPLE cantilever). A group kind whose values `fx`, `fz` [N/m per unit
+  thickness; shown in kN/m] are a dead load on the group at full load, shared equally by its nodes (`node_force`: the
+  groups' rule of `node_fixed`; not a traction's consistent nodal forces, a stated choice, the resultant is the
+  group's). It holds nothing and does not replace its nodes' sides or other groups (`holding`: the mask of the groups
+  that decide what is held; a force group was first given both components held, like every kind but `free`, which
+  fixed the loaded face, masked its load away and left DR dividing by a zero scale). `residual!`/`solve!`/`relax!`
+  take `force` (nodal, at the step's load; in `external_norm`, the convergence scale); `load!` passes `f·F`, `run!`
+  the full `F`. With no load at all the scale is 1 (an absolute tolerance). `load!`'s `after` also gets `load`, the
+  fraction reached, and its messages say "x% of the load" when `G = 0`.
+- **AMPLE's cantilever, Coombs & Augarde (2020) §5.2** (`test/case/cantilever/cantilever_case.toml`, written by
+  `dump/cantilever/make_case.jl`; `run.jl` against the elastica): l = 10 m, d = 1 m, E = 12 MPa, ν = 0.2, Hencky, plane
+  strain; the root a roller side and its mid-depth node fixed (the beam a polygon with a vertex there: groups pick
+  vertices, and with a plain block the "pin" caught the corner); 100 kN/m on the end face in 50 steps, `G = 0`
+  (f l²/EI = 10, EI = E d³/12). The elastica (EI θ'' = −P cos θ, by shooting) is computed in `run.jl` with E and with
+  the plane-strain E/(1−ν²). Checked: 1/100 of the load gives the tip deflection of a plane-strain Timoshenko beam
+  to 0.02% (the test); at α = 1 the tip is the same for 1, 5 and 20 load steps (hyperelastic, dead load) and for T6
+  and T6straight. **Result** (h = 0.25 m, 261 T6, 50 steps, 758k DR iterations, 100 s at 8 threads; `cantilever_h0.25.png`):
+  at f l²/EI = 10 the tip is at u/l = 0.5552, v/l = 0.8276, against the elastica's 0.555 / 0.811 (E; plane strain
+  0.546 / 0.806); the curves follow the elastica's points throughout, v ~2% beyond it at full load (the beam's shear,
+  d/l = 0.1, which the elastica ignores; AMPLE's own curve also ends near 0.82). **A trap met on the way:** a node picked by position after loading is another node (the mesh moves
+  with the body): pick the monitored node before `load!`.
+
 ## Plots of a run (`get_quantities`, `plot_steps`, `record_frames`)
 
 - `get_quantities()` (`src/post/field.jl`), as ElastoPlasm's `quantities()`: per key (`p`, `σxx`, `σzz`, `σxz`, `ϵp`,

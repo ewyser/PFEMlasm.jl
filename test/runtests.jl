@@ -341,6 +341,22 @@ const P = PFEMlasm
         far = [i for i ∈ CartesianIndices(Bd.τ) if norm(Geometry(Bd.mesh).xq[i] - SVector(Lx / 2, Lz / 2)) > 1500]
         Gd  = Bd.cmp[first(far)].Gc
         @test maximum(i -> abs(get_τII(Bd.τ[i]) / Bd.J[i] / (2Gd * 1.75e-3) - 1), far) < 0.02
+        # Coombs & Augarde's AMPLE cantilever (2020 §5.2) from its file: the end face a force group (a dead load shared by
+        # its nodes, holding nothing), the root a roller side and a fixed node at mid-depth; under 1/100 of its load
+        # (linear) on a coarse mesh, the tip deflects as a Timoshenko beam in plane strain: PL³/3EI + PL/κGA
+        cb = load_case(joinpath(cases, "cantilever", "cantilever_case.toml"))
+        cb.settings.zones["beam"]["mesh.elements"] = 80.0
+        cb.settings.group_values["tip"]["fz"] = -1.0e3
+        Bc = case_body(cb)
+        xc, Fc = Bc.mesh.x, node_force(Bc)
+        @test sum(Fc) ≈ SVector(0.0, -1.0e3) && all(n -> iszero(Fc[n]) || (xc[n][1] ≈ 10.0 && !any(Bc.fixed[n])), eachindex(xc))
+        @test all(n -> xc[n][1] < 1e-9 ? Bc.fixed[n][1] && Bc.fixed[n][2] == (xc[n] == SVector(0.0, 10.5)) : !any(Bc.fixed[n]), eachindex(xc))
+        tipc  = argmin([norm(x - SVector(10.0, 10.5)) for x ∈ xc])  # before the load: the mesh moves with it
+        steps = Float64[]
+        load!(Bc; G=0.0, lstps=1, verbose=false, after=(B, s) -> push!(steps, s.load))
+        Ec, νc = 12.0e6 / (1 - 0.2^2), 0.2 / (1 - 0.2)                 # plane strain: E/(1−ν²), ν/(1−ν)
+        δ = 1.0e3 * 10.0^3 / (3Ec / 12) + 1.0e3 * 10.0 / (5 / 6 * Ec / (2(1 + νc)))
+        @test steps == [0.0, 1.0] && isapprox(-Bc.u[tipc][2], δ; rtol=0.03)
     end
 
     @testset "groups of nodes: they follow the particles" begin

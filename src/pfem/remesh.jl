@@ -220,7 +220,7 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
     u[1:mesh.nv] .= uk
     v = remesh_velocity(B, old, mesh, ids, around)
     B.mesh, B.ϵ, B.τ, B.ϵp, B.J, B.ρ₀, B.cmp = mesh, ϵ, τ, ϵp, J, ρ₀, cmp
-    B.fixed  = node_fixed(mesh, B.fixity, mk, B.held)
+    B.fixed  = node_fixed(mesh, B.fixity, mk, B.held; force=B.force)
     B.member = mk
     B.u     = u
     B.v     = [v[n] .* .!B.fixed[n] for n ∈ eachindex(v)]

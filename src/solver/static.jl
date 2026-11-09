@@ -1,4 +1,4 @@
-export Body, relax!, load!, vertex_pins, node_shift
+export Body, relax!, load!, vertex_pins, node_shift, node_force
 
 """
     Body{T2,M,ST,CM,EL,FX}
@@ -29,6 +29,8 @@ load steps (updated Lagrangian: each step's configuration is the reference of th
   A particle's own held components: `vertex_pins`.
 - `shift ::Vector{SVector{2,T2}}`: the displacement [m] each group holds its components at, at full load (`load!`
   applies it in proportion to the load; zero but for a case's `displacement` groups): `node_shift`.
+- `force ::Vector{SVector{2,T2}}`: the force [N/m, per unit thickness] on each group at full load, shared equally by
+  its nodes (zero but for a case's `force` groups): `node_force`.
 
 Mutable: a remesh (`remesh!`) replaces the mesh and the quadrature-point arrays. `T2` is the float type, `M` the mesh's
 type, `ST` the strain's, `CM` the constitutive model's, `EL` the elastic law's, `FX` the fixity function's.
@@ -56,6 +58,7 @@ mutable struct Body{T2,M,ST,CM,EL,FX}
     member ::Vector{UInt64}
     held   ::Vector{SVector{2,Bool}}
     shift  ::Vector{SVector{2,T2}}
+    force  ::Vector{SVector{2,T2}}
 end
 
 function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVector(false, false), spacing=nothing,
@@ -73,18 +76,20 @@ function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVe
     hd   = isnothing(groups) ? SVector{2,Bool}[] : SVector{2,Bool}.(groups.held)
     sh   = isnothing(groups) || !hasproperty(groups, :shift) ? zeros(SVector{2,T2}, length(hd)) : SVector{2,T2}.(groups.shift)
     length(sh) == length(hd) || throw(ArgumentError("Body: one shift per group ($(length(hd))), got $(length(sh))"))
+    fg   = isnothing(groups) || !hasproperty(groups, :force) ? zeros(SVector{2,T2}, length(hd)) : SVector{2,T2}.(groups.force)
+    length(fg) == length(hd) || throw(ArgumentError("Body: one force per group ($(length(hd))), got $(length(fg))"))
     length(mb) == mesh.nv || throw(ArgumentError("Body: one group membership per vertex ($(mesh.nv)), got $(length(mb))"))
     length(hd) ≤ 64 || throw(ArgumentError("Body: at most 64 groups of nodes, got $(length(hd))"))
-    fx   = node_fixed(mesh, fixed, mb, hd)
+    fx   = node_fixed(mesh, fixed, mb, hd; force=fg)
     return Body{T2,typeof(mesh),eltype(ϵ),eltype(cmp),typeof(law),typeof(fixed)}(mesh, ϵ, τ, zeros(T2, sz), ones(T2, sz), ρ,
                                                                                  cmp, law, fx, zeros(SVector{2,T2}, length(mesh.x)),
                                                                                  zeros(SVector{2,T2}, length(mesh.x)), fixed,
                                                                                  isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing),
-                                                                                 mb, hd, sh)
+                                                                                 mb, hd, sh, fg)
 end
 
 """
-    node_fixed(mesh, fixity, member, held) -> Vector{SVector{2,Bool}}
+    node_fixed(mesh, fixity, member, held; force=nothing) -> Vector{SVector{2,Bool}}
 
 Each node's fixed components. A node in no group of nodes: those of its position (`fixity(x)`, the sides). A node in
 groups: theirs only (`held[g]` for each group `g` in its `member` bits, combined), whatever its position, so a group
@@ -94,9 +99,11 @@ groups are its own; an edge node's, the groups both its edge's vertices belong t
 So a node between particles of different groups, or beside a particle in none, takes its position's: in a column one
 element wide, the diagonals' middle nodes lie between the two walls' rollers and stay free (with pins per particle
 rather than per group they were held, a stated choice made the first time, found by Coombs' column set by groups).
+A group of `force` that holds nothing (a load, `force[g] ≠ 0`) does not count: its nodes keep their sides' or their
+other groups' condition (`holding`).
 """
-function node_fixed(mesh::TriMesh, fixity, member, held)
-    nm = node_members(mesh, member)
+function node_fixed(mesh::TriMesh, fixity, member, held; force=nothing)
+    nm = node_members(mesh, member .& holding(held, force))
     return SVector{2,Bool}[nm[n] == 0 ? fixity(x) : group_pin(nm[n], held) for (n, x) ∈ enumerate(mesh.x)]
 end
 
@@ -140,6 +147,38 @@ function node_shift(B::Body{T2}) where {T2}
     return [value(m) for m ∈ nm]
 end
 
+"""
+    node_force(B) -> Vector{SVector{2,T2}}
+
+The force [N/m] on each node of `B` at full load: each group's (`B.force`) shared equally by the nodes it has
+(`node_members`, `node_fixed`'s rule: vertices, and edge and bubble nodes between them), a stated choice (not the
+consistent nodal forces of a traction; the resultant is the group's either way). A dead load: its direction is fixed.
+"""
+function node_force(B::Body{T2}) where {T2}
+    nm = node_members(B.mesh, B.member)
+    F  = zeros(SVector{2,T2}, length(nm))
+    for g ∈ eachindex(B.force)
+        iszero(B.force[g]) && continue
+        ns = [n for n ∈ eachindex(nm) if (nm[n] >> (g - 1)) & one(UInt64) == 1]
+        isempty(ns) && continue
+        for n ∈ ns
+            F[n] += B.force[g] / length(ns)
+        end
+    end
+    return F
+end
+
+# the groups that decide what their nodes hold, as bits: all but a load's (a group holding nothing with a force: its
+# nodes keep what the sides or their other groups give them)
+function holding(held, force)
+    m = typemax(UInt64)
+    force === nothing && return m
+    for g ∈ eachindex(held)
+        (!any(held[g]) && !iszero(force[g])) && (m &= ~(one(UInt64) << (g - 1)))
+    end
+    return m
+end
+
 # the components held by the groups whose bits are set in `m`
 function group_pin(m::UInt64, held)
     p = SVector(false, false)
@@ -160,7 +199,8 @@ end
 
 # each particle's (vertex's) held components: its groups', else its position's (`node_fixed`'s rule)
 function vertex_held(B, xv=B.mesh.x)
-    return [m == 0 ? B.fixity(xv[k]) : group_pin(m, B.held) for (k, m) ∈ enumerate(B.member)]
+    hm = holding(B.held, B.force)
+    return [m & hm == 0 ? B.fixity(xv[k]) : group_pin(m & hm, B.held) for (k, m) ∈ enumerate(B.member)]
 end
 
 # the strain a law stores: Hencky's logarithmic strain; the hypoelastic law's, unused (it updates the stress)
@@ -209,7 +249,7 @@ struct Mixed{T2}
 end
 
 """
-    residual!(r, B, geo, Δu, g, ϵ, τ, ϵp, J; plastic=false, inverted=Ref(false), mixed=nothing) -> r
+    residual!(r, B, geo, Δu, g, ϵ, τ, ϵp, J; plastic=false, inverted=Ref(false), mixed=nothing, force=nothing) -> r
 
 The out-of-balance force `r = fᵉˣᵗ − fⁱⁿᵗ` of each node for the displacement increment `Δu` over the load step, on the
 step's start configuration `geo`. At each quadrature point: `ΔF = I + Σₐ Δuₐ ⊗ ∇Nₐ`, the elastic step from the step's
@@ -217,7 +257,8 @@ start (`elastic_step`: the Hencky push-forward of the stored strain, or the hypo
 `plastic`, the return map from the step's plastic strain (`plastic_step`), written into `ϵ`, `τ`, `ϵp` and `J`
 (`det F`); `fⁱⁿᵗₐ = ∫ σ ∇ₓNₐ dΩ` on the current configuration, with the Cauchy stress `σ = τ/J`, the current
 gradient `∇ₓN = ∇N ΔF⁻¹` and volume `dΩ = det ΔF dΩₙ` from the step's start (`geo`, fixed during the iterations);
-`fᵉˣᵗₐ = ∫ ρ g Nₐ dΩ` with `ρ = ρ₀/J`. (Pulled back to the step's start, the same integral is `∫ P̂ ∇N dΩₙ` with
+`fᵉˣᵗₐ = ∫ ρ g Nₐ dΩ` with `ρ = ρ₀/J`, plus `force[a]` if given (nodal forces [N/m], dead loads: a case's `force`
+groups, `node_force`). (Pulled back to the step's start, the same integral is `∫ P̂ ∇N dΩₙ` with
 `P̂ = τ ΔF⁻ᵀ/Jₙ`, as ElastoPlasm's `dr_fint` writes it.) Components held fixed get `r = 0`. If `Δu`
 inverts a quadrature point (`det ΔF ≤ 0`, where the Hencky strain has no logarithm), `inverted[]` is set and `r` is
 NaN: the increment is too large for the step's start mesh.
@@ -234,7 +275,7 @@ given, holds the buffers (`residual_work`), so that repeated calls allocate noth
 """
 function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2,NN,NQ,L}, Δu, g::SVector{2,T2}, ϵ, τ, ϵp, J;
                    plastic::Bool=false, inverted::Base.RefValue{Bool}=Ref(false), mixed=nothing,
-                   dynamic=nothing, work=nothing) where {T2,NN,NQ,L}
+                   dynamic=nothing, work=nothing, force=nothing) where {T2,NN,NQ,L}
     e2n = B.mesh.e2n
     ne  = size(e2n, 2)
     fe, bad = work === nothing ? residual_work(geo, ne) : work
@@ -297,6 +338,12 @@ function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2,NN,NQ
         c = (one(T2) - dynamic.θ₁) / dynamic.θ₁
         for n ∈ eachindex(r)
             r[n] -= c * dynamic.fₙ[n]
+        end
+    end
+    if force !== nothing                                     # nodal forces, as the body force: /θ₁ in a dynamic step
+        θ = dynamic === nothing ? one(T2) : dynamic.θ₁
+        for n ∈ eachindex(r)
+            r[n] += force[n] / θ
         end
     end
     for n ∈ eachindex(r)
@@ -475,14 +522,14 @@ alone, the rest of `Δu` at zero, a stated choice.
 function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2}, g::SVector{2,T2}, ϵ, τ, ϵp, J;
                 tol::Real=1.0e-9, itmax::Int=1_000_000, c_cfl::Real=0.98, c_damp::Real=0.9, ncheck::Int=10, nλ::Int=500,
                 λmax_safety::Real=1.2, plastic::Bool=false, inverted::Base.RefValue{Bool}=Ref(false), diverge::Real=Inf,
-                diverged::Base.RefValue{Bool}=Ref(false), mixed=nothing, dynamic=nothing, λstart=nothing) where {T2}
+                diverged::Base.RefValue{Bool}=Ref(false), mixed=nothing, dynamic=nothing, λstart=nothing, force=nothing) where {T2}
     dg, rs = stiffness_estimate(B, geo; γ=mixed === nothing ? Inf : mixed.γ, dynamic)
     nn     = length(Δu)
     r      = similar(Δu)
     h      = sqrt(sum(geo.dΩ) / size(geo.dΩ, 2))             # a typical element size, for power_λmax's finite difference
     work   = residual_work(geo, size(B.mesh.e2n, 2))
-    res!   = (r, x) -> residual!(r, B, geo, x, g, ϵ, τ, ϵp, J; plastic, inverted, mixed, dynamic, work)
-    nf     = external_norm(B, geo, g)
+    res!   = (r, x) -> residual!(r, B, geo, x, g, ϵ, τ, ϵp, J; plastic, inverted, mixed, dynamic, work, force)
+    nf     = external_norm(B, geo, g; force)
     if dynamic !== nothing                                   # the step's own scale: also the inertia of vₙ (no gravity)
         res!(r, zero(Δu))                                    # at Δu = 0, whatever the starting iterate
         nf = max(nf, sqrt(sum(y -> sum(abs2, y), r)))
@@ -491,6 +538,7 @@ function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2}, g::S
         res!(r, [Δu[n] .* B.fixed[n] for n ∈ 1:nn])          # the held components): the scale is the force they need,
         nf = sqrt(sum(y -> sum(abs2, y), r))                 # their values alone against a body otherwise at rest
     end
+    iszero(nf) && (nf = one(T2))                             # no load at all: an absolute tolerance (0/0 never passes)
     λg     = maximum(n -> maximum(rs[n] ./ dg[n]), 1:nn)
     rmax   = T2(Inf)
     if isfinite(diverge)
@@ -508,8 +556,8 @@ function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2}, g::S
 end
 
 # ‖fᵉˣᵗ‖ over the free components, the residual's scale
-function external_norm(B::Body{T2}, geo::Geometry{T2,NN,NQ}, g::SVector{2,T2}) where {T2,NN,NQ}
-    f = zeros(SVector{2,T2}, length(B.mesh.x))
+function external_norm(B::Body{T2}, geo::Geometry{T2,NN,NQ}, g::SVector{2,T2}; force=nothing) where {T2,NN,NQ}
+    f = force === nothing ? zeros(SVector{2,T2}, length(B.mesh.x)) : copy(force)
     for e ∈ axes(B.mesh.e2n, 2), q ∈ 1:NQ
         ρ = B.ρ₀[q, e] / B.J[q, e]
         for a ∈ 1:NN
@@ -565,7 +613,7 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, to
         n   = solve!(Δu, B, geo, g, ϵ, τ, ϵp, J; inverted=inv, mixed=mx, dynamic, kwargs...)
         it += n
         (inv[] || dv[] || n ≥ itmax) && return it, false, outer
-        residual!(r, B, geo, Δu, g, ϵ, τ, ϵp, J; plastic, mixed=mx, dynamic)   # the state of Δu; mixed: its trial pressures
+        residual!(r, B, geo, Δu, g, ϵ, τ, ϵp, J; plastic, mixed=mx, dynamic, force=get(kwargs, :force, nothing))   # the state of Δu
         outer += 1
         mixed || break
         rc  = zero(T2)
@@ -600,7 +648,9 @@ Self-weight in `lstps` uniform load steps, `g = (k/lstps)·G` downwards along z,
 `elastoquasistatic!`; the iterations of each accepted step (`relax!`, `kwargs` passed on). The displacements held by
 groups (`node_shift`: a case's `displacement` groups) are applied with the load, the same fraction of their full value
 per step, each step's share given to `relax!` as the start (`guess`), which DR keeps on the held components; with
-`G = 0` they are the only load (Duretz et al.'s pure shear, `test/case/duretz/`). Before each step, PFEM's
+`G = 0` they are the only load (Duretz et al.'s pure shear, `test/case/duretz/`). The groups' forces (`node_force`: a
+case's `force` groups) likewise, `f` times their full value at load fraction `f` (Coombs & Augarde's cantilever,
+`test/case/cantilever/`). Before each step, PFEM's
 remesh (`remesh!`, with `α`, `smooth` and the particles' spacing: `B.spacing`, or `h` if given, which sets it) when the smallest element angle is below
 `remesh_angle` degrees (ESPFEM2D's criterion, 20° there; 0 = never, 90 = every step). A step that `relax!` does not
 accept (an iterate inverted an element, or no convergence within `itmax`) is discarded and the load increment halved;
@@ -613,7 +663,7 @@ displacement gained, falls below `soften` (0.3) times the first step's: the body
 each step costs more (the static plastic slump: 30% at g ≈ 3.4 m/s², where its steps went from ~3,000 to ~13,000
 iterations, `dump/limit/`). A stated choice, after Bergan et al.'s current stiffness parameter, not transcribed. Near the collapse load a small load increment can slide material by more than an element within one
 step on the step's start mesh. `mixed`, `γ`, `tol_c` (the mixed formulation) and the
-solver's options pass through `kwargs` to `relax!`. `after(B, (; step, g))`, if given, is called on the initial state
+solver's options pass through `kwargs` to `relax!`. `after(B, (; step, g, load))`, if given (`load`: the fraction of the full load reached), is called on the initial state
 (`step = 0`) and after each accepted step, `g` the gravity reached: `plot_steps` gives one that plots. With `verbose`,
 a line per accepted step (its gravity, iterations, time, whether it was remeshed).
 
@@ -638,7 +688,8 @@ function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, stall::Re
     done    = zero(T2)
     umax()  = maximum(u -> sqrt(sum(abs2, u)), B.u; init=zero(T2))
     u0, k1, warned = umax(), T2(NaN), false                   # the secant stiffness: its first step's, warned once
-    isnothing(after) || after(B, (; step=0, g=zero(T2)))
+    isnothing(after) || after(B, (; step=0, g=zero(T2), load=zero(T2)))
+    at(f) = iszero(G) ? "$(round(100f, sigdigits=4))% of the load" : "g = $(round(f * G, sigdigits=4))"   # for the messages
     while !isempty(targets)
         f  = done + inc ≥ first(targets) - T2(1.0e-9) ? first(targets) : done + inc
         rm = min_angle(B.mesh) < remesh_angle
@@ -653,11 +704,13 @@ function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, stall::Re
         dv = Ref(false)
         U  = node_shift(B)                                   # the held displacements' share of this step, as the start
         guess = any(!iszero, U) ? (f - done) .* U : nothing
-        t  = @elapsed (it, ok) = relax!(B, SVector(zero(T2), -T2(G * f)); itmax=cap, diverge, diverged=dv, guess, kwargs...)
+        F  = node_force(B)                                   # the groups' forces at this load
+        force = any(!iszero, F) ? f .* F : nothing
+        t  = @elapsed (it, ok) = relax!(B, SVector(zero(T2), -T2(G * f)); itmax=cap, diverge, diverged=dv, guess, force, kwargs...)
         if ok
             push!(its, it)
             f == first(targets) && popfirst!(targets)
-            verbose && @info "load!: step $(length(its)) to g = $(round(f * G, sigdigits=4)): $it iterations, $(round(t, digits=1)) s" *
+            verbose && @info "load!: step $(length(its)) to $(at(f)): $it iterations, $(round(t, digits=1)) s" *
                              (rm ? ", remeshed" : "")
             u1 = umax()
             k  = u1 > u0 ? (f - done) / (u1 - u0) : T2(Inf)
@@ -669,7 +722,7 @@ function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, stall::Re
                       "Its collapse is a dynamic analysis (run!, or the case's analysis = \"dynamic\")."
             end
             done, inc, u0 = f, min(Δ, 2inc), u1
-            isnothing(after) || after(B, (; step=length(its), g=T2(f * G)))
+            isnothing(after) || after(B, (; step=length(its), g=T2(f * G), load=f))
         else
             why = if dv[]
                 "the residual grew $(diverge) times after $it iterations"
@@ -680,12 +733,12 @@ function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, stall::Re
             end
             inc /= 2
             if inc < Δ / 2^split
-                error("load!: no static equilibrium found beyond g = $(round(done * G, sigdigits=4)) m/s² (the step to " *
-                      "g = $(round(f * G, sigdigits=4)): $why; the load increment fell below 1/2^$split of G/lstps). " *
+                error("load!: no static equilibrium found beyond $(at(done)) (the step to $(at(f)): $why; the load " *
+                      "increment fell below 1/2^$split of the step's). " *
                       "A limit load: the body fails there, and its collapse is a dynamic analysis (run!, or the case's " *
-                      "analysis = \"dynamic\"). The body stays at g = $(round(done * G, sigdigits=4)).")
+                      "analysis = \"dynamic\"). The body stays at $(at(done)).")
             end
-            @info "load!: step to g = $(round(f * G, sigdigits=4)) not accepted ($why); g + $(round(inc * G, sigdigits=3)) next"
+            @info "load!: step to $(at(f)) not accepted ($why); $(round(100inc, sigdigits=3))% of the load more next"
         end
     end
     return its

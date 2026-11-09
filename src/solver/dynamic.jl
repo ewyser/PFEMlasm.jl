@@ -183,7 +183,9 @@ function run!(B::Body{T2}; t_end::Real, Δt::Real, θ₁::Real=0.5, θ₂::Real=
         end
         wall   = time()
         cap    = something(itmax, isempty(out.iterations) ? 1_000_000 : max(20_000, ceil(Int, stall * maximum(out.iterations))))
-        it, ok = step!(B, g, dt; θ₁, θ₂, admissible=ok_size, λstart=λv, tol, itmax=cap, kwargs...)
+        F      = node_force(B)                               # the groups' forces, at their full value
+        it, ok = step!(B, g, dt; θ₁, θ₂, admissible=ok_size, λstart=λv, tol, itmax=cap,
+                       force=any(!iszero, F) ? F : nothing, kwargs...)
         wall   = time() - wall
         if !ok
             adaptive || error("run!: step at t = $tn not accepted with Δt = $dt (fixed)")

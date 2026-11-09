@@ -16,6 +16,7 @@ element = "T7straight"
 remesh = 0.0
 
 [settings.run]
+analysis = "dynamic"        # plastic: the slope cannot stand statically under full gravity
 G = 9.81
 lstps = 10
 t_end = 5.0                  # a dynamic analysis (analysis = "dynamic"): ElastoPlasm's plastic stage, tep = 5 s

@@ -141,6 +141,26 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   gaps (776 → 488 px), a default 1600 × 800 figure (900 did not fit a laptop: macOS opened it at 847), and the window
   not made smaller than the controls (`min_window!`, GLFW's size limits; a forced `SetWindowSize` ignores them, a drag
   should not: not checked by hand). Checked at 1400 × 560: every control shown.
+- **Log colour scales** (asked for: "one could prefer logscale colorbar for plastic strain"): `logscale` (quantities)
+  in `plot_field!` (`log=true`), `plot_fields`, `animate_frames`, `video_window` (a log toggle beside the colour range,
+  for the quantity picked; `0 < min < max` required), and the case option `plot.logscale` (run_case's video). Default
+  range the three decades below the largest value (`log_range`); values below it (ϵp = 0 where nothing yielded) get the
+  lowest colour (clamped, Makie's `colorscale=log10`). Checked in GLMakie: ϵp 1.4e-4…0.14, toggled back to linear.
+- **`run!` logs by default** (asked for: "no logs are shown" in the dynamic stage, unlike `load!`): `verbose=true`,
+  one line per step (time reached of `t_end`, Δt, iterations, wall time, vmax), per refused step and per remesh;
+  `run_case` says when the dynamics start.
+- **Performance audit against MILAMIN** (milamin.org; Dabrowski, Krotkiewski & Schmid 2008, G3, a million unknowns a
+  minute: blocked vectorised assembly, CHOLMOD Cholesky with reordering, Powell–Hestenes; the same 7-node
+  Crouzeix–Raviart element and Triangle). Measured (`dump/perf/milamin_audit.jl`, `milamin_iters.jl`; i5-1038NG7,
+  4 cores + HT, ±30% run to run): one residual (one DR iteration) on the slump costs ~1 µs per element at 4 threads
+  (3146 elements: 3.4 ms elastic, 3.7 ms plastic; 12,734: 9.6/12.1 ms), ~3× the single thread, nothing more from 8
+  (hyperthreads); the Hencky elastic step is 45–65% of it (160–230 ns per point); the serial scatter 2–5%;
+  `power_λmax` (30 residuals every `nλ = 500` iterations) ~6%, 22 MB allocated per call at 12,734 elements. The
+  element loop is not the gap: the iteration count is, ∝ 1/h (first elastic load step 2014 iterations at h = 1,
+  4071 at h = 0.5: 9.9 s), against one sparse Cholesky per (Newton) iteration in MILAMIN (a proxy factorisation of
+  the same size: 0.5–0.8 s). Newton/direct is out of scope by the user's decision (GPU scaling), so the levers inside
+  DR are a better preconditioner than Jacobi (needs a reference), the Hencky step, and `power_λmax`'s allocations.
+  PFEMlasm's mixed outer loop (`relax!`: the pressure updated from the penalty's) is MILAMIN's Powell–Hestenes.
 - **The greeting** (asked for: ElastoPlasm's `welcome_log`, "the whole procedure for the slump problem"):
   `welcome_log()` (`src/welcome.jl`, printed by `__init__`): `draw_case(slump_case())`, `run_case(case)`,
   `using GLMakie`, `video_window(<folder>/frames.jld2)`. **With GLMakie loaded, `draw_case` opens its window in

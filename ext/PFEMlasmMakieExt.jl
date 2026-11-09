@@ -2,16 +2,22 @@ module PFEMlasmMakieExt
 
 using PFEMlasm, Makie
 
-function PFEMlasm.plot_field!(ax, B::Union{PFEMlasm.Body,PFEMlasm.Frame}, v; smooth::Bool=true, edges::Bool=true, kwargs...)
+function PFEMlasm.plot_field!(ax, B::Union{PFEMlasm.Body,PFEMlasm.Frame}, v; smooth::Bool=true, edges::Bool=true,
+                             log::Bool=false, kwargs...)
     if v isa Symbol                                          # a quantity: shown in its unit, with its colour map
         Q = get_quantities()[v]
         q = Q.data(B) .* Q.scale
         m = max(maximum(abs, q), eps())
-        kwargs = Q.centred ? (; colormap=Q.colormap, colorrange=(-m, m), kwargs...) : (; colormap=Q.colormap, kwargs...)
+        kwargs = Q.centred && !log ? (; colormap=Q.colormap, colorrange=(-m, m), kwargs...) : (; colormap=Q.colormap, kwargs...)
     else
         q = v
     end
     pts, faces, c  = field_triangles(B.mesh, recover(B, q; smooth))
+    if log                                                   # a log scale: the values below its range's lower bound
+        lo = haskey(kwargs, :colorrange) ? kwargs.colorrange[1] : log_range(maximum(c))[1]   # (zero, negative) get
+        kwargs = (; colorrange=(lo, max(maximum(c), 10lo)), kwargs..., colorscale=log10)    # its lowest colour
+        c = max.(c, lo)
+    end
     m              = mesh!(ax, Point2f.(pts), faces; color=c, shading=NoShading, kwargs...)
     if edges                                                 # each element's outline through its edge nodes
         seg  = Point2f[]
@@ -26,6 +32,11 @@ function PFEMlasm.plot_field!(ax, B::Union{PFEMlasm.Body,PFEMlasm.Frame}, v; smo
     return m
 end
 
+# a log scale's default range: the three decades below the largest value
+function log_range(hi)
+    hi = hi > 0 ? Float64(hi) : 1.0
+    return (1.0e-3 * hi, hi)
+end
 # a quantity's colour bar label, "name [unit]"
 function bar_label(v::Symbol)
     Q = get_quantities()[v]
@@ -42,7 +53,7 @@ function PFEMlasm.plot_field(B::Union{PFEMlasm.Body,PFEMlasm.Frame}, v; title=v 
 end
 
 function PFEMlasm.plot_fields(B::Union{PFEMlasm.Body,PFEMlasm.Frame}, names; title::AbstractString="", size=nothing,
-                              ranges=Dict{Symbol,Any}(), limits=nothing)
+                              ranges=Dict{Symbol,Any}(), limits=nothing, logscale=Symbol[])
     x0, x1, z0, z1 = something(limits, extent(B))
     W, H = x1 - x0, z1 - z0
     nc  = length(names) ≤ 3 ? length(names) : 2              # panels per row
@@ -50,7 +61,7 @@ function PFEMlasm.plot_fields(B::Union{PFEMlasm.Body,PFEMlasm.Frame}, names; tit
     pw  = 620
     ph  = round(Int, clamp(pw * H / max(W, eps()), 200, 700)) + 90
     fig = Figure(; size=something(size, (nc * (pw + 90), nr * ph + 40)))
-    return draw_fields!(fig, B, names; title, ranges, limits)
+    return draw_fields!(fig, B, names; title, ranges, limits, logscale)
 end
 
 # the extent of a body's or a frame's vertices: (x0, x1, z0, z1)
@@ -70,25 +81,29 @@ function PFEMlasm.plot_frame(file::AbstractString, k::Integer; what=[:p, :ϵp])
 end
 
 function PFEMlasm.animate_frames(file::AbstractString; what=[:p, :ϵp], out=replace(file, r"\.jld2$" => "") * ".mp4",
-                                 framerate::Integer=10, size=nothing, limits=nothing, ranges=Dict{Symbol,Any}())
+                                 framerate::Integer=10, size=nothing, limits=nothing, ranges=Dict{Symbol,Any}(),
+                                 logscale=Symbol[])
     frames = load_frames(file)
     isempty(frames) && throw(ArgumentError("animate_frames: no frame in $file"))
     what   = Symbol.(collect(what))
-    ranges = Dict{Symbol,Any}(v => get(ranges, v, auto_range(frames, v)) for v ∈ what)
+    logscale = Symbol.(collect(logscale))
+    ranges = Dict{Symbol,Any}(v => get(ranges, v, auto_range(frames, v; log=v ∈ logscale)) for v ∈ what)
     limits = something(limits, frames_extent(frames))
-    f1     = plot_fields(frames[1], what; ranges, limits, size)
+    f1     = plot_fields(frames[1], what; ranges, limits, size, logscale)
     fig    = Figure(; size=Makie.size(f1.scene))              # each frame redrawn into one figure of that size
     record(fig, out, eachindex(frames); framerate) do k
         empty!(fig)
-        draw_fields!(fig, frames[k], what; title=frame_title(frames[k]), ranges, limits)
+        draw_fields!(fig, frames[k], what; title=frame_title(frames[k]), ranges, limits, logscale)
     end
     return out
 end
 
-# a quantity's colour range over all frames, in its shown unit (symmetric about zero for a signed one)
-function auto_range(frames, v::Symbol)
+# a quantity's colour range over all frames, in its shown unit (symmetric about zero for a signed one; on a log scale
+# the three decades below the largest value)
+function auto_range(frames, v::Symbol; log::Bool=false)
     Q = get_quantities()[v]
     lo, hi = extrema(reduce(vcat, [vec(Q.data(F)) for F ∈ frames])) .* Q.scale
+    log && return log_range(hi)
     m = max(abs(lo), abs(hi), eps())
     return Q.centred ? (-m, m) : (lo, hi == lo ? lo + eps(abs(lo) + 1) : hi)
 end
@@ -102,13 +117,14 @@ function frames_extent(frames)
 end
 
 # plot_fields' panels drawn into a figure
-function draw_fields!(fig, B, names; title="", ranges=Dict{Symbol,Any}(), limits=nothing)
+function draw_fields!(fig, B, names; title="", ranges=Dict{Symbol,Any}(), limits=nothing, logscale=Symbol[])
     nc = length(names) ≤ 3 ? length(names) : 2              # panels per row
     isempty(title) || Label(fig[0, 1:2nc], title; fontsize=18, font=:bold)
     for (k, v) ∈ enumerate(names)
         i, j = fldmod1(k, nc)
         ax = Axis(fig[i, 2j - 1]; aspect=DataAspect(), xlabel="x [m]", ylabel="z [m]", title=get_quantities()[v].name)
-        m  = haskey(ranges, v) ? plot_field!(ax, B, v; colorrange=ranges[v]) : plot_field!(ax, B, v)
+        log = v ∈ logscale
+        m  = haskey(ranges, v) ? plot_field!(ax, B, v; colorrange=ranges[v], log) : plot_field!(ax, B, v; log)
         isnothing(limits) || limits!(ax, limits...)
         Colorbar(fig[i, 2j], m; label=bar_label(v))
     end
@@ -118,13 +134,16 @@ end
 
 # ---- the video window: a recorded run's frames, the fields, their colour ranges and the extent edited, then saved
 
-function PFEMlasm.video_window(file::AbstractString; what=[:p, :ϵp], framerate::Integer=10, show::Bool=true)
+function PFEMlasm.video_window(file::AbstractString; what=[:p, :ϵp], framerate::Integer=10, show::Bool=true,
+                               logscale=Symbol[])
     frames = load_frames(file)
     isempty(frames) && throw(ArgumentError("video_window: no frame in $file"))
     n      = length(frames)
     names  = collect(keys(get_quantities()))
-    auto   = Dict(v => auto_range(frames, v) for v ∈ names)
-    ranges = copy(auto)                                      # the colour ranges, by quantity, in its shown unit
+    logs   = Set(Symbol.(collect(logscale)))                  # the quantities on a log scale
+    autos  = Dict((v, l) => auto_range(frames, v; log=l) for v ∈ names, l ∈ (false, true))
+    auto(v) = autos[(v, v ∈ logs)]
+    ranges = Dict(v => auto(v) for v ∈ names)                 # the colour ranges, by quantity, in its shown unit
     full   = frames_extent(frames)
     sel    = Observable(Symbol.(collect(what)))               # the quantities shown, in the table's order
     ext    = Observable(full)                                 # the extent (x0, x1, z0, z1) [m]
@@ -143,7 +162,7 @@ function PFEMlasm.video_window(file::AbstractString; what=[:p, :ϵp], framerate:
         drawing[] += 1
         for (v, ax) ∈ axs
             empty!(ax)
-            plot_field!(ax, F, v; colorrange=ranges[v])
+            plot_field!(ax, F, v; colorrange=ranges[v], log=v ∈ logs)
             limits!(ax, ext[]...)
         end
         drawing[] -= 1
@@ -165,7 +184,8 @@ function PFEMlasm.video_window(file::AbstractString; what=[:p, :ϵp], framerate:
             ax = Axis(plots[r, c]; aspect=DataAspect(), alignmode=Outside(0, 110, 0, 0),   # exactly the extent, room
                       xlabel="x [m]", ylabel="z [m]", title=Q.name)                         # kept right of it for
             beside = lift(a -> Rect2f(a.origin[1] + a.widths[1] + 12, a.origin[2], 16, a.widths[2]), ax.scene.viewport)
-            bars[v] = Colorbar(fig; bbox=beside, limits=ranges[v], colormap=Q.colormap, label=bar_label(v))   # its bar
+            bars[v] = Colorbar(fig; bbox=beside, limits=ranges[v], colormap=Q.colormap, label=bar_label(v),   # its bar
+                               scale=v ∈ logs ? log10 : identity)
             axs[v] = ax
             on(ax.targetlimits) do rect                      # zoomed, panned or boxed: the extent follows
                 drawing[] > 0 && return
@@ -223,15 +243,25 @@ function PFEMlasm.video_window(file::AbstractString; what=[:p, :ϵp], framerate:
     lo   = Textbox(ctrl[8, 1]; placeholder="min", validator=Float64, width=100)
     hi   = Textbox(ctrl[8, 2]; placeholder="max", validator=Float64, width=100)
     reset = Button(ctrl[8, 3]; label="all frames")
-    rangelabel = Label(ctrl[9, 1:3], ""; halign=:left, fontsize=12)
+    scalebox = ctrl[9, 1:3] = GridLayout()
+    Label(scalebox[1, 1], "log scale"; halign=:left)
+    logtoggle = Toggle(scalebox[1, 2]; active=first(sel[]) ∈ logs)
+    Label(scalebox[1, 3], "(values below the range's minimum: its lowest colour)"; halign=:left, fontsize=11, color=:gray40,
+          tellwidth=false)
+    rangelabel = Label(ctrl[10, 1:3], ""; halign=:left, fontsize=12)
     function show_range!()
         v = menu.selection[]
         a, b = ranges[v]
         rangelabel.text[] = "$(round(a; sigdigits=4)) … $(round(b; sigdigits=4)) $(get_quantities()[v].unit)" *
-                            (ranges[v] == auto[v] ? " (all frames)" : "")
+                            (ranges[v] == auto(v) ? " (all frames)" : "") * (v ∈ logs ? ", log scale" : "")
+        logtoggle.active[] == (v ∈ logs) || (logtoggle.active[] = v ∈ logs)
     end
     function set_range!(r)
         v = menu.selection[]
+        if v ∈ logs && !(0 < r[1] < r[2])
+            rangelabel.text[] = "A log scale needs 0 < min < max."
+            return
+        end
         ranges[v] = r
         haskey(bars, v) && (bars[v].limits[] = r)
         show_range!(); redraw!()
@@ -239,13 +269,20 @@ function PFEMlasm.video_window(file::AbstractString; what=[:p, :ϵp], framerate:
     on(_ -> show_range!(), menu.selection)
     on(x -> set_range!((parse(Float64, x), ranges[menu.selection[]][2])), lo.stored_string)
     on(x -> set_range!((ranges[menu.selection[]][1], parse(Float64, x))), hi.stored_string)
-    on(_ -> set_range!(auto[menu.selection[]]), reset.clicks)
+    on(_ -> set_range!(auto(menu.selection[])), reset.clicks)
+    on(logtoggle.active) do on                               # the quantity picked: log or linear, its range all frames'
+        v = menu.selection[]
+        on == (v ∈ logs) && return
+        on ? push!(logs, v) : delete!(logs, v)
+        ranges[v] = auto(v)
+        build!(); show_range!()
+    end
 
     # extent: drawn on the plot, or typed
-    Label(ctrl[10, 1:3], "Extent"; font=:bold, halign=:left)
-    extlabel = Label(ctrl[11, 1:3], extent_text(ext[]); halign=:left, fontsize=12)
-    Label(ctrl[12, 1:3], "drag a box: zoom · scroll: zoom · right drag: pan"; halign=:left, fontsize=11, color=:gray40)
-    box  = ctrl[13, 1:3] = GridLayout()
+    Label(ctrl[11, 1:3], "Extent"; font=:bold, halign=:left)
+    extlabel = Label(ctrl[12, 1:3], extent_text(ext[]); halign=:left, fontsize=12)
+    Label(ctrl[13, 1:3], "drag a box: zoom · scroll: zoom · right drag: pan"; halign=:left, fontsize=11, color=:gray40)
+    box  = ctrl[14, 1:3] = GridLayout()
     typed = [Textbox(box[1, i]; placeholder=p, validator=Float64, width=78) for (i, p) ∈ enumerate(("x₀", "x₁", "z₀", "z₁"))]
     for (i, t) ∈ enumerate(typed)
         on(t.stored_string) do x
@@ -254,17 +291,17 @@ function PFEMlasm.video_window(file::AbstractString; what=[:p, :ϵp], framerate:
             ext[] = Tuple(e); build!()
         end
     end
-    fit = Button(ctrl[14, 1:3]; label="Fit all frames")
+    fit = Button(ctrl[15, 1:3]; label="Fit all frames")
     on(fit.clicks) do _
         ext[] = full; build!()
     end
 
     # the video
-    Label(ctrl[15, 1:3], "Video"; font=:bold, halign=:left)
-    format = Menu(ctrl[16, 1]; options=["mp4", "gif"], default="mp4")
-    fps    = Textbox(ctrl[16, 2]; placeholder="$framerate fps", validator=Int, width=100)
-    save   = Button(ctrl[16, 3]; label="Save video")
-    status = Label(ctrl[17, 1:3], ""; halign=:left, fontsize=12)
+    Label(ctrl[16, 1:3], "Video"; font=:bold, halign=:left)
+    format = Menu(ctrl[17, 1]; options=["mp4", "gif"], default="mp4")
+    fps    = Textbox(ctrl[17, 2]; placeholder="$framerate fps", validator=Int, width=100)
+    save   = Button(ctrl[17, 3]; label="Save video")
+    status = Label(ctrl[18, 1:3], ""; halign=:left, fontsize=12)
     saving = Ref(false)
     on(save.clicks) do _
         saving[] && return
@@ -272,10 +309,10 @@ function PFEMlasm.video_window(file::AbstractString; what=[:p, :ϵp], framerate:
         out = joinpath(dirname(file), "video.$(format.selection[])")
         status.text[] = "Writing $(basename(out))…"
         r = something(tryparse(Int, something(fps.stored_string[], "")), framerate)
-        what, lims, rs = copy(sel[]), ext[], Dict(v => ranges[v] for v ∈ sel[])
+        what, lims, rs, lg = copy(sel[]), ext[], Dict(v => ranges[v] for v ∈ sel[]), collect(logs)
         saving[] = true
         @async try                                           # not in the click's callback: GLMakie runs that in its
-            animate_frames(file; what, out, framerate=r, limits=lims, ranges=rs)   # render loop, which an error ends,
+            animate_frames(file; what, out, framerate=r, limits=lims, ranges=rs, logscale=lg)   # render loop, which an error ends,
             status.text[] = "Saved $(basename(out)) beside the frames"            # closing the window
         catch err
             status.text[] = "Not saved: " * first(sprint(showerror, err), 120)

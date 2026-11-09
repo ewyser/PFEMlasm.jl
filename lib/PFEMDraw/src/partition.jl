@@ -117,6 +117,21 @@ function partition(c::Case; kwargs...)
     return partition(c.layout; kwargs...)
 end
 
+"""
+    zone_areas(p::Partition, nz) -> Vector{Float64}
+
+PFEM: each of the `nz` zones' area where it applies (its regions in the partition `p`, their holes taken out) [m²].
+"""
+function zone_areas(p::Partition, nz::Integer)
+    area = zeros(nz)
+    for r ∈ p.regions
+        r.zone > 0 || continue
+        area[r.zone] += abs(signed_area(p.vertices, r.outer)) -
+                        sum(hole -> abs(signed_area(p.vertices, hole)), r.holes; init=0.0)
+    end
+    return area
+end
+
 # the smallest cell size in the x–z plane: the default mesh size of `write_geo`
 function xz_cell_size(l::Layout)
     L, nel = xz_domain(l)

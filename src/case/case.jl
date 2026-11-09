@@ -9,12 +9,13 @@ export get_catalog, get_group_kinds, case_option, case_mesh, case_groups, case_b
 
 What PFEMlasm's drawing window offers, as plain data shaped like PFEMDraw's catalog TOML:
 - zone properties (SI; shown scaled): `mesh.elements` (about how many triangles the zone is meshed with: the Mesh
-  page shows it, the Physics page the others), `E` [Pa], `nu`, `rho0` [kg/m³], and for plasticity `c0` [Pa] and, for
+  page shows it, the Physics page the others; used when `mesh.sizing` is `elements`), `E` [Pa], `nu`, `rho0` [kg/m³], and for plasticity `c0` [Pa] and, for
   Drucker–Prager, `phi` [rad];
 - boundary kinds: `free`, `roller` (the normal component fixed), `fixed` (both);
 - group kinds, for nodes picked on the Boundaries page (`get_group_kinds`): `free`, `roller`, `fixed`, in the sides'
   colours;
-- options: `mesh.element` (`get_elements`), `mesh.alpha` (the alpha shape's `α`), `mesh.remesh` (remesh below this
+- options: `mesh.element` (`get_elements`), `mesh.sizing` (`elements`: each zone's `mesh.elements`; `h`: one element
+  size `mesh.h` [m], each zone's count following from its area, `zone_sizes`), `mesh.alpha` (the alpha shape's `α`), `mesh.remesh` (remesh below this
   smallest angle [°], 0 never), `material.law` (`hencky`, `hypoelastic`), `material.behaviour` (`elastic`,
   `plastic`), `material.model` (`VM`, `DP`), `solver.formulation` (`displacement`, `mixed`), `solver.gamma` (the mixed
   penalty `γ/G`), `plot.status` (`on`, `off`: record the run's frames, `run_case`), `plot.every` (a dynamic run's frame
@@ -38,6 +39,9 @@ function get_catalog()
         "group" => Dict("kinds" => get_group_kinds(), "colors" => ["#cccccc", "#4682b4", "#b22222"]),
         "options" => [Dict("key" => "mesh.element", "kind" => "menu", "values" => collect(string.(keys(els))),
                            "names" => [element_label(e) for e ∈ els], "default" => "T7"),
+                      Dict("key" => "mesh.sizing", "label" => "sizing", "kind" => "menu", "values" => ["elements", "h"],
+                           "names" => ["elements per zone", "one element size h"], "default" => "elements"),
+                      Dict("key" => "mesh.h", "label" => "h [m]", "values" => [0.25, 0.5, 1.0], "default" => 1.0, "min" => 1.0e-6),
                       Dict("key" => "mesh.alpha", "label" => "α [h]", "values" => [1.0, 1.2, 1.5], "default" => 1.2, "min" => 0.9),
                       Dict("key" => "mesh.remesh", "label" => "remesh below [°]", "values" => [0.0, 20.0, 90.0], "default" => 20.0, "min" => 0.0),
                       Dict("key" => "material.law", "label" => "law", "kind" => "menu", "values" => ["hencky", "hypoelastic"], "default" => "hencky"),
@@ -92,18 +96,20 @@ end
 """
     zone_sizes(case, p=partition(case)) -> (; h, area, N)
 
-Each zone's element size `h = √(2A/N)` [m], from its area `A` where it applies (the partition's regions, holes taken
-out) and its number of elements `N` (the zone value `mesh.elements`): a right triangle of legs `h` has area `h²/2`.
+Each zone's element size `h` [m] and number of elements `N`, from its area `A` where it applies (`zone_areas`: the
+partition's regions, holes taken out), a right triangle of legs `h` having area `h²/2`. By the option `mesh.sizing`:
+`elements`, `N` is the zone value `mesh.elements` and `h = √(2A/N)`; `h`, every zone has the option `mesh.h` and
+`N = 2A/h²` (at least 1).
 """
 function zone_sizes(case::Case, p=PFEMDraw.partition(case; background=false))
     nz   = length(case.layout.zones)
-    area = zeros(nz)
-    for r ∈ p.regions
-        r.zone > 0 || continue
-        area[r.zone] += abs(PFEMDraw.signed_area(p.vertices, r.outer)) -
-                        sum(hole -> abs(PFEMDraw.signed_area(p.vertices, hole)), r.holes; init=0.0)
+    area = PFEMDraw.zone_areas(p, nz)
+    if case_option(case, "mesh.sizing") == "h"
+        H = Float64(case_option(case, "mesh.h"))
+        N = max.(1.0, 2 .* area ./ H^2)
+    else
+        N = [max(1.0, zone_value(case, k, "mesh.elements")) for k ∈ 1:nz]
     end
-    N = [max(1.0, zone_value(case, k, "mesh.elements")) for k ∈ 1:nz]
     return (; h=sqrt.(2 .* area ./ N), area, N)
 end
 

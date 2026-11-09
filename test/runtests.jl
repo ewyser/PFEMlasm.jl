@@ -228,6 +228,16 @@ const P = PFEMlasm
         n = size(case_mesh(PD.current_case(e))[2], 2)
         @test 0.9 * 300 ≤ n ≤ 1.15 * 300
         @test all(f -> !startswith(f.key, "mesh."), [PD.field(e.values.catalog.zone, r.key) for r ∈ PD.page_json(PD.PhysicsPage(), e).props])
+        # sized by one element size h instead: every zone's count from its area, the typed counts kept for going back
+        calls = PD.page_calls(PD.MeshPage()); calls.set_sizing; calls.set_size        # (registered for QML)
+        PD.set_option!(e.values, "mesh.sizing", 2); PD.type_option!(e.values, "mesh.h", "0.5")
+        d = PD.page_json(PD.MeshPage(), e)
+        @test d.sizing.uniform && d.sizing.h == "0.5" && d.zones[1].derived == "≈ 512 elements"   # 2 · 64 m² / 0.5²
+        zs = P.zone_sizes(PD.current_case(e))
+        @test zs.N ≈ [512.0] && zs.h ≈ [0.5]
+        @test all(r -> r.key ∉ ("mesh.sizing", "mesh.h"), [r for g ∈ PD.page_json(PD.OptionsPage(), e).groups for r ∈ g.rows])   # the Mesh page's
+        PD.set_option!(e.values, "mesh.sizing", 1)
+        @test !PD.page_json(PD.MeshPage(), e).sizing.uniform && P.zone_sizes(PD.current_case(e)).N ≈ [300.0]
         # two zones meshed at different sizes keep them through a remesh (each particle's spacing)
         two = Case(Layout(; L=[8.0, 4.0], nel=[8, 4], ni=1, zones=[Zone("coarse", Block([0.0, 0.0], [4.0, 4.0])),
                                                                      Zone("fine", Block([4.0, 0.0], [8.0, 4.0]))]),

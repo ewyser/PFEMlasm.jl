@@ -125,6 +125,13 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     the mixed path's pressure is lowest (−0.40 MPa) at 10 yr; Newton converged on all 43,884 plastic trial states of a
     meridional grid, ≤ 8 iterations (mean 1.9); tests: continuity across both boundaries, the return's equations at
     the converged state, the ψ = 0 closed form, the block loaded with every point on or inside the surface.
+  - **The plastic slump with it** (`dump/popov/slump.jl`, `compare.jl`, `slump_compare.png`; h = 0.5 m, T7straight,
+    remesh below 20°, 5 s, 8 threads): with `σₜ = 50 kPa` (the slope's DP apex is 55 kPa) it runs as DP does (293 s
+    against 315 s, 44 against 51 DR iterations per step) and ends within the profiles' scatter of DP (no cap point
+    active at 5 s). With the default `σₜ = 10 kPa` tension cracks open behind the head (x ≈ 9–15 m, J up to 4.5 by
+    2.1 s; without remeshing J reached 20 by 2.8 s) and the run stops at t = 2.12 s (`Δt` below `Δt_min`, after `run!` got a per-step cap: before, one step stalled 20 min at 2.54 s): a point at
+    the cap's tip has no stiffness against further opening, and DR iterates then invert elements whatever `Δt`. The
+    paper's own cure is the Perzyna viscosity (`ηᵛᵖ > 0`), not implemented; open.
   - **Not done:** the Perzyna regularisation (`ηᵛᵖ > 0`: `F = ηᵛᵖ Δλ/Δt`, the paper's mesh-independence cure, needs a
     time step, so dynamic runs only), storing `χ`, a 2D run compared with the paper's (§4.3–4.4 are visco-plastic).
 

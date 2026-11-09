@@ -23,7 +23,8 @@ What PFEMlasm's drawing window offers, as plain data shaped like PFEMDraw's cata
   `plastic`), `material.model` (`VM`, `DP`, `DPC`: Drucker–Prager with Popov et al.'s (2025)
   tensile cap, `CappedDruckerPrager`), `solver.formulation` (`displacement`, `mixed`), `solver.gamma` (the mixed
   penalty `γ/G`), `plot.status` (`on`, `off`: record the run's frames, `run_case`), `plot.every` (a dynamic run's frame
-  interval [s]), `plot.format` (the video's, `mp4` or `gif`) `plot.what` (the quantities shown, `get_quantities`) and `plot.logscale` (those drawn on a log colour scale, e.g. `ϵp`);
+  interval [s]), `plot.format` (the video's, `mp4` or `gif`) and `plot.what` (the quantities shown, `get_quantities`). A colour scale (linear or log) is
+  not a case's: it is picked after the run, in `video_window` (or `animate_frames`'s `logscale`);
 - run settings: `analysis` (`static`: the load steps; `dynamic`: the load steps elastic, then the implicit dynamics
   from that state, `run_case`), `G` [m/s²], `lstps` (the load steps), and for a dynamic analysis `t_end` [s] (its
   duration) and `dt` [s] (its first and largest time step).
@@ -65,10 +66,7 @@ function get_catalog()
                       Dict("key" => "plot.every", "label" => "frame every [s]", "values" => [0.05, 0.1, 0.25], "default" => 0.1, "min" => 0.0),
                       Dict("key" => "plot.format", "label" => "video", "kind" => "menu", "values" => ["mp4", "gif"], "default" => "mp4"),
                       Dict("key" => "plot.what", "label" => "fields", "kind" => "list", "values" => collect(string.(keys(get_quantities()))),
-                           "names" => [q.name for q ∈ get_quantities()], "default" => ["p", "ϵp"]),
-                      Dict("key" => "plot.logscale", "label" => "log colour scale", "kind" => "list",
-                           "values" => collect(string.(keys(get_quantities()))), "names" => [q.name for q ∈ get_quantities()],
-                           "default" => String[])],
+                           "names" => [q.name for q ∈ get_quantities()], "default" => ["p", "ϵp"])],
         "run" => [Dict("key" => "analysis", "kind" => "menu", "label" => "analysis", "values" => ["static", "dynamic"], "default" => "static"),
                   Dict("key" => "G", "label" => "g [m/s²]", "default" => 9.81, "min" => 0.0),
                   Dict("key" => "lstps", "kind" => "integer", "label" => "load steps", "default" => 10, "min" => 1),
@@ -371,7 +369,6 @@ function run_case(case::Case; kwargs...)
             @info "run_case: frames recorded in $frames; load a Makie backend (using CairoMakie) and call animate_frames(\"$frames\") for the video"
         else
             out = animate_frames(frames; what=Symbol.(case_option(case, "plot.what")),
-                                 logscale=Symbol.(case_option(case, "plot.logscale")),
                                  out=joinpath(folder, "video.$(case_option(case, "plot.format"))"))
             @info "run_case: video $out (frames in $frames)"
         end

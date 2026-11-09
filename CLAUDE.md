@@ -233,7 +233,10 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   should not: not checked by hand). Checked at 1400 × 560: every control shown.
 - **Log colour scales** (asked for: "one could prefer logscale colorbar for plastic strain"): `logscale` (quantities)
   in `plot_field!` (`log=true`), `plot_fields`, `animate_frames`, `video_window` (a log toggle beside the colour range,
-  for the quantity picked; `0 < min < max` required), and the case option `plot.logscale` (run_case's video). Default
+  for the quantity picked; `0 < min < max` required). **Post-processing only** (the user's decision: "I asked for post
+  processing to enable user to select the colorbar scale"): a case option `plot.logscale` (Options page, saved with the
+  case, run_case's video) was added at first and removed; run_case's video is linear, a log scale is picked in
+  `video_window` and passed to `animate_frames`. A case file still setting it loads (an unknown option is ignored). Default
   range the three decades below the largest value (`log_range`); values below it (ϵp = 0 where nothing yielded) get the
   lowest colour (clamped, Makie's `colorscale=log10`). Checked in GLMakie: ϵp 1.4e-4…0.14, toggled back to linear.
 - **`run!` logs by default** (asked for: "no logs are shown" in the dynamic stage, unlike `load!`): `verbose=true`,

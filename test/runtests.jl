@@ -285,6 +285,7 @@ const P = PFEMlasm
         @test [z.name for z ∈ sl.layout.zones] == ["slope", "base"] && case_option(sl, "material.behaviour") == "plastic" && case_option(sl, "material.model") == "DP"
         @test case_option(sl, "t_end") == slump_case().settings.run["t_end"] == 5.0 && case_option(sl, "dt") == 0.05
         @test case_option(sl, "analysis") == slump_case().settings.run["analysis"] == "dynamic"   # plastic: no static equilibrium
+        @test case_option(sl, "plot.logscale") == String[]                                         # linear colours by default
         @test sl.settings.options == slump_case().settings.options                    # the file is slump_case()'s
         @test all(i -> Bs.fixed[i] == SVector(x[i][1] < 1e-9 || x[i][1] > sl.layout.L[1] - 1e-9, x[i][2] < 1e-9), eachindex(x))
         # Coombs' column (2018 §4.1) from its files: the error of Eq 44 (measured 1.74e-6, 128 T6), and the same held nodes

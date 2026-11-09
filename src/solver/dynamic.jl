@@ -110,7 +110,7 @@ end
 """
     run!(B; t_end, Δt, θ₁=0.5, θ₂=0.5, G=9.81, tg=0, t=0, adaptive=true, limit=:displacement, β=0.1 (0.02 for :strain),
          Δt_max=Δt, Δt_min=Δt/1024, tol=1e-6, monitor=SVector{2,Float64}[], remesh_angle=0, α=1.2, smooth=0.2,
-         after=nothing, verbose=false, kwargs...)
+         after=nothing, verbose=true, kwargs...)
         -> NamedTuple
 
 Implicit dynamics from time `t` to `t_end` (`step!`, `kwargs` passed on to `relax!`): gravity `G` downwards, ramped
@@ -133,7 +133,9 @@ time discretisation's error (on the plastic slump, `dump/cost/tol.jl`: 1e-9 → 
 3 s, against 1e-3 from halving Δt, and cut the iterations by 31%).
 
 Before each step, a remesh (`remesh!`) when the smallest element angle is below `remesh_angle` degrees (0 = never), as
-`load!`. `after(B, (; step, t))` is called on the initial state and after each step.
+`load!`. `after(B, (; step, t))` is called on the initial state and after each step. With `verbose` (the default, as
+`load!`), one line per step (the time reached, `Δt`, iterations, wall time, the largest node speed), per refused step
+and per remesh.
 
 Returns the time series `(; t, Δt, iterations, kinetic, vmax, u)`: time [s], step [s], DR iterations, kinetic energy
 [J/m], the largest node speed [m/s], and the displacement [m] of the vertex nearest each `monitor` point (one vector of
@@ -143,7 +145,7 @@ function run!(B::Body{T2}; t_end::Real, Δt::Real, θ₁::Real=0.5, θ₂::Real=
               adaptive::Bool=true, limit::Symbol=:displacement, β::Real=(limit === :strain ? 0.02 : 0.1),
               Δt_max::Real=Δt, Δt_min::Real=Δt / 1024, tol::Real=1.0e-6,
               monitor=SVector{2,Float64}[], remesh_angle::Real=0, α::Real=1.2, smooth::Real=0.2, after=nothing,
-              verbose::Bool=false, kwargs...) where {T2}
+              verbose::Bool=true, kwargs...) where {T2}
     limit ∈ (:displacement, :strain) || throw(ArgumentError("run!: limit is :displacement or :strain, not :$limit"))
     remesh_angle > 0 && !all(isfinite, B.spacing) &&
         throw(ArgumentError("run!: remeshing needs the particles' spacing (a body from case_body)"))
@@ -159,6 +161,7 @@ function run!(B::Body{T2}; t_end::Real, Δt::Real, θ₁::Real=0.5, θ₂::Real=
     while t < t_end - eps(T2) * max(one(T2), abs(t_end))
         if remesh_angle > 0 && min_angle(B.mesh) < remesh_angle
             remesh!(B; α, smooth)
+            verbose && @info "run!: remeshed at t = $(round(t, sigdigits=4)) s: $(B.mesh.nv) particles, $(size(B.mesh.e2n, 2)) elements"
             mon = [nearest(p) for p ∈ pos]
             λv  = power_start(SVector{2,T2}, length(B.mesh.x))     # anew: a vector interpolated through the remesh is
                                                                     # smooth, and the measure then came out low (the
@@ -173,12 +176,14 @@ function run!(B::Body{T2}; t_end::Real, Δt::Real, θ₁::Real=0.5, θ₂::Real=
             big[] = limit === :strain ? something(strain_increment(geo, B.mesh.e2n, Δu), T2(Inf)) : maximum(norm, Δu) / h
             return !adaptive || big[] ≤ β
         end
+        wall   = time()
         it, ok = step!(B, g, dt; θ₁, θ₂, admissible=ok_size, λstart=λv, tol, kwargs...)
+        wall   = time() - wall
         if !ok
             adaptive || error("run!: step at t = $tn not accepted with Δt = $dt (fixed)")
             dt /= 2
             dt < Δt_min && error("run!: Δt below Δt_min = $Δt_min at t = $t")
-            verbose && @info "run!: step refused at t = $(round(tn, sigdigits=4)); Δt → $dt"
+            verbose && @info "run!: step to t = $(round(tn, sigdigits=4)) s refused ($it iterations, $(round(wall, digits=1)) s); Δt → $(round(dt, sigdigits=3)) s"
             continue
         end
         t = tn
@@ -187,7 +192,8 @@ function run!(B::Body{T2}; t_end::Real, Δt::Real, θ₁::Real=0.5, θ₂::Real=
         for (k, i) ∈ enumerate(mon)
             push!(out.u[k], B.u[i]); pos[k] = B.mesh.x[i]
         end
-        verbose && @info "run!: t = $(round(t, sigdigits=5)) s, Δt = $(round(dt, sigdigits=3)), $it iterations"
+        verbose && @info "run!: step $(length(out.Δt)) to t = $(round(t, sigdigits=4)) of $(t_end) s, Δt = $(round(dt, sigdigits=3)) s: " *
+                         "$it iterations, $(round(wall, digits=1)) s, vmax = $(round(out.vmax[end], sigdigits=3)) m/s"
         isnothing(after) || after(B, (; step=length(out.Δt), t))
         adaptive && big[] < β / 2 && (dt = min(dt * T2(1.25), T2(Δt_max)))
     end

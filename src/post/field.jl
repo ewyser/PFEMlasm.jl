@@ -156,12 +156,14 @@ end
 
 """
     plot_field(B, v; smooth=true, edges=true, colormap=:viridis, colorrange=automatic, title="", label="") -> Figure
-    plot_field!(ax, B, v; smooth=true, edges=true, kwargs...) -> the mesh plot (for a `Colorbar`)
+    plot_field!(ax, B, v; smooth=true, edges=true, log=false, kwargs...) -> the mesh plot (for a `Colorbar`)
 
 The field `v` over the body's mesh, as FEMTools draws its fields (Makie's `mesh!` with the values at the vertices, no
 shading): `v` a name (`quadrature_field`: `:p`, `:σzz`, `:ϵp`, …) or a quadrature-point matrix (`NQ × elements`),
 recovered at the elements' nodes (`recover`, continuous with `smooth`) and drawn on their sub-triangles
-(`field_triangles`); with `edges`, the elements' outlines through their edge nodes. `kwargs` go to `mesh!`. Needs a
+(`field_triangles`); with `edges`, the elements' outlines through their edge nodes; with `log`, a log colour scale
+(its range `colorrange`, by default the three decades below the largest value; lower values, zero included, in its
+lowest colour). `kwargs` go to `mesh!`. Needs a
 Makie backend loaded (`using CairoMakie` or `GLMakie`: the extension `PFEMlasmMakieExt`).
 
 # Examples
@@ -180,11 +182,12 @@ Draw the field into the Makie axis `ax`; see `plot_field`.
 function plot_field! end
 
 """
-    plot_fields(B, names; title="", size, ranges=Dict(), limits=nothing) -> Figure
+    plot_fields(B, names; title="", size, ranges=Dict(), limits=nothing, logscale=[]) -> Figure
 
 Several quantities of `get_quantities()` side by side on the deformed mesh of a body or a recorded `Frame`, each with
 its colour bar in its unit (the figure `plot_steps` shows and saves, a frame of `animate_frames`); `ranges` a colour
-range by quantity (in its shown unit), `limits` the axes' `(x0, x1, z0, z1)`. Needs a Makie backend loaded.
+range by quantity (in its shown unit), `limits` the axes' `(x0, x1, z0, z1)`, `logscale` the quantities on a log colour
+scale (`plot_field!`'s `log`). Needs a Makie backend loaded.
 """
 function plot_fields end
 

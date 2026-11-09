@@ -201,6 +201,13 @@ starts from a geometry that is not the one equilibrium was found on — a candid
   both out, as the element. The zones' areas are PFEMDraw's `zone_areas(partition, nz)`, shared by both. Slump at
   h = 0.5: 3,129 elements asked, 3,146 made. Chosen over editing one zone's count rescaling the others (surprising,
   and it would undo local refinement).
+- **The Mesh page picks the formulation, then the element** (asked for: "add Formulation above Element, and Element
+  type proposition is a function of the formulation chosen"): `solver.formulation` and `solver.gamma` (γ/G, shown when
+  mixed) moved there from the Options page (`mesh_page_options()`, left out of Options). The elements offered are those
+  the host's element description allows (`element_preview`'s `allowed`: with mixed, T7 and T7straight); picking mixed
+  with T3/T6 moves the element to the first allowed, said in the status line (`set_formulation!`). An element with a
+  pressure always draws its three pressure points, faded when the displacement formulation leaves them unused (they were
+  hidden then, the user's report: "pressure is not shown on the scheme").
 - `draw_case(case)`: PFEMDraw's window with the pages Layout, Physics, **Mesh**, **Boundaries**, Options, Create. The Mesh page (new in
   PFEMDraw, `src/pages/mesh/`): the element picked (`mesh.element`), drawn on its reference triangle (numbered corner,
   edge and bubble nodes, quadrature points, and with the mixed formulation the pressure's three points), the host's

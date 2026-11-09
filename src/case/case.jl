@@ -387,18 +387,22 @@ end
     element_preview(case) -> NamedTuple
 
 What the drawing window's Mesh page draws of the case's element (PFEMDraw's `MeshPage`, its `element` hook), without
-meshing: its name, a few lines, its nodes on the reference triangle, its quadrature points, and the discontinuous linear
-pressure's three points when the formulation is mixed (where it is drawn, not nodes).
+meshing: its name, a few lines, its nodes on the reference triangle, its quadrature points, and, for an element with a
+pressure (T7, T7straight), the discontinuous linear pressure's three points (where it is drawn, not nodes): `mixed`
+whether the formulation uses it (with the displacement formulation it is drawn faded; it used to be left out, which
+hid the Crouzeix–Raviart pair's pressure); `allowed`, the elements (`get_elements`'s names) the formulation can use:
+all of them, or for the mixed one those with a pressure (the page offers only these).
 """
 function element_preview(case::Case)
     el   = case_element(case)
     ip   = quadrature_rule(el, Float64)
     kind = ["corner", "corner", "corner", "edge", "edge", "edge", "bubble"]
-    mix  = case_option(case, "solver.formulation") == "mixed" && has_pressure(el)
+    mix  = case_option(case, "solver.formulation") == "mixed"
     return (; label=element_label(el), text=element_text(el),
               nodes=[(n[1], n[2], kind[a]) for (a, n) ∈ enumerate(reference_nodes(el))],
               points=[(ip.ξ[q], ip.η[q]) for q ∈ eachindex(ip.ω)],
-              pressure=mix ? [(1 / 6, 1 / 6), (2 / 3, 1 / 6), (1 / 6, 2 / 3)] : Tuple{Float64,Float64}[])
+              pressure=has_pressure(el) ? [(1 / 6, 1 / 6), (2 / 3, 1 / 6), (1 / 6, 2 / 3)] : Tuple{Float64,Float64}[], mixed=mix,
+              allowed=[string(k) for (k, x) ∈ pairs(get_elements()) if !mix || has_pressure(x)])
 end
 
 """

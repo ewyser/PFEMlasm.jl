@@ -208,11 +208,23 @@ const P = PFEMlasm
                        element=element_preview)
         PD.set_page!(e, :mesh)
         d = PD.page_json(PD.MeshPage(), e)
-        @test d.error == "" && length(d.element.nodes) == 7 && length(d.element.points) == 7 && isempty(d.element.pressure)
+        @test d.error == "" && length(d.element.nodes) == 7 && length(d.element.points) == 7
+        @test length(d.element.pressure) == 3 && !d.element.mixed                                   # T7's pressure, unused (faded)
         PD.set_option!(e.values, "mesh.element", findfirst(==("T7straight"), collect(string.(keys(get_elements())))))
-        PD.set_option!(e.values, "solver.formulation", 2)                  # mixed: its pressure points shown
+        PD.page_calls(PD.MeshPage()).set_formulation                       # (registered for QML) mixed: its pressure used
+        PD.set_option!(e.values, "solver.formulation", 2); PD.type_option!(e.values, "solver.gamma", "30")
         d = PD.page_json(PD.MeshPage(), e)
-        @test length(d.element.points) == 6 && length(d.element.pressure) == 3
+        @test d.formulation.mixed && d.formulation.gamma == "30.0" && d.formulation.names == ["displacement", "mixed"]
+        @test all(r -> r.key ∉ PD.mesh_page_options(), [r for g ∈ PD.page_json(PD.OptionsPage(), e).groups for r ∈ g.rows])   # the Mesh page's
+        @test length(d.element.points) == 6 && length(d.element.pressure) == 3 && d.element.mixed
+        @test d.choices == [P.element_label(get_elements()[k]) for k ∈ (:T7, :T7straight)]           # mixed: those with a pressure
+        PD.set_formulation!(e, 1)                                                                  # displacement: all offered
+        @test length(PD.page_json(PD.MeshPage(), e).choices) == length(get_elements())
+        PD.set_option!(e.values, "mesh.element", findfirst(==("T6"), collect(string.(keys(get_elements())))))
+        @test isempty(P.element_preview(PD.current_case(e)).pressure)                              # T6 has none
+        PD.set_formulation!(e, 2)                                                                  # mixed: T6 becomes T7
+        @test PD.current(e.values, "mesh.element") == "T7" && occursin("T6", e.status[])
+        PD.set_option!(e.values, "mesh.element", findfirst(==("T7straight"), collect(string.(keys(get_elements())))))
         @test P.case_element(PD.current_case(e)) isa T7StraightElement
         @test d.state == "none" && isnothing(PD.page_background(PD.MeshPage(), e, PD.transform(e, 800.0, 600.0)))   # meshed on request only
         PD.page_calls(PD.MeshPage()).generate_mesh                          # (registered for QML)

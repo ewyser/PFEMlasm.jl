@@ -9,12 +9,12 @@ page_label(::OptionsPage) = "Options"
 page_qml(::OptionsPage)   = joinpath(@__DIR__, "OptionsPage.qml")
 needs_values(::OptionsPage) = true
 
-# PFEM: every section at once, under its heading (EasyDraw shows one section, picked from a drop-down); the element and
-# the sizing are left out when the window has a Mesh page, which picks them
+# PFEM: every section at once, under its heading (EasyDraw shows one section, picked from a drop-down); the element,
+# the formulation and the sizing are left out when the window has a Mesh page, which picks them
 function page_json(::OptionsPage, e)
     v = e.values
     secs = sections(v.catalog)
-    skip = any(p -> p isa MeshPage, e.pages) ? [element_option(), sizing_option(), size_option()] : String[]
+    skip = any(p -> p isa MeshPage, e.pages) ? mesh_page_options() : String[]
     groups = [(; name=sec, rows=option_rows_json(v, sec, skip)) for sec ∈ secs]
     return (; sections=secs, groups=filter(g -> !isempty(g.rows), groups), none=isempty(secs))
 end

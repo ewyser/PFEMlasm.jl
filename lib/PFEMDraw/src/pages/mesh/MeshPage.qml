@@ -15,10 +15,20 @@ Item {
     onDChanged: diagram.requestPaint()
     ScrollView { anchors.fill: parent; contentWidth: availableWidth; clip: true
     ColumnLayout { width: parent.width
-        Label { text: "Element"; font.bold: true }
+        // PFEM: the formulation first, and the mixed one's penalty; the elements offered below are those it allows
+        Label { text: "Formulation"; font.bold: true; visible: page.d.formulation.has }
+        ComboBox { model: page.d.formulation.names; currentIndex: page.d.formulation.index; visible: page.d.formulation.has
+            Layout.fillWidth: true; onActivated: (i) => page.frame.act(() => Julia.set_formulation(i)) }
+        RowLayout { visible: page.d.formulation.mixed && page.d.formulation.haspenalty; Layout.fillWidth: true
+            Label { text: page.d.formulation.label; Layout.preferredWidth: 134 }
+            TextField { text: page.d.formulation.gamma; Layout.fillWidth: true
+                onEditingFinished: page.frame.act(() => Julia.set_penalty(text)) } }
+        Label { text: "Element"; font.bold: true; Layout.topMargin: page.d.formulation.has ? 8 : 0 }
         ComboBox { model: page.d.choices; currentIndex: page.d.index; visible: page.d.choices.length > 0; Layout.fillWidth: true
             onActivated: (i) => page.frame.act(() => Julia.set_element(i)) }
         Label { text: "The catalog has no option mesh.element."; visible: page.d.choices.length === 0; opacity: 0.6 }
+        Label { text: "The mixed formulation needs an element with a pressure."; color: "firebrick"; wrapMode: Text.WordWrap
+            Layout.fillWidth: true; visible: page.d.formulation.mixed && page.d.element !== null && page.d.element.pressure.length === 0 }
         Label { text: page.d.error; color: "firebrick"; visible: page.d.error !== ""; wrapMode: Text.WordWrap; Layout.fillWidth: true }
         // the element on its reference triangle: corner, edge and bubble nodes (numbered), quadrature points, pressure points
         Canvas { id: diagram; contextType: "2d"; Layout.fillWidth: true; Layout.preferredHeight: 290; visible: page.d.element !== null
@@ -30,8 +40,10 @@ Item {
                 function X(p) { return m + p[0]*S } function Y(p) { return height - m - p[1]*S }
                 c.fillStyle = "rgba(47,111,222,0.07)"; c.strokeStyle = page.ink; c.lineWidth = 1.5; c.beginPath()
                 c.moveTo(X([0, 0]), Y([0, 0])); c.lineTo(X([1, 0]), Y([1, 0])); c.lineTo(X([0, 1]), Y([0, 1])); c.closePath(); c.fill(); c.stroke()
+                c.globalAlpha = el.mixed === false ? 0.35 : 1.0        // PFEM: a pressure the formulation leaves unused, faded
                 for (var p = 0; p < el.pressure.length; p++) { var q = el.pressure[p]
                     c.strokeStyle = "#e0782b"; c.lineWidth = 2; c.beginPath(); c.arc(X(q), Y(q), 7, 0, 2*Math.PI); c.stroke() }
+                c.globalAlpha = 1.0
                 c.strokeStyle = "#c43c6a"; c.lineWidth = 2
                 for (var g = 0; g < el.points.length; g++) { var x = X(el.points[g]), y = Y(el.points[g]); c.beginPath()
                     c.moveTo(x - 5, y - 5); c.lineTo(x + 5, y + 5); c.moveTo(x - 5, y + 5); c.lineTo(x + 5, y - 5); c.stroke() }
@@ -44,7 +56,10 @@ Item {
             } }
         Label { textFormat: Text.RichText; wrapMode: Text.WordWrap; Layout.fillWidth: true; visible: page.d.element !== null
             text: "<b>●</b> corner node &nbsp; <font color='#2f6fde'>■</font> edge node &nbsp; <font color='#2a9d6f'>◆</font> bubble node<br>" +
-                  "<font color='#c43c6a'>✕</font> quadrature point &nbsp; <font color='#e0782b'>○</font> pressure (per element)" }
+                  "<font color='#c43c6a'>✕</font> quadrature point" +
+                  (page.d.element && page.d.element.pressure.length > 0 ?
+                   " &nbsp; <font color='#e0782b'>○</font> pressure (per element" +
+                   (page.d.element.mixed === false ? "; unused by the displacement formulation)" : ")") : "") }
         Label { text: page.d.element ? page.d.element.label : ""; font.bold: true; Layout.topMargin: 4 }
         Label { text: page.d.element ? page.d.element.text.join("\n") : ""; wrapMode: Text.WordWrap; Layout.fillWidth: true }
         Label { text: page.d.sizing.has ? "Size" : "Elements per zone"; font.bold: true; Layout.topMargin: 8; visible: page.d.zones.length > 0 }

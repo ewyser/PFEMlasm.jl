@@ -166,12 +166,13 @@ function page_json(::BoundariesPage, e)
     error = !isnothing(cond) && haskey(cond, :error) ? cond.error : ""
     picked = isnothing(e.selection) ? 0 : length(e.selection[2])
     return (; sidekinds=c.boundary, sides, state, ready=state == "ready", info=state == "ready" ? "" : info,
-              kinds=c.groups, groups, pick, picked, lasso=e.pickmode == :lasso, legend, error)
+              kinds=c.groups, groups, pick, picked, lasso=e.pickmode == :lasso, legend, error, job=job_json(e))
 end
 
 function page_calls(::BoundariesPage)
     return (; set_side       = act((e, side, j) -> set_bc!(e.values, side, e.values.catalog.boundary[julia_index(j)])),
-              boundary_mesh  = act(e -> generate_mesh!(e)),
+              boundary_mesh  = act(e -> start_mesh!(e)),
+              boundary_poll  = act(e -> poll_mesh!(e)),
               set_pickmode   = act((e, j) -> (e.pickmode = j == 1 ? :lasso : :box)),
               add_group      = act((e, j) -> isnothing(e.selection) ? (e.status[] = "Pick nodes first: click, or drag a box or a lasso.") :
                                                  (add_group!(e.values, e.selection[1], julia_index(j)); e.selection = nothing)),

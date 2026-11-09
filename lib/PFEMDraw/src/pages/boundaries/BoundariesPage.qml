@@ -26,10 +26,16 @@ Item {
         // the mesh: generated here or on the Mesh page
         Label { text: "Nodes"; font.bold: true; Layout.topMargin: 8 }
         RowLayout { visible: !page.d.ready; Layout.fillWidth: true
-            Button { id: generate; text: page.busy ? "Meshing…" : "Generate mesh"; highlighted: true; enabled: !page.busy
+            Button { id: generate; text: page.busy || page.d.job.running ? "Meshing…" : "Generate mesh"; highlighted: true
+                enabled: !page.busy && !page.d.job.running
                 onClicked: { page.busy = true; meshing.start() } }
             BusyIndicator { running: page.busy; visible: page.busy; Layout.preferredHeight: generate.height; Layout.preferredWidth: generate.height } }
         Timer { id: meshing; interval: 50; onTriggered: { page.frame.act(() => Julia.boundary_mesh()); page.busy = false } }
+        // PFEM: while it meshes on another thread, its stage and a progress bar, polled
+        ColumnLayout { visible: page.d.job.running; Layout.fillWidth: true
+            ProgressBar { from: 0; to: 1; value: page.d.job.fraction; indeterminate: page.d.job.fraction < 0; Layout.fillWidth: true }
+            Label { text: page.d.job.text + " · " + page.d.job.elapsed; opacity: 0.7; wrapMode: Text.WordWrap; Layout.fillWidth: true } }
+        Timer { interval: 150; repeat: true; running: page.d.job.running; onTriggered: page.frame.act(() => Julia.boundary_poll()) }
         Label { text: page.d.info; visible: page.d.info !== ""; wrapMode: Text.WordWrap; Layout.fillWidth: true
             color: page.d.state === "error" ? "firebrick" : page.ink; opacity: 0.7 }
         // the legend: each condition's symbol on the canvas and its number of boundary nodes

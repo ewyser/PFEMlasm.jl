@@ -228,7 +228,16 @@ const P = PFEMlasm
         @test P.case_element(PD.current_case(e)) isa T7StraightElement
         @test d.state == "none" && isnothing(PD.page_background(PD.MeshPage(), e, PD.transform(e, 800.0, 600.0)))   # meshed on request only
         PD.page_calls(PD.MeshPage()).generate_mesh                          # (registered for QML)
+        PD.start_mesh!(e)                                                  # the window's: on another thread when there is one
+        while !isnothing(e.job)
+            @test PD.page_json(PD.MeshPage(), e).job.running
+            sleep(0.05); PD.poll_mesh!(e)
+        end
+        @test PD.page_json(PD.MeshPage(), e).state == "ready" && !PD.page_json(PD.MeshPage(), e).job.running
         PD.generate_mesh!(e); @test PD.page_json(PD.MeshPage(), e).state == "ready"
+        Bd = case_body(PD.current_case(e))                                # the degrees of freedom reported: the body's
+        @test occursin("$(2length(Bd.mesh.x)) displacement degrees of freedom ($(2length(Bd.mesh.x) - sum(count, Bd.fixed)) free)",
+                       join(P.mesh_preview(PD.current_case(e)).info, "\n"))
         bg = PD.page_background(PD.MeshPage(), e, PD.transform(e, 800.0, 600.0))
         @test length(bg.vertices) == 2length(xv) && length(bg.bubble) == 2size(tri, 2)
         @test occursin("\"mesh\":{", PD.background_json(e, 800.0, 600.0))
@@ -385,6 +394,12 @@ const P = PFEMlasm
         @test_throws ArgumentError boundary_preview(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "roller")), mp)
     end
 
+    @testset "load!: a load it cannot reach stops with a clear message" begin
+        Bn = case_body(block_case(; h=2.0))
+        err = try load!(Bn; G=10.0, lstps=2, itmax=5, split=2, verbose=false); nothing catch e; e end
+        @test err isa ErrorException && occursin("no static equilibrium found beyond g = 0.0", err.msg) &&
+              occursin("dynamic", err.msg)
+    end
     @testset "run_case: static, or dynamic from the static state" begin
         c = block_case(; h=2.0, element="T3", plastic=false)
         l, s = c.layout, c.settings

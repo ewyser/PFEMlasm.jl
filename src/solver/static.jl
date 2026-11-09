@@ -561,16 +561,23 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, to
 end
 
 """
-    load!(B; G=9.81, lstps=10, split=8, stall=5, itmax=nothing, diverge=10, remesh_angle=0, α=1.2, h=0, smooth=0.2, after=nothing,
+    load!(B; G=9.81, lstps=10, split=8, stall=5, itmax=nothing, diverge=10, soften=0.3, remesh_angle=0, α=1.2, h=0, smooth=0.2, after=nothing,
           verbose=true, kwargs...) -> Vector{Int}
 
 Self-weight in `lstps` uniform load steps, `g = (k/lstps)·G` downwards along z, as ElastoPlasm's
 `elastoquasistatic!`; the iterations of each accepted step (`relax!`, `kwargs` passed on). Before each step, PFEM's
 remesh (`remesh!`, with `α`, `smooth` and the particles' spacing: `B.spacing`, or `h` if given, which sets it) when the smallest element angle is below
 `remesh_angle` degrees (ESPFEM2D's criterion, 20° there; 0 = never, 90 = every step). A step that `relax!` does not
-accept (an iterate inverted an element, or no convergence within `itmax`) is discarded and split in two, at most
-`split` times in a row (then an `ErrorException`): near the collapse load a small load increment can slide material
-by more than an element within one step on the step's start mesh. `mixed`, `γ`, `tol_c` (the mixed formulation) and the
+accept (an iterate inverted an element, or no convergence within `itmax`) is discarded and the load increment halved;
+after an accepted step it doubles again, up to the nominal `G/lstps` (it used to jump back to the next target at once,
+which near a limit load retried a step too large, stalled, and crept on for minutes). Once the increment falls below
+the nominal one over `2^split`, an `ErrorException`: no static equilibrium is found beyond the gravity reached, a limit
+load (the slope fails; its collapse is a dynamic analysis, `run!`, `analysis = "dynamic"`). `B` stays at the last
+accepted step. Before that, a warning (once) when the secant stiffness, the gravity gained over the largest
+displacement gained, falls below `soften` (0.3) times the first step's: the body is yielding towards a limit load, and
+each step costs more (the static plastic slump: 30% at g ≈ 3.4 m/s², where its steps went from ~3,000 to ~13,000
+iterations, `dump/limit/`). A stated choice, after Bergan et al.'s current stiffness parameter, not transcribed. Near the collapse load a small load increment can slide material by more than an element within one
+step on the step's start mesh. `mixed`, `γ`, `tol_c` (the mixed formulation) and the
 solver's options pass through `kwargs` to `relax!`. `after(B, (; step, g))`, if given, is called on the initial state
 (`step = 0`) and after each accepted step, `g` the gravity reached: `plot_steps` gives one that plots. With `verbose`,
 a line per accepted step (its gravity, iterations, time, whether it was remeshed).
@@ -583,7 +590,7 @@ once its residual exceeds `diverge` times its initial one (`solve!`; `Inf` turns
 step's residual stays below its start, a refused one's jumps to ~30 times it after ~3,000 iterations. Also a stated
 choice.
 """
-function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, stall::Real=5, itmax=nothing, diverge::Real=10,
+function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, stall::Real=5, itmax=nothing, diverge::Real=10, soften::Real=0.3,
                remesh_angle::Real=0, α::Real=1.2, h::Real=0, smooth::Real=0.2, after=nothing, verbose::Bool=true,
                kwargs...) where {T2}
     h > 0 && fill!(B.spacing, T2(h))
@@ -591,10 +598,14 @@ function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, stall::Re
         throw(ArgumentError("load!: remeshing needs the particles' spacing: h, or a body from case_body"))
     targets = collect(T2, (1:lstps) ./ lstps)
     its     = Int[]
-    done, depth = zero(T2), 0
+    Δ       = one(T2) / lstps                                # the nominal increment (a fraction of G)
+    inc     = Δ                                              # the increment tried
+    done    = zero(T2)
+    umax()  = maximum(u -> sqrt(sum(abs2, u)), B.u; init=zero(T2))
+    u0, k1, warned = umax(), T2(NaN), false                   # the secant stiffness: its first step's, warned once
     isnothing(after) || after(B, (; step=0, g=zero(T2)))
     while !isempty(targets)
-        f = first(targets)
+        f  = done + inc ≥ first(targets) - T2(1.0e-9) ? first(targets) : done + inc
         rm = min_angle(B.mesh) < remesh_angle
         rm && remesh!(B; α, smooth)
         cap = if itmax !== nothing
@@ -608,10 +619,19 @@ function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, stall::Re
         t  = @elapsed (it, ok) = relax!(B, SVector(zero(T2), -T2(G * f)); itmax=cap, diverge, diverged=dv, kwargs...)
         if ok
             push!(its, it)
-            popfirst!(targets)
+            f == first(targets) && popfirst!(targets)
             verbose && @info "load!: step $(length(its)) to g = $(round(f * G, sigdigits=4)): $it iterations, $(round(t, digits=1)) s" *
                              (rm ? ", remeshed" : "")
-            done, depth = f, 0
+            u1 = umax()
+            k  = u1 > u0 ? (f - done) / (u1 - u0) : T2(Inf)
+            isnan(k1) && (k1 = k)
+            if !warned && isfinite(k1) && k < T2(soften) * k1
+                warned = true
+                @warn "load!: at g = $(round(f * G, sigdigits=4)) m/s² the stiffness is $(round(Int, 100k / k1))% of the " *
+                      "first step's: the body is yielding towards a limit load; the next steps take longer and may fail. " *
+                      "Its collapse is a dynamic analysis (run!, or the case's analysis = \"dynamic\")."
+            end
+            done, inc, u0 = f, min(Δ, 2inc), u1
             isnothing(after) || after(B, (; step=length(its), g=T2(f * G)))
         else
             why = if dv[]
@@ -621,10 +641,14 @@ function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, stall::Re
             else
                 "an element inverted after $it iterations"
             end
-            depth ≥ split && error("load!: step to g = $(round(f * G, sigdigits=4)) not accepted after $split splits ($why)")
-            @info "load!: step to g = $(round(f * G, sigdigits=4)) not accepted ($why); split"
-            pushfirst!(targets, (done + f) / 2)
-            depth += 1
+            inc /= 2
+            if inc < Δ / 2^split
+                error("load!: no static equilibrium found beyond g = $(round(done * G, sigdigits=4)) m/s² (the step to " *
+                      "g = $(round(f * G, sigdigits=4)): $why; the load increment fell below 1/2^$split of G/lstps). " *
+                      "A limit load: the body fails there, and its collapse is a dynamic analysis (run!, or the case's " *
+                      "analysis = \"dynamic\"). The body stays at g = $(round(done * G, sigdigits=4)).")
+            end
+            @info "load!: step to g = $(round(f * G, sigdigits=4)) not accepted ($why); g + $(round(inc * G, sigdigits=3)) next"
         end
     end
     return its

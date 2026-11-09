@@ -81,11 +81,16 @@ Item {
         Label { text: "Mesh"; font.bold: true; Layout.topMargin: 8 }
         // PFEM: meshing only when asked; "Meshing…" is painted first (a timer: Julia holds the window while it meshes)
         RowLayout { Layout.fillWidth: true
-            Button { id: generate; text: page.busy ? "Meshing…" : "Generate mesh"; highlighted: page.d.state !== "ready"
-                enabled: !page.busy && page.d.state !== "ready"
+            Button { id: generate; text: page.busy || page.d.job.running ? "Meshing…" : "Generate mesh"; highlighted: page.d.state !== "ready"
+                enabled: !page.busy && !page.d.job.running && page.d.state !== "ready"
                 onClicked: { page.busy = true; meshing.start() } }
             BusyIndicator { running: page.busy; visible: page.busy; Layout.preferredHeight: generate.height; Layout.preferredWidth: generate.height } }
         Timer { id: meshing; interval: 50; onTriggered: { page.frame.act(() => Julia.generate_mesh()); page.busy = false } }
+        // PFEM: while it meshes on another thread, its stage and a progress bar, polled
+        ColumnLayout { visible: page.d.job.running; Layout.fillWidth: true
+            ProgressBar { from: 0; to: 1; value: page.d.job.fraction; indeterminate: page.d.job.fraction < 0; Layout.fillWidth: true }
+            Label { text: page.d.job.text + " · " + page.d.job.elapsed; opacity: 0.7; wrapMode: Text.WordWrap; Layout.fillWidth: true } }
+        Timer { interval: 150; repeat: true; running: page.d.job.running; onTriggered: page.frame.act(() => Julia.mesh_poll()) }
         Label { text: page.d.info; wrapMode: Text.WordWrap; Layout.fillWidth: true
             color: page.d.state === "error" ? "firebrick" : page.ink; opacity: page.d.state === "ready" ? 1.0 : 0.7 }
         Label { text: "The mesh's vertices are the particles; the canvas shows the elements, their edge and bubble nodes."

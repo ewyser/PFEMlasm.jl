@@ -170,8 +170,10 @@ function case_mesh(case::Case)
         return P, keep, zone
     end
     amax = hz .^ 2 ./ 2
+    PFEMDraw.progress!("triangulating to the element sizes asked (1 of 2)", 0, 3)   # the window's progress bar
     _, _, zone = mesh(amax)                                  # once, then scaled to the count asked
     amax = [amax[k] * max(1, count(==(k), zone)) / zs.N[k] for k ∈ eachindex(amax)]
+    PFEMDraw.progress!("triangulating to the number of elements asked (2 of 2)", 1, 3)
     P, keep, zone = mesh(amax)
     used = sort(unique(Iterators.flatten(keep)))
     id   = Dict(v => n for (n, v) ∈ enumerate(used))
@@ -378,7 +380,12 @@ function check_case(case::Case)
         p = PFEMDraw.partition(case; background=false)
         isempty(p.regions) && throw(ArgumentError("no zone to mesh: draw a zone"))
         zs = zone_sizes(case, p)
-        push!(info, "$(round(Int, sum(zs.N))) elements of $(element_label(el)) asked")
+        N  = sum(zs.N)                                     # nodes of a large mesh: V ≈ N/2, edges ≈ 3N/2, one bubble each
+        NN = nodes_per_element(el)
+        nn = round(Int, N / 2 + (NN ≥ 6 ? 3N / 2 : 0) + (NN == 7 ? N : 0))
+        np = case_option(case, "solver.formulation") == "mixed" && has_pressure(el) ? round(Int, 3N) : 0
+        push!(info, "$(round(Int, N)) elements of $(element_label(el)) asked: ≈ $nn nodes, ≈ $(2nn + np) degrees of freedom" *
+                    (np > 0 ? " ($np pressure)" : ""))
         for (k, z) ∈ enumerate(case.layout.zones)
             push!(info, "$(z.name): $(round(Int, zs.N[k])) elements, h ≈ $(round(zs.h[k]; sigdigits=3)) m")
         end
@@ -410,6 +417,23 @@ function element_preview(case::Case)
               allowed=[string(k) for (k, x) ∈ pairs(get_elements()) if !mix || has_pressure(x)])
 end
 
+# the mesh's degrees of freedom: two displacement components per node (those not held by the sides and groups: free),
+# and with the mixed formulation the pressure's three per element (discontinuous, `P1disc`)
+function dofs_line(case::Case, m::TriMesh, xv, tri)
+    n    = 2length(m.x)
+    free = try
+        g = case_groups(case, xv, tri)
+        n - sum(h -> count(h), node_fixed(m, case_fixity(case), g.member, g.held))
+    catch
+        nothing                                              # groups the case cannot hold: the checks say why
+    end
+    line = "$n displacement degrees of freedom" * (isnothing(free) ? "" : " ($free free)")
+    if case_option(case, "solver.formulation") == "mixed" && has_pressure(m.element)
+        line *= ", $(3size(tri, 2)) pressure (3 per element): $(n + 3size(tri, 2)) in all"
+    end
+    return line
+end
+
 """
     mesh_preview(case) -> NamedTuple
 
@@ -418,6 +442,7 @@ the case's mesh (`case_mesh`) with its element's edge and bubble nodes, and its 
 """
 function mesh_preview(case::Case)
     xv, tri, zone, _ = case_mesh(case)
+    PFEMDraw.progress!("the element's nodes, the checks", 2, 3)
     el   = case_element(case)
     m    = TriMesh(xv, tri; element=el)
     ne   = size(tri, 2)
@@ -428,6 +453,7 @@ function mesh_preview(case::Case)
     zs   = zone_sizes(case)
     info = ["$ne elements, $(m.nv) vertices (particles), $(length(m.x)) nodes, $(ne * length(ip.ω)) quadrature points;" *
             " smallest angle $(round(min_angle(m); digits=1))°";
+            dofs_line(case, m, xv, tri);
             ["$(z.name): $(count(==(k), zone)) elements (asked $(round(Int, zs.N[k]))), h = $(round(zs.h[k]; sigdigits=3)) m"
              for (k, z) ∈ enumerate(case.layout.zones)]]
     return (; vertices=[collect(v) for v ∈ xv], triangles=[tri[:, e] for e ∈ 1:ne], edge=[collect(v) for v ∈ edge],

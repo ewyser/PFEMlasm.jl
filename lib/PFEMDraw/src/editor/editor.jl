@@ -30,6 +30,8 @@ order) with what `catalog` (a `Catalog`, or a `Dict` shaped like its TOML) offer
   are shown.
 - `cache`: the preview points and the checks, kept until what they depend on changes (`preview_points`, `checks`).
 - `status::Base.RefValue{String}`: the status line, which the geometry and the values report to as well.
+- PFEM: `job`: the mesh being made on another thread (`start_mesh!`): its task, the case's key and its start time;
+  `nothing` when none.
 - `confirm`: warnings shown, the next **Create…** goes through; `result`: the case after **Create…**, or `nothing`
   when cancelled; `finished`: whether the window should close.
 
@@ -63,6 +65,7 @@ Base.@kwdef mutable struct Editor
     confirm  :: Bool                                           = false
     result   :: Union{Nothing,Case}                            = nothing
     finished :: Bool                                           = false
+    job      :: Union{Nothing,NamedTuple}                      = nothing   # PFEM: the mesh being made (start_mesh!)
 end
 function Editor(c::Case; pages, catalog=nothing, check::Function=c -> default_check(c.layout), save::Function=default_save,
                 load::Function=load_case, mesh=nothing, element=nothing, boundary=nothing, title::AbstractString="PFEMDraw")
@@ -257,9 +260,61 @@ function generate_mesh!(e::Editor)
     m = try e.mesh(current_case(e)) catch err
         (; error=sprint(showerror, err))
     end
-    e.cache[:mesh] = (case_key(e; sides=false), m)
+    return mesh_done!(e, case_key(e; sides=false), m)
+end
+function mesh_done!(e::Editor, key, m)
+    e.cache[:mesh] = (key, m)
     e.status[] = haskey(m, :error) ? "Mesh not generated: $(m.error)" : "Mesh generated."
     return e
+end
+
+# PFEM: what a host reports while it works on a long call (the mesh), read by the window's progress bar
+const PROGRESS = Ref((; text="", k=0, n=0))
+"""
+    progress!(text, k=0, n=0)
+
+PFEM: a host reporting a stage of a long call (its `mesh(case)`) to the window: `text`, stage `k` of `n` (`n = 0`:
+their number unknown). The window shows it while it meshes on another thread (`start_mesh!`); elsewhere it costs
+nothing (one assignment).
+"""
+function progress!(text::AbstractString, k::Integer=0, n::Integer=0)
+    PROGRESS[] = (; text=String(text), k=Int(k), n=Int(n))
+    return nothing
+end
+"""
+    start_mesh!(editor)
+
+PFEM: **Generate mesh** in the window: the host's mesh of the edited case made on another thread, so that the window
+keeps drawing and shows its progress (`progress!`, polled by `poll_mesh!`); with Julia on one thread, at once
+(`generate_mesh!`). The case may be edited meanwhile: the mesh, kept with the case it was made of, is then out of date.
+"""
+function start_mesh!(e::Editor)
+    isnothing(e.job) || return e
+    Threads.nthreads() > 1 || return generate_mesh!(e)
+    c, key = current_case(e), case_key(e; sides=false)
+    progress!("starting", 0, 0)
+    task = Threads.@spawn try
+        e.mesh(c)
+    catch err
+        (; error=sprint(showerror, err))
+    end
+    e.job = (; task, key, t0=time())
+    e.status[] = "Meshing…"
+    return e
+end
+"PFEM: the mesh job's end, if it has ended (its mesh kept); called by the window while it runs."
+function poll_mesh!(e::Editor)
+    isnothing(e.job) && return e
+    istaskdone(e.job.task) || return e
+    job, e.job = e.job, nothing
+    return mesh_done!(e, job.key, fetch(job.task))
+end
+# PFEM: the job's state for a page: running, the stage, the fraction done (NaN: unknown), the seconds elapsed
+function job_json(e::Editor)
+    isnothing(e.job) && return (; running=false, text="", fraction=0.0, elapsed="")
+    p = PROGRESS[]
+    return (; running=true, text=p.text, fraction=p.n > 0 ? p.k / p.n : -1.0,
+              elapsed="$(round(time() - e.job.t0; digits=1)) s")
 end
 "PFEM: the host's description of the edited case's element (`editor.element`), cached until the case changes."
 function case_element(e::Editor)

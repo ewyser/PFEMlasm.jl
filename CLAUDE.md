@@ -161,6 +161,32 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   the same size: 0.5–0.8 s). Newton/direct is out of scope by the user's decision (GPU scaling), so the levers inside
   DR are a better preconditioner than Jacobi (needs a reference), the Hencky step, and `power_λmax`'s allocations.
   PFEMlasm's mixed outer loop (`relax!`: the pressure updated from the penalty's) is MILAMIN's Powell–Hestenes.
+- **A static load it cannot reach** (the user's report: the static plastic slump crept on for minutes near
+  g ≈ 3.4): `load!` halves the increment on a refused step and doubles it after an accepted one, up to `G/lstps` (it
+  jumped back to the next target, retrying a step too large each time); below `G/lstps/2^split` an error: no static
+  equilibrium beyond the gravity reached, use a dynamic analysis. Plus a warning once the secant stiffness
+  (Δg/Δmax|u|) falls below `soften = 0.3` of the first step's (after Bergan's current stiffness parameter, a stated
+  choice). Measured (`dump/limit/curve.jl`, `limit.png`, 80 steps, 12 min): no sharp limit; the stiffness ~1 until
+  g ≈ 2, then down to 0.22 at 3.56, the iterations per step ~2,000 → 3,000 → 13,000–60,000 past 3.3; the warning at
+  3.43.
+- **Meshing on another thread, with a progress bar** (asked for: the window lagged on dense meshes): `start_mesh!`
+  (the pages' Generate mesh) runs the host's `mesh` in `Threads.@spawn` (at once with one thread), `poll_mesh!` every
+  150 ms from the page (a QML `Timer`), `job_json` the stage; hosts report stages with `PFEMDraw.progress!(text, k, n)`
+  (PFEMlasm: the two triangulation passes, the nodes). Slump h = 0.15 (35k elements): 4.7 s triangulating, 0.4 s
+  nodes and checks, then 1.2 s building the canvas's 2.5 MB on the window's thread (not covered by the bar).
+- **Degrees of freedom** (asked for): the mesh info gives the displacement dofs (free ones: the sides and groups,
+  equal to the body's), and with mixed the pressure's 3 per element; `check_case` estimates them before meshing
+  (V ≈ N/2, edges ≈ 3N/2: within ~3%).
+- **Hencky step, measured** (`dump/perf/hencky.jl`, one thread): 265 ns per point, of which 78 ns rebuild
+  `bₙ = exp(2ϵₙ)` from the step's start strain, the same at every DR iteration of a step (cacheable per point, exact);
+  the rest is the push-forward's eigen (atan, cos, sin) and two logs (a closed-form 2×2 log via the invariants would
+  drop the trigonometry). Not done.
+- **Hydro-mechanics, scoped, not started**: refs `PFEM/hydromechanical/` (Leon Bal et al. 2022: PFEM, solid velocity
+  and water pressure, linear triangles with Fluid Pressure Laplacian stabilisation, monolithic Newton). Here: a
+  continuous pore pressure on the vertices (the particles, so a remesh needs no transfer), P2–P1 with T6/T7 (inf-sup
+  stable undrained, no stabilisation), effective stress into the return maps, the fluid mass balance in the residual,
+  DR on both fields (the risk: the two blocks' scaling); validation Terzaghi, Mandel. As ElastoPlasm's plan: a
+  standalone flow solve first, then the coupling.
 - **The greeting** (asked for: ElastoPlasm's `welcome_log`, "the whole procedure for the slump problem"):
   `welcome_log()` (`src/welcome.jl`, printed by `__init__`): `draw_case(slump_case())`, `run_case(case)`,
   `using GLMakie`, `video_window(<folder>/frames.jld2)`. **With GLMakie loaded, `draw_case` opens its window in

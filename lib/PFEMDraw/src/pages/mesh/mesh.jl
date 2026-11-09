@@ -67,7 +67,8 @@ function page_json(::MeshPage, e)
     err = haskey(el, :error) ? el.error : ""
     element = haskey(el, :error) ? nothing : el
     state, info = mesh_state(e)
-    return (; choices, index, error=err, element, state, info, zones, sizing=sizing_json(v), formulation=formulation_json(v))
+    return (; choices, index, error=err, element, state, info, zones, sizing=sizing_json(v), formulation=formulation_json(v),
+              job=job_json(e))
 end
 # PFEM: the element option's values offered (their indices): those the host's element description allows (`allowed`,
 # e.g. for the formulation picked), else all
@@ -112,6 +113,7 @@ function sizing_json(v::Values)
 end
 # the mesh's state (`none`, `stale`, `error`, `ready`) and what to say of it
 function mesh_state(e)
+    isnothing(e.job) || return ("meshing", "Meshing…")
     m = case_mesh(e)
     return isnothing(m) ? ("none", "No mesh yet: Generate mesh.") :
            haskey(m, :stale) ? ("stale", "The case changed since the mesh was generated: Generate mesh again.") :
@@ -178,7 +180,8 @@ function editor_zone_areas(e)
 end
 
 function page_calls(::MeshPage)
-    return (; generate_mesh = act(e -> generate_mesh!(e)),
+    return (; generate_mesh = act(e -> start_mesh!(e)),
+              mesh_poll     = act(e -> poll_mesh!(e)),
               set_element  = act((e, j) -> set_option!(e.values, element_option(), element_choices(e)[julia_index(j)])),
               set_elements = act((e, k, text) -> set_prop!(e.values, e.geometry.regions[julia_index(k)].id, elements_field(), text)),
               set_sizing   = act((e, j) -> set_option!(e.values, sizing_option(), julia_index(j))),

@@ -167,6 +167,17 @@ const P = PFEMlasm
         load!(Bs; G=10.0, lstps=2, after=(B, s) -> push!(steps, s.step))
         @test steps == [0, 1, 2]
     end
+    @testset "loaded by held displacements only: pure shear of a box, free slip" begin
+        xv, tri = rectangle_triangles((2.0, 1.0), (6, 3))
+        box(x) = SVector(x[1] < 1e-9 || x[1] > 2.0 - 1e-9, x[2] < 1e-9 || x[2] > 1.0 - 1e-9)
+        Bp = Body(TriMesh(xv, tri), VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; fixed=box)
+        ε  = 1.0e-4                                                    # held components only; the inside starts at 0
+        Δu = [SVector(-ε * (x[1] - 1.0), ε * (x[2] - 0.5)) .* Bp.fixed[n] for (n, x) ∈ enumerate(Bp.mesh.x)]
+        it, ok = relax!(Bp, SVector(0.0, 0.0); guess=Δu)
+        @test ok && it > 0
+        @test maximum(n -> norm(Bp.u[n] - SVector(-ε * (xv[n][1] - 1.0), ε * (xv[n][2] - 0.5))), eachindex(xv)) < 1e-6 * ε
+        @test all(t -> isapprox(get_τII(t), 2G * ε; rtol=1e-3), Bp.τ)  # Hencky: log(1 ± ε) ≈ ±ε to 1e-4
+    end
     @testset "mixed T7/P1disc: column at ν = 0.4999, and P1 projection" begin
         Km, Gm = get_elastic_moduli(1.0e7, 0.4999)
         xv, tri = rectangle_triangles((1.0, 8.0), (1, 8))

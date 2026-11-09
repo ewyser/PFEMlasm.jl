@@ -442,7 +442,9 @@ quadrature point (`residual!`), or with `diverged[]` set if `‖r‖` exceeds `d
 iterate (checked every `ncheck` iterations): a load step too large makes the material slide, the residual jumping to
 ~30 times its start and staying there, often without inverting an element (T6straight, `CLAUDE.md`). With `mixed`, the mixed formulation's inner solve at its pressure `mixed.π`. With
 `dynamic`, an implicit time step (`residual!`); the residual's scale is then also the out-of-balance at `Δu = 0`, so that
-a step with no gravity (a body moving at `vₙ`) has one.
+a step with no gravity (a body moving at `vₙ`) has one. Neither gravity nor inertia (a body loaded only by held
+components given non-zero values in `Δu`, which DR leaves as they start): the scale is the residual of those values
+alone, the rest of `Δu` at zero, a stated choice.
 """
 function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2}, g::SVector{2,T2}, ϵ, τ, ϵp, J;
                 tol::Real=1.0e-9, itmax::Int=1_000_000, c_cfl::Real=0.98, c_damp::Real=0.9, ncheck::Int=10, nλ::Int=500,
@@ -458,6 +460,10 @@ function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2}, g::S
     if dynamic !== nothing                                   # the step's own scale: also the inertia of vₙ (no gravity)
         res!(r, zero(Δu))                                    # at Δu = 0, whatever the starting iterate
         nf = max(nf, sqrt(sum(y -> sum(abs2, y), r)))
+    end
+    if iszero(nf)                                            # loaded only by held displacements (the start's values on
+        res!(r, [Δu[n] .* B.fixed[n] for n ∈ 1:nn])          # the held components): the scale is the force they need,
+        nf = sqrt(sum(y -> sum(abs2, y), r))                 # their values alone against a body otherwise at rest
     end
     λg     = maximum(n -> maximum(rs[n] ./ dg[n]), 1:nn)
     rmax   = T2(Inf)

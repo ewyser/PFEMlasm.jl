@@ -379,7 +379,7 @@ const P = PFEMlasm
     @testset "the greeting: the slump from its case to its video" begin
         io = IOBuffer(); welcome_log(; io); w = String(take!(io))
         @test all(occursin(w), ("draw_case(slump_case())", "run_case(case)", "using GLMakie", "video_window("))
-        @test findfirst("draw_case", w)[1] < findfirst("using GLMakie", w)[1]                 # the drawing window first
+        @test findfirst("draw_case", w)[1] < findfirst("using GLMakie", w)[1]                 # in the procedure's order
     end
 
     @testset "a run recorded: frames for a video" begin

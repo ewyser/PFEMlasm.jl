@@ -47,7 +47,7 @@ function quadrature_field(B::Union{Body,Frame}, name::Symbol)
 end
 
 """
-    recover(B, v; smooth=true) -> Matrix{T2}
+    recover(B, v; smooth=true, mean=false) -> Matrix{T2}
 
 The values of the quadrature-point field `v` (`NQ × elements`) at each element's six quadratic nodes (corners 1–3, edge
 nodes 4–6, the midpoints for a `T3Element`), `6 × elements`: per element, the least-squares fit of the quadratic triangle
@@ -55,11 +55,19 @@ nodes 4–6, the midpoints for a `T3Element`), `6 × elements`: per element, the
 element; for the 3-point rule of a `T3Element`, the linear fit (exact for a linear `v`). With `smooth`, the values
 of a node shared by elements are averaged, weighted by the elements' areas, so the field is continuous across the mesh.
 A stated choice for display: the nodal recovery of Zienkiewicz & Zhu (1992) fits over a patch of elements instead.
+With `mean`, each element's six values are its quadrature values' mean (weighted by `dΩ`): one value per element, as
+a finite-difference cell's, the usual display of a field localised in bands one element wide (no fit, no overshoot;
+`smooth` is then ignored).
 """
-function recover(B::Union{Body{T2},Frame{T2}}, v::AbstractMatrix; smooth::Bool=true) where {T2}
+function recover(B::Union{Body{T2},Frame{T2}}, v::AbstractMatrix; smooth::Bool=true, mean::Bool=false) where {T2}
     ip = quadrature_rule(B.mesh.element, T2)
     NQ = length(ip.ω)
     size(v, 1) == NQ || throw(ArgumentError("recover: v must be $NQ × elements, got $(size(v))"))
+    if mean                                                  # one value per element: its quadrature values' mean
+        geo = Geometry(B.mesh)
+        m   = [sum(geo.dΩ[q, e] * v[q, e] for q ∈ 1:NQ) / sum(view(geo.dΩ, :, e)) for e ∈ axes(v, 2)]
+        return repeat(permutedims(m), 6)
+    end
     if NQ ≥ 6
         A = [p2_shape(ip.ξ[q], ip.η[q])[a] for q ∈ 1:NQ, a ∈ 1:6]
         P = pinv(A)                                          # 6 × NQ: the least-squares fit's node values
@@ -156,7 +164,7 @@ end
 
 """
     plot_field(B, v; smooth=true, edges=true, colormap=:viridis, colorrange=automatic, title="", label="") -> Figure
-    plot_field!(ax, B, v; smooth=true, edges=true, log=false, kwargs...) -> the mesh plot (for a `Colorbar`)
+    plot_field!(ax, B, v; smooth=true, mean=false, edges=true, log=false, kwargs...) -> the mesh plot (for a `Colorbar`)
 
 The field `v` over the body's mesh, as FEMTools draws its fields (Makie's `mesh!` with the values at the vertices, no
 shading): `v` a name (`quadrature_field`: `:p`, `:σzz`, `:ϵp`, …) or a quadrature-point matrix (`NQ × elements`),
@@ -182,14 +190,16 @@ Draw the field into the Makie axis `ax`; see `plot_field`.
 function plot_field! end
 
 """
-    plot_fields(B, names; title="", size, ranges=Dict(), limits=nothing, logscale=[], raw=[], edges=true) -> Figure
+    plot_fields(B, names; title="", size, ranges=Dict(), limits=nothing, logscale=[], raw=[], mean=[], edges=true) -> Figure
 
 Several quantities of `get_quantities()` side by side on the deformed mesh of a body or a recorded `Frame`, each with
 its colour bar in its unit (the figure `plot_steps` shows and saves, a frame of `animate_frames`); `ranges` a colour
 range by quantity (in its shown unit), `limits` the axes' `(x0, x1, z0, z1)`, `logscale` the quantities on a log colour
 scale (`plot_field!`'s `log`), `raw` those drawn per element (`plot_field!`'s `smooth = false`: each element's own fit
 of its quadrature values, not averaged at the nodes, so a jump across elements, such as the pressure in a shear band
-one or two elements wide, is kept rather than smeared, along with each element's own overshoots), `edges` whether the
+one or two elements wide, is kept rather than smeared, along with each element's own overshoots), `mean` those drawn
+as one colour per element, its quadrature values' mean (`recover`'s `mean`: the usual display of a localised field,
+no overshoot), `edges` whether the
 elements' outlines are drawn (on a fine mesh they hide narrow features: the bands show without them even smoothed).
 Needs a Makie backend loaded.
 """

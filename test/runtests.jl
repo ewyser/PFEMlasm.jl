@@ -156,6 +156,9 @@ const P = PFEMlasm
             w6 = recover(Bf, v; smooth)
             @test maximum(abs(w6[k, e] - f(Bf.mesh.x[Bf.mesh.e2n[k, e]])) for k ∈ 1:6, e ∈ axes(w6, 2)) < 1e-10
         end
+        wm = recover(Bf, v; mean=true)                          # one value per element, the field's mean over it:
+        mid(e) = sum(f((Bf.mesh.x[Bf.mesh.e2n[i, e]] + Bf.mesh.x[Bf.mesh.e2n[mod1(i + 1, 3), e]]) / 2) for i ∈ 1:3) / 3
+        @test all(e -> all(==(wm[1, e]), wm[:, e]) && isapprox(wm[1, e], mid(e); atol=1e-10), axes(wm, 2))   # exact for a quadratic
         pts, faces, c = field_triangles(Bf.mesh, recover(Bf, v))
         ne = size(Bf.mesh.e2n, 2)
         @test length(pts) == 6ne && size(faces) == (4ne, 3)

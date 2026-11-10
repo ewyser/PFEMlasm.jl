@@ -91,13 +91,13 @@ function load_frames(file::AbstractString)
 end
 
 """
-    animate_frames(file; what=[:p, :ϵp], out=<file>.mp4, framerate=10, size, limits, ranges, logscale=[], raw=[], edges=true) -> String
+    animate_frames(file; what=[:p, :ϵp], out=<file>.mp4, framerate=10, size, limits, ranges, logscale=[], raw=[], mean=[], edges=true) -> String
 
 A video of the frames `record_frames` wrote into `file`: the quantities `what` (`get_quantities`) side by side on the
 frame's mesh, as `plot_fields` draws them, each with one colour range over all frames (so that a colour means the same
 throughout; symmetric about zero for a signed quantity; `ranges` sets some, by quantity, in its shown unit; for one in
 `logscale`, a log colour scale, by default the three decades below its largest value, lower values in its lowest
-colour; for one in `raw`, drawn per element, not smoothed: `plot_fields`) and the axes fixed to `limits` (`(x0, x1, z0, z1)` [m]; by
+colour; for one in `raw`, drawn per element, not smoothed, and for one in `mean`, one colour per element: `plot_fields`) and the axes fixed to `limits` (`(x0, x1, z0, z1)` [m]; by
 default the extent of all frames with a 3% margin), titled with the
 step and the gravity or the time. The format follows `out`'s extension (`.mp4`, `.gif`, … what Makie's `record`
 writes). Returns `out`. Needs a Makie backend loaded (`using CairoMakie` or `GLMakie`).
@@ -112,12 +112,13 @@ Frame `k` of a recorded run (`record_frames`) drawn as `plot_fields` draws a bod
 function plot_frame end
 
 """
-    video_window(file; what=[:p, :ϵp], framerate=10, show=true, logscale=[], raw=[], edges=true) -> Figure
+    video_window(file; what=[:p, :ϵp], framerate=10, show=true, logscale=[], raw=[], mean=[], edges=true) -> Figure
 
 A window to make the video of a recorded run (`record_frames`'s `file`), drawing what the video will show: the frame
 (a slider, ◀ ▶, Play), the quantities (a checkbox each, `get_quantities`), each one's colour range (typed in its shown
-unit, or over all frames), scale (linear, or log: `logscale` at the start) and drawing (smoothed across elements, or
-per element: `raw` at the start; per element keeps a jump such as a shear band's pressure), the elements' edges (on or
+unit, or over all frames), scale (linear, or log: `logscale` at the start) and drawing (a menu: smoothed across elements;
+per element, each element's own fit, `raw` at the start; element mean, one colour per element, `mean` at the start: both
+keep a jump such as a shear band's pressure), the elements' edges (on or
 off for all panels: `edges` at the start), the extent (drawn on the plot: drag a box to zoom in, scroll to zoom, right-drag to pan,
 the panels together; or typed; **Fit all frames**), and **Save video** (`mp4` or `gif`, the frame rate): `animate_frames`
 with these, into `video.<format>` beside `file`. Needs an interactive Makie backend (`using GLMakie`); with

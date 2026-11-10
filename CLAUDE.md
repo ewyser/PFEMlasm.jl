@@ -250,7 +250,10 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   outlines were what hid the bands** (an element ~8 px at the full extent); without them the bands show even smoothed,
   and per element sharper but with each element's overshoots (spikes where a P2 fit of 7 points overshoots). The dot
   plot (`compare.jl`) drew each quadrature point's own value, no fit and no outlines. Defaults unchanged (smoothed,
-  edges on).
+  edges on). **Element mean** (`mean`, `recover(…; mean=true)`: each element one colour, its quadrature values' mean
+  weighted by `dΩ`), the usual display of a localised field (a finite-difference cell's value; asked for after
+  "per element" showed overshoots): no spike, the bands as strips (`dump/popov/p_zoom_modes.png`). The window's
+  "per element" toggle became a **drawing** menu (smoothed / per element / element mean) for the quantity picked.
 - **`run!` logs by default** (asked for: "no logs are shown" in the dynamic stage, unlike `load!`): `verbose=true`,
   one line per step (time reached of `t_end`, Δt, iterations, wall time, vmax), per refused step and per remesh;
   `run_case` says when the dynamics start.

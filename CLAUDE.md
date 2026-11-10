@@ -192,6 +192,25 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   d/l = 0.1, which the elastica ignores; AMPLE's own curve also ends near 0.82). **A trap met on the way:** a node picked by position after loading is another node (the mesh moves
   with the body): pick the monitored node before `load!`.
 
+- **Hydro-mechanics, saturated, implicit u–p on DR** (the user's choice, 2026-11-10; plan
+  `~/.claude/plans/i-remembered-that-we-woolly-cook.md`: 1 Darcy flow, 2 consolidation, 3 cases, 4 dynamics; unsaturated
+  later). Solver grounded in Duretz et al. (2026, GMD 19:5343, §7.2: the fluid pressure relaxed with its own
+  pseudo-time step and damping inside the DR iterations); PFEM references Liu et al. (2024, CMAME 427:117013, explicit
+  v–w SPFEM; its benchmarks are later targets) and Wang et al. (2023, N-PFEM, drained/undrained). An earlier reply cited
+  "Leon Bal et al. 2022" in `refs/PFEM/hydromechanical`: it is not there. Implicit in time: `Kw` sets no time-step
+  limit (an explicit scheme's pore-pressure waves and diffusion do), only the physics (storage `n/Kw`) and DR's
+  iterations (to be measured in step 2).
+  - **Step 1, Darcy flow on a rigid skeleton (`src/solver/hydro.jl`):** `Darcy` (porosity and conductivity per
+    quadrature point, `Kw`, `ρw`, drained vertices), `darcy_residual!` (backward Euler, the pseudo-transient sign),
+    `darcy!` (each step by `dyrel!` on a scalar field: the Jacobi diagonal and a Gershgorin bound of the linear
+    operator). The pore pressure lives on the **vertices** (the particles), linear per element (Taylor–Hood with step
+    2's quadratic displacement); its functions are the corner linear functions interpolated by the element's own basis
+    (`p1_weights`: 1 at the corner, ½ at its edge nodes, ⅓ at the bubble), exact on T3/T6/T7, straight or curved
+    (checked to 1e-16). Conductivity `k` [m/s] with the mobility `k/(ρw g₀)`, `g₀ = 9.81` whatever the body force.
+    Checked (`dump/hydro/darcy_check.jl`, `darcy_check.png`; `darcy_dt.jl`): diffusion out of a drained top within
+    0.1–0.5% of the series solution, the error Δt's (first order: 0.42, 0.20, 0.098, 0.046% for ΔT halved), T6 = T7;
+    hydrostatic under gravity to 2e-4 Pa of 98 kPa; ~230–370 DR iterations per step (10–20 elements).
+
 ## Plots of a run (`get_quantities`, `plot_steps`, `record_frames`)
 
 - `get_quantities()` (`src/post/field.jl`), as ElastoPlasm's `quantities()`: per key (`p`, `σxx`, `σzz`, `σxz`, `ϵp`,

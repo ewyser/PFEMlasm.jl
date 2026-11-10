@@ -170,6 +170,27 @@ const P = PFEMlasm
         load!(Bs; G=10.0, lstps=2, after=(B, s) -> push!(steps, s.step))
         @test steps == [0, 1, 2]
     end
+    @testset "Darcy flow on a rigid skeleton (hydro step 1)" begin
+        for el ∈ (T3Element(), T6Element(), T7Element())          # P1 from the element's basis: exact corner functions
+            m  = TriMesh(rectangle_triangles((2.0, 1.0), (2, 1))...; element=el)
+            ip = P.quadrature_rule(el, Float64)
+            W  = p1_weights(Val(size(m.e2n, 1)), Float64)
+            @test all(q -> W * Geometry(m).N[q] ≈ SVector(1 - ip.ξ[q] - ip.η[q], ip.ξ[q], ip.η[q]), eachindex(ip.ω))
+        end
+        H, p0, n, k, Kw = 10.0, 1.0e4, 0.3, 1.0e-4, 1.0e7          # diffusion out of a drained top: Terzaghi's series
+        c  = k * Kw / (n * 1000.0 * 9.81)
+        series(ζ, T) = sum(2p0 / M * sin(M * ζ / H) * exp(-M^2 * T) for M ∈ (π * (2j + 1) / 2 for j ∈ 0:400))
+        m  = TriMesh(rectangle_triangles((1.0, H), (1, 20))...; element=T6Element())
+        top(x) = x[2] > H - 1e-9
+        pw = fill(p0, m.nv)
+        darcy!(pw, m, Darcy(m; n, k, Kw, drained=top); t_end=0.2H^2 / c, Δt=0.002H^2 / c, g=SVector(0.0, 0.0))
+        z  = getindex.(m.x[1:m.nv], 2)
+        @test maximum(abs.(pw .- series.(H .- z, 0.2))) < 2.0e-3 * p0       # measured 7.5e-4 (Δt's: first order)
+        pw = zeros(m.nv)                                                       # gravity, incompressible: hydrostatic
+        darcy!(pw, m, Darcy(m; n, k, Kw=Inf, drained=top); t_end=1.0, Δt=1.0)
+        @test maximum(abs.(pw .- 1000 * 9.81 .* (H .- z))) < 1.0e-6 * 1000 * 9.81 * H
+    end
+
     @testset "loaded by held displacements only: pure shear of a box, free slip" begin
         xv, tri = rectangle_triangles((2.0, 1.0), (6, 3))
         box(x) = SVector(x[1] < 1e-9 || x[1] > 2.0 - 1e-9, x[2] < 1e-9 || x[2] > 1.0 - 1e-9)

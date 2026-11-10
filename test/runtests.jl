@@ -191,6 +191,27 @@ const P = PFEMlasm
         @test maximum(abs.(pw .- 1000 * 9.81 .* (H .- z))) < 1.0e-6 * 1000 * 9.81 * H
     end
 
+    @testset "consolidation: Terzaghi, undrained then draining (hydro step 2)" begin
+        H, q, n, k = 10.0, 1.0e4, 0.3, 1.0e-5                       # E = 10 MPa, ν = 0: M = E; incompressible fluid
+        Kt, Gt = get_elastic_moduli(1.0e7, 0.0)
+        M  = Kt + 4Gt / 3
+        cv = k / (1000 * 9.81) * M
+        series(ζ, T) = sum(2q / m * sin(m * ζ / H) * exp(-m^2 * T) for m ∈ (π * (2j + 1) / 2 for j ∈ 0:400))
+        mesh = TriMesh(rectangle_triangles((1.0, H), (1, 10))...; element=T7Element())
+        Bt = Body(mesh, VonMises{Float64,2}(Gt, Kt, 0.0, 1e12, 1e12), 2000.0; fixed=x -> SVector(x[1] < 1e-9 || x[1] > 1 - 1e-9, x[2] < 1e-9))
+        F  = [x[2] > H - 1e-9 ? SVector(0.0, -q * (i ≤ Bt.mesh.nv ? 1 / 6 : 4 / 6)) : SVector(0.0, 0.0)
+              for (i, x) ∈ enumerate(Bt.mesh.x)]                     # q on the top edge, consistent nodal forces
+        d  = Darcy(Bt.mesh; n, k, Kw=Inf, drained=x -> x[2] > H - 1e-9)
+        pw = zeros(Bt.mesh.nv)
+        z  = getindex.(Bt.mesh.x[1:Bt.mesh.nv], 2)
+        @test_throws ArgumentError consolidate!(Body(TriMesh(rectangle_triangles((1.0, H), (1, 2))...; element=T6Element()),
+                                                     vm, 2000.0), d, zeros(3); t_end=1.0, Δt=1.0)
+        consolidate!(Bt, d, pw; t_end=1e-4 * H^2 / cv, Δt=1e-4 * H^2 / cv, force=F)
+        @test isapprox(pw[argmin(z)], q; rtol=1e-3)                   # undrained: the water takes the load (B = 1)
+        consolidate!(Bt, d, pw; t_end=0.2 * H^2 / cv, Δt=0.02 * H^2 / cv, force=F)
+        @test maximum(abs.(pw .- series.(H .- z, 0.2 + 1e-4))) < 0.02q   # coarse in space and time; ~0.15% at 20 elements, ΔT = 0.002
+    end
+
     @testset "loaded by held displacements only: pure shear of a box, free slip" begin
         xv, tri = rectangle_triangles((2.0, 1.0), (6, 3))
         box(x) = SVector(x[1] < 1e-9 || x[1] > 2.0 - 1e-9, x[2] < 1e-9 || x[2] > 1.0 - 1e-9)

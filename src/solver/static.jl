@@ -249,7 +249,7 @@ struct Mixed{T2}
 end
 
 """
-    residual!(r, B, geo, Δu, g, ϵ, τ, ϵp, J; plastic=false, inverted=Ref(false), mixed=nothing, force=nothing) -> r
+    residual!(r, B, geo, Δu, g, ϵ, τ, ϵp, J; plastic=false, inverted=Ref(false), mixed=nothing, force=nothing, pore=nothing) -> r
 
 The out-of-balance force `r = fᵉˣᵗ − fⁱⁿᵗ` of each node for the displacement increment `Δu` over the load step, on the
 step's start configuration `geo`. At each quadrature point: `ΔF = I + Σₐ Δuₐ ⊗ ∇Nₐ`, the elastic step from the step's
@@ -258,7 +258,8 @@ start (`elastic_step`: the Hencky push-forward of the stored strain, or the hypo
 (`det F`); `fⁱⁿᵗₐ = ∫ σ ∇ₓNₐ dΩ` on the current configuration, with the Cauchy stress `σ = τ/J`, the current
 gradient `∇ₓN = ∇N ΔF⁻¹` and volume `dΩ = det ΔF dΩₙ` from the step's start (`geo`, fixed during the iterations);
 `fᵉˣᵗₐ = ∫ ρ g Nₐ dΩ` with `ρ = ρ₀/J`, plus `force[a]` if given (nodal forces [N/m], dead loads: a case's `force`
-groups, `node_force`). (Pulled back to the step's start, the same integral is `∫ P̂ ∇N dΩₙ` with
+groups, `node_force`). With `pore`, a pore pressure per vertex [Pa] (linear in each element, `p1_weights`): the stress
+`τ` is then the effective stress, and `fⁱⁿᵗ` uses the total `σ' − pw I` (saturated, Biot coefficient 1; `hydro.jl`). (Pulled back to the step's start, the same integral is `∫ P̂ ∇N dΩₙ` with
 `P̂ = τ ΔF⁻ᵀ/Jₙ`, as ElastoPlasm's `dr_fint` writes it.) Components held fixed get `r = 0`. If `Δu`
 inverts a quadrature point (`det ΔF ≤ 0`, where the Hencky strain has no logarithm), `inverted[]` is set and `r` is
 NaN: the increment is too large for the step's start mesh.
@@ -275,7 +276,7 @@ given, holds the buffers (`residual_work`), so that repeated calls allocate noth
 """
 function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2,NN,NQ,L}, Δu, g::SVector{2,T2}, ϵ, τ, ϵp, J;
                    plastic::Bool=false, inverted::Base.RefValue{Bool}=Ref(false), mixed=nothing,
-                   dynamic=nothing, work=nothing, force=nothing) where {T2,NN,NQ,L}
+                   dynamic=nothing, work=nothing, force=nothing, pore=nothing) where {T2,NN,NQ,L}
     e2n = B.mesh.e2n
     ne  = size(e2n, 2)
     fe, bad = work === nothing ? residual_work(geo, ne) : work
@@ -296,12 +297,14 @@ function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2,NN,NQ
         end
         bad[e] && continue
         if mixed !== nothing                                 # the element's pressure replaces the trial pressure
-            pt = ntuple(q -> law_pressure(B.law, τ[q, e], J[q, e]), Val(NQ))
+            pf = pore === nothing ? ntuple(q -> zero(T2), Val(NQ)) :      # with a pore pressure, the element's pressure
+                 ntuple(q -> pore_law(B.law, pore, e2n, geo, e, q, J[q, e]), Val(NQ))   # is the total: effective + pore
+            pt = ntuple(q -> law_pressure(B.law, τ[q, e], J[q, e]) + pf[q], Val(NQ))
             ps = mixed_pressure(geo, e, ntuple(q -> mixed.π[q, e], Val(NQ)), pt, ntuple(q -> mixed.pn[q, e], Val(NQ)),
                                 ntuple(q -> B.cmp[q, e].Kc, Val(NQ)), mixed.γ)
             for q ∈ 1:NQ
                 mixed.pt[q, e], mixed.ps[q, e] = pt[q], ps[q]
-                τ[q, e] = with_pressure(B.law, τ[q, e], ps[q], J[q, e])
+                τ[q, e] = with_pressure(B.law, τ[q, e], ps[q] - pf[q], J[q, e])   # the effective part, for the return map
             end
         end
         for q ∈ 1:NQ                                         # the return map, then the element's forces
@@ -310,7 +313,11 @@ function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2,NN,NQ
                 ϵ[q, e], τ[q, e], ϵpq = plastic_step(B.law, ϵ[q, e], τ[q, e], ϵpq, B.cmp[q, e], J[q, e])
             end
             ϵp[q, e] = ϵpq
-            σ   = get_tensor(τ[q, e], Val(2)) / J[q, e]      # the Cauchy stress
+            σ   = get_tensor(τ[q, e], Val(2)) / J[q, e]      # the Cauchy stress (effective, with a pore pressure)
+            if pore !== nothing                              # the total stress: σ' − pw I, pw linear on the corners
+                Pw = SVector{3,T2}(pore[e2n[1, e]], pore[e2n[2, e]], pore[e2n[3, e]])
+                σ -= dot(p1_weights(Val(NN), T2) * geo.N[q], Pw) * I
+            end
             ∇ₓN = geo.∇N[q, e] * inv(ΔFs[q])                 # ∂Nₐ/∂x on the current configuration
             dΩ  = det(ΔFs[q]) * geo.dΩ[q, e]                  # the current volume of the point
             ρ   = B.ρ₀[q, e] / J[q, e]

@@ -242,6 +242,15 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   `video_window` and passed to `animate_frames`. A case file still setting it loads (an unknown option is ignored). Default
   range the three decades below the largest value (`log_range`); values below it (ϵp = 0 where nothing yielded) get the
   lowest colour (clamped, Makie's `colorscale=log10`). Checked in GLMakie: ϵp 1.4e-4…0.14, toggled back to linear.
+- **Per-element fields and element edges** (asked for after the slump comparison's dot plot showed pressure drops in
+  the shear bands that the package's plots did not): `raw` (quantities drawn per element: `recover(…; smooth=false)`,
+  each element's own P2 fit, not averaged at the nodes) and `edges` (the elements' outlines) in `plot_fields`,
+  `animate_frames`, `video_window` (a "per element" toggle for the quantity picked, an "element edges" toggle for all
+  panels; Save video passes both). Found on the slump's last frame (`dump/popov/p_zoom_compare.png`): **the white
+  outlines were what hid the bands** (an element ~8 px at the full extent); without them the bands show even smoothed,
+  and per element sharper but with each element's overshoots (spikes where a P2 fit of 7 points overshoots). The dot
+  plot (`compare.jl`) drew each quadrature point's own value, no fit and no outlines. Defaults unchanged (smoothed,
+  edges on).
 - **`run!` logs by default** (asked for: "no logs are shown" in the dynamic stage, unlike `load!`): `verbose=true`,
   one line per step (time reached of `t_end`, Δt, iterations, wall time, vmax), per refused step and per remesh;
   `run_case` says when the dynamics start.

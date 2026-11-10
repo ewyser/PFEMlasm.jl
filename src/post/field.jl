@@ -182,12 +182,16 @@ Draw the field into the Makie axis `ax`; see `plot_field`.
 function plot_field! end
 
 """
-    plot_fields(B, names; title="", size, ranges=Dict(), limits=nothing, logscale=[]) -> Figure
+    plot_fields(B, names; title="", size, ranges=Dict(), limits=nothing, logscale=[], raw=[], edges=true) -> Figure
 
 Several quantities of `get_quantities()` side by side on the deformed mesh of a body or a recorded `Frame`, each with
 its colour bar in its unit (the figure `plot_steps` shows and saves, a frame of `animate_frames`); `ranges` a colour
 range by quantity (in its shown unit), `limits` the axes' `(x0, x1, z0, z1)`, `logscale` the quantities on a log colour
-scale (`plot_field!`'s `log`). Needs a Makie backend loaded.
+scale (`plot_field!`'s `log`), `raw` those drawn per element (`plot_field!`'s `smooth = false`: each element's own fit
+of its quadrature values, not averaged at the nodes, so a jump across elements, such as the pressure in a shear band
+one or two elements wide, is kept rather than smeared, along with each element's own overshoots), `edges` whether the
+elements' outlines are drawn (on a fine mesh they hide narrow features: the bands show without them even smoothed).
+Needs a Makie backend loaded.
 """
 function plot_fields end
 

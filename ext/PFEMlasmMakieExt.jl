@@ -2,7 +2,7 @@ module PFEMlasmMakieExt
 
 using PFEMlasm, Makie
 
-function PFEMlasm.plot_field!(ax, B::Union{PFEMlasm.Body,PFEMlasm.Frame}, v; smooth::Bool=true, edges::Bool=true,
+function PFEMlasm.plot_field!(ax, B::Union{PFEMlasm.Body,PFEMlasm.Frame}, v; smooth::Bool=true, mean::Bool=false, edges::Bool=true,
                              log::Bool=false, kwargs...)
     if v isa Symbol                                          # a quantity: shown in its unit, with its colour map
         Q = get_quantities()[v]
@@ -12,7 +12,7 @@ function PFEMlasm.plot_field!(ax, B::Union{PFEMlasm.Body,PFEMlasm.Frame}, v; smo
     else
         q = v
     end
-    pts, faces, c  = field_triangles(B.mesh, recover(B, q; smooth))
+    pts, faces, c  = field_triangles(B.mesh, recover(B, q; smooth, mean))
     if log                                                   # a log scale: the values below its range's lower bound
         lo = haskey(kwargs, :colorrange) ? kwargs.colorrange[1] : log_range(maximum(c))[1]   # (zero, negative) get
         kwargs = (; colorrange=(lo, max(maximum(c), 10lo)), kwargs..., colorscale=log10)    # its lowest colour
@@ -54,7 +54,7 @@ end
 
 function PFEMlasm.plot_fields(B::Union{PFEMlasm.Body,PFEMlasm.Frame}, names; title::AbstractString="", size=nothing,
                               ranges=Dict{Symbol,Any}(), limits=nothing, logscale=Symbol[], raw=Symbol[],
-                              edges::Bool=true)
+                              mean=Symbol[], edges::Bool=true)
     x0, x1, z0, z1 = something(limits, extent(B))
     W, H = x1 - x0, z1 - z0
     nc  = length(names) ≤ 3 ? length(names) : 2              # panels per row
@@ -62,7 +62,7 @@ function PFEMlasm.plot_fields(B::Union{PFEMlasm.Body,PFEMlasm.Frame}, names; tit
     pw  = 620
     ph  = round(Int, clamp(pw * H / max(W, eps()), 200, 700)) + 90
     fig = Figure(; size=something(size, (nc * (pw + 90), nr * ph + 40)))
-    return draw_fields!(fig, B, names; title, ranges, limits, logscale, raw, edges)
+    return draw_fields!(fig, B, names; title, ranges, limits, logscale, raw, mean, edges)
 end
 
 # the extent of a body's or a frame's vertices: (x0, x1, z0, z1)
@@ -83,19 +83,20 @@ end
 
 function PFEMlasm.animate_frames(file::AbstractString; what=[:p, :ϵp], out=replace(file, r"\.jld2$" => "") * ".mp4",
                                  framerate::Integer=10, size=nothing, limits=nothing, ranges=Dict{Symbol,Any}(),
-                                 logscale=Symbol[], raw=Symbol[], edges::Bool=true)
+                                 logscale=Symbol[], raw=Symbol[], mean=Symbol[], edges::Bool=true)
     frames = load_frames(file)
     isempty(frames) && throw(ArgumentError("animate_frames: no frame in $file"))
     what   = Symbol.(collect(what))
     logscale = Symbol.(collect(logscale))
     raw    = Symbol.(collect(raw))
+    mean   = Symbol.(collect(mean))
     ranges = Dict{Symbol,Any}(v => get(ranges, v, auto_range(frames, v; log=v ∈ logscale)) for v ∈ what)
     limits = something(limits, frames_extent(frames))
-    f1     = plot_fields(frames[1], what; ranges, limits, size, logscale, raw, edges)
+    f1     = plot_fields(frames[1], what; ranges, limits, size, logscale, raw, mean, edges)
     fig    = Figure(; size=Makie.size(f1.scene))              # each frame redrawn into one figure of that size
     record(fig, out, eachindex(frames); framerate) do k
         empty!(fig)
-        draw_fields!(fig, frames[k], what; title=frame_title(frames[k]), ranges, limits, logscale, raw, edges)
+        draw_fields!(fig, frames[k], what; title=frame_title(frames[k]), ranges, limits, logscale, raw, mean, edges)
     end
     return out
 end
@@ -120,15 +121,15 @@ end
 
 # plot_fields' panels drawn into a figure
 function draw_fields!(fig, B, names; title="", ranges=Dict{Symbol,Any}(), limits=nothing, logscale=Symbol[], raw=Symbol[],
-                      edges::Bool=true)
+                      mean=Symbol[], edges::Bool=true)
     nc = length(names) ≤ 3 ? length(names) : 2              # panels per row
     isempty(title) || Label(fig[0, 1:2nc], title; fontsize=18, font=:bold)
     for (k, v) ∈ enumerate(names)
         i, j = fldmod1(k, nc)
         ax = Axis(fig[i, 2j - 1]; aspect=DataAspect(), xlabel="x [m]", ylabel="z [m]", title=get_quantities()[v].name)
-        log, smooth = v ∈ logscale, v ∉ raw
-        m  = haskey(ranges, v) ? plot_field!(ax, B, v; colorrange=ranges[v], log, smooth, edges) :
-                                plot_field!(ax, B, v; log, smooth, edges)
+        log, smooth, avg = v ∈ logscale, v ∉ raw, v ∈ mean
+        m  = haskey(ranges, v) ? plot_field!(ax, B, v; colorrange=ranges[v], log, smooth, mean=avg, edges) :
+                                plot_field!(ax, B, v; log, smooth, mean=avg, edges)
         isnothing(limits) || limits!(ax, limits...)
         Colorbar(fig[i, 2j], m; label=bar_label(v))
     end
@@ -139,13 +140,14 @@ end
 # ---- the video window: a recorded run's frames, the fields, their colour ranges and the extent edited, then saved
 
 function PFEMlasm.video_window(file::AbstractString; what=[:p, :ϵp], framerate::Integer=10, show::Bool=true,
-                               logscale=Symbol[], raw=Symbol[], edges::Bool=true)
+                               logscale=Symbol[], raw=Symbol[], mean=Symbol[], edges::Bool=true)
     frames = load_frames(file)
     isempty(frames) && throw(ArgumentError("video_window: no frame in $file"))
     n      = length(frames)
     names  = collect(keys(get_quantities()))
     logs   = Set(Symbol.(collect(logscale)))                  # the quantities on a log scale
     raws   = Set(Symbol.(collect(raw)))                       # the quantities drawn per element (not smoothed)
+    means  = Set(Symbol.(collect(mean)))                      # the quantities drawn one colour per element
     outline = Ref(edges)                                      # the elements' edges drawn, in every panel
     autos  = Dict((v, l) => auto_range(frames, v; log=l) for v ∈ names, l ∈ (false, true))
     auto(v) = autos[(v, v ∈ logs)]
@@ -168,7 +170,7 @@ function PFEMlasm.video_window(file::AbstractString; what=[:p, :ϵp], framerate:
         drawing[] += 1
         for (v, ax) ∈ axs
             empty!(ax)
-            plot_field!(ax, F, v; colorrange=ranges[v], log=v ∈ logs, smooth=v ∉ raws, edges=outline[])
+            plot_field!(ax, F, v; colorrange=ranges[v], log=v ∈ logs, smooth=v ∉ raws, mean=v ∈ means, edges=outline[])
             limits!(ax, ext[]...)
         end
         drawing[] -= 1
@@ -254,13 +256,16 @@ function PFEMlasm.video_window(file::AbstractString; what=[:p, :ϵp], framerate:
     logtoggle = Toggle(scalebox[1, 2]; active=first(sel[]) ∈ logs)
     Label(scalebox[1, 3], "(values below the range's minimum: its lowest colour)"; halign=:left, fontsize=11, color=:gray40,
           tellwidth=false)
-    Label(scalebox[2, 1], "per element"; halign=:left)
-    rawtoggle = Toggle(scalebox[2, 2]; active=first(sel[]) ∈ raws)
-    Label(scalebox[2, 3], "(each element's own fit, not averaged at the nodes: keeps jumps, e.g. a band's pressure)";
-          halign=:left, fontsize=11, color=:gray40, tellwidth=false, word_wrap=true)
-    Label(scalebox[3, 1], "element edges"; halign=:left)
-    edgetoggle = Toggle(scalebox[3, 2]; active=edges)
-    Label(scalebox[3, 3], "(all panels; off shows narrow features, e.g. shear bands, on a fine mesh)"; halign=:left,
+    drawings = ["smoothed", "per element", "element mean"]
+    drawn(v) = v ∈ means ? 3 : v ∈ raws ? 2 : 1            # the quantity's drawing, by its index in `drawings`
+    Label(scalebox[2, 1], "drawing"; halign=:left)
+    drawmenu = Menu(scalebox[2, 2:3]; options=drawings, default=drawings[drawn(first(sel[]))], width=160, halign=:left)
+    Label(scalebox[3, 2:3], "smoothed: averaged at the nodes · per element: each element's fit, not averaged · " *
+          "element mean: one colour per element (keeps a band's jump, no overshoot)"; halign=:left, fontsize=11,
+          color=:gray40, tellwidth=false, word_wrap=true)
+    Label(scalebox[4, 1], "element edges"; halign=:left)
+    edgetoggle = Toggle(scalebox[4, 2]; active=edges)
+    Label(scalebox[4, 3], "(all panels; off shows narrow features, e.g. shear bands, on a fine mesh)"; halign=:left,
           fontsize=11, color=:gray40, tellwidth=false, word_wrap=true)
     rangelabel = Label(ctrl[10, 1:3], ""; halign=:left, fontsize=12)
     function show_range!()
@@ -268,9 +273,9 @@ function PFEMlasm.video_window(file::AbstractString; what=[:p, :ϵp], framerate:
         a, b = ranges[v]
         rangelabel.text[] = "$(round(a; sigdigits=4)) … $(round(b; sigdigits=4)) $(get_quantities()[v].unit)" *
                             (ranges[v] == auto(v) ? " (all frames)" : "") * (v ∈ logs ? ", log scale" : "") *
-                            (v ∈ raws ? ", per element" : "")
+                            (drawn(v) == 1 ? "" : ", " * drawings[drawn(v)])
         logtoggle.active[] == (v ∈ logs) || (logtoggle.active[] = v ∈ logs)
-        rawtoggle.active[] == (v ∈ raws) || (rawtoggle.active[] = v ∈ raws)
+        drawmenu.i_selected[] == drawn(v) || (drawmenu.i_selected[] = drawn(v))
     end
     function set_range!(r)
         v = menu.selection[]
@@ -297,10 +302,12 @@ function PFEMlasm.video_window(file::AbstractString; what=[:p, :ϵp], framerate:
         outline[] = on
         redraw!()
     end
-    on(rawtoggle.active) do on                               # the quantity picked: per element or smoothed
+    on(drawmenu.i_selected) do i                             # the quantity picked: how it is drawn
         v = menu.selection[]
-        on == (v ∈ raws) && return
-        on ? push!(raws, v) : delete!(raws, v)
+        (isnothing(i) || i == drawn(v)) && return
+        delete!(raws, v); delete!(means, v)
+        i == 2 && push!(raws, v)
+        i == 3 && push!(means, v)
         show_range!(); redraw!()
     end
 
@@ -336,10 +343,10 @@ function PFEMlasm.video_window(file::AbstractString; what=[:p, :ϵp], framerate:
         status.text[] = "Writing $(basename(out))…"
         r = something(tryparse(Int, something(fps.stored_string[], "")), framerate)
         what, lims, rs, lg, rw = copy(sel[]), ext[], Dict(v => ranges[v] for v ∈ sel[]), collect(logs), collect(raws)
-        eg = outline[]
+        mn, eg = collect(means), outline[]
         saving[] = true
         @async try                                           # not in the click's callback: GLMakie runs that in its
-            animate_frames(file; what, out, framerate=r, limits=lims, ranges=rs, logscale=lg, raw=rw, edges=eg)   # render loop, which an error ends,
+            animate_frames(file; what, out, framerate=r, limits=lims, ranges=rs, logscale=lg, raw=rw, mean=mn, edges=eg)   # render loop, which an error ends,
             status.text[] = "Saved $(basename(out)) beside the frames"            # closing the window
         catch err
             status.text[] = "Not saved: " * first(sprint(showerror, err), 120)

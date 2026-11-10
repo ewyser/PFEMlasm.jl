@@ -224,6 +224,16 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     diverged for an incompressible fluid (the pore pressure then multiplies a volume constraint); the user chose
     Duretz's PH over a fixed-stress split (Kim et al. 2011, not in `refs/`). Three fields: ~8.6k–15k iterations per step
     (summed over the PH iterations), nearly independent of `Kw` (1e7 … ∞; `dump/hydro/coupled_probe.jl`).
+    **Revised in step 4:** the fluid balance reads the *augmented* pressure `mixed.ps` (`p*`, what the momentum sees),
+    not the outer iterate `mixed.π`: frozen, the fluid felt the skeleton's compression once per outer iteration, which
+    converged sublinearly when a step is nearly undrained (Liu's column, 2 ms steps: |r_c| ~ 1/outer, ~200k DR
+    iterations per step, never reaching 1e-9); the earlier stopping test `(pₜ − p*)/K` hid it for a large γ (it is
+    `(pₜ − π)/(K + γ)`), now `Π(pₜ − π)/K`. The storage the pore pressure sees becomes `n/Kw + 1/(K + γ)`, so γ is bounded:
+    `hydro_penalty` (measured, a stated choice): quasi-static `2 M_max` (Terzaghi `Kw = ∞`: 3,659 / 2,051 / 1,568 DR
+    iterations per step at 1 / 2 / 3 M, NaN at 5 M; was 9,366 with the frozen π at 5 M; same 1.1% error), dynamic
+    `10·max(G, K + Kw/n)` (inertia keeps it stable: Liu's column 2 outer iterations per step; without inertia NaN at that
+    γ). Popov et al. (2025, §4.4, Eq 70) have the same effective-stress split but a prescribed pf (spread by a plastic
+    strain rule, no fluid balance), so no coupled solve to compare with.
     **Terzaghi** (`dump/hydro/terzaghi_fig.jl`, `terzaghi_nz20.png`; column 1 × 10 m, 20 T7, E = 10 MPa, ν = 0,
     k = 1e-5 m/s, incompressible fluid, q on the drained top at t = 0⁺; ΔT 0.0005 → 0.01): undrained step `pw = q` to
     1.5e-5; isochrones within 0.15–0.43% (T = 0.05 … 1; 1% at T = 0.01, the drained boundary's layer two elements
@@ -254,7 +264,18 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     `dump/hydro/plastic_consolidation.jl`): every point on the surface to 5e-13 Pa, plastic strain from the drained top
     down. Pictures: the load transfer (`dump/hydro/load_transfer.png`: water and skeleton sum to q to <0.2%), the
     Options/Physics/Create pages (`dump/check/shots_hydro/`). Not yet: an initial hydrostatic state (consolidation
-    starts from pw = 0, so gravity first loads the water), dynamics (step 4).
+    starts from pw = 0, so gravity first loads the water).
+  - **Step 4, dynamics (`consolidate!(…; dynamic=true)`):** the mixture's inertia, u–p (the fluid's relative
+    acceleration neglected: Zienkiewicz's low-frequency form; grounded in the u–pw SPH paper, IJNAMG 2026, in
+    `refs/SPHasm`, assumption 2 and Eq 4, whose Darcy law (A12) has no solid-acceleration term either; Liu et al. Eq 14
+    with `a_w = a_s` would add `ρw a_s`, not done), the momentum by Zhang et al.'s θ-scheme (`Dynamic`, as `run!`), the
+    fluid balance backward Euler. **θ = 0.6 by default** (not ½): with ½ the column grew a step-to-step oscillation
+    from ~0.3 s (1 MPa at 0.53 s under 1 kPa). **Liu et al. (2024) §4.1** (`dump/hydro/liu_dynamic.jl`,
+    `liu_plot.jl`, `liu_dynamic.png`; column 2 × 10 m, 20 T7, E = 10 MPa, ν = 0.2, n = 0.35, k = 1e-2 m/s,
+    Kw = 2.2 GPa (their printed 2.2 MPa is inconsistent with their base pressure), load f₁ as their Fig 3 and Zhang 2026
+    Eq 41): top displacement within 0.3% of their Fig 4a extremes to 0.5 s, 1.8% at 1 s; base pore pressure troughs 1–3%
+    low, peaks ~1.27 against ~1.23–1.25 kPa; θ = 0.55 and Δt = 1 ms agree to 0.4%; 500 steps in 76 s, ~560 DR
+    iterations per step. Test: the column to 0.1 s (`runtests.jl`). Not yet: Verruijt §2.4's periodic-load solution.
 
 ## Plots of a run (`get_quantities`, `plot_steps`, `record_frames`)
 
@@ -358,7 +379,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   `bₙ = exp(2ϵₙ)` from the step's start strain, the same at every DR iteration of a step (cacheable per point, exact);
   the rest is the push-forward's eigen (atan, cos, sin) and two logs (a closed-form 2×2 log via the invariants would
   drop the trigonometry). Not done.
-- **Hydro-mechanics, scoped, not started**: refs `PFEM/hydromechanical/` (Leon Bal et al. 2022: PFEM, solid velocity
+- **Hydro-mechanics, the original scoping (superseded by the hydro section above)**: refs `PFEM/hydromechanical/` (Leon Bal et al. 2022: PFEM, solid velocity
   and water pressure, linear triangles with Fluid Pressure Laplacian stabilisation, monolithic Newton). Here: a
   continuous pore pressure on the vertices (the particles, so a remesh needs no transfer), P2–P1 with T6/T7 (inf-sup
   stable undrained, no stabilisation), effective stress into the return maps, the fluid mass balance in the residual,

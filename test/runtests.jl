@@ -213,6 +213,22 @@ const P = PFEMlasm
         @test maximum(abs.(pw .- series.(H .- z, 0.2 + 1e-4))) < 0.02q   # coarse in space and time; ~0.15% at 20 elements, ΔT = 0.002
     end
 
+    @testset "dynamic consolidation: Liu et al. (2024) §4.1 (hydro step 4)" begin
+        E, ν, n, q = 1.0e7, 0.2, 0.35, 1.0e3                         # dump/hydro/liu_dynamic.jl, to 0.1 s
+        Kl, Gl = get_elastic_moduli(E, ν)
+        Bl = Body(TriMesh(rectangle_triangles((2.0, 10.0), (2, 10))...; element=T7Element()),
+                  VonMises{Float64,2}(Gl, Kl, 0.0, 1e12, 1e12), (1 - n) * 2540 + n * 1000;
+                  fixed=x -> SVector(x[1] < 1e-9 || x[1] > 2 - 1e-9 || x[2] < 1e-9, x[2] < 1e-9))
+        top = [x[2] > 10 - 1e-9 for x ∈ Bl.mesh.x]
+        F  = [top[i] ? SVector(0.0, -q * (i ≤ Bl.mesh.nv ? (Bl.mesh.x[i][1] ∈ (0.0, 2.0) ? 1 / 6 : 2 / 6) : 4 / 6)) : SVector(0.0, 0.0)
+              for i ∈ eachindex(Bl.mesh.x)]                          # consistent forces, two top edges
+        d  = Darcy(Bl.mesh; n, k=1.0e-2, Kw=2.2e9, drained=x -> x[2] > 10 - 1e-9)
+        iA = argmin([norm(x - SVector(1.0, 10.0)) for x ∈ Bl.mesh.x[1:Bl.mesh.nv]])
+        f1(t) = t ≤ 0.02 ? t / 0.02 : 1 + 0.25 * sin(20π * (t - 0.02))
+        consolidate!(Bl, d; t_end=0.1, Δt=0.002, force=F, load=f1, dynamic=true)
+        @test isapprox(1e3 * Bl.u[iA][2], -0.098; rtol=0.03)          # their Fig 4a at 0.1 s (PFEMlasm: −0.0983 mm)
+    end
+
     @testset "saturated cases (hydro step 3): tractions, drained groups, remeshing, the Terzaghi case" begin
         cases = joinpath(@__DIR__, "case")
         tz = load_case(joinpath(cases, "terzaghi", "terzaghi_case.toml"))

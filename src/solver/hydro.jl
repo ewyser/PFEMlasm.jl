@@ -181,8 +181,11 @@ export consolidate!
 end
 
 # the fluid mass balance with the skeleton deforming: darcy_residual!'s terms, the skeleton's volume change written
-# with its volumetric law, Δεv = −[(P − Pₙ) − (pf − pfₙ)]/K (P the total pressure, the outer iterate `mixed.π`, frozen
-# during DR; pf the pore pressure, in the law's measure): +∫ N̂ᵢ [(P − Pₙ) − (pf − pfₙ)]/K dΩ. The −pf/K part is the
+# with its volumetric law, Δεv = −[(P − Pₙ) − (pf − pfₙ)]/K (P the total pressure, the augmented `mixed.ps`, which the
+# momentum sees too; pf the pore pressure, in the law's measure): +∫ N̂ᵢ [(P − Pₙ) − (pf − pfₙ)]/K dΩ. It was the outer
+# iterate `mixed.π`, frozen during DR: the fluid then felt the skeleton's compression only once per outer iteration,
+# which converged sublinearly when a step is nearly undrained (Liu et al.'s column: |r_c| ~ 1/outer, 1000 outer
+# iterations short of 1e-9). The −pf/K part is the
 # skeleton's compressibility as a storage, which keeps the pore pressure's block well conditioned for an
 # incompressible fluid (Duretz et al.'s (P − Pf)/((1 − φ)ηφ) term, here elastic).
 function hydro_residual!(r::AbstractVector{T2}, B, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, mx, J, pw, pwn, Jn, Δt::T2,
@@ -195,7 +198,7 @@ function hydro_residual!(r::AbstractVector{T2}, B, geo::Geometry{T2,NN,NQ}, d::D
         for q ∈ 1:NQ
             pf  = pore_law(B.law, pw, mesh.e2n, geo, e, q, J[q, e])
             pfn = pore_law(B.law, pwn, mesh.e2n, geo, e, q, Jn[q, e])
-            re += W * geo.N[q] * (((mx.π[q, e] - mx.pn[q, e]) - (pf - pfn)) / B.cmp[q, e].Kc) * geo.dΩ[q, e]
+            re += W * geo.N[q] * (((mx.ps[q, e] - mx.pn[q, e]) - (pf - pfn)) / B.cmp[q, e].Kc) * geo.dΩ[q, e]
         end
         for a ∈ 1:3
             r[mesh.e2n[a, e]] += re[a]
@@ -296,43 +299,73 @@ function dyrel2!(u::AbstractVector, p::AbstractVector, res!, ru, rp, dgu, dgp, �
 end
 
 """
-    consolidate!(B, fluid; t_end, Δt, G=0, force=nothing, ramp=0, plastic=false, γ=nothing, tol=1e-9, tol_c=1e-9,
-                 outer_max=200, itmax=1_000_000, after=nothing) -> Vector{Int}
+    hydro_penalty(B, d, dynamic) -> γ
+
+The Powell–Hestenes penalty of `consolidate!`, measured, a stated choice (as `relax!`'s `10 G_max`). The outer loop's
+contraction is about `K_u/(K_u + γ)`, `K_u` the stiffness resisting a step's volume change: the undrained one,
+`K + K_w/n`, when the step is short against the consolidation time. The fluid reads the augmented pressure, so a large
+`γ` also weakens its storage `1/(K + γ)`, and the relaxation of both fields then diverges unless inertia holds the
+displacement:
+- quasi-static: `2 M_max`, `M = K + 4G/3` (Terzaghi, `K_w = ∞`: 1,568–3,659 DR iterations per step at 1–3 M, NaN at
+  5 M; Liu et al.'s column without inertia: NaN at 6.3e10 Pa);
+- dynamic: `10·max(G, K + K_w/n)` (Liu et al.'s column: 2 outer iterations per step, against no convergence in 500 at
+  1–3 M); with `K_w = ∞`, the quasi-static value.
+"""
+function hydro_penalty(B::Body{T2}, d::Darcy{T2}, dynamic::Bool) where {T2}
+    M = maximum(c -> c.Kc + T2(4 / 3) * c.Gc, B.cmp)
+    (dynamic && isfinite(d.Kw)) || return T2(2) * M
+    γ = T2(10) * maximum(c -> c.Gc, B.cmp)
+    for e ∈ axes(d.n, 2), q ∈ axes(d.n, 1)
+        γ = max(γ, T2(10) * (B.cmp[q, e].Kc + d.Kw / d.n[q, e]))
+    end
+    return γ
+end
+
+"""
+    consolidate!(B, fluid; t_end, Δt, G=0, force=nothing, ramp=0, load=nothing, dynamic=false, θ₁=0.6, θ₂=0.6,
+                 plastic=false, γ=nothing, tol=1e-9, tol_c=1e-9, outer_max=200, itmax=1_000_000, after=nothing) -> Vector{Int}
 
 Quasi-static consolidation of the saturated body `B` (a mixed element, `T7Element` or `T7StraightElement`) with its
 pore fluid `fluid` (a `Darcy`, or a function of the body returning one, called at each step: the porosity follows the
 volume change, a remeshed body needs its own), its pore pressure `B.pw` [Pa] on the vertices, from time 0 to `t_end`
 in steps of `Δt`, each by backward Euler. Three fields, as Duretz et al. (2026, §7.2): the displacement, the total pressure (the mixed
-formulation's element pressure, P1disc, a Powell–Hestenes variable with penalty `γ`, default `10 G_max` as `relax!`'s)
+formulation's element pressure, P1disc, a Powell–Hestenes variable with penalty `γ`, default `hydro_penalty`)
 and the pore pressure; within each Powell–Hestenes iteration the displacement and the pore pressure are relaxed
 together by `dyrel2!` (the momentum with the total stress, `residual!`'s `mixed` and `pore`; the fluid mass balance with
-the skeleton's volume change written through its volumetric law, `hydro_residual!`), then the total pressure updated,
-until the element continuity residual `max|Π(pₜ − p*)/K| < tol_c`. The load: gravity `G` and the nodal forces `force`
+the skeleton's volume change written through its volumetric law at the augmented pressure `p*`, `hydro_residual!`, so
+that both see the same pressure), then the total pressure updated, until the element continuity residual
+`max|Π(pₜ − π)/K| < tol_c`. The load: gravity `G` and the nodal forces `force`
 (by default the groups', `node_force`), ramped linearly over `ramp` seconds (0: in the first step, Terzaghi's step
-load), then held. Saturated, Biot coefficient 1, incompressible grains, no inertia. With `plastic`, the return map on
+load), then held; or scaled by `load(t)` if given (a function of time: a cyclic load). With `dynamic`, the mixture's
+inertia (u–p: the fluid's relative acceleration neglected, Zienkiewicz's low-frequency form): each step is one of the
+θ-scheme's (`Dynamic`, as `run!`), its internal force at the start the total one (with `B.pw`), `B.v` updated as
+`relax!` does; the fluid's mass balance stays backward Euler. `θ = 0.6`, not `run!`'s ½: with ½ the trapezoidal
+momentum and the backward-Euler fluid balance grew a step-to-step oscillation (Liu et al.'s column, from ~0.3 s to
+1 MPa at 0.53 s under a 1 kPa load); 0.55 and 0.6 are stable and agree to 0.4% (Δt = 1 ms too), a stated choice
+(Zienkiewicz et al.'s u–p schemes are unconditionally stable for θ ≥ ½, a value above ½ damping the spurious modes). Saturated, Biot coefficient 1, incompressible grains, no inertia. With `plastic`, the return map on
 the effective stress (`residual!`): Popov et al.'s trial-pressure scheme makes the total pressure `mixed.π` the trial
 one, so the fluid's volume change `−[(P − Pₙ) − (pf − pfₙ)]/K` includes the plastic part (their Eq 31). `after(B,
 (; step, t))` after each step (`record_frames` is one). Returns the DR iterations of each step (summed over its
 Powell–Hestenes iterations).
 """
 function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, force=nothing, ramp::Real=0,
-                      plastic::Bool=false, γ=nothing, tol::Real=1.0e-9, tol_c::Real=1.0e-9, outer_max::Int=200,
+                      load=nothing, dynamic::Bool=false, θ₁::Real=0.6, θ₂::Real=0.6, plastic::Bool=false, γ=nothing, tol::Real=1.0e-9, tol_c::Real=1.0e-9, outer_max::Int=200,
                       itmax::Int=1_000_000, after=nothing) where {T2}
     has_pressure(B.mesh.element) ||
         throw(ArgumentError("consolidate!: the total pressure needs a mixed element (T7Element, T7StraightElement), not $(B.mesh.element)"))
     F   = something(force, node_force(B))
-    γm  = γ === nothing ? T2(10) * maximum(c -> c.Gc, B.cmp) : T2(γ)
     its = Int[]
     t   = zero(T2)
     isnothing(after) || after(B, (; step=0, t))
     while t < T2(t_end) - eps(T2) * max(one(T2), abs(T2(t_end)))
         d    = fluid isa Darcy ? fluid : fluid(B)
+        γm   = γ === nothing ? hydro_penalty(B, d, dynamic) : T2(γ)
         pw   = B.pw
         for i ∈ eachindex(pw)
             d.drained[i] && (pw[i] = zero(T2))
         end
         dt   = min(T2(Δt), T2(t_end) - t)
-        f    = ramp > 0 ? min((t + dt) / T2(ramp), one(T2)) : one(T2)
+        f    = load !== nothing ? T2(load(t + dt)) : ramp > 0 ? min((t + dt) / T2(ramp), one(T2)) : one(T2)
         g    = SVector(zero(T2), -T2(G) * f)
         geo  = Geometry(B.mesh)
         e2n  = B.mesh.e2n
@@ -346,9 +379,16 @@ function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, for
         Fs   = f .* F
         ru, rp = similar(Δu), similar(x)
         work = residual_work(geo, size(e2n, 2))
-        resu! = (r, u, p) -> residual!(r, B, geo, u, g, ϵ, τ, ϵp, J; plastic, work, force=Fs, pore=p, mixed=mx)
+        dyn  = nothing
+        if dynamic                                           # the step's start: velocities, the total internal force
+            fₙ = zeros(SVector{2,T2}, length(Δu))
+            T2(θ₁) < 1 && (residual!(fₙ, B, geo, zero(Δu), zero(SVector{2,T2}), copy(B.ϵ), copy(B.τ), copy(B.ϵp),
+                                     copy(B.J); pore=pwn); fₙ .= .-fₙ)
+            dyn = Dynamic{T2}(dt, T2(θ₁), T2(θ₂), copy(B.v), fₙ)
+        end
+        resu! = (r, u, p) -> residual!(r, B, geo, u, g, ϵ, τ, ϵp, J; plastic, work, force=Fs, pore=p, mixed=mx, dynamic=dyn)
         res!  = (ru, rp, u, p) -> (resu!(ru, u, p); hydro_residual!(rp, B, geo, d, mx, J, p, pwn, B.J, dt, g))
-        dgu, _  = stiffness_estimate(B, geo; γ=γm)
+        dgu, _  = stiffness_estimate(B, geo; γ=γm, dynamic=dyn)
         dgp, λp = hydro_operator(B, geo, d, dt)
         h    = sqrt(sum(geo.dΩ) / size(geo.dΩ, 2))
         v    = power_start(SVector{2,T2}, length(Δu))
@@ -364,10 +404,10 @@ function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, for
             it += dyrel2!(Δu, x, res!, ru, rp, dgu, dgp, λu(Δu), λp, nu, np; tol=T2(tol), itmax, λu_update=λu)
             res!(ru, rp, Δu, x)                              # the converged iterate's trial pressures
             outer += 1
-            rc = zero(T2)
-            NQ = size(mx.π, 1)
+            rc = zero(T2)                                    # the continuity error Π(pₜ − π)/K, before the update: not
+            NQ = size(mx.π, 1)                               # (pₜ − p*)/K = (pₜ − π)/(K + γ), which a large γ hides
             for e ∈ axes(mx.π, 2)
-                c  = project_p1(geo, e, ntuple(q -> (mx.pt[q, e] - mx.ps[q, e]) / B.cmp[q, e].Kc, Val(NQ)))
+                c  = project_p1(geo, e, ntuple(q -> (mx.pt[q, e] - mx.π[q, e]) / B.cmp[q, e].Kc, Val(NQ)))
                 rc = max(rc, maximum(abs, c))
             end
             copyto!(mx.π, mx.ps)
@@ -375,6 +415,11 @@ function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, for
             outer ≥ outer_max && (@warn "consolidate!: max|r_c| = $rc after $outer_max outer iterations"; break)
         end
         copyto!(B.ϵ, ϵ); copyto!(B.τ, τ); copyto!(B.ϵp, ϵp); copyto!(B.J, J)
+        if dyn !== nothing                                   # vₙ₊₁ = (Δu/Δt − (1 − θ₂)vₙ)/θ₂ (Zhang et al. Eq 9)
+            for n ∈ eachindex(B.v)
+                B.v[n] = ((Δu[n] / dt - (one(T2) - dyn.θ₂) * dyn.v[n]) / dyn.θ₂) .* .!B.fixed[n]
+            end
+        end
         B.mesh.x .+= Δu
         straighten!(B.mesh)
         B.u .+= Δu

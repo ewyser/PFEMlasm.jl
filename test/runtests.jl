@@ -680,4 +680,19 @@ const P = PFEMlasm
             @test maximum(norm.(Br.v .- rigid.(Br.mesh.x))) < 1e-12
         end
     end
+
+    @testset "panic!: a relaxation stops on a residual that is not finite" begin
+        dg  = [SVector(1.0, 1.0)]
+        nan = (r, x) -> (r[1] = SVector(NaN, 0.0); r)
+        @test_throws PanicError PFEMlasm.dyrel!([SVector(0.0, 0.0)], nan, similar(dg), dg, 1.0, 1.0; tol=1e-9, itmax=10,
+                                                c_cfl=0.98, c_damp=0.9, ncheck=10)
+        @test PFEMlasm.dyrel!([SVector(0.0, 0.0)], nan, similar(dg), dg, 1.0, 1.0; tol=1e-9, itmax=10, c_cfl=0.98,
+                              c_damp=0.9, ncheck=10, stop=x -> true) == 0     # a caller's stop recovers instead
+        nan2 = (ru, rp, u, p) -> (ru[1] = SVector(NaN, 0.0); rp[1] = 0.0)
+        @test_throws PanicError PFEMlasm.dyrel2!([SVector(0.0, 0.0)], [0.0], nan2, similar(dg), [0.0], dg, [1.0], 1.0, 1.0,
+                                                 1.0, 1.0; tol=1e-9, itmax=10)
+        grow = (ru, rp, u, p) -> (ru[1] = SVector(1.0 + 1e7 * abs(u[1][1]), 0.0); rp[1] = 0.0)   # runs away
+        @test_throws PanicError PFEMlasm.dyrel2!([SVector(0.0, 0.0)], [0.0], grow, similar(dg), [0.0], dg, [1.0], 1.0,
+                                                 1.0, 1.0, 1.0; tol=1e-9, itmax=100)
+    end
 end

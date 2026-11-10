@@ -73,6 +73,11 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   - the Jacobi diagonal and Gershgorin bound from the exact small-strain elastic element stiffness
     (`stiffness_estimate`), not ForwardDiff as the plan said: exact at rest, and the re-measure follows the nonlinear
     tangent.
+  - `panic!(msg)` (`dyrel.jl`, asked for by the user) throws a `PanicError` when a relaxation's residual is not finite,
+    or (`dyrel2!`) grew `diverge` = 1e6 times its start: before, a NaN iterated to `itmax` (1e6 iterations per outer
+    iteration: the "45 min without a step" of Tang's cyclic box and Juel's §5.3). `dyrel!` first asks the caller's
+    `stop` (an inverted element in `load!`/`run!` stays a refused, retried step). The body is updated only after a
+    converged step, so it stays at the last accepted one (Juel §5.3: step 13 caught in 30 s, `J` finite).
 - **Robustness:**
   - `residual!` flags an iterate that inverts a quadrature point (`det ΔF ≤ 0`, where Hencky has no log);
   - `relax!` refuses such a step, or one not converged within `itmax`;

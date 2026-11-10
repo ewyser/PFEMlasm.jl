@@ -1,4 +1,40 @@
-# Copied from SPHlasm.jl @ 3b154d9 : src/solver/relaxation.jl lines 391-478 (dyrel!, power_λmax); verbatim
+# Copied from SPHlasm.jl @ 3b154d9 : src/solver/relaxation.jl lines 391-478 (dyrel!, power_λmax); verbatim but for the `panic!` on a residual that is not finite
+
+export PanicError, panic!
+
+"""
+    PanicError(msg) <: Exception
+
+What `panic!` throws: a calculation stopped because its iterations became numerically unstable (a residual not finite,
+or grown far beyond its start). The body is left at its last accepted step.
+
+# Fields
+- `msg ::String`: where and why it stopped
+"""
+struct PanicError <: Exception
+    msg ::String
+end
+
+function Base.showerror(io::IO, e::PanicError)
+    print(io, "PanicError: ", e.msg)
+end
+
+"""
+    panic!(msg)
+
+Stops the calculation: throws a `PanicError(msg)`. Called by the relaxations (`dyrel!`, `dyrel2!`) when a residual is
+not finite (NaN or Inf: an element inverted, a law evaluated outside its domain) and nothing upstream recovers from it,
+or when it grew `diverge` times beyond its start; without it they iterated on NaN until `itmax` (a million iterations,
+tens of minutes per step). The drivers update the body only after a step converged, so it stays at the last accepted
+step (`consolidate!`, `darcy!`), ready to be saved and inspected.
+
+# Throws
+- `PanicError`, always
+"""
+function panic!(msg::AbstractString)
+    throw(PanicError(String(msg)))
+end
+
 
 """
     dyrel!(x, residual!, r, dg, λmax, nf; tol, itmax, c_cfl, c_damp, ncheck, name) -> Int
@@ -8,8 +44,9 @@ static vector per particle), `residual!(r, x)` filling the residual `r` (positiv
 an energy): `p ← βp + M⁻¹r`, `x ← x + αp`, `M = diag(dg)` the Jacobi preconditioner, `α = 2Δt²/(2 + cΔt)`,
 `β = (2 − cΔt)/(2 + cΔt)`, `Δt = c_cfl·2/√λmax` (`λmax` the Gershgorin bound of `M⁻¹K`, Eq 20), `c = c_damp·2√λmin`
 with the Rayleigh quotient `λmin = |ΔxᵀΔr|/ΔxᵀMΔx` of the last update (Eq 21), every `ncheck` iterations (0 before
-the first); until `‖r‖/nf < tol`, or until `stop(x)` (checked at the same times) is true. Returns the number of
-residual evaluations after the first.
+the first); until `‖r‖/nf < tol`, or until `stop(x)` (checked at the same times, and at once on a residual that is not
+finite) is true; a residual not finite that `stop` does not take is a `panic!`. Returns the number of residual
+evaluations after the first.
 """
 function dyrel!(x::AbstractVector, residual!, r::AbstractVector, dg::AbstractVector, λmax::T2, nf::T2; tol::T2, itmax::Int,
                 c_cfl::T2, c_damp::T2, ncheck::Int, name::String="dyrel!", stop=nothing, λmax_update=nothing,
@@ -23,7 +60,12 @@ function dyrel!(x::AbstractVector, residual!, r::AbstractVector, dg::AbstractVec
     it   = 0
     while true
         residual!(r, x)
-        sqrt(sum(y -> sum(abs2, y), r)) / nf < tol && break
+        e = sqrt(sum(y -> sum(abs2, y), r)) / nf
+        e < tol && break
+        if !isfinite(e)                                      # an inverted element the caller's stop recovers from
+            stop !== nothing && stop(x) && break             # (a refused step), else nothing can
+            panic!("$name: the residual is not finite after $it iterations")
+        end
         it ≥ itmax && (@warn "$name: no convergence after $itmax iterations"; break)
         if λmax_update !== nothing && nλ > 0 && it > 0 && it % nλ == 0
             Δt   = c_cfl * T2(2.0) / sqrt(λmax_update(x))    # the step from the current stiffness (Duretz et al. §7.3)

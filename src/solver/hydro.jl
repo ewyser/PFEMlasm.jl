@@ -254,32 +254,39 @@ end
 
 """
     dyrel2!(u, p, res!, ru, rp, dgu, dgp, λu, λp, nu, np; tol, itmax, c_cfl=0.98, c_damp=0.9, ncheck=10,
-            λu_update=nothing, nλ=500) -> iterations
+            λu_update=nothing, nλ=500, nfloor=20000, floor=10, diverge=1e6) -> iterations
 
 `dyrel!` for two fields relaxed together (Duretz et al. 2026, §7.2: the fluid pressure inside the DR iterations, each
 field with its own pseudo-time step and damping): `res!(ru, rp, u, p)` evaluates both residuals at once, each field
 moves with its own step `c_cfl·2/√λ` and its own damping from its own Rayleigh quotient; converged when both
 `‖ru‖/nu` and `‖rp‖/np` are below `tol`. `λu_update(u)` re-measures the first field's spectrum every `nλ` iterations.
-Also accepted at a round-off floor (a stated choice): when the larger of the two relative residuals has not improved by
+A residual that is not finite, or grown `diverge` times beyond its first (1e6, a stated choice), is a `panic!`. Also
+accepted at a round-off floor (a stated choice): when the larger of the two relative residuals has not improved by
 10% over `nfloor` iterations and is below `floor·tol`. Tang et al.'s cyclic box (2025, §4.3: E = 600 MPa, real water,
 0.05 m cells) sat at `‖ru‖/nu` ≈ 1.75e-9 for 140k iterations in its first step, where the gravity just ramped on is a
 small external force against internal forces made of large cancelling terms (effective stress, pore pressure, γ).
 """
 function dyrel2!(u::AbstractVector, p::AbstractVector, res!, ru, rp, dgu, dgp, λu::T2, λp::T2, nu::T2, np::T2; tol::T2,
                  itmax::Int, c_cfl::T2=T2(0.98), c_damp::T2=T2(0.9), ncheck::Int=10, λu_update=nothing,
-                 nλ::Int=500, nfloor::Int=20000, floor::T2=T2(10)) where {T2}
+                 nλ::Int=500, nfloor::Int=20000, floor::T2=T2(10), diverge::T2=T2(1.0e6)) where {T2}
     Δτu, Δτp = c_cfl * T2(2) / sqrt(λu), c_cfl * T2(2) / sqrt(λp)
     pu, pp   = zero(u), zero(p)
     ru₀, rp₀ = similar(ru), similar(rp)
     au, bu, ap, bp = Δτu^2, one(T2), Δτp^2, one(T2)
     it = 0
     best, since = T2(Inf), 0                         # the round-off floor's watch
+    e₀ = T2(NaN)                                     # the first residual, the divergence's scale
     while true
         res!(ru, rp, u, p)
         eu = sqrt(sum(y -> sum(abs2, y), ru)) / nu
         ep = sqrt(sum(abs2, rp)) / np
         (eu < tol && ep < tol) && break
         e = max(eu, ep)
+        isfinite(e) || panic!("dyrel2!: the residual is not finite after $it iterations (‖ru‖ $eu, ‖rp‖ $ep): an " *
+                              "element inverted or the iterations diverged")
+        isnan(e₀) && (e₀ = e)
+        e > diverge * e₀ && panic!("dyrel2!: the residual grew $(round(e / e₀, sigdigits=3)) times its start after " *
+                                   "$it iterations (‖ru‖ $eu, ‖rp‖ $ep): the iterations diverge")
         if e < T2(0.9) * best
             best, since = e, it
         elseif it - since ≥ nfloor && best < floor * tol

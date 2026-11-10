@@ -233,8 +233,28 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     **A trap found on the way:** the load as equal nodal shares (`node_force`'s rule) on a one-element-wide column put
     q/3 on each top corner instead of the consistent q/6, 4q/6, q/6, and the corner settled 2.3–3% too much (dry or
     wet, every element); consistent forces give the exact oedometric settlement. A force group stands for a point load;
-    a distributed load needs consistent nodal forces (a `traction` group kind: follow-up). Plasticity with a pore
-    pressure, cases and remeshing: step 3.
+    a distributed load needs consistent nodal forces (a `traction` group kind: done in step 3).
+  - **Step 3, cases (branch `feat-hydro`, merged into `dev` only when the hydro work is validated, the user's rule):**
+    `Body.pw` (per vertex; `remesh!` carries it with the particles, an added one its edge ends' mean), `Frame.pw` (frames
+    recorded before do not load), quantity `pw` (`pore_at_points`). `consolidate!(B, fluid; …)` takes a `Darcy` or a
+    function of the body returning one each step, uses `B.pw`, calls `after(B, (; step, t))` (so `record_frames`
+    works), takes `plastic` (the return map on the effective stress; Popov's trial-pressure scheme puts the plastic
+    volume change into the fluid balance through the trial total pressure). Catalog: options `hydro.status` (`pore
+    water`), `hydro.drained` (sides), `hydro.Kw` [Pa], `hydro.rho_w`; zone properties `n0`, `kw` [m/s] (shown with hydro
+    on); with hydro on a zone's `rho0` is the **grains'** density, the body's the mixture's `(1 − n₀)ρs + n₀ρw`; run
+    `analysis = "consolidation"` (`t_end`, `dt`, `ramp`; `lstps` hidden), `run_case` → `run_consolidation`;
+    `case_fluid(case)` (porosity `1 − (1 − n₀)/J`, conductivity by zone, drained sides and groups, all at the points'
+    **initial** positions `x − u`: at the current ones a settled column's top was no longer on its drained side and
+    stopped draining after one step, `|pw − series|` 90%); `check_case`: hydro needs T7/T7straight and a consolidation,
+    a consolidation needs hydro. Group kinds `traction` (`tx`, `tz` [Pa] on the group's boundary edges, consistent
+    nodal forces, `traction_forces!`; a flag `Body.traction` per group, its value in `Body.force`) and `drained` (no
+    member bit: a hydraulic condition only, the sides untouched). `test/case/terzaghi/terzaghi_case.toml`
+    (`dump/hydro/make_terzaghi_case.jl`): real water (B = 0.99864), 80 T7 unstructured, 101 steps of ΔT = 0.01, through
+    `run_case`: `|pw − series| = 0.29%` of q at T = 1, 2 min. Plastic consolidation (von Mises c₀ = 3 kPa,
+    `dump/hydro/plastic_consolidation.jl`): every point on the surface to 5e-13 Pa, plastic strain from the drained top
+    down. Pictures: the load transfer (`dump/hydro/load_transfer.png`: water and skeleton sum to q to <0.2%), the
+    Options/Physics/Create pages (`dump/check/shots_hydro/`). Not yet: an initial hydrostatic state (consolidation
+    starts from pw = 0, so gravity first loads the water), dynamics (step 4).
 
 ## Plots of a run (`get_quantities`, `plot_steps`, `record_frames`)
 

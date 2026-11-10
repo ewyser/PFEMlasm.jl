@@ -31,6 +31,10 @@ load steps (updated Lagrangian: each step's configuration is the reference of th
   applies it in proportion to the load; zero but for a case's `displacement` groups): `node_shift`.
 - `force ::Vector{SVector{2,T2}}`: the force [N/m, per unit thickness] on each group at full load, shared equally by
   its nodes (zero but for a case's `force` groups): `node_force`.
+- `traction ::Vector{Bool}`: per group, whether its `force` is a traction [Pa] on its boundary edges (consistent nodal
+  forces, `node_force`) rather than a force shared equally by its nodes.
+- `pw ::Vector{T2}`: the pore pressure [Pa] at each vertex (particle), positive in compression, linear in each element
+  (saturated hydro-mechanics, `consolidate!`); zero for a dry body. The particles keep it through a remesh.
 
 Mutable: a remesh (`remesh!`) replaces the mesh and the quadrature-point arrays. `T2` is the float type, `M` the mesh's
 type, `ST` the strain's, `CM` the constitutive model's, `EL` the elastic law's, `FX` the fixity function's.
@@ -59,6 +63,8 @@ mutable struct Body{T2,M,ST,CM,EL,FX}
     held   ::Vector{SVector{2,Bool}}
     shift  ::Vector{SVector{2,T2}}
     force  ::Vector{SVector{2,T2}}
+    traction ::Vector{Bool}
+    pw     ::Vector{T2}
 end
 
 function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVector(false, false), spacing=nothing,
@@ -78,6 +84,7 @@ function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVe
     length(sh) == length(hd) || throw(ArgumentError("Body: one shift per group ($(length(hd))), got $(length(sh))"))
     fg   = isnothing(groups) || !hasproperty(groups, :force) ? zeros(SVector{2,T2}, length(hd)) : SVector{2,T2}.(groups.force)
     length(fg) == length(hd) || throw(ArgumentError("Body: one force per group ($(length(hd))), got $(length(fg))"))
+    tr   = isnothing(groups) || !hasproperty(groups, :traction) ? falses(length(hd)) : collect(Bool, groups.traction)
     length(mb) == mesh.nv || throw(ArgumentError("Body: one group membership per vertex ($(mesh.nv)), got $(length(mb))"))
     length(hd) ≤ 64 || throw(ArgumentError("Body: at most 64 groups of nodes, got $(length(hd))"))
     fx   = node_fixed(mesh, fixed, mb, hd; force=fg)
@@ -85,7 +92,7 @@ function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVe
                                                                                  cmp, law, fx, zeros(SVector{2,T2}, length(mesh.x)),
                                                                                  zeros(SVector{2,T2}, length(mesh.x)), fixed,
                                                                                  isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing),
-                                                                                 mb, hd, sh, fg)
+                                                                                 mb, hd, sh, fg, tr, zeros(T2, mesh.nv))
 end
 
 """
@@ -147,18 +154,52 @@ function node_shift(B::Body{T2}) where {T2}
     return [value(m) for m ∈ nm]
 end
 
+# the traction groups' consistent nodal forces, added into F: each boundary edge (in one element only) whose two
+# vertices are in a traction group
+function traction_forces!(F, B::Body{T2}) where {T2}
+    e2n = B.mesh.e2n
+    NN  = size(e2n, 1)
+    cnt = Dict{Tuple{Int,Int},Int}()
+    for e ∈ axes(e2n, 2), (i, j) ∈ ((1, 2), (2, 3), (3, 1))
+        k = minmax(e2n[i, e], e2n[j, e])
+        cnt[k] = get(cnt, k, 0) + 1
+    end
+    for e ∈ axes(e2n, 2), (k, (i, j)) ∈ enumerate(((1, 2), (2, 3), (3, 1)))
+        a, b = e2n[i, e], e2n[j, e]
+        cnt[minmax(a, b)] == 1 || continue
+        m = B.member[a] & B.member[b]
+        m == 0 && continue
+        L = norm(B.mesh.x[a] - B.mesh.x[b])
+        for g ∈ eachindex(B.force)
+            (B.traction[g] && (m >> (g - 1)) & one(UInt64) == 1) || continue
+            f = B.force[g] * L
+            if NN ≥ 6
+                F[a] += f / 6; F[b] += f / 6; F[e2n[3 + k, e]] += 4f / 6
+            else
+                F[a] += f / 2; F[b] += f / 2
+            end
+        end
+    end
+    return F
+end
+
 """
     node_force(B) -> Vector{SVector{2,T2}}
 
 The force [N/m] on each node of `B` at full load: each group's (`B.force`) shared equally by the nodes it has
-(`node_members`, `node_fixed`'s rule: vertices, and edge and bubble nodes between them), a stated choice (not the
-consistent nodal forces of a traction; the resultant is the group's either way). A dead load: its direction is fixed.
+(`node_members`, `node_fixed`'s rule: vertices, and edge and bubble nodes between them), a stated choice for a point
+load (the resultant is the group's); for a traction group (`B.traction`), its traction [Pa] times each boundary edge's
+length whose two vertices are in the group, as consistent nodal forces (`t L/6, 4t L/6, t L/6` on a quadratic edge,
+`t L/2` at each end of a linear one; exact for a uniform traction), on the current configuration. Equal shares on a
+distributed load put q/3 on each corner of a quadratic edge instead of q/6: a column one element wide then settled
+2.3–3% too much at its corners (`dump/hydro/oedometer.jl`). Dead loads: their direction is fixed.
 """
 function node_force(B::Body{T2}) where {T2}
     nm = node_members(B.mesh, B.member)
     F  = zeros(SVector{2,T2}, length(nm))
+    any(B.traction) && traction_forces!(F, B)
     for g ∈ eachindex(B.force)
-        iszero(B.force[g]) && continue
+        (iszero(B.force[g]) || B.traction[g]) && continue
         ns = [n for n ∈ eachindex(nm) if (nm[n] >> (g - 1)) & one(UInt64) == 1]
         isempty(ns) && continue
         for n ∈ ns

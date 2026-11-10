@@ -296,37 +296,41 @@ function dyrel2!(u::AbstractVector, p::AbstractVector, res!, ru, rp, dgu, dgp, �
 end
 
 """
-    consolidate!(B, d, pw; t_end, Δt, G=0, force=nothing, ramp=0, γ=nothing, tol=1e-9, tol_c=1e-9, outer_max=200,
-                 itmax=1_000_000, after=nothing) -> Vector{Int}
+    consolidate!(B, fluid; t_end, Δt, G=0, force=nothing, ramp=0, plastic=false, γ=nothing, tol=1e-9, tol_c=1e-9,
+                 outer_max=200, itmax=1_000_000, after=nothing) -> Vector{Int}
 
 Quasi-static consolidation of the saturated body `B` (a mixed element, `T7Element` or `T7StraightElement`) with its
-pore fluid `d` (`Darcy`), the pore pressure `pw` [Pa] on its vertices, from time 0 to `t_end` in steps of `Δt`, each
-by backward Euler. Three fields, as Duretz et al. (2026, §7.2): the displacement, the total pressure (the mixed
+pore fluid `fluid` (a `Darcy`, or a function of the body returning one, called at each step: the porosity follows the
+volume change, a remeshed body needs its own), its pore pressure `B.pw` [Pa] on the vertices, from time 0 to `t_end`
+in steps of `Δt`, each by backward Euler. Three fields, as Duretz et al. (2026, §7.2): the displacement, the total pressure (the mixed
 formulation's element pressure, P1disc, a Powell–Hestenes variable with penalty `γ`, default `10 G_max` as `relax!`'s)
 and the pore pressure; within each Powell–Hestenes iteration the displacement and the pore pressure are relaxed
 together by `dyrel2!` (the momentum with the total stress, `residual!`'s `mixed` and `pore`; the fluid mass balance with
 the skeleton's volume change written through its volumetric law, `hydro_residual!`), then the total pressure updated,
 until the element continuity residual `max|Π(pₜ − p*)/K| < tol_c`. The load: gravity `G` and the nodal forces `force`
 (by default the groups', `node_force`), ramped linearly over `ramp` seconds (0: in the first step, Terzaghi's step
-load), then held. Saturated, Biot coefficient 1, incompressible grains, no inertia; elastic (plasticity with a pore
-pressure: step 3). `after(B, pw, (; step, t))` after each step. Returns the DR iterations of each step (summed over
-its Powell–Hestenes iterations).
+load), then held. Saturated, Biot coefficient 1, incompressible grains, no inertia. With `plastic`, the return map on
+the effective stress (`residual!`): Popov et al.'s trial-pressure scheme makes the total pressure `mixed.π` the trial
+one, so the fluid's volume change `−[(P − Pₙ) − (pf − pfₙ)]/K` includes the plastic part (their Eq 31). `after(B,
+(; step, t))` after each step (`record_frames` is one). Returns the DR iterations of each step (summed over its
+Powell–Hestenes iterations).
 """
-function consolidate!(B::Body{T2}, d::Darcy{T2}, pw::Vector{T2}; t_end::Real, Δt::Real, G::Real=0, force=nothing,
-                      ramp::Real=0, γ=nothing, tol::Real=1.0e-9, tol_c::Real=1.0e-9, outer_max::Int=200,
+function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, force=nothing, ramp::Real=0,
+                      plastic::Bool=false, γ=nothing, tol::Real=1.0e-9, tol_c::Real=1.0e-9, outer_max::Int=200,
                       itmax::Int=1_000_000, after=nothing) where {T2}
-    length(pw) == B.mesh.nv || throw(ArgumentError("consolidate!: one pore pressure per vertex ($(B.mesh.nv)), got $(length(pw))"))
     has_pressure(B.mesh.element) ||
         throw(ArgumentError("consolidate!: the total pressure needs a mixed element (T7Element, T7StraightElement), not $(B.mesh.element)"))
     F   = something(force, node_force(B))
     γm  = γ === nothing ? T2(10) * maximum(c -> c.Gc, B.cmp) : T2(γ)
     its = Int[]
     t   = zero(T2)
-    for i ∈ eachindex(pw)
-        d.drained[i] && (pw[i] = zero(T2))
-    end
-    isnothing(after) || after(B, pw, (; step=0, t))
+    isnothing(after) || after(B, (; step=0, t))
     while t < T2(t_end) - eps(T2) * max(one(T2), abs(T2(t_end)))
+        d    = fluid isa Darcy ? fluid : fluid(B)
+        pw   = B.pw
+        for i ∈ eachindex(pw)
+            d.drained[i] && (pw[i] = zero(T2))
+        end
         dt   = min(T2(Δt), T2(t_end) - t)
         f    = ramp > 0 ? min((t + dt) / T2(ramp), one(T2)) : one(T2)
         g    = SVector(zero(T2), -T2(G) * f)
@@ -342,7 +346,7 @@ function consolidate!(B::Body{T2}, d::Darcy{T2}, pw::Vector{T2}; t_end::Real, Δ
         Fs   = f .* F
         ru, rp = similar(Δu), similar(x)
         work = residual_work(geo, size(e2n, 2))
-        resu! = (r, u, p) -> residual!(r, B, geo, u, g, ϵ, τ, ϵp, J; work, force=Fs, pore=p, mixed=mx)
+        resu! = (r, u, p) -> residual!(r, B, geo, u, g, ϵ, τ, ϵp, J; plastic, work, force=Fs, pore=p, mixed=mx)
         res!  = (ru, rp, u, p) -> (resu!(ru, u, p); hydro_residual!(rp, B, geo, d, mx, J, p, pwn, B.J, dt, g))
         dgu, _  = stiffness_estimate(B, geo; γ=γm)
         dgp, λp = hydro_operator(B, geo, d, dt)
@@ -374,10 +378,10 @@ function consolidate!(B::Body{T2}, d::Darcy{T2}, pw::Vector{T2}; t_end::Real, Δ
         B.mesh.x .+= Δu
         straighten!(B.mesh)
         B.u .+= Δu
-        pw .= x
+        B.pw .= x
         t += dt
         push!(its, it)
-        isnothing(after) || after(B, pw, (; step=length(its), t, outer))
+        isnothing(after) || after(B, (; step=length(its), t))
     end
     return its
 end

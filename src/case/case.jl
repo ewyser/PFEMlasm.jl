@@ -2,7 +2,7 @@
 # in code. PFEMlasm gives the settings their meaning (the catalog, `get_catalog`), meshes the zones, and builds the body
 # and the run from them.
 export Layout, Settings, Case, Zone, Polygon, Block, Ball, Spot, save_case, load_case
-export get_catalog, get_group_kinds, case_option, case_mesh, case_groups, case_body, run_case, check_case, mesh_preview, element_preview, boundary_preview, draw_case, block_case, slump_case
+export get_catalog, get_group_kinds, case_option, case_mesh, case_groups, case_body, case_fluid, run_case, check_case, mesh_preview, element_preview, boundary_preview, draw_case, block_case, slump_case
 
 """
     get_catalog() -> Dict
@@ -43,12 +43,18 @@ function get_catalog()
                    Dict("key" => "psi", "label" => "ψ [°]", "scale" => 180 / π, "default" => 0.0,
                         "show_if" => Dict("material.behaviour" => ["plastic"], "material.model" => ["DPC"])),
                    Dict("key" => "sigma_t", "label" => "σₜ [kPa]", "scale" => 1.0e-3, "default" => 1.0e4, "min" => 0.0,
-                        "show_if" => Dict("material.behaviour" => ["plastic"], "material.model" => ["DPC"]))],
+                        "show_if" => Dict("material.behaviour" => ["plastic"], "material.model" => ["DPC"])),
+                   Dict("key" => "n0", "label" => "porosity n₀", "default" => 0.3, "min" => 0.0,
+                        "show_if" => Dict("hydro.status" => ["on"])),
+                   Dict("key" => "kw", "label" => "k [m/s]", "default" => 1.0e-5, "min" => 0.0,
+                        "show_if" => Dict("hydro.status" => ["on"]))],
         "boundary" => Dict("kinds" => ["free", "roller", "fixed"], "colors" => ["#cccccc", "#4682b4", "#b22222"], "default" => "free"),
-        "group" => Dict("kinds" => get_group_kinds(), "colors" => ["#cccccc", "#4682b4", "#b22222", "#2e8b57", "#d2691e"],
+        "group" => Dict("kinds" => get_group_kinds(), "colors" => ["#cccccc", "#4682b4", "#b22222", "#2e8b57", "#d2691e", "#8b4513", "#1e90ff"],
                         "fields" => [[Dict("key" => k, "label" => "$k [m]", "show_if" => Dict("kind" => ["displacement"])) for k ∈ ("ux", "uz")];
                                      [Dict("key" => k, "label" => "$k [kN/m]", "scale" => 1.0e-3, "show_if" => Dict("kind" => ["force"]))
-                                      for k ∈ ("fx", "fz")]]),
+                                      for k ∈ ("fx", "fz")];
+                                     [Dict("key" => k, "label" => "$k [kPa]", "scale" => 1.0e-3, "show_if" => Dict("kind" => ["traction"]))
+                                      for k ∈ ("tx", "tz")]]),
         "options" => [Dict("key" => "mesh.element", "kind" => "menu", "values" => collect(string.(keys(els))),
                            "names" => [element_label(e) for e ∈ els], "default" => "T7"),
                       Dict("key" => "mesh.sizing", "label" => "sizing", "kind" => "menu", "values" => ["elements", "h"],
@@ -62,15 +68,24 @@ function get_catalog()
                            "names" => ["von Mises", "Drucker–Prager", "Drucker–Prager, tensile cap"], "default" => "VM"),
                       Dict("key" => "solver.formulation", "label" => "formulation", "kind" => "menu", "values" => ["displacement", "mixed"], "default" => "displacement"),
                       Dict("key" => "solver.gamma", "label" => "γ / G (mixed)", "values" => [3.0, 10.0, 30.0], "default" => 10.0, "min" => 0.0),
+                      Dict("key" => "hydro.status", "label" => "pore water", "kind" => "menu", "values" => ["off", "on"],
+                           "default" => "off"),
+                      Dict("key" => "hydro.drained", "label" => "drained sides", "kind" => "list", "values" => ["left", "right", "bottom", "top"],
+                           "default" => String[]),
+                      Dict("key" => "hydro.Kw", "label" => "Kw [Pa]", "values" => [2.2e9], "default" => 2.2e9, "min" => 0.0),
+                      Dict("key" => "hydro.rho_w", "label" => "ρw [kg/m³]", "values" => [1000.0], "default" => 1000.0, "min" => 0.0),
                       Dict("key" => "plot.status", "label" => "record", "kind" => "menu", "values" => ["on", "off"], "default" => "on"),
                       Dict("key" => "plot.every", "label" => "frame every [s]", "values" => [0.05, 0.1, 0.25], "default" => 0.1, "min" => 0.0)],
-        "run" => [Dict("key" => "analysis", "kind" => "menu", "label" => "analysis", "values" => ["static", "dynamic"], "default" => "static"),
+        "run" => [Dict("key" => "analysis", "kind" => "menu", "label" => "analysis", "values" => ["static", "dynamic", "consolidation"], "default" => "static"),
                   Dict("key" => "G", "label" => "g [m/s²]", "default" => 9.81, "min" => 0.0),
-                  Dict("key" => "lstps", "kind" => "integer", "label" => "load steps", "default" => 10, "min" => 1),
+                  Dict("key" => "lstps", "kind" => "integer", "label" => "load steps", "default" => 10, "min" => 1,
+                       "show_if" => Dict("analysis" => ["static", "dynamic"])),
                   Dict("key" => "t_end", "label" => "duration [s]", "default" => 1.0, "min" => 0.0,
-                       "show_if" => Dict("analysis" => ["dynamic"])),
+                       "show_if" => Dict("analysis" => ["dynamic", "consolidation"])),
                   Dict("key" => "dt", "label" => "Δt [s] (largest)", "default" => 0.05, "min" => 0.0,
-                       "show_if" => Dict("analysis" => ["dynamic"]))])
+                       "show_if" => Dict("analysis" => ["dynamic", "consolidation"])),
+                  Dict("key" => "ramp", "label" => "load ramp [s]", "default" => 0.0, "min" => 0.0,
+                       "show_if" => Dict("analysis" => ["consolidation"]))])
 end
 
 """
@@ -200,15 +215,18 @@ component held: which one from how the group's nodes lie, `case_groups`) and `fi
 components the group's values give (`ux`, `uz` [m], the group's settings, `case.settings.group_values`) held at those
 values at full load, `load!` applying them in proportion to the load (a blank one is free); `force`: a dead load, the
 force `fx`, `fz` [N/m, per unit thickness] (the group's values) on the group at full load, shared equally by its nodes
-(`node_force`), applied likewise; it holds nothing, so its nodes keep what the sides give them. A group replaces what the
+(`node_force`), applied likewise; it holds nothing, so its nodes keep what the sides give them; `traction`: a
+distributed dead load `tx`, `tz` [Pa] on the group's boundary edges, as consistent nodal forces (`node_force`), holding
+nothing either; `drained` (saturated cases, `hydro.status`): its nodes' pore pressure held at zero (`case_fluid`), the
+skeleton's conditions left to the sides. A group replaces what the
 sides give its nodes (`node_fixed`), so a `free` group releases nodes on a held side.
 """
 function get_group_kinds()
-    return ["free", "roller", "fixed", "displacement", "force"]
+    return ["free", "roller", "fixed", "displacement", "force", "traction", "drained"]
 end
 
 """
-    case_groups(case, xv, tri) -> (; member, held, shift, force)
+    case_groups(case, xv, tri) -> (; member, held, shift, force, traction)
 
 The case's groups of nodes (`case.layout.groups`, their kinds in `case.settings.groups`, `get_group_kinds`) on the
 particles (vertices `xv` of the triangles `tri`, 3 × triangles), as `Body` takes them: `member`, each particle's groups
@@ -216,7 +234,8 @@ as bits (group `g`: bit `g`), found among the boundary vertices as the window sh
 (`PFEMDraw.boundary_vertices`, `PFEMDraw.group_members`: a `Spot`'s nearest boundary vertex, a `Block`'s within
 round-off, a `Polygon`'s inside): a node held inside the material is not a boundary condition, so a group never holds
 one; `held`, the components each group holds; `shift`, the displacement [m] each holds them at, at full load (zero but
-for a `displacement` group); `force`, the force [N/m] on each at full load (zero but for a `force` group). The
+for a `displacement` group); `force`, the force [N/m] on each at full load (zero but for a `force` group), or its traction [Pa] (a `traction`
+group, flagged in `traction`). The
 particles keep their groups through every remesh:
 a group follows the material. A group's nodes take its condition instead of their sides' (`node_fixed`).
 
@@ -234,6 +253,7 @@ function case_groups(case::Case, xv, tri)
     held   = SVector{2,Bool}[]
     shift  = SVector{2,Float64}[]
     force  = SVector{2,Float64}[]
+    traction = Bool[]
     tol    = 1.0e-9 * maximum(case.layout.L)
     bnd    = PFEMDraw.boundary_vertices(tri, length(xv))
     length(case.layout.groups) ≤ 64 || throw(ArgumentError("at most 64 groups of nodes, got $(length(case.layout.groups))"))
@@ -241,14 +261,15 @@ function case_groups(case::Case, xv, tri)
         kind = get(case.settings.groups, g.name, "")
         kind ∈ get_group_kinds() || throw(ArgumentError("group \"$(g.name)\": kind \"$kind\" is not one of $(get_group_kinds())"))
         ks = PFEMDraw.group_members(g.shape, xv, bnd; tol)
-        h = kind ∈ ("free", "force") ? SVector(false, false) : SVector(true, true)
+        h = kind ∈ ("free", "force", "traction", "drained") ? SVector(false, false) : SVector(true, true)
         s = SVector(0.0, 0.0)
         f = SVector(0.0, 0.0)
-        if kind == "force"                                   # a dead load: nothing held, the sides' kept
+        if kind ∈ ("force", "traction")                     # a dead load: nothing held, the sides' kept
             vals = get(case.settings.group_values, g.name, Dict{String,Any}())
-            fx, fz = get(vals, "fx", nothing), get(vals, "fz", nothing)
+            a, b = kind == "force" ? ("fx", "fz") : ("tx", "tz")
+            fx, fz = get(vals, a, nothing), get(vals, b, nothing)
             (isnothing(fx) && isnothing(fz)) &&
-                throw(ArgumentError("group \"$(g.name)\": a force group needs a value for fx or fz (or both)"))
+                throw(ArgumentError("group \"$(g.name)\": a $kind group needs a value for $a or $b (or both)"))
             f = SVector(Float64(something(fx, 0.0)), Float64(something(fz, 0.0)))
         end
         if kind == "displacement"
@@ -269,11 +290,13 @@ function case_groups(case::Case, xv, tri)
         push!(held, h)
         push!(shift, s)
         push!(force, f)
+        push!(traction, kind == "traction")
+        kind == "drained" && continue                        # a hydraulic condition only: no member, the sides kept
         for k ∈ ks
             member[k] |= one(UInt64) << (j - 1)
         end
     end
-    return (; member, held, shift, force)
+    return (; member, held, shift, force, traction)
 end
 
 # a node's fixed components from the domain's sides it lies on: a roller side fixes the normal component, a fixed one
@@ -323,8 +346,13 @@ function case_body(case::Case)
         kind == "DP" && return DruckerPrager{Float64,2}(G, K, 0.0, c, c, φ)
         return CappedDruckerPrager{Float64,2}(G, K, 0.0, c, c, φ, zone_value(case, k, "psi"), -zone_value(case, k, "sigma_t"))
     end
-    function density(x)
-        return zone_value(case, max(PFEMDraw.zone_at(case, (x[1], x[2])), 1), "rho0")
+    hydro = case_option(case, "hydro.status") == "on"
+    ρw    = Float64(case_option(case, "hydro.rho_w"))
+    function density(x)                                     # saturated: rho0 is the grains', the body's the mixture's
+        k = max(PFEMDraw.zone_at(case, (x[1], x[2])), 1)
+        hydro || return zone_value(case, k, "rho0")
+        n0 = zone_value(case, k, "n0")
+        return (1 - n0) * zone_value(case, k, "rho0") + n0 * ρw
     end
     isempty(zones) && throw(ArgumentError("no zone"))
     return Body(mesh, model, density; law, fixed=case_fixity(case), spacing=sp, groups=case_groups(case, xv, tri))
@@ -352,6 +380,9 @@ plastic as `material.behaviour` says, from `Δt = dt` (also the largest), adapti
 load steps' iterations and `run!`'s time series. `kwargs` go to `load!` (static) or `run!` (dynamic), over these.
 """
 function run_case(case::Case; kwargs...)
+    if case_option(case, "analysis") == "consolidation"
+        return run_consolidation(case; kwargs...)
+    end
     B     = case_body(case)
     mixed = case_option(case, "solver.formulation") == "mixed"
     γ     = Float64(case_option(case, "solver.gamma")) * maximum(c -> c.Gc, B.cmp)
@@ -368,6 +399,69 @@ function run_case(case::Case; kwargs...)
     end
     return B, res
 end
+"""
+    case_fluid(case) -> Function
+
+The case's pore fluid as `consolidate!` takes it, a function of the body returning its `Darcy`, built at each step:
+the porosity `n = 1 − (1 − n₀)/J` (incompressible grains, clamped to [0, 1)) with each point's zone's `n0`, the
+conductivity its zone's `kw` [m/s], the water's `hydro.Kw` and `hydro.rho_w`; the drained vertices those on a side
+listed in `hydro.drained` and those in a `drained` group of nodes (its shape on the boundary, as `case_groups` picks).
+Sides, groups and zones are found at each point's **initial** position, `x − u` (the material's, as the case
+describes it): at the current one, a column that settled 1 cm had no vertex left on its drained top, which then
+stopped draining after the first step.
+"""
+function case_fluid(case::Case)
+    Kw, ρw = Float64(case_option(case, "hydro.Kw")), Float64(case_option(case, "hydro.rho_w"))
+    sides  = String.(case_option(case, "hydro.drained"))
+    L      = case.layout.L
+    tol    = 1.0e-9 * maximum(L)
+    shapes = [g.shape for g ∈ case.layout.groups if get(case.settings.groups, g.name, "") == "drained"]
+    on_side(x) = ("left" ∈ sides && x[1] < tol) || ("right" ∈ sides && x[1] > L[1] - tol) ||
+                 ("bottom" ∈ sides && x[2] < tol) || ("top" ∈ sides && x[2] > L[2] - tol)
+    zone(x) = max(PFEMDraw.zone_at(case, (x[1], x[2])), 1)
+    function fluid(B)
+        geo = Geometry(B.mesh)
+        nv  = B.mesh.nv
+        X   = [B.mesh.x[i] - B.u[i] for i ∈ eachindex(B.mesh.x)]   # the nodes' initial positions
+        Xq  = initial_points(B, geo, X)
+        n   = [clamp(1 - (1 - zone_value(case, zone(Xq[i]), "n0")) / B.J[i], 0.0, 1 - 1e-12) for i ∈ CartesianIndices(B.J)]
+        k   = [zone_value(case, zone(Xq[i]), "kw") for i ∈ CartesianIndices(B.J)]
+        dr  = [on_side(X[i]) for i ∈ 1:nv]
+        if !isempty(shapes)
+            xv  = X[1:nv]
+            bnd = PFEMDraw.boundary_vertices(B.mesh.e2n[1:3, :], nv)
+            for sh ∈ shapes, i ∈ PFEMDraw.group_members(sh, xv, bnd; tol)
+                dr[i] = true
+            end
+        end
+        return Darcy{Float64}(n, k, Kw, ρw, dr)
+    end
+    return fluid
+end
+
+# the quadrature points' initial positions: the element's shape functions on its nodes' initial positions
+function initial_points(B, geo::Geometry{T2,NN,NQ}, X) where {T2,NN,NQ}
+    e2n = B.mesh.e2n
+    return [sum(geo.N[q][a] * X[e2n[a, e]] for a ∈ 1:NN) for q ∈ 1:NQ, e ∈ axes(e2n, 2)]
+end
+
+# the case's consolidation (saturated, `hydro.status` on): from rest, the load (gravity G, the groups' forces and
+# tractions) ramped over `ramp` seconds, `consolidate!` to `t_end` in steps of `dt`
+function run_consolidation(case::Case; kwargs...)
+    B      = case_body(case)
+    γ      = Float64(case_option(case, "solver.gamma")) * maximum(c -> c.Gc, B.cmp)
+    record = case_option(case, "plot.status") == "on"
+    folder = isempty(case.layout.folder) ? joinpath(pwd(), "run") : case.layout.folder
+    frames = joinpath(folder, "frames.jld2")
+    t_end  = Float64(case_option(case, "t_end"))
+    after  = record ? record_frames(frames; every=Float64(case_option(case, "plot.every")), t_end) : nothing
+    its    = consolidate!(B, case_fluid(case); t_end, Δt=Float64(case_option(case, "dt")), G=Float64(case_option(case, "G")),
+                          ramp=Float64(case_option(case, "ramp")), plastic=case_option(case, "material.behaviour") == "plastic",
+                          γ, after, kwargs...)
+    record && @info "run_case: frames recorded in $frames; to look at them, using GLMakie and video_window(\"$frames\")"
+    return B, its
+end
+
 # the case's static or dynamic analysis on its body
 function solve_case(case, B, mixed, γ, after, dynamic, t_end; kwargs...)
     G       = Float64(case_option(case, "G"))
@@ -399,6 +493,12 @@ function check_case(case::Case)
     if case_option(case, "solver.formulation") == "mixed" && !has_pressure(el)
         push!(errors, "the mixed formulation needs a P2+ element (T7 or T7straight), not $(element_label(el))")
     end
+    hydro, analysis = case_option(case, "hydro.status") == "on", case_option(case, "analysis")
+    hydro && !has_pressure(el) &&
+        push!(errors, "a saturated case needs a P2+ element (T7 or T7straight: displacement, total and pore pressure), not $(element_label(el))")
+    hydro && analysis != "consolidation" &&
+        push!(errors, "a saturated case runs a consolidation analysis (static and dynamic ones with pore water: not yet)")
+    !hydro && analysis == "consolidation" && push!(errors, "a consolidation needs pore water: hydro.status on")
     for g ∈ case.layout.groups                                # what case_groups refuses, as far as known without the mesh
         kind = get(case.settings.groups, g.name, "")
         vals = get(case.settings.group_values, g.name, Dict{String,Any}())

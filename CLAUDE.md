@@ -276,6 +276,34 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     Eq 41): top displacement within 0.3% of their Fig 4a extremes to 0.5 s, 1.8% at 1 s; base pore pressure troughs 1–3%
     low, peaks ~1.27 against ~1.23–1.25 kPa; θ = 0.55 and Δt = 1 ms agree to 0.4%; 500 steps in 76 s, ~560 DR
     iterations per step. Test: the column to 0.1 s (`runtests.jl`). Not yet: Verruijt §2.4's periodic-load solution.
+  - **Tang et al. (2025, GMD 18:4743, `refs/benchmarks/gmd-18-4743-2025.pdf`), their five examples** (`dump/tang/`,
+    one script each, figures and CSVs beside them; digitized curves `tang_fig14_digitized.csv`,
+    `tang_fig19_digitized.csv`). Reproduced:
+    - small-strain column (`column.jl small`): pressure profiles within 1.35%, settlement within 1.2%. The drained top
+      is fixed from the **initial** positions in a `fluid(B)` rebuilt each step (at the current ones the top left its
+      drained side and settled 10× too little).
+    - large-strain column against Xie & Leo (`column.jl large hypo … lambda2`): settlement within 0.35%, final 0.1818
+      against 0.1812 m. Xie & Leo assume `k ∝ λ²` with Cauchy `σ' = E ln λ` (the hypoelastic law in 1D): with a
+      constant `k` the history was 8.5% off. The hypoelastic increment `sym(ΔF) − I` is first order: the final
+      settlement overshoots 0.6%, 0.3% with ΔT/4.
+    - strip load (`strip.jl`, 10 × 10 m, 20 × 20 T7, dynamic): 6.85 mm against 6.737 mm (Δt 0.5 ms: 6.854).
+    - self-weight block (`selfweight.jl`, 16 × 16 T7, drained top and right): P1 23.5 against 21 kPa at 0.1 s, peak
+      26.7 against 25.6, 16.8 against 17.2 at 0.5 s; P2 5.9 against 7.0 at 0.5 s; fields as their Figs 17, 18, 20.
+      Their Fig 15 swaps P1 and P2 (P1 is the base).
+    - **Not reproduced: the cyclic box** (`cyclic.jl`): matches their Fig 14 to t ≈ 0.3 s, then the DR stalls (45 min
+      without a step, twice). The load is `40 sin(5π(t − 0.1))` kPa from 0.1 s, what Fig 14's phases imply (printed
+      `40 sin 5πt`, which gives an undrained −25 kPa jump); `consolidate!` ramps gravity while `load(t)` scales the
+      forces. Its first step sat at a round-off floor (`‖ru‖/nu ≈ 1.75e-9` for 140k iterations), hence `dyrel2!`'s
+      floor acceptance (`nfloor`, `floor`, a stated choice).
+  - **Extreme compression, Juel et al. (2026, CMAME 461:119140, `refs/benchmarks/mpm-twopoint-twophase-gaume-2026.pdf`)
+    §5.3: fails.** Only §5.3 applies (§5.4–5.5 need free water, §5.6 contact and phase separation in 3D). Adapted to
+    Hencky (the mixed u–p writes the fluid's volume change through the law's constant `K`, exact only for Hencky):
+    `p0 = −E ln J∞/J∞ = 611.5 kPa` for their `J∞ = √5 − 2` (76% compression), `k = k0 J³/(1 − ln J)` so that Morris's
+    solution still holds (`dump/gaume/morris.jl`). Load at once: no step in 8 min (the drained top element must
+    compress 76% in one step); `Kw = ∞` likewise; load ramped over 1e-4 s with ΔT 1e-6: 10 steps (top element
+    `J = 0.65`, ~20 s each), then NaN in the displacement at step 11. **Open:** why `dyrel2!` diverges under a large
+    compression within a step (a stale stiffness estimate as Hencky stiffens, or the pressure coupling); possibly the
+    same weakness as the cyclic box's stall and Terzaghi's NaN at `γ = 5M`.
 
 ## Plots of a run (`get_quantities`, `plot_steps`, `record_frames`)
 

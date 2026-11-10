@@ -260,20 +260,32 @@ end
 field with its own pseudo-time step and damping): `res!(ru, rp, u, p)` evaluates both residuals at once, each field
 moves with its own step `c_cfl·2/√λ` and its own damping from its own Rayleigh quotient; converged when both
 `‖ru‖/nu` and `‖rp‖/np` are below `tol`. `λu_update(u)` re-measures the first field's spectrum every `nλ` iterations.
+Also accepted at a round-off floor (a stated choice): when the larger of the two relative residuals has not improved by
+10% over `nfloor` iterations and is below `floor·tol`. Tang et al.'s cyclic box (2025, §4.3: E = 600 MPa, real water,
+0.05 m cells) sat at `‖ru‖/nu` ≈ 1.75e-9 for 140k iterations in its first step, where the gravity just ramped on is a
+small external force against internal forces made of large cancelling terms (effective stress, pore pressure, γ).
 """
 function dyrel2!(u::AbstractVector, p::AbstractVector, res!, ru, rp, dgu, dgp, λu::T2, λp::T2, nu::T2, np::T2; tol::T2,
                  itmax::Int, c_cfl::T2=T2(0.98), c_damp::T2=T2(0.9), ncheck::Int=10, λu_update=nothing,
-                 nλ::Int=500) where {T2}
+                 nλ::Int=500, nfloor::Int=20000, floor::T2=T2(10)) where {T2}
     Δτu, Δτp = c_cfl * T2(2) / sqrt(λu), c_cfl * T2(2) / sqrt(λp)
     pu, pp   = zero(u), zero(p)
     ru₀, rp₀ = similar(ru), similar(rp)
     au, bu, ap, bp = Δτu^2, one(T2), Δτp^2, one(T2)
     it = 0
+    best, since = T2(Inf), 0                         # the round-off floor's watch
     while true
         res!(ru, rp, u, p)
         eu = sqrt(sum(y -> sum(abs2, y), ru)) / nu
         ep = sqrt(sum(abs2, rp)) / np
         (eu < tol && ep < tol) && break
+        e = max(eu, ep)
+        if e < T2(0.9) * best
+            best, since = e, it
+        elseif it - since ≥ nfloor && best < floor * tol
+            @debug "dyrel2!: accepted at a round-off floor after $it iterations (‖ru‖ $eu, ‖rp‖ $ep)"
+            break
+        end
         it ≥ itmax && (@warn "dyrel2!: no convergence after $itmax iterations (‖ru‖ $eu, ‖rp‖ $ep)"; break)
         if λu_update !== nothing && it > 0 && it % nλ == 0
             Δτu = c_cfl * T2(2) / sqrt(λu_update(u))
@@ -304,12 +316,14 @@ end
 The Powell–Hestenes penalty of `consolidate!`, measured, a stated choice (as `relax!`'s `10 G_max`). The outer loop's
 contraction is about `K_u/(K_u + γ)`, `K_u` the stiffness resisting a step's volume change: the undrained one,
 `K + K_w/n`, when the step is short against the consolidation time. The fluid reads the augmented pressure, so a large
-`γ` also weakens its storage `1/(K + γ)`, and the relaxation of both fields then diverges unless inertia holds the
-displacement:
+`γ` also weakens its storage `1/(K + γ)`; without inertia the relaxation of both fields then diverged. Measured, not
+explained (a dynamic run converges at the large `γ` also where inertia is negligible against the stiffness, Tang et al.'s
+cyclic box, so inertia's stiffness alone is not why):
 - quasi-static: `2 M_max`, `M = K + 4G/3` (Terzaghi, `K_w = ∞`: 1,568–3,659 DR iterations per step at 1–3 M, NaN at
   5 M; Liu et al.'s column without inertia: NaN at 6.3e10 Pa);
 - dynamic: `10·max(G, K + K_w/n)` (Liu et al.'s column: 2 outer iterations per step, against no convergence in 500 at
-  1–3 M); with `K_w = ∞`, the quasi-static value.
+  1–3 M; Tang et al.'s (2025) cyclic box, strip load and self-weight block converge at it); with `K_w = ∞`, the
+  quasi-static value.
 """
 function hydro_penalty(B::Body{T2}, d::Darcy{T2}, dynamic::Bool) where {T2}
     M = maximum(c -> c.Kc + T2(4 / 3) * c.Gc, B.cmp)
@@ -336,7 +350,8 @@ the skeleton's volume change written through its volumetric law at the augmented
 that both see the same pressure), then the total pressure updated, until the element continuity residual
 `max|Π(pₜ − π)/K| < tol_c`. The load: gravity `G` and the nodal forces `force`
 (by default the groups', `node_force`), ramped linearly over `ramp` seconds (0: in the first step, Terzaghi's step
-load), then held; or scaled by `load(t)` if given (a function of time: a cyclic load). With `dynamic`, the mixture's
+load), then held; the forces scaled instead by `load(t)` if given (a function of time: a cyclic load), gravity still
+ramped (Tang et al.'s cyclic test: gravity over 0.1 s, then the cyclic load). With `dynamic`, the mixture's
 inertia (u–p: the fluid's relative acceleration neglected, Zienkiewicz's low-frequency form): each step is one of the
 θ-scheme's (`Dynamic`, as `run!`), its internal force at the start the total one (with `B.pw`), `B.v` updated as
 `relax!` does; the fluid's mass balance stays backward Euler. `θ = 0.6`, not `run!`'s ½: with ½ the trapezoidal
@@ -365,8 +380,9 @@ function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, for
             d.drained[i] && (pw[i] = zero(T2))
         end
         dt   = min(T2(Δt), T2(t_end) - t)
-        f    = load !== nothing ? T2(load(t + dt)) : ramp > 0 ? min((t + dt) / T2(ramp), one(T2)) : one(T2)
-        g    = SVector(zero(T2), -T2(G) * f)
+        fg   = ramp > 0 ? min((t + dt) / T2(ramp), one(T2)) : one(T2)
+        f    = load !== nothing ? T2(load(t + dt)) : fg
+        g    = SVector(zero(T2), -T2(G) * fg)
         geo  = Geometry(B.mesh)
         e2n  = B.mesh.e2n
         ϵ, τ, ϵp, J = copy(B.ϵ), copy(B.τ), copy(B.ϵp), copy(B.J)

@@ -164,3 +164,220 @@ function darcy!(pw::Vector{T2}, mesh::TriMesh{T2}, d::Darcy{T2}; t_end::Real, Δ
     end
     return its
 end
+
+# ---- step 2: the coupled problem (consolidation): the skeleton's displacement, the total pressure and the pore
+# pressure, as Duretz et al. (2026, §7.2): the total pressure the mixed formulation's element pressure (Powell–Hestenes,
+# `Mixed`), the pore pressure relaxed with the displacement inside DR. A first version relaxing the displacement and
+# the pore pressure alone converged for a compressible fluid (Kw ≈ M: ~300 DR iterations per step) but slowed 10× at
+# Kw = 10M and failed for an incompressible one: the pore pressure is then the multiplier of a volume constraint.
+
+export consolidate!
+
+# the pore pressure at quadrature point q of element e in the law's pressure measure (Kirchhoff for Hencky: J·pw)
+@inline function pore_law(law, pore, e2n, geo::Geometry{T2,NN}, e, q, J) where {T2,NN}
+    Pw = SVector{3,T2}(pore[e2n[1, e]], pore[e2n[2, e]], pore[e2n[3, e]])
+    pf = dot(p1_weights(Val(NN), T2) * geo.N[q], Pw)
+    return law_pressure(law, KirchhoffStress(J * pf, zero(SVector{6,T2})), J)
+end
+
+# the fluid mass balance with the skeleton deforming: darcy_residual!'s terms, the skeleton's volume change written
+# with its volumetric law, Δεv = −[(P − Pₙ) − (pf − pfₙ)]/K (P the total pressure, the outer iterate `mixed.π`, frozen
+# during DR; pf the pore pressure, in the law's measure): +∫ N̂ᵢ [(P − Pₙ) − (pf − pfₙ)]/K dΩ. The −pf/K part is the
+# skeleton's compressibility as a storage, which keeps the pore pressure's block well conditioned for an
+# incompressible fluid (Duretz et al.'s (P − Pf)/((1 − φ)ηφ) term, here elastic).
+function hydro_residual!(r::AbstractVector{T2}, B, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, mx, J, pw, pwn, Jn, Δt::T2,
+                         g::SVector{2,T2}) where {T2,NN,NQ}
+    mesh = B.mesh
+    darcy_residual!(r, mesh, geo, d, pw, pwn, Δt, g)
+    W = p1_weights(Val(NN), T2)
+    for e ∈ axes(mesh.e2n, 2)
+        re = zero(SVector{3,T2})
+        for q ∈ 1:NQ
+            pf  = pore_law(B.law, pw, mesh.e2n, geo, e, q, J[q, e])
+            pfn = pore_law(B.law, pwn, mesh.e2n, geo, e, q, Jn[q, e])
+            re += W * geo.N[q] * (((mx.π[q, e] - mx.pn[q, e]) - (pf - pfn)) / B.cmp[q, e].Kc) * geo.dΩ[q, e]
+        end
+        for a ∈ 1:3
+            r[mesh.e2n[a, e]] += re[a]
+        end
+    end
+    for i ∈ eachindex(r)
+        d.drained[i] && (r[i] = zero(T2))
+    end
+    return r
+end
+
+# the pore pressure's Jacobi diagonal and Gershgorin bound: storage n/Kw plus the skeleton's 1/K, and the flow
+function hydro_operator(B, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, Δt::T2) where {T2,NN,NQ}
+    mesh = B.mesh
+    W  = p1_weights(Val(NN), T2)
+    s  = isinf(d.Kw) ? zero(T2) : one(T2) / d.Kw
+    dg = zeros(T2, mesh.nv)
+    rs = zeros(T2, mesh.nv)
+    for e ∈ axes(mesh.e2n, 2)
+        A = zero(SMatrix{3,3,T2})
+        for q ∈ 1:NQ
+            Nh, Gh = W * geo.N[q], W * geo.∇N[q, e]
+            λ = d.k[q, e] / (d.ρw * T2(G0))
+            A += ((d.n[q, e] * s + one(T2) / B.cmp[q, e].Kc) * Nh * Nh' + Δt * λ * Gh * Gh') * geo.dΩ[q, e]
+        end
+        for a ∈ 1:3
+            i = mesh.e2n[a, e]
+            dg[i] += A[a, a]
+            rs[i] += sum(abs, A[a, :])
+        end
+    end
+    λmax = zero(T2)
+    for i ∈ eachindex(dg)
+        if d.drained[i] || !(dg[i] > 0)
+            dg[i] = one(T2)
+        else
+            λmax = max(λmax, rs[i] / dg[i])
+        end
+    end
+    return dg, max(λmax, eps(T2))
+end
+# one field's damping from the Rayleigh quotient of its last update (dyrel!'s, per field)
+function field_damping(a::T2, p, r, r₀, dg, Δτ::T2, c_damp::T2) where {T2}
+    num, den = zero(T2), zero(T2)
+    for i ∈ eachindex(p)
+        Δx   = a * p[i]
+        num += dot(Δx, r[i] - r₀[i])
+        den += dot(Δx, dg[i] .* Δx)
+    end
+    c = den > 0 ? c_damp * T2(2) * sqrt(abs(num) / den) : zero(T2)
+    return T2(2) * Δτ^2 / (T2(2) + c * Δτ), (T2(2) - c * Δτ) / (T2(2) + c * Δτ)
+end
+
+"""
+    dyrel2!(u, p, res!, ru, rp, dgu, dgp, λu, λp, nu, np; tol, itmax, c_cfl=0.98, c_damp=0.9, ncheck=10,
+            λu_update=nothing, nλ=500) -> iterations
+
+`dyrel!` for two fields relaxed together (Duretz et al. 2026, §7.2: the fluid pressure inside the DR iterations, each
+field with its own pseudo-time step and damping): `res!(ru, rp, u, p)` evaluates both residuals at once, each field
+moves with its own step `c_cfl·2/√λ` and its own damping from its own Rayleigh quotient; converged when both
+`‖ru‖/nu` and `‖rp‖/np` are below `tol`. `λu_update(u)` re-measures the first field's spectrum every `nλ` iterations.
+"""
+function dyrel2!(u::AbstractVector, p::AbstractVector, res!, ru, rp, dgu, dgp, λu::T2, λp::T2, nu::T2, np::T2; tol::T2,
+                 itmax::Int, c_cfl::T2=T2(0.98), c_damp::T2=T2(0.9), ncheck::Int=10, λu_update=nothing,
+                 nλ::Int=500) where {T2}
+    Δτu, Δτp = c_cfl * T2(2) / sqrt(λu), c_cfl * T2(2) / sqrt(λp)
+    pu, pp   = zero(u), zero(p)
+    ru₀, rp₀ = similar(ru), similar(rp)
+    au, bu, ap, bp = Δτu^2, one(T2), Δτp^2, one(T2)
+    it = 0
+    while true
+        res!(ru, rp, u, p)
+        eu = sqrt(sum(y -> sum(abs2, y), ru)) / nu
+        ep = sqrt(sum(abs2, rp)) / np
+        (eu < tol && ep < tol) && break
+        it ≥ itmax && (@warn "dyrel2!: no convergence after $itmax iterations (‖ru‖ $eu, ‖rp‖ $ep)"; break)
+        if λu_update !== nothing && it > 0 && it % nλ == 0
+            Δτu = c_cfl * T2(2) / sqrt(λu_update(u))
+            au, bu = Δτu^2, one(T2)
+            res!(ru, rp, u, p)
+        end
+        if it > 0 && it % ncheck == 0
+            au, bu = field_damping(au, pu, ru, ru₀, dgu, Δτu, c_damp)
+            ap, bp = field_damping(ap, pp, rp, rp₀, dgp, Δτp, c_damp)
+        end
+        copyto!(ru₀, ru); copyto!(rp₀, rp)
+        for i ∈ eachindex(u)
+            pu[i] = bu * pu[i] + ru[i] ./ dgu[i]
+            u[i] += au * pu[i]
+        end
+        for i ∈ eachindex(p)
+            pp[i] = bp * pp[i] + rp[i] / dgp[i]
+            p[i] += ap * pp[i]
+        end
+        it += 1
+    end
+    return it
+end
+
+"""
+    consolidate!(B, d, pw; t_end, Δt, G=0, force=nothing, ramp=0, γ=nothing, tol=1e-9, tol_c=1e-9, outer_max=200,
+                 itmax=1_000_000, after=nothing) -> Vector{Int}
+
+Quasi-static consolidation of the saturated body `B` (a mixed element, `T7Element` or `T7StraightElement`) with its
+pore fluid `d` (`Darcy`), the pore pressure `pw` [Pa] on its vertices, from time 0 to `t_end` in steps of `Δt`, each
+by backward Euler. Three fields, as Duretz et al. (2026, §7.2): the displacement, the total pressure (the mixed
+formulation's element pressure, P1disc, a Powell–Hestenes variable with penalty `γ`, default `10 G_max` as `relax!`'s)
+and the pore pressure; within each Powell–Hestenes iteration the displacement and the pore pressure are relaxed
+together by `dyrel2!` (the momentum with the total stress, `residual!`'s `mixed` and `pore`; the fluid mass balance with
+the skeleton's volume change written through its volumetric law, `hydro_residual!`), then the total pressure updated,
+until the element continuity residual `max|Π(pₜ − p*)/K| < tol_c`. The load: gravity `G` and the nodal forces `force`
+(by default the groups', `node_force`), ramped linearly over `ramp` seconds (0: in the first step, Terzaghi's step
+load), then held. Saturated, Biot coefficient 1, incompressible grains, no inertia; elastic (plasticity with a pore
+pressure: step 3). `after(B, pw, (; step, t))` after each step. Returns the DR iterations of each step (summed over
+its Powell–Hestenes iterations).
+"""
+function consolidate!(B::Body{T2}, d::Darcy{T2}, pw::Vector{T2}; t_end::Real, Δt::Real, G::Real=0, force=nothing,
+                      ramp::Real=0, γ=nothing, tol::Real=1.0e-9, tol_c::Real=1.0e-9, outer_max::Int=200,
+                      itmax::Int=1_000_000, after=nothing) where {T2}
+    length(pw) == B.mesh.nv || throw(ArgumentError("consolidate!: one pore pressure per vertex ($(B.mesh.nv)), got $(length(pw))"))
+    has_pressure(B.mesh.element) ||
+        throw(ArgumentError("consolidate!: the total pressure needs a mixed element (T7Element, T7StraightElement), not $(B.mesh.element)"))
+    F   = something(force, node_force(B))
+    γm  = γ === nothing ? T2(10) * maximum(c -> c.Gc, B.cmp) : T2(γ)
+    its = Int[]
+    t   = zero(T2)
+    for i ∈ eachindex(pw)
+        d.drained[i] && (pw[i] = zero(T2))
+    end
+    isnothing(after) || after(B, pw, (; step=0, t))
+    while t < T2(t_end) - eps(T2) * max(one(T2), abs(T2(t_end)))
+        dt   = min(T2(Δt), T2(t_end) - t)
+        f    = ramp > 0 ? min((t + dt) / T2(ramp), one(T2)) : one(T2)
+        g    = SVector(zero(T2), -T2(G) * f)
+        geo  = Geometry(B.mesh)
+        e2n  = B.mesh.e2n
+        ϵ, τ, ϵp, J = copy(B.ϵ), copy(B.τ), copy(B.ϵp), copy(B.J)
+        Δu   = zeros(SVector{2,T2}, length(B.mesh.x))
+        pwn  = copy(pw)
+        x    = copy(pw)
+        π0   = [law_pressure(B.law, B.τ[q, e], B.J[q, e]) + pore_law(B.law, pwn, e2n, geo, e, q, B.J[q, e])
+                for q ∈ axes(B.τ, 1), e ∈ axes(B.τ, 2)]       # the total pressure at the step's start
+        mx   = Mixed(π0, γm, similar(π0), similar(π0), copy(π0))
+        Fs   = f .* F
+        ru, rp = similar(Δu), similar(x)
+        work = residual_work(geo, size(e2n, 2))
+        resu! = (r, u, p) -> residual!(r, B, geo, u, g, ϵ, τ, ϵp, J; work, force=Fs, pore=p, mixed=mx)
+        res!  = (ru, rp, u, p) -> (resu!(ru, u, p); hydro_residual!(rp, B, geo, d, mx, J, p, pwn, B.J, dt, g))
+        dgu, _  = stiffness_estimate(B, geo; γ=γm)
+        dgp, λp = hydro_operator(B, geo, d, dt)
+        h    = sqrt(sum(geo.dΩ) / size(geo.dΩ, 2))
+        v    = power_start(SVector{2,T2}, length(Δu))
+        λu   = u -> T2(1.2) * power_λmax(u, (r, y) -> resu!(r, y, x), dgu, h; start=v)
+        it, outer = 0, 0
+        while true
+            res!(ru, rp, Δu, x)
+            nu = max(external_norm(B, geo, g; force=Fs), sqrt(sum(y -> sum(abs2, y), ru)))
+            iszero(nu) && (nu = one(T2))
+            M̄  = sum(c -> c.Kc + T2(4 / 3) * c.Gc, B.cmp) / length(B.cmp)
+            np = max(sqrt(sum(abs2, rp)), nu * h / M̄)        # the pore pressure's scale: its start, or the volume change
+                                                             # the load can cause, ‖f‖ h/M [m²] (a stated choice)
+            it += dyrel2!(Δu, x, res!, ru, rp, dgu, dgp, λu(Δu), λp, nu, np; tol=T2(tol), itmax, λu_update=λu)
+            res!(ru, rp, Δu, x)                              # the converged iterate's trial pressures
+            outer += 1
+            rc = zero(T2)
+            NQ = size(mx.π, 1)
+            for e ∈ axes(mx.π, 2)
+                c  = project_p1(geo, e, ntuple(q -> (mx.pt[q, e] - mx.ps[q, e]) / B.cmp[q, e].Kc, Val(NQ)))
+                rc = max(rc, maximum(abs, c))
+            end
+            copyto!(mx.π, mx.ps)
+            rc < tol_c && break
+            outer ≥ outer_max && (@warn "consolidate!: max|r_c| = $rc after $outer_max outer iterations"; break)
+        end
+        copyto!(B.ϵ, ϵ); copyto!(B.τ, τ); copyto!(B.ϵp, ϵp); copyto!(B.J, J)
+        B.mesh.x .+= Δu
+        straighten!(B.mesh)
+        B.u .+= Δu
+        pw .= x
+        t += dt
+        push!(its, it)
+        isnothing(after) || after(B, pw, (; step=length(its), t, outer))
+    end
+    return its
+end

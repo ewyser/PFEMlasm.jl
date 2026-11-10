@@ -210,6 +210,31 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     Checked (`dump/hydro/darcy_check.jl`, `darcy_check.png`; `darcy_dt.jl`): diffusion out of a drained top within
     0.1–0.5% of the series solution, the error Δt's (first order: 0.42, 0.20, 0.098, 0.046% for ΔT halved), T6 = T7;
     hydrostatic under gravity to 2e-4 Pa of 98 kPa; ~230–370 DR iterations per step (10–20 elements).
+  - **Step 2, consolidation (`consolidate!`, `hydro.jl`):** three fields, as Duretz et al. (2026, §7.2): the
+    displacement, the **total** pressure (the mixed formulation's element pressure `Mixed`, P1disc, a Powell–Hestenes
+    variable: `residual!`'s mixed trial pressure is the skeleton's plus the pore pressure, `pore_law`, in the law's
+    measure; the return map gets the effective part) and the pore pressure (vertices); inside each Powell–Hestenes
+    iteration the displacement and the pore pressure are relaxed together by `dyrel2!` (each its own pseudo-time step
+    and damping); the fluid mass balance writes the skeleton's volume change through its volumetric law,
+    `Δεv = −[(P − Pₙ) − (pf − pfₙ)]/K` (`hydro_residual!`), so the pore pressure's block has the storage
+    `n/Kw + 1/K` and stays conditioned for an incompressible fluid. Mixed elements only (T7, T7straight).
+    `residual!` takes `pore` (the total stress `σ' − pw I`). **Why three fields** (the user's choice, after a
+    measurement): relaxing the displacement and the pore pressure alone (the plan's first version, a fixed-stress-like
+    Jacobi term in the pressure's preconditioner) took ~300 DR iterations per step at `Kw ≈ M`, 4,400 at `Kw = 10M` and
+    diverged for an incompressible fluid (the pore pressure then multiplies a volume constraint); the user chose
+    Duretz's PH over a fixed-stress split (Kim et al. 2011, not in `refs/`). Three fields: ~8.6k–15k iterations per step
+    (summed over the PH iterations), nearly independent of `Kw` (1e7 … ∞; `dump/hydro/coupled_probe.jl`).
+    **Terzaghi** (`dump/hydro/terzaghi_fig.jl`, `terzaghi_nz20.png`; column 1 × 10 m, 20 T7, E = 10 MPa, ν = 0,
+    k = 1e-5 m/s, incompressible fluid, q on the drained top at t = 0⁺; ΔT 0.0005 → 0.01): undrained step `pw = q` to
+    1.5e-5; isochrones within 0.15–0.43% (T = 0.05 … 1; 1% at T = 0.01, the drained boundary's layer two elements
+    thick); settlement within 0.3% of the degree of consolidation; drained limit `0.99834 qH/M` (finite strain:
+    Hencky with Kirchhoff gives `ε(1 − 1.5ε)`, `dump/hydro/oedometer.jl`), consistent with `∫(q − pw)/M` to 0.15%.
+    212 steps, ~9.3k iterations each, 3.4 min (4 threads).
+    **A trap found on the way:** the load as equal nodal shares (`node_force`'s rule) on a one-element-wide column put
+    q/3 on each top corner instead of the consistent q/6, 4q/6, q/6, and the corner settled 2.3–3% too much (dry or
+    wet, every element); consistent forces give the exact oedometric settlement. A force group stands for a point load;
+    a distributed load needs consistent nodal forces (a `traction` group kind: follow-up). Plasticity with a pore
+    pressure, cases and remeshing: step 3.
 
 ## Plots of a run (`get_quantities`, `plot_steps`, `record_frames`)
 

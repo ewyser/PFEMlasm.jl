@@ -242,6 +242,11 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   `video_window` and passed to `animate_frames`. A case file still setting it loads (an unknown option is ignored). Default
   range the three decades below the largest value (`log_range`); values below it (ϵp = 0 where nothing yielded) get the
   lowest colour (clamped, Makie's `colorscale=log10`). Checked in GLMakie: ϵp 1.4e-4…0.14, toggled back to linear.
+- **Revise and the Makie extension** (the user's session, after the extension changed): `video_window` failed on
+  opening with `MethodError: no method matching (::PFEMlasmMakieExt.var"#…")(::HyperRectangle{2, Int64})`, thrown from a
+  layout callback while GLMakie sized the window. Revise (in the user's `startup.jl`) had patched the extension
+  mid-session; a fresh session with the same code and frames opens the window. After the extension changes, restart
+  Julia rather than rely on Revise.
 - **Per-element fields and element edges** (asked for after the slump comparison's dot plot showed pressure drops in
   the shear bands that the package's plots did not): `raw` (quantities drawn per element: `recover(…; smooth=false)`,
   each element's own P2 fit, not averaged at the nodes) and `edges` (the elements' outlines) in `plot_fields`,

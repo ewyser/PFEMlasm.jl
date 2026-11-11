@@ -197,7 +197,7 @@ function thermo_flow!(T::Vector{T2}, pw::Vector{T2}, mesh::TriMesh{T2}, th::Ther
     rp, rT = similar(pw), similar(T)
     its  = Int[]
     t    = zero(T2)
-    while t < T2(t_end) - eps(T2) * max(one(T2), abs(T2(t_end)))
+    while time_left(t, t_end, Δt)
         dt  = min(T2(Δt), T2(t_end) - t)
         Tn, pwn = copy(T), copy(pw)
         for i ∈ 1:nv

@@ -287,7 +287,10 @@
 
     @testset "load!: a load it cannot reach stops with a clear message" begin
         Bn = case_body(block_case(; h=2.0))
-        err = try load!(Bn; G=10.0, lstps=2, itmax=5, split=2, verbose=false); nothing catch e; e end
+        err = nothing                                        # each capped attempt warns (three: the step, its two halves)
+        @test_logs (:warn, r"no convergence after 5") (:warn, r"no convergence after 5") (:warn, r"no convergence after 5") min_level=Base.CoreLogging.Warn begin
+            err = try load!(Bn; G=10.0, lstps=2, itmax=5, split=2, verbose=false); nothing catch e; e end
+        end
         @test err isa ErrorException && occursin("no static equilibrium found beyond g = 0.0", err.msg) &&
               occursin("dynamic", err.msg)
     end

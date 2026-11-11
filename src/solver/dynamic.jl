@@ -107,6 +107,14 @@ function strain_increment(geo::Geometry{T2,NN,NQ,L}, e2n::Matrix{Int}, Δu) wher
     return big
 end
 
+# whether a time loop takes another step: more than a millionth of the step `Δt` remains to `t_end`. Summing Δt can land
+# a few rounding errors short of `t_end`; that sliver of a step (~1e-13 Δt) has a near-singular system that DR does
+# not converge (darcy! spent its 1e6 iterations on one in the tests). Every time loop's guard (`run!`, `consolidate!`,
+# `darcy!`, `heat!`, `thermo_flow!`).
+function time_left(t::T2, t_end, Δt) where {T2}
+    return T2(t_end) - t > T2(1.0e-6) * T2(Δt)
+end
+
 """
     run!(B; t_end, Δt, θ₁=0.5, θ₂=0.5, G=9.81, tg=0, t=0, adaptive=true, limit=:displacement, β=0.1 (0.02 for :strain),
          Δt_max=Δt, Δt_min=Δt/1024, tol=1e-6, monitor=SVector{2,Float64}[], remesh_angle=0, α=1.2, smooth=0.2,
@@ -168,7 +176,7 @@ function run!(B::Body{T2}; t_end::Real, Δt::Real, θ₁::Real=0.5, θ₂::Real=
     hsize() = sqrt(2 * sum(Geometry(B.mesh).dΩ) / size(B.mesh.e2n, 2))
     λv   = power_start(SVector{2,T2}, length(B.mesh.x))     # the power iteration's start, kept between steps
     isnothing(after) || after(B, (; step=0, t))
-    while t < t_end - eps(T2) * max(one(T2), abs(t_end))
+    while time_left(t, t_end, Δt)
         if remesh_angle > 0 && min_angle(B.mesh) < remesh_angle
             remesh!(B; α, smooth)
             verbose && @info "run!: remeshed at t = $(round(t, sigdigits=4)) s: $(B.mesh.nv) particles, $(size(B.mesh.e2n, 2)) elements"

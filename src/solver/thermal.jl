@@ -438,7 +438,7 @@ function heat!(T::Vector{T2}, mesh::TriMesh{T2}, th::Thermal{T2}; t_end::Real, �
     geo = Geometry(mesh)
     its = Int[]
     t   = zero(T2)
-    while t < T2(t_end) - eps(T2) * max(one(T2), abs(T2(t_end)))
+    while time_left(t, t_end, Δt)
         dt   = min(T2(Δt), T2(t_end) - t)
         Tn   = copy(T)
         for i ∈ eachindex(T)

@@ -166,7 +166,7 @@ function darcy!(pw::Vector{T2}, mesh::TriMesh{T2}, d::Darcy{T2}; t_end::Real, Δ
     for i ∈ eachindex(pw)
         d.drained[i] && (pw[i] = d.held[i])
     end
-    while t < T2(t_end) - eps(T2) * max(one(T2), abs(T2(t_end)))
+    while time_left(t, t_end, Δt)
         dt  = min(T2(Δt), T2(t_end) - t)
         pwn = copy(pw)
         r   = similar(pw)
@@ -463,7 +463,7 @@ function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, for
     its = Int[]
     t   = zero(T2)
     isnothing(after) || after(B, (; step=0, t))
-    while T2(t_end) - t > T2(1.0e-6) * T2(Δt)               # no sliver step from a rounding remainder (its pressure
+    while time_left(t, t_end, Δt)                           # no sliver step from a rounding remainder (its pressure
                                                              # system has neither flow nor projection: singular)
         d    = fluid isa Darcy ? fluid : fluid(B)
         γm   = γ === nothing ? hydro_penalty(B, d, dynamic) : T2(γ)

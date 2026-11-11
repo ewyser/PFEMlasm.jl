@@ -18,16 +18,18 @@ the quadrature points, and its boundary conditions at the vertices.
   usual definition of a conductivity).
 - `Kw ::T2`: the fluid's bulk modulus [Pa] (`Inf`: incompressible).
 - `ρw ::T2`: the fluid's density [kg/m³].
-- `drained ::Vector{Bool}`: per vertex, whether its pore pressure is held at zero (a drained boundary); the others are
+- `drained ::Vector{Bool}`: per vertex, whether its pore pressure is held (at `held`: a drained boundary); the others are
   impermeable unless drained.
+- `held ::Vector{T2}`: per vertex, the pore pressure [Pa] a drained vertex is held at: 0 by default (free drainage,
+  a seepage face), a water level's hydrostatic pressure, an inflow's head.
 - `retention ::R`: the soil–water retention (`retention.jl`): `Saturated()` by default; another model makes the body
   unsaturated where the pore pressure is negative (a suction), its storage `n ΔSw`, its conductivity `k kr(Sw)` and
   Bishop's stress `σ' − Sw pw I`.
 
 # Constructors
-    Darcy(mesh; n, k, Kw=2.2e9, ρw=1000.0, drained=x -> false, retention=Saturated())
+    Darcy(mesh; n, k, Kw=2.2e9, ρw=1000.0, drained=x -> false, held=x -> 0.0, retention=Saturated())
 
-`n` and `k` are values, or functions of a quadrature point's position; `drained(x)` of a vertex's.
+`n` and `k` are values, or functions of a quadrature point's position; `drained(x)` and `held(x)` of a vertex's.
 """
 struct Darcy{T2,R<:Retention}
     n         ::Matrix{T2}
@@ -35,17 +37,18 @@ struct Darcy{T2,R<:Retention}
     Kw        ::T2
     ρw        ::T2
     drained   ::Vector{Bool}
+    held      ::Vector{T2}
     retention ::R
 end
-function Darcy{T2}(n, k, Kw, ρw, drained, retention::Retention=Saturated()) where {T2}
-    return Darcy{T2,typeof(retention)}(n, k, T2(Kw), T2(ρw), drained, retention)
+function Darcy{T2}(n, k, Kw, ρw, drained, retention::Retention=Saturated(); held=zeros(T2, length(drained))) where {T2}
+    return Darcy{T2,typeof(retention)}(n, k, T2(Kw), T2(ρw), drained, held, retention)
 end
-function Darcy(mesh::TriMesh{T2}; n, k, Kw::Real=2.2e9, ρw::Real=1000.0, drained=x -> false,
+function Darcy(mesh::TriMesh{T2}; n, k, Kw::Real=2.2e9, ρw::Real=1000.0, drained=x -> false, held=x -> 0.0,
                retention::Retention=Saturated()) where {T2}
     geo = Geometry(mesh)
     at(v, x) = v isa Function ? T2(v(x)) : T2(v)
     return Darcy{T2}([at(n, x) for x ∈ geo.xq], [at(k, x) for x ∈ geo.xq], T2(Kw), T2(ρw),
-                     Bool[drained(mesh.x[i]) for i ∈ 1:mesh.nv], retention)
+                     Bool[drained(mesh.x[i]) for i ∈ 1:mesh.nv], retention; held=T2[held(mesh.x[i]) for i ∈ 1:mesh.nv])
 end
 
 """
@@ -149,8 +152,8 @@ end
 Transient Darcy flow through the rigid porous body `mesh` with fluid `d` (`Darcy`), the pore pressure `pw` [Pa] at its
 vertices advanced from its current values to `t_end` in steps of `Δt` (the last shortened to land on it), each by
 backward Euler (`darcy_residual!`) solved by DR (`dyrel!`) with the operator's Jacobi diagonal and a Gershgorin bound
-on its spectrum (exact enough: the operator is linear and does not change within a step), the drained vertices held at
-zero; the convergence measured against the step's residual at its start. `after(pw, (; step, t))`, if given, after
+on its spectrum (exact enough: the operator is linear and does not change within a step), the drained vertices held at `d.held`
+(zero by default); the convergence measured against the step's residual at its start. `after(pw, (; step, t))`, if given, after
 each step. Returns the DR iterations of each step.
 """
 function darcy!(pw::Vector{T2}, mesh::TriMesh{T2}, d::Darcy{T2}; t_end::Real, Δt::Real,
@@ -161,7 +164,7 @@ function darcy!(pw::Vector{T2}, mesh::TriMesh{T2}, d::Darcy{T2}; t_end::Real, Δ
     its = Int[]
     t   = zero(T2)
     for i ∈ eachindex(pw)
-        d.drained[i] && (pw[i] = zero(T2))
+        d.drained[i] && (pw[i] = d.held[i])
     end
     while t < T2(t_end) - eps(T2) * max(one(T2), abs(T2(t_end)))
         dt  = min(T2(Δt), T2(t_end) - t)
@@ -242,7 +245,7 @@ end
 
 # the pore pressure's Jacobi diagonal and Gershgorin bound: storage n/Kw plus the skeleton's 1/K, and the flow;
 # unsaturated, n (Sw/Kw + dSw/dpw) + Sw²/K and the flow's kr, linearised at `pw` (the step's start)
-function hydro_operator(B, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, Δt::T2, pw) where {T2,NN,NQ}
+function hydro_operator(B, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, Δt::T2, pw; floor=nothing) where {T2,NN,NQ}
     mesh = B.mesh
     W  = p1_weights(Val(NN), T2)
     s  = isinf(d.Kw) ? zero(T2) : one(T2) / d.Kw
@@ -263,6 +266,7 @@ function hydro_operator(B, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, Δt::T2, pw) w
             rs[i] += sum(abs, A[a, :])
         end
     end
+    floor === nothing || (dg .= max.(dg, floor))
     λmax = zero(T2)
     for i ∈ eachindex(dg)
         if d.drained[i] || !(dg[i] > 0)
@@ -293,7 +297,13 @@ end
 field with its own pseudo-time step and damping): `res!(ru, rp, u, p)` evaluates both residuals at once, each field
 moves with its own step `c_cfl·2/√λ` and its own damping from its own Rayleigh quotient; converged when both
 `‖ru‖/nu` and `‖rp‖/np` are below `tol`. `λu_update(u)` re-measures the first field's spectrum every `nλ` iterations.
-A residual that is not finite, or grown `diverge` times beyond its first (1e6, a stated choice), is a `panic!`. Also
+A residual that is not finite, or grown `diverge` times beyond its first (1e6, a stated choice), is a `panic!`.
+`p_update(p) -> (dgp, λp)`, if given, rebuilds the second field's diagonal and spectral bound at the iterate every
+`np_update` (1) iterations (every 10 was too late: an unsaturated fluid: the conductivity grows ~1000-fold as the soil wets, and a bound from the
+step's start let the pore pressure diverge within 3 iterations at an inflow; `consolidate!` keeps the diagonal at
+least its value at the step's start, since a diagonal rebuilt where the soil dries shrinks with the vanishing moisture
+capacity and conductivity, and the pore pressure then ran away to −1e9 Pa, felt by the skeleton through Bishop's
+stress; a larger Jacobi diagonal is only slower, a stated choice). Also
 accepted at a round-off floor (a stated choice): when the larger of the two relative residuals has not improved by
 10% over `nfloor` iterations and is below `floor·tol`. Tang et al.'s cyclic box (2025, §4.3: E = 600 MPa, real water,
 0.05 m cells) sat at `‖ru‖/nu` ≈ 1.75e-9 for 140k iterations in its first step, where the gravity just ramped on is a
@@ -301,7 +311,8 @@ small external force against internal forces made of large cancelling terms (eff
 """
 function dyrel2!(u::AbstractVector, p::AbstractVector, res!, ru, rp, dgu, dgp, λu::T2, λp::T2, nu::T2, np::T2; tol::T2,
                  itmax::Int, c_cfl::T2=T2(0.98), c_damp::T2=T2(0.9), ncheck::Int=10, λu_update=nothing,
-                 nλ::Int=500, nfloor::Int=20000, floor::T2=T2(10), diverge::T2=T2(1.0e6)) where {T2}
+                 nλ::Int=500, nfloor::Int=20000, floor::T2=T2(10), diverge::T2=T2(1.0e6), p_update=nothing,
+                 np_update::Int=1) where {T2}
     Δτu, Δτp = c_cfl * T2(2) / sqrt(λu), c_cfl * T2(2) / sqrt(λp)
     pu, pp   = zero(u), zero(p)
     ru₀, rp₀ = similar(ru), similar(rp)
@@ -331,6 +342,15 @@ function dyrel2!(u::AbstractVector, p::AbstractVector, res!, ru, rp, dgu, dgp, �
             Δτu = c_cfl * T2(2) / sqrt(λu_update(u))
             au, bu = Δτu^2, one(T2)
             res!(ru, rp, u, p)
+        end
+        if p_update !== nothing && it > 0 && it % np_update == 0   # the second field's operator at the iterate
+            dgn, λp = p_update(p)
+            for i ∈ eachindex(pp)                          # the momentum kept in the new scaling
+                pp[i] *= dgp[i] / dgn[i]
+            end
+            copyto!(dgp, dgn)
+            Δτn = c_cfl * T2(2) / sqrt(λp)
+            ap, Δτp = ap * (Δτn / Δτp)^2, Δτn
         end
         if it > 0 && it % ncheck == 0
             au, bu = field_damping(au, pu, ru, ru₀, dgu, Δτu, c_damp)
@@ -437,7 +457,7 @@ function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, for
         γm   = γ === nothing ? hydro_penalty(B, d, dynamic) : T2(γ)
         pw   = B.pw
         for i ∈ eachindex(pw)
-            d.drained[i] && (pw[i] = zero(T2))
+            d.drained[i] && (pw[i] = d.held[i])
         end
         dt   = min(T2(Δt), T2(t_end) - t)
         fg   = ramp > 0 ? min((t + dt) / T2(ramp), one(T2)) : one(T2)
@@ -479,7 +499,9 @@ function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, for
             M̄  = sum(c -> c.Kc + T2(4 / 3) * c.Gc, B.cmp) / length(B.cmp)
             np = max(sqrt(sum(abs2, rp)), nu * h / M̄)        # the pore pressure's scale: its start, or the volume change
                                                              # the load can cause, ‖f‖ h/M [m²] (a stated choice)
-            it += dyrel2!(Δu, x, res!, ru, rp, dgu, dgp, λu(Δu), λp, nu, np; tol=T2(tol), itmax, λu_update=λu)
+            dgp₀ = copy(dgp)                                 # unsaturated: the diagonal at the iterate, never below
+            it += dyrel2!(Δu, x, res!, ru, rp, dgu, dgp, λu(Δu), λp, nu, np; tol=T2(tol), itmax, λu_update=λu,
+                          p_update=ret isa Saturated ? nothing : (p -> hydro_operator(B, geo, d, dt, p; floor=dgp₀)))
             res!(ru, rp, Δu, x)                              # the converged iterate's trial pressures
             outer += 1
             rc = zero(T2)                                    # the continuity error Π(pₜ − π)/K, before the update: not

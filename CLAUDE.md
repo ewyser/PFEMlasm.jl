@@ -327,7 +327,18 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     steps). **Liakopoulos's drainage** (`dump/unsat/liakopoulos.jl`, `liakopoulos_nz20_s1.0.png`; Lewis & Schrefler's
     k = 4.5e-6 m/s and real water, not Liu's scaled values): against the same equations in 1D on 400 cells (small
     strain, same time steps) pw within 29 Pa of 9.2 kPa, top settlement within 1.1% (1.54 mm at 120 min); 194 steps
-    in 4.4 min, ~2,760 DR iterations per step (2 × 20 T7). Next: Hidano et al. (2024, IJNAMG, `refs/ElastoPlasm/
+    in 4.4 min, ~2,760 DR iterations per step (2 × 20 T7). `Darcy.held`: the pressure a drained vertex is held at
+    (0 by default; an inflow's head). **The pore pressure's relaxation, unsaturated:** a van Genuchten soil with
+    `n = 12.9` (Hidano's sand) wetted at an inflow diverged within 3 DR iterations from the step-start bound (the
+    conductivity grows ~1000× as the soil wets); rebuilt at the iterate (`dyrel2!`'s `p_update`, every iteration: every
+    10 was too late), the pore pressure then ran away where the soil dried (to −1e9 Pa: the moisture capacity and
+    conductivity vanish, so did the diagonal) and inverted elements through Bishop's stress; fixed by never letting the
+    diagonal fall below its step-start value (`hydro_operator(…; floor)`). Hidano's slope: ~4–6k DR iterations, ~20 s
+    per 10 s step (h = 0.02 m, 593 T7). **Stopped (2026-11-11), status and options in `docs/unsaturated/README.md`:**
+    Hidano's slope runs to 340 s, then one crest-surface element (c = 0) reaches the cone's apex as the wetted zone
+    below swells, a vertex loses all stiffness and the relaxation drifts unconverged; options: a small cohesion as a
+    regularisation (recommended first), remeshing inside `consolidate!` with loose particles dropped, a tension
+    cut-off. Hidano et al. (2024, IJNAMG, `refs/ElastoPlasm/
     fractional_step/`, §5.3), a 56° sand slope (c = 0, φ = 35°) standing on suction until inflow from its back wets
     the toe (failure from ~2,400 s); Liu et al.'s §4.6 rainfall slope was set aside: their table (φ' = 0, c ≤ 17 kPa,
     a 27 m drop at 32.5°, c/γH ≈ 0.03) cannot stand before the rain.

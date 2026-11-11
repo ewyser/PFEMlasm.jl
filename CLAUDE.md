@@ -2,7 +2,10 @@
 
 The particle finite element method (PFEM) for geomaterials, solved quasi-statically by dynamic relaxation (DR).
 Plan: `~/.claude/plans/i-remembered-that-we-woolly-cook.md`. Papers in `../refs/PFEM/` (and `../refs/ElastoPlasm/` for
-DR and Sutcliffe et al.).
+DR and Sutcliffe et al.). The user's wider reference library, `~/Dropbox/Jobs/references/` (~660 PDFs: `books/` with
+continuum mechanics, plasticity and FEM textbooks, e.g. de Souza Neto, Simo & Hughes, Belytschko; `article/` by topic,
+e.g. `continuum_refs/poroelasticity/` with Biot 1941 and Coussy, `continuum_refs/plasticity/return_mapping/`; `phd/`):
+look there before citing a classic from memory; many files are named by DOI, so search their first pages.
 
 **Why it exists** (2026-11-07): DR on MPM needs `stab.sfrac` against small-cut nodes (ElastoPlasm), and SPH's DR
 (SPHlasm, paused) needs an hourglass penalty, which makes the plastic run-out depend on the number of load steps.
@@ -796,6 +799,13 @@ nothing fixed. No S1. Open, by severity:
   generators.
 
 ## Results
+
+**Report, the method:** `docs/report/pfem/report.tex` (`report.pdf` beside it; `latexmk -lualatex -outdir=build`), the
+numerical implementation: Part I the continuum theory, Part II the numerical methods, Part III the implementation (the
+packages' layers, the data model, `run_case`'s pipeline, a step, the drawing window's view/glue/state, its pages and
+catalog, as TikZ diagrams in one notation; update them when the structure changes), each scheme traced to its paper, stated choices marked,
+and the verification and validation with figures (copied into `fig/`, from `test/validation/*/out/`, `test/figures/`
+and `dump/`). Update it when a method changes.
 
 **Report:** `docs/report/elastic/report.tex` (LaTeX, `latexmk -pdf -outdir=build`; `build/` ignored), the elastic
 results with 7 figures. Its data and figures are reproducible: `dump/results/run.jl` (every case, one session, ~10 min

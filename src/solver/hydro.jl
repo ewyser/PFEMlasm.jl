@@ -532,6 +532,8 @@ function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, for
             for n ∈ eachindex(B.v)
                 B.v[n] = ((Δu[n] / dt - (one(T2) - dyn.θ₂) * dyn.v[n]) / dyn.θ₂) .* .!B.fixed[n]
             end
+        else                                                 # quasi-static: the step's rate (relax!'s rule)
+            quasistatic_velocity!(B, Δu, dt)
         end
         B.mesh.x .+= Δu
         straighten!(B.mesh)

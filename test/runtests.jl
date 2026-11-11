@@ -696,6 +696,14 @@ const P = PFEMlasm
         B, r = run_case(dc)
         @test length(r) == 3 && length(r[1]) == 2 && r[2].t[end] ≈ 0.1 && all(isfinite, r[2].kinetic)
         @test r[3].t[1] ≈ 0.1 && r[3].t[end] ≈ 0.2 && all(iszero, r[3].kinetic)    # time runs on; no inertia: at rest
+        Bm = case_body(dc)                                   # a moving body (audit F5.1): a step without inertia sets
+        Bm.v .= [SVector(1.0, 0.0) .* .!Bm.fixed[n] for n ∈ eachindex(Bm.v)]   # its own velocity, keeping none of these
+        u0 = copy(Bm.u)
+        @test relax!(Bm, SVector(0.0, -10.0); Δt=0.5)[2]                  # accepted
+        @test maximum(norm.(Bm.v .- (Bm.u .- u0) ./ 0.5)) < 1e-12           # in time: Δu/Δt
+        Bm.v .= [SVector(1.0, 0.0) .* .!Bm.fixed[n] for n ∈ eachindex(Bm.v)]
+        relax!(Bm, SVector(0.0, -10.0))
+        @test all(iszero, Bm.v)                              # a load step: at rest
         run = merge(s.run, Dict("stage" => [stage("static"; lstps=2)]))
         sc = Case(l, Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides, options=dc.settings.options, run))
         Bs, rs = run_case(sc)

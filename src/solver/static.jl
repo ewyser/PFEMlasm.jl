@@ -420,6 +420,15 @@ function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2,NN,NQ
     return r
 end
 
+# the velocity a step without inertia leaves: Δu/Δt for a step in time, else zero (held components zero)
+function quasistatic_velocity!(B::Body{T2}, Δu, Δt) where {T2}
+    for n ∈ eachindex(B.v)
+        v = Δt === nothing ? zero(SVector{2,T2}) : Δu[n] / T2(Δt)
+        B.v[n] = v .* .!B.fixed[n]
+    end
+    return B
+end
+
 # residual!'s buffers, `work`: the element forces and the inverted flags, reused across the calls of one solve
 function residual_work(::Geometry{T2,NN}, ne::Int) where {T2,NN}
     return Matrix{SVector{2,T2}}(undef, NN, ne), zeros(Bool, ne)
@@ -656,6 +665,10 @@ solve (Duretz et al. 2026, Algorithm 1; Popov et al. use Newton iterations inste
 then `π ← p*`,
 until the projected continuity residual `max|Π(pₜ − p*)/K| < tol_c` (Popov et al.'s Eq 34 in weak form, Eq 62).
 With `dynamic` (a `Dynamic`), one implicit time step (`residual!`), and `B.v` updated (Zhang et al. 2013, Eq 9).
+Without it, `B.v` is the step's own rate, `Δu/Δt` (`Δt`, a quasi-static step in time: backward Euler), or zero (no
+`Δt`, a load step: an equilibrium at rest); a stated choice, so that no velocity of an earlier dynamic step outlives
+the steps without inertia that follow it (it did until the audit of 2026-11-11, F5.1: a dynamic stage after a
+quasi-static one started from the velocities of the dynamic stage before).
 `guess`, if given, is the iteration's starting `Δu` (only the start: the solution is the same to the tolerance).
 `admissible(Δu, geo)`, if given, may refuse the converged increment (`B` unchanged; the dynamic time step's size control).
 `heat`, if given (`(; th, Δt)`: a `Thermal` and the step's duration), makes the step thermo-mechanical: the temperature
@@ -665,7 +678,7 @@ counterpart would be `15⟨G⟩`). `iterations` sums the inner DR iterations; `o
 iterations (1 without `mixed`).
 """
 function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, tol_c::Real=1.0e-9, outer_max::Int=200,
-                dynamic=nothing, admissible=nothing, guess=nothing, heat=nothing, kwargs...) where {T2}
+                dynamic=nothing, admissible=nothing, guess=nothing, heat=nothing, Δt=nothing, kwargs...) where {T2}
     geo     = Geometry(B.mesh)
     Δu      = guess === nothing ? zeros(SVector{2,T2}, length(B.mesh.x)) : copy(guess)
     ϵ, τ, ϵp, J = copy(B.ϵ), copy(B.τ), copy(B.ϵp), copy(B.J)
@@ -708,10 +721,12 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, to
     copyto!(B.ϵ, ϵ); copyto!(B.τ, τ); copyto!(B.ϵp, ϵp); copyto!(B.J, J)
     hs === nothing || copyto!(B.T, hs.T)
     if dynamic !== nothing                                   # vₙ₊₁ = (Δu/Δt − (1 − θ₂)vₙ)/θ₂ (Zhang et al. Eq 9)
-        θ₂, Δt = dynamic.θ₂, dynamic.Δt
+        θ₂, dt = dynamic.θ₂, dynamic.Δt
         for n ∈ eachindex(B.v)
-            B.v[n] = ((Δu[n] / Δt - (one(T2) - θ₂) * dynamic.v[n]) / θ₂) .* .!B.fixed[n]
+            B.v[n] = ((Δu[n] / dt - (one(T2) - θ₂) * dynamic.v[n]) / θ₂) .* .!B.fixed[n]
         end
+    else                                                     # no inertia: the step's own rate, Δu/Δt, or at rest
+        quasistatic_velocity!(B, Δu, Δt)
     end
     B.mesh.x .+= Δu
     straighten!(B.mesh)

@@ -193,7 +193,7 @@ function run!(B::Body{T2}; t_end::Real, Δt::Real, θ₁::Real=0.5, θ₂::Real=
         it, ok = inertia ? step!(B, g, dt; θ₁, θ₂, admissible=ok_size, λstart=λv, tol, itmax=cap,
                                  force=any(!iszero, F) ? F : nothing, heat, kwargs...) :
                            relax!(B, g; admissible=ok_size, λstart=λv, tol, itmax=cap,
-                                  force=any(!iszero, F) ? F : nothing, heat, kwargs...)
+                                  force=any(!iszero, F) ? F : nothing, heat, Δt=dt, kwargs...)
         wall   = time() - wall
         if !ok
             adaptive || error("run!: step at t = $tn not accepted with Δt = $dt (fixed)")

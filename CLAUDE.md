@@ -749,8 +749,10 @@ g = 7.5):
 The whole project audited against its papers (each equation transcribed from the PDF and matched to a code line),
 plus code, tests and this file: `docs/report/audit/report.pdf` (`report.tex`; working notes `notes.md`). Read-only:
 nothing fixed. No S1. Open, by severity:
-- **S2** F5.1 a quasi-static stage in time keeps a preceding dynamic stage's velocities (`run!` without inertia, and
-  `consolidate!`, leave `B.v`); F2.2 three plastic-strain measures (VM ‖Δεᵖ‖, DP Huang's Eq 48, DPC Popov's Δκ) under
+- **Fixed:** F5.1 (and F6.4), a quasi-static stage in time kept a preceding dynamic stage's velocities: a step without
+  inertia now sets `B.v` itself, `Δu/Δt` in time (`run!` without inertia, `consolidate!` quasi-static) or zero for a
+  load step (`relax!`'s `Δt`, `quasistatic_velocity!`; branch `fix-quasistatic-velocity`, tested on a moving body).
+- **S2** F2.2 three plastic-strain measures (VM ‖Δεᵖ‖, DP Huang's Eq 48, DPC Popov's Δκ) under
   one `Hp` and one plotted `ϵp`; FX.1 the validation evidence (64 `dump/` paths cited here) is git-ignored; F2.3 the 2D
   DP fit unsourced, ψ = 0 unsaid.
 - **S3** F2.1 Eq 18 is printed `a(R̂y − Ry)` (`cap_yield`'s docstring and the capped-cone note above say it prints `a R̂y − Ry`);

@@ -1,0 +1,340 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.1cm]{geometry}
+\usepackage{fontspec}
+\setmonofont{Menlo}[Scale=MatchLowercase]
+\usepackage{amsmath,amssymb,graphicx,booktabs,hyperref,caption,siunitx,longtable,array,xcolor}
+\graphicspath{{fig/}}
+\captionsetup{font=small,labelfont=bf}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\ok}{\textcolor{green!50!black}{match}}
+\newcommand{\st}{\textcolor{blue!60!black}{stated}}
+\newcommand{\sev}[1]{\textbf{#1}}
+
+\title{PFEMlasm.jl: audit of the project to date\\
+\large Physics against the papers, code quality, tests and validation, documentation}
+\author{PFEMlasm.jl working report}
+\date{11 November 2026 \quad (branch \code{feat-workflow-stages} at \code{cf46a3a}, 90 commits since 7 November)}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Every part of PFEMlasm.jl built since the first commit was audited against the papers it implements, read from the
+PDFs in \code{refs/}, equation by equation, each matched to a code line or recorded as absent; then the code, the tests
+and \code{CLAUDE.md} were reviewed. Nothing was run or changed for the audit. No finding makes a supported computation
+wrong outright (no severity~1). Three findings change results or reproducibility (severity~2): a quasi-static stage in
+time keeps the velocities of a preceding dynamic stage (F5.1); the three plasticity models use three different
+measures of plastic strain for the same softening modulus and the same plotted field (F2.2); and the evidence behind
+nearly every validation result in \code{CLAUDE.md} lives in the git-ignored \code{dump/} folder, so a clone cannot
+reproduce it (FX.1). The remaining findings are wording, a few departures from a source presented as choices without
+one, dead copied code, and structure. Every equation transcribed from Popov et al.\ (2025), Duretz et al.\ (2026),
+Zhang et al.\ (2013), Huang et al.\ (2015), Liu et al.\ (2024) and Yu et al.\ (2024) that the code claims to implement
+was found implemented as printed, apart from the departures the code states.
+\end{abstract}
+
+\section{Scope and method}
+
+\paragraph{Asked for.} ``A major audit of what has been done so far, from the beginning of the project'': the physics
+against the papers, code quality, tests and validation, and \code{CLAUDE.md}; a LaTeX report; done area by area by one
+auditor, read-only (findings, no fixes, no runs).
+
+\paragraph{Method.} The standing rule for audits in this project: each numbered equation of a paper the code implements
+is transcribed from the paper itself (the PDF pages read as images where the text extraction loses the formulas), in
+the paper's numbering, and matched to a code line, or recorded as absent. A match without a line is ``not verified''.
+Every ``stated choice'' in the code was checked to be one: no source gives a value, or the source is contradicted and
+the docstring says so. Earlier ``verified'' claims in \code{CLAUDE.md} were treated as unverified. Derivations the code
+relies on (the $\theta$-scheme residual, the plastic work, the ice measure, the Jacobian of the capped return) were
+redone by hand.
+
+\paragraph{Severity.} \sev{S1} a supported input can give a wrong result or a crash; \sev{S2} the code departs from the
+paper or its documentation without saying so, or a result cannot be reproduced; \sev{S3} wording, structure, tests or
+documentation, without effect on the results.
+
+\paragraph{Areas,} in the order the project built them: (1) elements, quadrature, geometry; (2) constitutive models;
+(3) the static solver; (4) remeshing; (5) implicit dynamics; (6) hydraulics; (7) thermal and thermo-mechanics; (8)
+thermo-hydraulics; (9) the case layer and the window; then cross-cutting (X).
+
+\section{Findings at a glance}
+
+\begin{longtable}{@{}p{1.1cm}p{0.7cm}p{14.2cm}@{}}
+\toprule
+ID & Sev. & Finding \\ \midrule
+\endhead
+F5.1 & S2 & A quasi-static stage in time (\code{run!(...; inertia=false)}) leaves \code{B.v} untouched: after a dynamic stage
+it keeps the last velocities, which a later dynamic stage starts from. Composed workflows (offered by the Workflow
+page) are affected; the three-stage test misses it (its dynamic stage moves by exactly zero). \\
+F2.2 & S2 & Three plastic-strain measures: von Mises adds $\lVert\Delta\boldsymbol\varepsilon^p\rVert$, Drucker--Prager
+Huang's $\Delta\lambda\sqrt{1/3 + 2q_\psi^2/9}$, the capped model Popov's $\Delta\kappa = \dot\lambda A_\tau\Delta t$.
+The same \code{Hp} softens them at rates differing by $\sqrt2$ and $\sqrt{3/2}$; the plotted \code{ϵp} is not
+comparable across models. Not stated. \\
+FX.1 & S2 & \code{CLAUDE.md} cites 64 paths under the ignored \code{dump/} for its results and for the measurements behind
+stated choices; one is already gone. Outside the tests, no figure or number can be reproduced from a clone. \\
+F2.3 & S2 & (inherited) The 2D Drucker--Prager fit (plane-strain Mohr--Coulomb, FLAC's) has no source in \code{refs/};
+its dilation is hard-coded $\psi = 0$, not said in its docstring. \\
+F2.1 & S3 & \code{cap_yield}'s docstring and \code{CLAUDE.md} say Popov's Eq 18 prints $a\hat R_y - R_y$; the paper prints
+$a(\hat R_y - R_y)$. The code is right. \\
+F3.1 & S3 & The mixed Powell--Hestenes pressure $s = (\pi + \tfrac{\gamma}{K}p_t)/(1+\tfrac{\gamma}{K})$ is attributed to
+Duretz's Algorithm 1, which updates with the compressibility term at the old pressure; the code's is a semi-implicit
+variant (same fixed point). \\
+F3.2 & S3 & \code{load!}'s docstring, warning and error still name the removed \code{analysis = "dynamic"}. \\
+F3.3 & S3 & Tractions use each edge's current length (recomputed per load step), so the force grows as the surface
+stretches; the docstring says ``dead loads''. \\
+F4.1 & S3 & Laplacian smoothing moves particles with their vertex fields unchanged; a remesh conserves neither heat nor
+water (mass is said, these are not). \\
+F4.2 & S3 & After a remesh, new elements' strain and stress are fitted independently ($\tau\neq$ law$(\epsilon)$); the
+hypoelastic law and the mixed start pressure read the fitted $\tau$. \\
+F4.3 & S3 & State mapping uses the straight triangle for containment also for curved elements, said only for the
+velocity mapping. \\
+F5.2 & S3 & \code{run!}'s gravity ramp \code{tg} uses absolute time (unused by \code{run_case}). \\
+F6.1 & S3 & Liu et al.'s Eq 24 prints $S_w = S_{max} - a_v p_w$ (above $S_{max}$ under suction); the code takes the
+physical reading without saying the print differs. \\
+F6.2 & S3 & \code{hydro_penalty} is presented as a choice without a source; Duretz et al.\ give a rule (\S7.1--7.2,
+harmonic mean of a physical and a numerical bulk term). \\
+F6.3 & S3 & \code{consolidate!} never remeshes: an HM stage ignores \code{mesh.remesh} silently. \\
+F6.4 & S3 & \code{consolidate!} without inertia leaves \code{B.v} untouched (as F5.1; harmless while a consolidation
+must come first). \\
+F8.1 & S3 & The water's density is two options (\code{thermal.rho_l}, \code{hydraulic.rho_w}), nothing ties them. \\
+F8.2 & S3 & Plain Galerkin advection needs the cell P\'eclet number below $\sim1$; \code{check_case} does not estimate it. \\
+F9.1 & S3 & \code{run_case}'s \code{kwargs} go to every stage's solver, whose keywords differ: one meant for one stage
+errors in another. \\
+F1.1 & S3 & The measurement behind straightening's stated out-of-balance (\code{dump/audit/straighten.jl}) is not
+versioned (an instance of FX.1). \\
+F2.4 & S3 & Dead copied code (\code{ImprovedHenckySolid}, \code{get_Del}, \code{StressStrainStiffness}); copied
+docstrings name ElastoPlasm's fields. \\
+F2.5 & S3 & von Mises' \code{ftol} is absolute (1e-9\,Pa), below round-off at large $\kappa$ (harmless). \\
+FX.2 & S3 & Plasticity is thin in the tests: no closed-form check of the von Mises or Drucker--Prager returns;
+\code{power_λmax}, \code{straighten!} untested directly. \\
+FX.3 & S3 & \code{CLAUDE.md}: 1008 lines, chronological; its plan pointer now holds a later plan. \\
+FX.4 & S3 & \code{case.jl} (1061 lines) mixes concerns; four near-identical Jacobi/Gershgorin builders; 17 one-line
+definitions in \code{case.jl}. \\
+\bottomrule
+\end{longtable}
+
+\section{Area 1: elements, quadrature, geometry (\code{src/fem/})}
+
+No paper: textbook finite elements, the FEMTools copy (provenance headers present).
+
+\begin{tabular}{@{}p{7.2cm}p{6.6cm}l@{}}
+\toprule
+Checked & Code & \\ \midrule
+T3 3-point rule, degree 2, weights $1/6$ & \code{integration_points.jl} & \ok \\
+6-point Dunavant, degree 4: $a = 0.816847572980459$, $b = 0.091576213509771$, $w = 0.109951743655322/2$;
+$c = 0.108103018168070$, $d = 0.445948490915965$, $w = 0.223381589678011/2$ & \code{integration_points.jl} & \ok \\
+7-point Dunavant, degree 5: $a_1 = 0.101286507323456$, $w = 0.125939180544827/2$; $a_2 = 0.470142064105115$,
+$w = 0.132394152788506/2$; centroid $9/80$ & \code{integration_points.jl} & \ok \\
+T7 = T6 + bubble $27L_1L_2L_3$, corners $+b/9$, edges $-4b/9$ (Kronecker at the centroid), bubble gradients &
+\code{shape_functions.jl} & \ok \\
+Straight elements: rule degree $\geq$ integrand degree (T6straight stiffness 2, gravity 2; T7straight stiffness 4,
+div--pressure 3) & \code{triangles.jl} & \ok \\
+$J = X^\top\partial N/\partial\xi$, $\nabla N = \partial N/\partial\xi\,J^{-1}$, $d\Omega = \det J\,\omega$;
+subparametric from the corners & \code{geometry.jl} & \ok \\
+Straightening after each step: next step out of balance by 8e-4 to 4e-3 of $\lVert f^{ext}\rVert$ & \code{straighten!} & \st \\
+\bottomrule
+\end{tabular}
+
+\section{Area 2: constitutive models (\code{src/constitutive/})}
+
+\paragraph{Popov, Berlie \& Kaus (2025),} the capped Drucker--Prager, new in PFEMlasm. Pages 7039--7045 read as images.
+
+\begin{longtable}{@{}p{8.2cm}p{5.6cm}l@{}}
+\toprule
+Equation & Code & \\ \midrule
+\endhead
+(13) $k = \sin\varphi$, $k_q = \sin\psi$, $c = c_{MC}\cos\varphi$ & \code{cap_geometry} & \ok \\
+(14) $a = \sqrt{1+k^2}$, $b = \sqrt{1+k_q^2}$ & \code{cap_geometry} & \ok \\
+(15) $p_y = (p_T + c/a)(1-k/a)^{-1}$, $R_y = p_y - p_T$ & \code{cap_geometry} & \ok \\
+(16) $p_d = p_y - R_y k/a$, $\tau_d = kp_d + c$; (17) $p_q = p_d + k_q\tau_d$ & \code{cap_geometry} & \ok \\
+(18) $F$: cone $\tau_{II} - kp - c$ where $\tau_{II}(p_y - p_d)\geq\tau_d(p_y - p)$, else $a(\hat R_y - R_y)$ &
+\code{cap_yield} & \ok \\
+(19, 43) $(A_\tau, A_p) = (\tfrac12, k_q)$ or $(b\tau_{II}/2\hat R_q, -b(p - p_q)/\hat R_q)$; (A9, A16) rederived &
+\code{cap_flow} & \ok \\
+(42) residual rows $\times 2G\Delta t$, $\times K\Delta t$, $A_L = 1/(2G\Delta t)$, $A_N = A_D = 0$, $\eta^{vp} = 0$
+& \code{capped_return} & \ok \\
+(44, 45) Newton, back-tracking, $\gamma = 0.9$, $\alpha_{min} = 0.1$ (halving) & \code{capped_return} & \ok, \st \\
+(46) $x_0 = (\tau_{II}^{ve}, p^*, 0)$; (47) Jacobian (rows scaled alike) & \code{capped_return} & \ok \\
+(48, 49) deviator along the trial direction; (50) $\Delta\kappa = \dot\lambda A_\tau\Delta t$ &
+\code{_capped_return_map} & \ok \\
+(24) softening between steps, cohesion only (no $H_\varphi$); (25, 51) $\chi$ not stored & docstring & \st \\
+\bottomrule
+\end{longtable}
+
+\paragraph{Huang et al.\ (2015)} for the inherited Drucker--Prager return: (43) $d\lambda = f/(G + Kq_\varphi q_\psi)$,
+(45) the mean stress, (46) $\tau = k_\varphi - q_\varphi\sigma_m$, (48) $\Delta\varepsilon_{eqv} = d\lambda\sqrt{1/3 +
+2q_\psi^2/9}$, (19) the tension cut-off at the apex, (54) $d\lambda_t = (\sigma_m^* - \sigma^t)/K$, (56) $\sqrt2\,d\lambda_t/3$:
+all \ok; with $\psi = 0$ the code's ``apex if $P\geq\sigma_m$'' equals their domain test (22).
+
+\paragraph{Elasticity.} Hencky: $\boldsymbol b^e = \Delta\boldsymbol F\exp(2\boldsymbol\epsilon)\Delta\boldsymbol F^\top$,
+$\boldsymbol\epsilon = \tfrac12\ln\boldsymbol b^e$, the 2$\times$2 eigen-decomposition by the rotation angle, the
+Kirchhoff law \ok. Hypoelastic: $\boldsymbol\sigma + \Delta\boldsymbol\omega\boldsymbol\sigma -
+\boldsymbol\sigma\Delta\boldsymbol\omega + \mathbb D:\Delta\boldsymbol\varepsilon$ from the Jaumann rate \ok. Tensor
+storage: engineering shears doubled in, halved out, $J_2$ \ok.
+
+\paragraph{F2.2, three plastic-strain measures.} With $\hat{\boldsymbol n}$ the unit deviatoric direction:
+
+\begin{tabular}{@{}lll@{}}
+\toprule
+Model & increment added to \code{ϵp} & on the cone, in $\lVert\Delta\boldsymbol\varepsilon^p\rVert$ \\ \midrule
+von Mises & $\Delta\lambda$ & $1$ \\
+Drucker--Prager (Huang Eq 48) & $\Delta\lambda\sqrt{1/3 + 2q_\psi^2/9}$ & $\sqrt{2/3}$ (for $\psi = 0$) \\
+Capped (Popov Eq 50) & $\dot\lambda A_\tau\Delta t = \Delta\varepsilon_{II}^p$ & $1/\sqrt2$ \\
+\bottomrule
+\end{tabular}
+
+\section{Area 3: the static solver (\code{src/solver/\{dyrel,static\}.jl})}
+
+\paragraph{Duretz et al.\ (2026),} pages 5346--5348 and 5351--5352 read as images.
+
+\begin{longtable}{@{}p{8.2cm}p{5.6cm}l@{}}
+\toprule
+Equation & Code & \\ \midrule
+\endhead
+(14--17) $\boldsymbol p\leftarrow\beta\boldsymbol p + \mathbf M^{-1}\boldsymbol r$, $\boldsymbol u\leftarrow\boldsymbol u +
+\alpha\boldsymbol p$, $\alpha = a\Delta\tau$ & \code{dyrel!} (its $a$ is $a\Delta\tau$) & \ok \\
+(18) $\Delta\tau = c_{CFL}2/\sqrt{\lambda_{max}}$; (19) $c = c_{damp}2\sqrt{\lambda_{min}}$ & \code{dyrel!} & \ok \\
+(21) $\lambda_{min} = |\Delta\boldsymbol u^\top\Delta\boldsymbol r/\Delta\boldsymbol u^\top\mathbf M\Delta\boldsymbol u|$, zero
+before the first & \code{dyrel!} & \ok \\
+(20) Gershgorin $\lambda_{max}$: a cap with a power iteration $\times1.2$ & \code{solve!}, \code{power_λmax} & \st \\
+(22) $\mathbf M = \mathrm{diag}(\partial\boldsymbol r/\partial\boldsymbol u)$: the elastic stiffness at rest &
+\code{stiffness_estimate} & \st \\
+Algorithm 1 (PH/DR): outer pressure update, inner DR & \code{relax!} + \code{solve!} & \ok\ (F3.1) \\
+\bottomrule
+\end{longtable}
+
+\paragraph{Popov et al.'s trial-pressure scheme:} (30--31) the stress and the true pressure from $\dot\varepsilon$ and
+$p^*$; (34) continuity with $p^*$; (59) $p^* = p_n + \mathbf N_p\Delta\boldsymbol p^*$ with $p_n$ per point; (62) the
+weak continuity residual, the outer fixed point $\Pi(p_t - p_n) = \Delta p^*$; (60) $\dot\varepsilon_{II}$ with
+$\dot\varepsilon_{zz}$; P2+/P1disc, six points, subparametric (\S3.7, Fig 4): all \ok\ (\code{mixed_pressure},
+\code{relax!}).
+
+\paragraph{Residual.} $f^{int} = \int\boldsymbol\sigma\nabla_xN\,d\Omega$ on the current configuration,
+$f^{ext} = \int\rho\boldsymbol gN\,d\Omega$ with $\rho = \rho_0/J$ (the mass exact), held components zero, an inverted
+point flagged \ok.
+
+\section{Area 4: remeshing (\code{src/pfem/remesh.jl})}
+
+Zhang et al.\ (2013) \S2.1: Delaunay, triangles with circumradius $>\alpha h$ removed (Cremonesi et al.'s scheme)
+\ok; $h$ per particle from the zone's element size and $\alpha = 1.2$ \st. The smallest-angle criterion (ESPFEM2D):
+$\arcsin(2A/bc)$ is exact for the minimum \ok. The unique element method (Zhang et al.\ 2017 \S5; Hu \& Randolph not in
+\code{refs/}): same elements keep their state point by point, new ones a P1 least-squares fit \st. Findings F4.1--F4.3.
+
+\section{Area 5: implicit dynamics (\code{src/solver/dynamic.jl})}
+
+Zhang et al.\ (2013) \S4.1: (6) the $\theta_1$-weighted momentum, (7, 8) $\tilde\rho = \rho/\theta_1\theta_2$ and
+$\tilde{\boldsymbol b} = \boldsymbol b/\theta_1 + \tilde\rho\boldsymbol v_n/\Delta t - ((1-\theta_1)/\theta_1)\nabla^\top\boldsymbol
+\sigma_n$, (9) $\boldsymbol v_{n+1} = (\Delta\boldsymbol u/\Delta t - (1-\theta_2)\boldsymbol v_n)/\theta_2$, (12) the
+traction over $\theta_1$; the residual
+\[
+\boldsymbol r = \frac{\boldsymbol f^{ext}}{\theta_1} - \boldsymbol f^{int}(\Delta\boldsymbol u) -
+\frac{1-\theta_1}{\theta_1}\boldsymbol f^{int}_n + \frac{\mathbf M}{\theta_1\theta_2}\,\frac{\boldsymbol v_n\Delta t -
+\Delta\boldsymbol u}{\Delta t^2}
+\]
+derived again from (6) and (9) \ok; stability for $\theta\geq\tfrac12$ \ok. Findings F5.1 (S2), F5.2.
+
+\section{Area 6: hydraulics (\code{src/solver/\{hydro,retention\}.jl})}
+
+Duretz et al.\ (2026) \S7.2 (30--32, poro-viscous): the structure, the total pressure in Powell--Hestenes and the fluid
+pressure inside the DR with its own step and damping \ok, poro-elastic here \st. The water balance: storage
+$(n/K_w)(p - p_n)$ (or $n\Delta S_w + nS_w\Delta p/K_w$, Celia's conservative form), the skeleton's volume change
+$\Delta\varepsilon_v = -[(P - P_n) - (p_f - p_{f,n})]/K$ at the augmented trial pressure, and $\Delta t\nabla\cdot\boldsymbol q$,
+signs followed through \code{darcy_residual!}'s convention \ok. Liu et al.\ (2024): (20) Bishop with $\chi = S_w$ \ok,
+(25) van Genuchten with $s = -p_w$ \ok, (26) rewritten in $S_w$ (equivalent) \ok, (27) in $S_e$ \st, (60) Liakopoulos'
+fits \ok, (24) see F6.1. Findings F6.1--F6.4.
+
+\section{Areas 7 and 8: thermal, thermo-mechanics, thermo-hydraulics}
+
+Yu et al.\ (2024): (15, 17) the energy in enthalpy form, the latent heat over the step, lumped \st; (16) arithmetic
+$\kappa_m$; (24) Robin; (B15) the exponential curve (its piecewise reading \st); (25) van Genuchten with $p_l = 0$; (29)
+the thermal strain as $\boldsymbol F = \boldsymbol F^e\exp(\beta\Delta T)\boldsymbol I$ \st; (36) cementation; (37) $s_c$,
+which with (25) is $X = -(\rho_cL_f/P_0)\ln((T + 273.15)/273.15)$ (rederived); Yu et al.\ (2025) (27) the plastic heat
+$\chi\boldsymbol\sigma:\dot{\boldsymbol\varepsilon}^p$ with $\Delta\boldsymbol\varepsilon^p = \mathbb C^{-1}(\boldsymbol\tau_{tr}
+- \boldsymbol\tau)$ (signs rederived): all \ok. Thermo-hydraulic (this session): (7) without $\beta_m$ \st, (17) with
+its convective term, (B16) the impedance \ok, with the checks of Fig.~\ref{fig:thcheck} and the reproductions of
+Figs~\ref{fig:th2}--\ref{fig:th3}. Findings F8.1, F8.2.
+
+\begin{figure}[ht]
+\centering\includegraphics[width=0.92\textwidth]{th_check.png}
+\caption{Thermo-hydraulic exact checks: a heated inlet's front advected and diffused through unfrozen soil against Ogata
+\& Banks's solution (left), the error first order in $\Delta t$ (right); the pore pressure linear to \SI{4e-6}{Pa}.}
+\label{fig:thcheck}
+\end{figure}
+
+\begin{figure}[ht]
+\centering\includegraphics[width=\textwidth]{th2_flow_compare.png}
+\caption{Interfrost TH2 against Yu et al.'s Fig 10: minimum temperature and liquid water for $\nabla h$ = 0, 3, 9\,\%
+(lines), their MPM's crossing times ($\times$) and the other codes' (dots, coloured as their dashes, unnamed), read off
+their figure (right).}
+\label{fig:th2}
+\end{figure}
+
+\begin{figure}[ht]
+\centering\includegraphics[width=\textwidth]{th2_flow_maps.png}
+\caption{TH2 temperature maps in Yu et al.'s Fig 5 layout and colour bar (its 20 bands sampled off the figure), the
+upper half of the domain; theirs on the right.}
+\label{fig:maps}
+\end{figure}
+
+\begin{figure}[ht]
+\centering\includegraphics[width=\textwidth]{th3_flow_compare.png}
+\caption{Interfrost TH3: the temperature at the centre and the equivalent conductivity $Q/(L\nabla h)$ against Yu et
+al.'s Fig 11 (digitized, grey).}
+\label{fig:th3}
+\end{figure}
+
+\section{Area 9: case layer, window, recording}
+
+Reviewed with this session's work (stages, sections, combinations); tested in both suites. Finding F9.1.
+
+\section{Cross-cutting}
+
+\paragraph{FX.1, reproducibility (S2).} \code{.gitignore} excludes \code{dump/}; \code{CLAUDE.md} cites 64 distinct paths
+under it for its results: the Duretz shear bands, the slump against ElastoPlasm, Tang's examples, Coombs' cantilever,
+every thermal and thermo-hydraulic reproduction with its digitized data, and the measurements behind stated choices.
+\code{dump/unsat/liakopoulos.jl} is already gone (moved to the versioned \code{docs/unsaturated/}). Outside the tests, a
+clone reproduces no figure or number of \code{CLAUDE.md}. The case files in \code{test/case/} are the first versioned
+half of each validation; the scripts reading them and the reference data would need a versioned home.
+
+\paragraph{FX.2, tests.} 30 testsets. Exact or published checks: the elements (patch test, a column's convergence),
+Coombs' column rates, Darcy diffusion and hydrostatics, Terzaghi's series, Liu's dynamic column, heat (series, steady
+convection, energy with latent heat), thermo-mechanics (free heating, rollers, a heated column), thermo-hydraulics,
+Popov's cap at $\psi = 0$, implicit dynamics (mass, static limit, free fall, rigid motion), unsaturated drainage.
+Plasticity is thin: no closed-form check of the von Mises or Drucker--Prager returned state; \code{power_λmax},
+\code{straighten!} and the hypoelastic plastic path have no direct test.
+
+\paragraph{FX.3, \code{CLAUDE.md}.} 1008 lines, written chronologically (each feature's history, measurements and dead
+ends in place): the current state is hard to find. Its plan pointer now holds a later plan; the Eq 18 claim (F2.1)
+repeats the docstring's error. Superseded parts are marked as such, which keeps the history honest.
+
+\paragraph{FX.4, code.} \code{case.jl} (1061 lines) holds the catalog, the case reading, the stages and their solvers,
+the checks, the previews and the constructors. Four Jacobi/Gershgorin builders repeat one pattern (element matrix
+$\to$ diagonal, row sums, bound). Copied files keep ElastoPlasm's names in their docstrings (the verbatim rule eases
+re-syncs). 17 one-line definitions in \code{case.jl}, against the house preference for \code{function ... end}.
+
+\section{Suggested order of fixes (none applied)}
+
+\begin{enumerate}
+\item F5.1: zero (or $\Delta\boldsymbol u/\Delta t$) the velocities in a step without inertia, in \code{run!} and
+\code{consolidate!}; a test chaining dynamic $\to$ quasi-static $\to$ dynamic from a moving state.
+\item FX.1: a versioned \code{validation/} with the scripts that read \code{test/case/} and the digitized reference data,
+as \code{docs/unsaturated/} already does; \code{CLAUDE.md} then points there.
+\item F2.2: one plastic-strain measure for softening and plots (or state the three and scale \code{Hp} per model).
+\item F2.3, F6.2: add the sources (FLAC's plane-strain fit; compare \code{hydro_penalty} with Duretz's rule).
+\item The wording findings (F2.1, F3.1--F3.3, F4.1--F4.3, F6.1, F8.1, F9.1) and the dead code (F2.4).
+\item FX.3--FX.4: split \code{case.jl}; a shared Jacobi builder; restructure \code{CLAUDE.md} around the current state,
+history in an appendix.
+\end{enumerate}
+
+\begin{thebibliography}{9}\small
+\bibitem{popov} A.~A. Popov, N.~Berlie, B.~J.~P. Kaus, A dilatant visco-elasto-viscoplasticity model with globally
+continuous tensile cap, Geosci.\ Model Dev.\ 18 (2025) 7035--7058.
+\bibitem{duretz} T.~Duretz et al., Autotuning pseudo-transient method, Geosci.\ Model Dev.\ 19 (2026) 5343--5362.
+\bibitem{zhang13} X.~Zhang, K.~Krabbenh{\o}ft, D.~M. Pedroso, A.~V. Lyamin, D.~Sheng, M.~Vicente da Silva, D.~Wang,
+Particle finite element analysis of large deformation and granular flow problems, Comput.\ Geotech.\ 54 (2013) 133--142.
+\bibitem{huang} P.~Huang et al., Large deformation analysis of soils with a Drucker--Prager model, Comput.\ Geosci.\ 19
+(2015) 951--963.
+\bibitem{liu} M.~Liu et al., Comput.\ Methods Appl.\ Mech.\ Engrg.\ 427 (2024) 117013.
+\bibitem{yu24} J.~Yu, J.~Zhao, S.~Zhao, W.~Liang, Thermo-hydro-mechanical coupled material point method for modeling
+freezing and thawing of porous media, Int.\ J.\ Numer.\ Anal.\ Methods Geomech.\ (2024).
+\bibitem{yu25} J.~Yu et al., J.\ Mech.\ Phys.\ Solids (2025), the THMC material point method for hydrate-bearing sediments.
+\end{thebibliography}
+
+\end{document}

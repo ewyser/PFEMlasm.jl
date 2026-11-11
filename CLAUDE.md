@@ -457,7 +457,9 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     `nag_fig10_readings.csv`): T3, Δt = 200 s, h = 0.04 m: T_min crosses 1 °C at 4.10e4 s (9 %; theirs 3.88e4, the
     other codes ~3.9–4.6e4) and 6.87e4 s (3 %; 6.47e4, up to ~7.5e4); liquid 1.100 m³ at 2.65e4 (2.58e4) and 4.23e4
     (4.18e4), 1.109 m³ at 3.85e4 (3.65e4) and 6.39e4 (6.12e4); 1966 vertices, 8–14 min. At h = 0.02 m (9 %, 7693 vertices, 666 DR iterations per step, 78 min shared):
-    4.19e4 s, 2.68e4, 3.92e4 (within 2 % of h = 0.04: converged; ~8 % later than their MPM, inside the codes' spread).
+    4.19e4 s, 2.68e4, 3.92e4 (within 2 % of h = 0.04: converged; ~8 % later than their MPM, inside the codes' spread);
+    3 % (944 iterations per step, 64 min): 6.79e4, 4.18e4, 6.32e4 (within 1.2 % of h = 0.04; theirs 6.47e4, 4.18e4,
+    6.12e4).
     The other 12 codes' crossings of the same levels (`digitize_fig10_codes.py`, `nag_fig10_codes.csv`: their dashes on
     each level's row, each assigned to the gradient of the nearest MPM crossing; unnamed, shades too close and the palest
     near white, 2–6 of 12 found per level): T_min 1 °C at 3.80–4.61e4 s (9 %), 6.38–7.45e4 (3 %), 1.20–1.46e5 (0 %);
@@ -479,6 +481,15 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   self-weight: P1 23.2 kPa at 0.1 s against 21, 16.7 at 0.5 s against 17.2, P2 5.6 against 7.0;
   `dump/cases/tang.jl`). The self-weight file uses Δt = 2.5 ms: at 5 ms the case mesher's unstructured mesh failed
   after 0.2 s, where the script's structured one ran.
+  - **Run from the file itself, or not yet** (checked 2026-11-11; every file loads and passes `check_case`, tested):
+    run from the file: cantilever, column (×2), duretz (`dump/cantilever/run.jl`, `dump/duretz/from_case.jl`, the
+    tests), terzaghi (the tests, also after the penalty fix), darcy, oedometer (`dump/cases/exact.jl`), tang strip and
+    self-weight (`dump/cases/tang.jl`), th2 and th3 Cases 2–3 (`dump/th/th2_flow.jl`, `th3_flow.jl`). **Not yet run
+    from the file** (their headers name scripts that build the same setup themselves): th2 and th3 Case 1
+    (`dump/thermal/th2.jl`, `th3.jl`), footing (`footing_heat.jl`), rock (`rock.jl`), terzaghi_plastic (its script
+    edits terzaghi_case.toml in memory, and the consolidation penalty changed since its recorded run); thaw_slump's
+    script (`dump/thermal/slump.jl`) still writes the old `run.analysis` and fails. To do: those scripts read their
+    files (`load_case`), rerun, the recorded numbers checked and the headers pointed at them.
   - **Fixed on the way:** the consolidation stage passed `consolidate!` the mixed formulation's penalty `solver.gamma ·
     G` (from the old `run_consolidation`), 10⁵ times below `consolidate!`'s own `hydro_penalty` on Tang's soft block:
     108 kPa at its base at 0.1 s (21 theirs), then NaN. The stage now leaves γ to `consolidate!`; Terzaghi's case moves
@@ -732,6 +743,24 @@ g = 7.5):
   half the elements of the deformed checkerboard mesh, and those carry 0.39.
 - Without particle removal and insertion, Delaunay on the squashed and stretched particles left 9° triangles, and any
   load increment then inverted an element.
+
+## Audit (2026-11-11, at `cf46a3a`)
+
+The whole project audited against its papers (each equation transcribed from the PDF and matched to a code line),
+plus code, tests and this file: `docs/report/audit/report.pdf` (`report.tex`; working notes `notes.md`). Read-only:
+nothing fixed. No S1. Open, by severity:
+- **S2** F5.1 a quasi-static stage in time keeps a preceding dynamic stage's velocities (`run!` without inertia, and
+  `consolidate!`, leave `B.v`); F2.2 three plastic-strain measures (VM ‖Δεᵖ‖, DP Huang's Eq 48, DPC Popov's Δκ) under
+  one `Hp` and one plotted `ϵp`; FX.1 the validation evidence (64 `dump/` paths cited here) is git-ignored; F2.3 the 2D
+  DP fit unsourced, ψ = 0 unsaid.
+- **S3** F2.1 Eq 18 is printed `a(R̂y − Ry)` (`cap_yield`'s docstring and the capped-cone note above say it prints `a R̂y − Ry`);
+  F3.1 the mixed PH pressure is a semi-implicit variant of Duretz's Algorithm 1, not it; F3.2 `load!` still names
+  `analysis = "dynamic"`; F3.3 tractions on the current length, called dead loads; F4.1–F4.3 remesh: smoothing moves
+  vertex fields, heat and water not conserved, τ ≠ law(ϵ) in new elements, straight containment for curved ones;
+  F5.2 `tg` absolute; F6.1 Liu's Eq 24 sign; F6.2 `hydro_penalty` vs Duretz's γ rule; F6.3 HM stages never remesh;
+  F8.1 `thermal.rho_l` vs `hydraulic.rho_w`; F8.2 no Péclet check; F9.1 `run_case` kwargs to every stage; F2.4 dead
+  copied code; FX.2 plasticity thin in tests; FX.3 this file's length and stale plan pointer; FX.4 `case.jl` size,
+  four Jacobi builders.
 
 ## Results
 

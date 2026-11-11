@@ -20,24 +20,32 @@ the quadrature points, and its boundary conditions at the vertices.
 - `ρw ::T2`: the fluid's density [kg/m³].
 - `drained ::Vector{Bool}`: per vertex, whether its pore pressure is held at zero (a drained boundary); the others are
   impermeable unless drained.
+- `retention ::R`: the soil–water retention (`retention.jl`): `Saturated()` by default; another model makes the body
+  unsaturated where the pore pressure is negative (a suction), its storage `n ΔSw`, its conductivity `k kr(Sw)` and
+  Bishop's stress `σ' − Sw pw I`.
 
 # Constructors
-    Darcy(mesh; n, k, Kw=2.2e9, ρw=1000.0, drained=x -> false)
+    Darcy(mesh; n, k, Kw=2.2e9, ρw=1000.0, drained=x -> false, retention=Saturated())
 
 `n` and `k` are values, or functions of a quadrature point's position; `drained(x)` of a vertex's.
 """
-struct Darcy{T2}
-    n       ::Matrix{T2}
-    k       ::Matrix{T2}
-    Kw      ::T2
-    ρw      ::T2
-    drained ::Vector{Bool}
+struct Darcy{T2,R<:Retention}
+    n         ::Matrix{T2}
+    k         ::Matrix{T2}
+    Kw        ::T2
+    ρw        ::T2
+    drained   ::Vector{Bool}
+    retention ::R
 end
-function Darcy(mesh::TriMesh{T2}; n, k, Kw::Real=2.2e9, ρw::Real=1000.0, drained=x -> false) where {T2}
+function Darcy{T2}(n, k, Kw, ρw, drained, retention::Retention=Saturated()) where {T2}
+    return Darcy{T2,typeof(retention)}(n, k, T2(Kw), T2(ρw), drained, retention)
+end
+function Darcy(mesh::TriMesh{T2}; n, k, Kw::Real=2.2e9, ρw::Real=1000.0, drained=x -> false,
+               retention::Retention=Saturated()) where {T2}
     geo = Geometry(mesh)
     at(v, x) = v isa Function ? T2(v(x)) : T2(v)
     return Darcy{T2}([at(n, x) for x ∈ geo.xq], [at(k, x) for x ∈ geo.xq], T2(Kw), T2(ρw),
-                     Bool[drained(mesh.x[i]) for i ∈ 1:mesh.nv])
+                     Bool[drained(mesh.x[i]) for i ∈ 1:mesh.nv], retention)
 end
 
 """
@@ -68,7 +76,10 @@ The fluid mass balance's out-of-balance at each vertex for the pore pressure `pw
 at its start, over `Δt` (backward Euler), on a rigid skeleton:
 `rᵢ = −∫ N̂ᵢ (n/Kw)(pw − pwn) dΩ − Δt ∫ ∇N̂ᵢ · λ (∇pw − ρw g) dΩ`, `λ = k/(ρw g₀)` the mobility, the weak form of
 `(n/Kw) ∂pw/∂t = ∇·[λ (∇pw − ρw g)]` with impermeable boundaries (natural); the sign is the pseudo-transient one, so
-that relaxing `pw` along `r` converges. A drained vertex gets `r = 0`.
+that relaxing `pw` along `r` converges. A drained vertex gets `r = 0`. Unsaturated (`d.retention` not `Saturated`), the
+storage is `n (Sw − Swn) + n Sw (pw − pwn)/Kw` (the saturation's change written as a difference, not with the moisture
+capacity: the water's mass is conserved whatever the step, as Celia et al.'s (1990) mass-conservative form of Richards's
+equation) and the mobility `λ kr(Sw)`, `Sw` at the point's pressure at the step's end (backward Euler).
 """
 function darcy_residual!(r::AbstractVector{T2}, mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, pw, pwn, Δt::T2,
                          g::SVector{2,T2}) where {T2,NN,NQ}
@@ -83,8 +94,10 @@ function darcy_residual!(r::AbstractVector{T2}, mesh::TriMesh, geo::Geometry{T2,
         for q ∈ 1:NQ
             Nh = W * geo.N[q]                                # the three P1 functions at the point
             Gh = W * geo.∇N[q, e]                            # their gradients, 3 × 2
-            λ  = d.k[q, e] / (d.ρw * T2(G0))
-            re += (Nh * (d.n[q, e] * s * dot(Nh, P - Pn)) + Δt * λ * (Gh * (Gh' * P - d.ρw * g))) * geo.dΩ[q, e]
+            Sw = saturation(d.retention, dot(Nh, P))
+            λ  = d.k[q, e] / (d.ρw * T2(G0)) * relative_conductivity(d.retention, Sw)
+            re += (Nh * storage(d.retention, d.n[q, e], s, Nh, P, Pn) + Δt * λ * (Gh * (Gh' * P - d.ρw * g))) *
+                  geo.dΩ[q, e]
         end
         for a ∈ 1:3
             r[v[a]] -= re[a]
@@ -97,18 +110,21 @@ function darcy_residual!(r::AbstractVector{T2}, mesh::TriMesh, geo::Geometry{T2,
 end
 
 # the Jacobi diagonal of the (linear, symmetric) flow operator and a Gershgorin bound on its largest eigenvalue once
-# preconditioned: the sum of the element matrices' absolute values over the diagonal (an upper bound), free vertices
-function darcy_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, Δt::T2) where {T2,NN,NQ}
+# preconditioned: the sum of the element matrices' absolute values over the diagonal (an upper bound), free vertices;
+# unsaturated, linearised at the pore pressure `pw` (the step's start: the moisture capacity, the conductivity)
+function darcy_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, Δt::T2, pw) where {T2,NN,NQ}
     W  = p1_weights(Val(NN), T2)
     s  = isinf(d.Kw) ? zero(T2) : one(T2) / d.Kw
     dg = zeros(T2, mesh.nv)
     rs = zeros(T2, mesh.nv)
     for e ∈ axes(mesh.e2n, 2)
         A = zero(SMatrix{3,3,T2})
+        P = SVector{3,T2}(pw[mesh.e2n[1, e]], pw[mesh.e2n[2, e]], pw[mesh.e2n[3, e]])
         for q ∈ 1:NQ
             Nh, Gh = W * geo.N[q], W * geo.∇N[q, e]
-            λ = d.k[q, e] / (d.ρw * T2(G0))
-            A += (d.n[q, e] * s * Nh * Nh' + Δt * λ * Gh * Gh') * geo.dΩ[q, e]
+            Sw, C  = saturation(d.retention, dot(Nh, P)), moisture_capacity(d.retention, dot(Nh, P))
+            λ = d.k[q, e] / (d.ρw * T2(G0)) * relative_conductivity(d.retention, Sw)
+            A += (d.n[q, e] * (Sw * s + C) * Nh * Nh' + Δt * λ * Gh * Gh') * geo.dΩ[q, e]
         end
         for a ∈ 1:3
             i = mesh.e2n[a, e]
@@ -152,7 +168,7 @@ function darcy!(pw::Vector{T2}, mesh::TriMesh{T2}, d::Darcy{T2}; t_end::Real, Δ
         pwn = copy(pw)
         r   = similar(pw)
         res! = (r, x) -> darcy_residual!(r, mesh, geo, d, x, pwn, dt, g)
-        dg, λmax = darcy_operator(mesh, geo, d, dt)
+        dg, λmax = darcy_operator(mesh, geo, d, dt, pw)
         res!(r, pw)
         nf  = sqrt(sum(abs2, r))
         iszero(nf) && (nf = one(T2))
@@ -173,11 +189,22 @@ end
 
 export consolidate!
 
-# the pore pressure at quadrature point q of element e in the law's pressure measure (Kirchhoff for Hencky: J·pw)
-@inline function pore_law(law, pore, e2n, geo::Geometry{T2,NN}, e, q, J) where {T2,NN}
+# the pore pressure at quadrature point q of element e as the skeleton feels it (Bishop's Sw pw), in the law's pressure
+# measure (Kirchhoff for Hencky: J·Sw pw)
+@inline function pore_law(law, pore, e2n, geo::Geometry{T2,NN}, e, q, J, ret::Retention=Saturated()) where {T2,NN}
     Pw = SVector{3,T2}(pore[e2n[1, e]], pore[e2n[2, e]], pore[e2n[3, e]])
-    pf = dot(p1_weights(Val(NN), T2) * geo.N[q], Pw)
+    pf = bishop(ret, dot(p1_weights(Val(NN), T2) * geo.N[q], Pw))
     return law_pressure(law, KirchhoffStress(J * pf, zero(SVector{6,T2})), J)
+end
+
+# the fluid's storage at a point over the step, n (Sw − Swn) + n Sw (pw − pwn)/Kw; saturated, n (pw − pwn)/Kw as before
+@inline function storage(::Saturated, n::T2, s::T2, Nh, P, Pn) where {T2}
+    return n * s * dot(Nh, P - Pn)
+end
+@inline function storage(m::Retention, n::T2, s::T2, Nh, P, Pn) where {T2}
+    p, pn = dot(Nh, P), dot(Nh, Pn)
+    Sw    = saturation(m, p)
+    return n * (Sw - saturation(m, pn) + Sw * s * (p - pn))
 end
 
 # the fluid mass balance with the skeleton deforming: darcy_residual!'s terms, the skeleton's volume change written
@@ -196,9 +223,12 @@ function hydro_residual!(r::AbstractVector{T2}, B, geo::Geometry{T2,NN,NQ}, d::D
     for e ∈ axes(mesh.e2n, 2)
         re = zero(SVector{3,T2})
         for q ∈ 1:NQ
-            pf  = pore_law(B.law, pw, mesh.e2n, geo, e, q, J[q, e])
-            pfn = pore_law(B.law, pwn, mesh.e2n, geo, e, q, Jn[q, e])
-            re += W * geo.N[q] * (((mx.ps[q, e] - mx.pn[q, e]) - (pf - pfn)) / B.cmp[q, e].Kc) * geo.dΩ[q, e]
+            ret = d.retention
+            pf  = pore_law(B.law, pw, mesh.e2n, geo, e, q, J[q, e], ret)
+            pfn = pore_law(B.law, pwn, mesh.e2n, geo, e, q, Jn[q, e], ret)
+            Sw  = saturation(ret, dot(W * geo.N[q], SVector{3,T2}(pw[mesh.e2n[1, e]], pw[mesh.e2n[2, e]],
+                                                                 pw[mesh.e2n[3, e]])))
+            re += W * geo.N[q] * (Sw * (((mx.ps[q, e] - mx.pn[q, e]) - (pf - pfn)) / B.cmp[q, e].Kc)) * geo.dΩ[q, e]
         end
         for a ∈ 1:3
             r[mesh.e2n[a, e]] += re[a]
@@ -210,8 +240,9 @@ function hydro_residual!(r::AbstractVector{T2}, B, geo::Geometry{T2,NN,NQ}, d::D
     return r
 end
 
-# the pore pressure's Jacobi diagonal and Gershgorin bound: storage n/Kw plus the skeleton's 1/K, and the flow
-function hydro_operator(B, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, Δt::T2) where {T2,NN,NQ}
+# the pore pressure's Jacobi diagonal and Gershgorin bound: storage n/Kw plus the skeleton's 1/K, and the flow;
+# unsaturated, n (Sw/Kw + dSw/dpw) + Sw²/K and the flow's kr, linearised at `pw` (the step's start)
+function hydro_operator(B, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, Δt::T2, pw) where {T2,NN,NQ}
     mesh = B.mesh
     W  = p1_weights(Val(NN), T2)
     s  = isinf(d.Kw) ? zero(T2) : one(T2) / d.Kw
@@ -219,10 +250,12 @@ function hydro_operator(B, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, Δt::T2) where
     rs = zeros(T2, mesh.nv)
     for e ∈ axes(mesh.e2n, 2)
         A = zero(SMatrix{3,3,T2})
+        P = SVector{3,T2}(pw[mesh.e2n[1, e]], pw[mesh.e2n[2, e]], pw[mesh.e2n[3, e]])
         for q ∈ 1:NQ
             Nh, Gh = W * geo.N[q], W * geo.∇N[q, e]
-            λ = d.k[q, e] / (d.ρw * T2(G0))
-            A += ((d.n[q, e] * s + one(T2) / B.cmp[q, e].Kc) * Nh * Nh' + Δt * λ * Gh * Gh') * geo.dΩ[q, e]
+            Sw, C  = saturation(d.retention, dot(Nh, P)), moisture_capacity(d.retention, dot(Nh, P))
+            λ = d.k[q, e] / (d.ρw * T2(G0)) * relative_conductivity(d.retention, Sw)
+            A += ((d.n[q, e] * (Sw * s + C) + Sw^2 / B.cmp[q, e].Kc) * Nh * Nh' + Δt * λ * Gh * Gh') * geo.dΩ[q, e]
         end
         for a ∈ 1:3
             i = mesh.e2n[a, e]
@@ -342,6 +375,21 @@ function hydro_penalty(B::Body{T2}, d::Darcy{T2}, dynamic::Bool) where {T2}
     return γ
 end
 
+# the water a step's saturation change brings into the mixture, ρ₀ += ρw n J (Sw − Swn) per reference volume (ρ = ρ₀/J):
+# the mixture's density (1 − n)ρs + n Sw ρw follows the saturation, one step late in the momentum (a stated choice). The
+# water a porosity change brings is not counted, as in the saturated body, whose density is constant.
+function gain_water!(B::Body{T2}, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, pwn, pw, J) where {T2,NN,NQ}
+    W = p1_weights(Val(NN), T2)
+    for e ∈ axes(B.ρ₀, 2), q ∈ 1:NQ
+        Nh = W * geo.N[q]
+        v  = (B.mesh.e2n[1, e], B.mesh.e2n[2, e], B.mesh.e2n[3, e])
+        p  = dot(Nh, SVector{3,T2}(pw[v[1]], pw[v[2]], pw[v[3]]))
+        pn = dot(Nh, SVector{3,T2}(pwn[v[1]], pwn[v[2]], pwn[v[3]]))
+        B.ρ₀[q, e] += d.ρw * d.n[q, e] * J[q, e] * (saturation(d.retention, p) - saturation(d.retention, pn))
+    end
+    return B
+end
+
 """
     consolidate!(B, fluid; t_end, Δt, G=0, force=nothing, ramp=0, load=nothing, dynamic=false, θ₁=0.6, θ₂=0.6,
                  plastic=false, γ=nothing, tol=1e-9, tol_c=1e-9, outer_max=200, itmax=1_000_000, after=nothing) -> Vector{Int}
@@ -364,7 +412,11 @@ inertia (u–p: the fluid's relative acceleration neglected, Zienkiewicz's low-f
 `relax!` does; the fluid's mass balance stays backward Euler. `θ = 0.6`, not `run!`'s ½: with ½ the trapezoidal
 momentum and the backward-Euler fluid balance grew a step-to-step oscillation (Liu et al.'s column, from ~0.3 s to
 1 MPa at 0.53 s under a 1 kPa load); 0.55 and 0.6 are stable and agree to 0.4% (Δt = 1 ms too), a stated choice
-(Zienkiewicz et al.'s u–p schemes are unconditionally stable for θ ≥ ½, a value above ½ damping the spurious modes). Saturated, Biot coefficient 1, incompressible grains, no inertia. With `plastic`, the return map on
+(Zienkiewicz et al.'s u–p schemes are unconditionally stable for θ ≥ ½, a value above ½ damping the spurious modes). Biot coefficient 1, incompressible grains. Unsaturated where `pw < 0` if the fluid's
+`retention` is not `Saturated` (`retention.jl`): Bishop's stress `σ' − Sw pw I` (the total pressure's pore part
+`Sw pw`), the fluid's storage `n ΔSw`, its conductivity `k kr(Sw)` and the skeleton's volume change weighted by `Sw`
+(Liu et al. 2024, Eq 11; Yamaguchi et al. 2023, Eq 4); the mixture's density follows the water gained (`gain_water!`).
+With `plastic`, the return map on
 the effective stress (`residual!`): Popov et al.'s trial-pressure scheme makes the total pressure `mixed.π` the trial
 one, so the fluid's volume change `−[(P − Pₙ) − (pf − pfₙ)]/K` includes the plastic part (their Eq 31). `after(B,
 (; step, t))` after each step (`record_frames` is one). Returns the DR iterations of each step (summed over its
@@ -397,7 +449,8 @@ function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, for
         Δu   = zeros(SVector{2,T2}, length(B.mesh.x))
         pwn  = copy(pw)
         x    = copy(pw)
-        π0   = [law_pressure(B.law, B.τ[q, e], B.J[q, e]) + pore_law(B.law, pwn, e2n, geo, e, q, B.J[q, e])
+        ret  = d.retention
+        π0   = [law_pressure(B.law, B.τ[q, e], B.J[q, e]) + pore_law(B.law, pwn, e2n, geo, e, q, B.J[q, e], ret)
                 for q ∈ axes(B.τ, 1), e ∈ axes(B.τ, 2)]       # the total pressure at the step's start
         mx   = Mixed(π0, γm, similar(π0), similar(π0), copy(π0))
         Fs   = f .* F
@@ -407,13 +460,14 @@ function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, for
         if dynamic                                           # the step's start: velocities, the total internal force
             fₙ = zeros(SVector{2,T2}, length(Δu))
             T2(θ₁) < 1 && (residual!(fₙ, B, geo, zero(Δu), zero(SVector{2,T2}), copy(B.ϵ), copy(B.τ), copy(B.ϵp),
-                                     copy(B.J); pore=pwn); fₙ .= .-fₙ)
+                                     copy(B.J); pore=pwn, retention=ret); fₙ .= .-fₙ)
             dyn = Dynamic{T2}(dt, T2(θ₁), T2(θ₂), copy(B.v), fₙ)
         end
-        resu! = (r, u, p) -> residual!(r, B, geo, u, g, ϵ, τ, ϵp, J; plastic, work, force=Fs, pore=p, mixed=mx, dynamic=dyn)
+        resu! = (r, u, p) -> residual!(r, B, geo, u, g, ϵ, τ, ϵp, J; plastic, work, force=Fs, pore=p, mixed=mx, dynamic=dyn,
+                                       retention=ret)
         res!  = (ru, rp, u, p) -> (resu!(ru, u, p); hydro_residual!(rp, B, geo, d, mx, J, p, pwn, B.J, dt, g))
         dgu, _  = stiffness_estimate(B, geo; γ=γm, dynamic=dyn)
-        dgp, λp = hydro_operator(B, geo, d, dt)
+        dgp, λp = hydro_operator(B, geo, d, dt, pwn)
         h    = sqrt(sum(geo.dΩ) / size(geo.dΩ, 2))
         v    = power_start(SVector{2,T2}, length(Δu))
         λu   = u -> T2(1.2) * power_λmax(u, (r, y) -> resu!(r, y, x), dgu, h; start=v)
@@ -438,6 +492,7 @@ function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, for
             rc < tol_c && break
             outer ≥ outer_max && (@warn "consolidate!: max|r_c| = $rc after $outer_max outer iterations"; break)
         end
+        ret isa Saturated || gain_water!(B, geo, d, pwn, x, J)  # the mixture's density: the water the step gained
         copyto!(B.ϵ, ϵ); copyto!(B.τ, τ); copyto!(B.ϵp, ϵp); copyto!(B.J, J)
         if dyn !== nothing                                   # vₙ₊₁ = (Δu/Δt − (1 − θ₂)vₙ)/θ₂ (Zhang et al. Eq 9)
             for n ∈ eachindex(B.v)

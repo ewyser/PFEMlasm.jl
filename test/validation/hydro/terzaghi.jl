@@ -1,0 +1,57 @@
+# Moved from dump/hydro/terzaghi_fig.jl (audit FX.1): references in ref/, outputs in out/ (git-ignored).
+mkpath(joinpath(@__DIR__, "out"))
+# Terzaghi's consolidation (step 2): column 1 × 10 m, T7 (u P2+, total pressure P1disc, pore pressure P1), E = 10 MPa,
+# ν = 0 (M = E), n = 0.3, k = 1e-5 m/s, incompressible fluid; q = 10 kPa on the drained top at t = 0⁺ (an undrained
+# step), base fixed and impermeable, sides rollers. Isochrones and settlement against the series solution; the time
+# step grows (0.0005, 0.002, 0.01 in T).
+using PFEMlasm, StaticArrays, LinearAlgebra, CairoMakie
+H, q, E, ν, n, k, Kw = 10.0, 1.0e4, 1.0e7, 0.0, 0.3, 1.0e-5, Inf
+nz = parse(Int, get(ARGS, 1, "20"))
+K, G = get_elastic_moduli(E, ν); M = K + 4G / 3
+cv = k / (1000 * 9.81) / (1 / M)
+Ms = [π * (2j + 1) / 2 for j ∈ 0:600]
+series(ζ, T) = sum(2q / m * sin(m * ζ / H) * exp(-m^2 * T) for m ∈ Ms)
+degree(T) = 1 - sum(2 / m^2 * exp(-m^2 * T) for m ∈ Ms)
+mesh = TriMesh(rectangle_triangles((1.0, H), (1, nz))...; element=T7Element())
+B = Body(mesh, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 2000.0; fixed=x -> SVector(x[1] < 1e-9 || x[1] > 1 - 1e-9, x[2] < 1e-9))
+top = [i for i ∈ eachindex(B.mesh.x) if B.mesh.x[i][2] > H - 1e-9]
+F = zeros(SVector{2,Float64}, length(B.mesh.x)); for i ∈ top; F[i] = SVector(0.0, -q * (i ≤ B.mesh.nv ? 1 / 6 : 4 / 6)); end   # consistent
+d  = Darcy(B.mesh; n, k, Kw, drained=x -> x[2] > H - 1e-9)
+# the pore pressure is the body's, B.pw (zero at first)
+z  = getindex.(B.mesh.x[1:B.mesh.nv], 2)
+itop = argmax(z)
+Tsnap = [0.01, 0.05, 0.2, 0.5, 1.0]
+snaps = Dict{Float64,Tuple{Float64,Vector{Float64}}}()
+Tser, sser, its_all = Float64[], Float64[], Int[]
+T0 = 0.0
+for (Tend, dT) ∈ ((1.0e-4, 1.0e-4), (0.02, 5.0e-4), (0.2, 2.0e-3), (1.0, 1.0e-2))
+    its = consolidate!(B, d; t_end=(Tend - T0) * H^2 / cv, Δt=dT * H^2 / cv, force=F,
+                       after=(B, s) -> begin
+                           s.step == 0 && return
+                           T = T0 + s.t * cv / H^2
+                           push!(Tser, T); push!(sser, -B.u[itop][2])
+                           for Ts ∈ Tsnap
+                               (!haskey(snaps, Ts) && abs(T - Ts) < 1e-9 + 0.5dT) && (snaps[Ts] = (T, copy(B.pw)))
+                           end
+                       end)
+    append!(its_all, its)
+    global T0 = Tend
+end
+fig = Figure(; size=(1400, 560))
+ax = Axis(fig[1, 1]; xlabel="pw / q", ylabel="z [m]", title="Terzaghi, $nz T7 elements: isochrones (lines: series)")
+zz = range(0, H, 200)
+for Ts ∈ Tsnap
+    T, p = snaps[Ts]
+    lines!(ax, series.(H .- zz, T) ./ q, zz; color=:black)
+    scatter!(ax, p ./ q, z; label="T = $(round(T, sigdigits=3))", markersize=7)
+    println("T = $(round(T, sigdigits=4)): max |pw − series|/q = $(round(maximum(abs.(p .- series.(H .- z, T))) / q, sigdigits=3))")
+end
+axislegend(ax; position=:lb)
+ax2 = Axis(fig[1, 2]; xlabel="T = cv t / H²", ylabel="settlement / (qH/M)", xscale=log10, title="settlement (line: degree of consolidation U)")
+Tl = 10 .^ range(-4, 0, 200)
+lines!(ax2, Tl, degree.(Tl); color=:black)
+scatter!(ax2, Tser, sser ./ (q * H / M); markersize=5, color=:darkorange)
+save(joinpath(@__DIR__, "out", "terzaghi_nz$nz.png"), fig)
+e = maximum(abs.(sser ./ (q * H / M) .- degree.(Tser))[Tser .> 0.01])
+println("settlement: max |s/(qH/M) − U| for T > 0.01 = $(round(e, sigdigits=3)); final $(round(sser[end], sigdigits=5)) m (U(1)·qH/M = $(round(degree(1.0) * q * H / M, sigdigits=5)))")
+println("steps $(length(its_all)), DR iterations mean $(round(Int, sum(its_all) / length(its_all))), max $(maximum(its_all))")

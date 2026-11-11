@@ -854,7 +854,7 @@ const P = PFEMlasm
     end
 
     @testset "validation cases: every file in test/case loads, checks, and the TH ones run" begin
-        files = [joinpath(d, f) for d ∈ readdir(joinpath(@__DIR__, "case"); join=true) for f ∈ readdir(d) if endswith(f, ".toml")]
+        files = [joinpath(d, f) for d ∈ filter(isdir, readdir(joinpath(@__DIR__, "case"); join=true)) for f ∈ readdir(d) if endswith(f, ".toml")]
         @test length(files) ≥ 20
         for f ∈ files
             c = load_case(f)

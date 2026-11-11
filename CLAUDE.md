@@ -127,7 +127,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     stated choice (the paper is small-strain); works with the mixed formulation unchanged (the trial-pressure scheme
     above is the paper's own);
   - **checked:** their 0D test (§4.1, Fig 5, Table 1's values, linear creep folded in as an effective shear modulus;
-    `dump/popov/fig5.jl`, `fig5_repro.png`) reproduced: the extension's pressure stops at pT = −0.5 MPa at 12 yr, the
+    `test/validation/mechanics/popov_fig5.jl`, `fig5_repro.png`) reproduced: the extension's pressure stops at pT = −0.5 MPa at 12 yr, the
     shear meets the cap at p = 0, τII = 0.85 MPa at 20 yr and then follows the cone with p rising (0.30 MPa at 26 yr),
     the mixed path's pressure is lowest (−0.40 MPa) at 10 yr; Newton converged on all 43,884 plastic trial states of a
     meridional grid, ≤ 8 iterations (mean 1.9); tests: continuity across both boundaries, the return's equations at
@@ -214,7 +214,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     2's quadratic displacement); its functions are the corner linear functions interpolated by the element's own basis
     (`p1_weights`: 1 at the corner, ½ at its edge nodes, ⅓ at the bubble), exact on T3/T6/T7, straight or curved
     (checked to 1e-16). Conductivity `k` [m/s] with the mobility `k/(ρw g₀)`, `g₀ = 9.81` whatever the body force.
-    Checked (`dump/hydro/darcy_check.jl`, `darcy_check.png`; `darcy_dt.jl`): diffusion out of a drained top within
+    Checked (`test/validation/hydro/darcy_check.jl`, `darcy_check.png`; `darcy_dt.jl`): diffusion out of a drained top within
     0.1–0.5% of the series solution, the error Δt's (first order: 0.42, 0.20, 0.098, 0.046% for ΔT halved), T6 = T7;
     hydrostatic under gravity to 2e-4 Pa of 98 kPa; ~230–370 DR iterations per step (10–20 elements).
   - **Step 2, consolidation (`consolidate!`, `hydro.jl`):** three fields, as Duretz et al. (2026, §7.2): the
@@ -241,7 +241,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     `10·max(G, K + Kw/n)` (inertia keeps it stable: Liu's column 2 outer iterations per step; without inertia NaN at that
     γ). Popov et al. (2025, §4.4, Eq 70) have the same effective-stress split but a prescribed pf (spread by a plastic
     strain rule, no fluid balance), so no coupled solve to compare with.
-    **Terzaghi** (`dump/hydro/terzaghi_fig.jl`, `terzaghi_nz20.png`; column 1 × 10 m, 20 T7, E = 10 MPa, ν = 0,
+    **Terzaghi** (`test/validation/hydro/terzaghi.jl`, `terzaghi_nz20.png`; column 1 × 10 m, 20 T7, E = 10 MPa, ν = 0,
     k = 1e-5 m/s, incompressible fluid, q on the drained top at t = 0⁺; ΔT 0.0005 → 0.01): undrained step `pw = q` to
     1.5e-5; isochrones within 0.15–0.43% (T = 0.05 … 1; 1% at T = 0.01, the drained boundary's layer two elements
     thick); settlement within 0.3% of the degree of consolidation; drained limit `0.99834 qH/M` (finite strain:
@@ -278,13 +278,13 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     `refs/SPHasm`, assumption 2 and Eq 4, whose Darcy law (A12) has no solid-acceleration term either; Liu et al. Eq 14
     with `a_w = a_s` would add `ρw a_s`, not done), the momentum by Zhang et al.'s θ-scheme (`Dynamic`, as `run!`), the
     fluid balance backward Euler. **θ = 0.6 by default** (not ½): with ½ the column grew a step-to-step oscillation
-    from ~0.3 s (1 MPa at 0.53 s under 1 kPa). **Liu et al. (2024) §4.1** (`dump/hydro/liu_dynamic.jl`,
+    from ~0.3 s (1 MPa at 0.53 s under 1 kPa). **Liu et al. (2024) §4.1** (`test/validation/hydro/liu_dynamic.jl`,
     `liu_plot.jl`, `liu_dynamic.png`; column 2 × 10 m, 20 T7, E = 10 MPa, ν = 0.2, n = 0.35, k = 1e-2 m/s,
     Kw = 2.2 GPa (their printed 2.2 MPa is inconsistent with their base pressure), load f₁ as their Fig 3 and Zhang 2026
     Eq 41): top displacement within 0.3% of their Fig 4a extremes to 0.5 s, 1.8% at 1 s; base pore pressure troughs 1–3%
     low, peaks ~1.27 against ~1.23–1.25 kPa; θ = 0.55 and Δt = 1 ms agree to 0.4%; 500 steps in 76 s, ~560 DR
     iterations per step. Test: the column to 0.1 s (`runtests.jl`). Not yet: Verruijt §2.4's periodic-load solution.
-  - **Tang et al. (2025, GMD 18:4743, `refs/benchmarks/gmd-18-4743-2025.pdf`), their five examples** (`dump/tang/`,
+  - **Tang et al. (2025, GMD 18:4743, `refs/benchmarks/gmd-18-4743-2025.pdf`), their five examples** (`test/validation/hydro/ (tang_*.jl)`,
     one script each, figures and CSVs beside them; digitized curves `tang_fig14_digitized.csv`,
     `tang_fig19_digitized.csv`). Reproduced:
     - small-strain column (`column.jl small`): pressure profiles within 1.35%, settlement within 1.2%. The drained top
@@ -352,7 +352,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   cementation); the hydrate model out of scope. **Monolithic in DR** (the user's choice; both papers stagger, T first).
   Code: `src/solver/thermal.jl`; hooks in `residual!` (`heat`), `relax!` (`heat`), `run!` (`thermal`, `inertia`),
   `dyrel2!` (`stop`, `λp_update`, `nλp`), `remesh!` (`B.T` follows the particles), `Frame.T`, quantity `T`, the case
-  layer. Checks and reproductions in `dump/thermal/` (one script each, figures beside; `rerun_all.sh` reruns them).
+  layer. Checks and reproductions in `test/validation/thermal/` (one script each, figures beside; `rerun_all.sh` reruns them).
   - **Equations.** Energy (NAG Eq 17 without convection; JMPS Eq 27 for `χ σ:ε̇ᵖ`), backward Euler in enthalpy form,
     `ΔH = C_m(Tₙ)(T − Tₙ) + ρ_c L_f n (S_l(T) − S_l(Tₙ))` (exact latent heat over a step, stated), `C_m`, `κ_m`
     algebraic averages (NAG §2.4), `n = 1 − (1 − n₀)/J`; freezing curves: exponential (Eq B15, read piecewise: 1 above
@@ -381,7 +381,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     thermal force. The predictor needs the step's scale, not its own start (a later Powell–Hestenes iteration starts
     converged and otherwise ground to the cap).
   - **Exact checks** (`heat_check.jl`, `tm_check.jl`, tests): conduction series, first order in Δt (0.0135 → 0.0018
-    °C for Δτ 0.01 → 0.00125); a convective face's steady state to 8e-8 °C; energy with latent heat to 3e-10; free
+    °C for Δτ 0.01 → 0.00125); a convective face's steady state to 8e-8 °C; energy with latent heat to 3e-10 (3.3e-8 since `heat_scale`'s floor, rerun in `test/validation/`); free
     heating `exp((1+ν)βΔT)` to 7e-9 and `τyy = −EβΔT`; all rollers `p = 3KβΔT` to 4e-16; a column heated at its top
     within 1.1% of the exact top displacement (T6 and mixed T7, the temperature's Δt error; mixed 5× the iterations);
     adiabatic shear heating `CΔT = |τzz|Δln λ/Jₙ` to 3e-10 once the flow is steady, plastic steps taking exactly the
@@ -445,7 +445,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     kind `pressure` (`p` [Pa], a held pore pressure, an inlet's head; `drained` is its zero), drawn on the Boundaries
     page; `hydraulic.impedance`. Diagnostics `liquid_volume`, `side_outflow` (the held vertices' residual: the
     conservative outflow).
-  - **Exact checks** (`dump/th/th_check.jl`, `th_check.png`; tests): no flow, `thermo_flow!` = `heat!` bit for bit; a
+  - **Exact checks** (`test/validation/th/th_check.jl`, `th_check.png`; tests): no flow, `thermo_flow!` = `heat!` bit for bit; a
     held inlet's uniform flow, pw linear to 4e-6 Pa, a heated inlet's front against Ogata & Banks, first order in Δt
     (0.057 → 0.0086 °C for 50 → 400 steps); the steady advected profile (Pe ≈ 4.1) to 1e-3 °C.
   - **Permeability: the paper's "k₀ = 1.3e-10 m/s" is an intrinsic permeability in m²** (their Appendix B's word;
@@ -453,7 +453,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     Resour. 114, to be added to `refs/`). As m/s the flow would be ~4e-12 m/s, no plume. Confirmed by TH3's outflow
     matching theirs to 1–3 % (below). Their plotted k_eq is Q/(L∇h) (the outflow over the side and the gradient), not
     the printed `∫ n_l v_l·n dS/∫ n_l dS` (4.6× larger).
-  - **TH2, ∇h = 3 % and 9 %** (`test/case/th2/`, `dump/th/th2_flow.jl`, `th_plot.jl`; their MPM times read off Fig 10,
+  - **TH2, ∇h = 3 % and 9 %** (`test/case/th2/`, `test/validation/th/th2_flow.jl`, `th_plot.jl`; their MPM times read off Fig 10,
     `nag_fig10_readings.csv`): T3, Δt = 200 s, h = 0.04 m: T_min crosses 1 °C at 4.10e4 s (9 %; theirs 3.88e4, the
     other codes ~3.9–4.6e4) and 6.87e4 s (3 %; 6.47e4, up to ~7.5e4); liquid 1.100 m³ at 2.65e4 (2.58e4) and 4.23e4
     (4.18e4), 1.109 m³ at 3.85e4 (3.65e4) and 6.39e4 (6.12e4); 1966 vertices, 8–14 min. At h = 0.02 m (9 %, 7693 vertices, 666 DR iterations per step, 78 min shared):
@@ -468,27 +468,27 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     downstream from t = 120, the inclusion gone by 420; Case 2 wider, the plume drifting right through 1000), drawn
     with their colour bar's 20 bands sampled off the figure (`nag_fig5_colorbar.csv`): a palette guessed by eye first
     made the same fields look different (orange where theirs is yellow).
-  - **TH3, ∇h = 3 % and 9 %** (`test/case/th3/`, `dump/th/th3_flow.jl`; their Fig 11 digitized, `digitize_fig11.py`):
+  - **TH3, ∇h = 3 % and 9 %** (`test/case/th3/`, `test/validation/th/th3_flow.jl`; their Fig 11 digitized, `digitize_fig11.py`):
     h = 0.04 m, Δt = 100 s. 9 % (opening): T at A 1.25/3.11/4.10/4.62/4.74 °C at 1e4/5e4/1e5/2e5/3e5 s against
     1.45/3.01/4.06/4.66/4.75; k_eq 1.79e-4 → 4.52e-4 m/s against 1.80e-4 → 4.54e-4. 3 % (closing): T at A −0.77 °C at
     3e5 s (−0.82), k_eq to zero by 5e4 s, a little earlier than theirs (2.2e-5 against 4.2e-5 at 3e4 s). 724 vertices,
     34–44 min (two threads, shared). h = 0.02 not run (~4 h each).
 - **Validation cases as case files** (`test/case/`, 20 files, `feat-validation-cases`; each with a header naming its
-  source, figure and values; written by `dump/th/make_cases.jl` and `dump/cases/make_cases.jl`; every one passes
+  source, figure and values; written by `test/case/make_th.jl` and `test/case/make_cases.jl`; every one passes
   `check_case`, tested): cantilever, column (×2), duretz, slump, terzaghi (and `terzaghi_plastic`), `th2/` and `th3/`
   (Cases 1–3 each: T, then TH), `footing/` (thermal), `rock/`, `thaw_slump/` (TM, two stages), `darcy/` (hydrostatic,
   H: 4.5e-7 relative), `oedometer/` (0.99850 qH/M, Hencky's ε(1 − 1.5ε)), `tang/` (strip: 6.60 mm against 6.737;
   self-weight: P1 23.2 kPa at 0.1 s against 21, 16.7 at 0.5 s against 17.2, P2 5.6 against 7.0;
-  `dump/cases/tang.jl`). The self-weight file uses Δt = 2.5 ms: at 5 ms the case mesher's unstructured mesh failed
+  `test/validation/hydro/tang_cases.jl`). The self-weight file uses Δt = 2.5 ms: at 5 ms the case mesher's unstructured mesh failed
   after 0.2 s, where the script's structured one ran.
   - **Run from the file itself, or not yet** (checked 2026-11-11; every file loads and passes `check_case`, tested):
-    run from the file: cantilever, column (×2), duretz (`dump/cantilever/run.jl`, `dump/duretz/from_case.jl`, the
-    tests), terzaghi (the tests, also after the penalty fix), darcy, oedometer (`dump/cases/exact.jl`), tang strip and
-    self-weight (`dump/cases/tang.jl`), th2 and th3 Cases 2–3 (`dump/th/th2_flow.jl`, `th3_flow.jl`). **Not yet run
+    run from the file: cantilever, column (×2), duretz (`test/validation/mechanics/cantilever.jl`, `test/validation/mechanics/duretz_case.jl`, the
+    tests), terzaghi (the tests, also after the penalty fix), darcy, oedometer (`test/validation/hydro/exact.jl`), tang strip and
+    self-weight (`test/validation/hydro/tang_cases.jl`), th2 and th3 Cases 2–3 (`test/validation/th/th2_flow.jl`, `th3_flow.jl`). **Not yet run
     from the file** (their headers name scripts that build the same setup themselves): th2 and th3 Case 1
-    (`dump/thermal/th2.jl`, `th3.jl`), footing (`footing_heat.jl`), rock (`rock.jl`), terzaghi_plastic (its script
+    (`test/validation/thermal/th2.jl`, `th3.jl`), footing (`footing_heat.jl`), rock (`rock.jl`), terzaghi_plastic (its script
     edits terzaghi_case.toml in memory, and the consolidation penalty changed since its recorded run); thaw_slump's
-    script (`dump/thermal/slump.jl`) still writes the old `run.analysis` and fails. To do: those scripts read their
+    script (`test/validation/thermal/slump.jl`) still writes the old `run.analysis` and fails. To do: those scripts read their
     files (`load_case`), rerun, the recorded numbers checked and the headers pointed at them.
   - **Fixed on the way:** the consolidation stage passed `consolidate!` the mixed formulation's penalty `solver.gamma ·
     G` (from the old `run_consolidation`), 10⁵ times below `consolidate!`'s own `hydro_penalty` on Tang's soft block:
@@ -749,11 +749,20 @@ g = 7.5):
 The whole project audited against its papers (each equation transcribed from the PDF and matched to a code line),
 plus code, tests and this file: `docs/report/audit/report.pdf` (`report.tex`; working notes `notes.md`). Read-only:
 nothing fixed. No S1. Open, by severity:
+- **Fixed:** FX.1, the published comparisons moved from the ignored `dump/` into `test/validation/` (branch
+  `feat-test-validation`; README with each comparison's kind, case file, scripts, reference and recorded result; own
+  environment; `ref/` versioned, `out/` ignored; the case-file generators in `test/case/make_th.jl`, `make_cases.jl`,
+  which rewrite the files byte for byte). Rerun from there: the exact checks (oedometer, hydrostatics, heat, thermo-
+  mechanics, TH advection, Darcy, Popov's 0D test) give their recorded numbers; Terzaghi (its script brought to the
+  current `consolidate!`) 0.08–0.41 % for T = 0.05 … 1; TH2 Case 1 and the footing **from their case files** give
+  1.268e5 s (recorded 1.270e5 from the hand-built setup) and T_A 6.28, T_B 0.13 °C, depth 4.43 m (as recorded). The
+  heat check's energy now closes to 3.3e-8 relative (3e-10 recorded before `heat_scale`'s floor). The `dump/` paths
+  still cited here are exploration and the measurements behind stated choices: local, not reproducible.
 - **Fixed:** F5.1 (and F6.4), a quasi-static stage in time kept a preceding dynamic stage's velocities: a step without
   inertia now sets `B.v` itself, `Δu/Δt` in time (`run!` without inertia, `consolidate!` quasi-static) or zero for a
   load step (`relax!`'s `Δt`, `quasistatic_velocity!`; branch `fix-quasistatic-velocity`, tested on a moving body).
 - **S2** F2.2 three plastic-strain measures (VM ‖Δεᵖ‖, DP Huang's Eq 48, DPC Popov's Δκ) under
-  one `Hp` and one plotted `ϵp`; FX.1 the validation evidence (64 `dump/` paths cited here) is git-ignored; F2.3 the 2D
+  one `Hp` and one plotted `ϵp`; F2.3 the 2D
   DP fit unsourced, ψ = 0 unsaid.
 - **S3** F2.1 Eq 18 is printed `a(R̂y − Ry)` (`cap_yield`'s docstring and the capped-cone note above say it prints `a R̂y − Ry`);
   F3.1 the mixed PH pressure is a semi-implicit variant of Duretz's Algorithm 1, not it; F3.2 `load!` still names
@@ -915,7 +924,7 @@ is, where needed.
   times the most iterations an accepted step took, and `diverge = 10` (`solve!` stops once `‖r‖` exceeds 10 times its
   start). Same runs to the bit (accepted steps and iterations); refused steps now stop after 700–16,000 iterations.
   Wall time with both (cap 200k before): T6straight 477 → 68 s, T7straight 185 → 90 s, mixed 746 → 345 s.
-- **Coombs' elastic column, convergence** (`dump/column/coombs.jl`, `coombs_figure.jl`, `coombs_convergence.png`; test
+- **Coombs' elastic column, convergence** (`test/validation/mechanics/coombs_column.jl`, `coombs_figure.jl`, `coombs_convergence.png`; test
   in `runtests.jl`): Coombs et al. (2018, CMAME 333, §4.1), 50 × 2 m, E = 1 MPa, ν = 0, ρ₀ = 80, g = 10 in 50 load steps,
   rollers, one cell across (a stated choice), error Eq 44 over the quadrature points. T3 converges at h¹ and matches
   their Q4 (read off Fig 4(i): 0.139 against ~0.15 at h = 25 m, ~20% below at h = 0.78); T6, T6straight, T7 and

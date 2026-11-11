@@ -1,0 +1,44 @@
+# Moved from dump/thermal/th2.jl (audit FX.1): references in ref/, outputs in out/ (git-ignored).
+mkpath(joinpath(@__DIR__, "out"))
+# Yu et al. (2024, NAG) §5.1.1, the Interfrost TH2 frozen inclusion, Case 1 (∇h = 0%: conduction only, no flow):
+# a 3 × 1 m saturated domain at 5 °C with a 0.33 m square inclusion at −5 °C centred 1 m from the left face, held at
+# 5 °C there; the other faces insulated (read from Fig 4a, whose x = 3 m values fall below 5 °C). n = 0.37, ρs = 2650,
+# cs = 835, κs = 9; water and ice as their Table 1 [1–2]; the exponential curve (Eq B15, Sres = 0.05, M = 0.5 °C).
+# Outputs: the profiles along z = 0.5 m (Fig 4a), the minimum temperature and the liquid water volume (Fig 10a–b).
+# julia -t 4 --project=.. th2.jl [h=0.04] [Δt=200]
+using PFEMlasm, StaticArrays, LinearAlgebra, DelimitedFiles
+include(joinpath(@__DIR__, "..", "common", "sample.jl"))
+const P = PFEMlasm
+h  = length(ARGS) ≥ 1 ? parse(Float64, ARGS[1]) : 0.04
+Δt = length(ARGS) ≥ 2 ? parse(Float64, ARGS[2]) : 200.0
+case = load_case(joinpath(@__DIR__, "..", "..", "case", "th2", "th2_case1_case.toml"))   # the case file (audit: run from it)
+case.settings.options["mesh"]["h"] = h
+B   = case_body(case)                                         # its mesh, its thermal properties, its initial temperature:
+m   = B.mesh                                                  # −5 °C in the inclusion, 5 °C outside, the edge at the mean
+th  = case_thermal(case)(B)                                   # heat content (`case_temperature`, a stated choice: with its
+T   = copy(B.T)                                               # edge at −5 °C the elements around it froze too, delaying
+                                                              # the thaw by 15–30 %; at 0 °C it came 14–25 % early)
+geo = Geometry(m)
+W   = p1_weights(Val(3), Float64)
+function water(T)                                             # ∫ n S_l dΩ [m³ per m], lumped as the solver holds it
+    return sum((W * geo.N[q])[a] * th.n[q, e] * liquid_saturation(th.sfcc, T[m.e2n[a, e]]) * geo.dΩ[q, e]
+               for q ∈ axes(geo.dΩ, 1), e ∈ axes(geo.dΩ, 2), a ∈ 1:3)
+end
+xs   = collect(range(0, 3, 301))
+loc  = locate(m, [SVector(x, 0.5) for x ∈ xs])                 # the axis z = 0.5 m
+marks = 100 .* [20, 200, 400, 600, 800, 1000, 1200, 1320, 1500, 1700, 1900]          # Fig 4a's times [s]
+prof  = [xs sample(m, T, loc)]
+hist  = [0.0 minimum(T) water(T) 0]
+t0    = time()
+its   = heat!(T, m, th; t_end=2.0e5, Δt, after=function (T, s)
+    global hist = vcat(hist, [s.t minimum(T) water(T) 0])
+    any(abs.(s.t .- marks) .< Δt / 2) && (global prof = hcat(prof, sample(m, T, loc)))
+    s.step % 100 == 0 && println("t = $(s.t) s: Tmin = $(round(minimum(T), digits=3)) °C, water $(round(hist[end, 3], digits=4)) m³, ",
+                                 "$(round(time() - t0, digits=1)) s")
+end)
+hist[2:end, 4] .= its
+println("$(m.nv) vertices, $(size(m.e2n, 2)) elements; DR iterations per step: mean $(round(Int, sum(its) / length(its))), max $(maximum(its)); ",
+        "$(round(time() - t0, digits=1)) s")
+tag = "h$(h)_dt$(Int(Δt))"
+writedlm(joinpath(@__DIR__, "out", "th2_hist_$tag.csv"), hist, ',')
+writedlm(joinpath(@__DIR__, "out", "th2_prof_$tag.csv"), prof, ',')

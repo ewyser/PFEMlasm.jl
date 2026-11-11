@@ -1,0 +1,13 @@
+# Moved from dump/duretz/from_case.jl (audit FX.1): references in ref/, outputs in out/ (git-ignored).
+mkpath(joinpath(@__DIR__, "out"))
+# Test 1 from its case file through run_case: must match run.jl's h = 40 m run (σ̄ = 27.25 MPa, ϵ̄p = 3.76e-4 at the end).
+using PFEMlasm
+const P = PFEMlasm
+case = load_case(joinpath(@__DIR__, "..", "..", "case", "duretz", "duretz_case.toml"))
+case.settings.options["plot"]["status"] = "off"
+t = @elapsed B, its = run_case(case; verbose=false)
+geo = P.Geometry(B.mesh)
+V = sum(geo.dΩ)
+σ̄ = sum(get_τII(B.τ[i]) / B.J[i] * geo.dΩ[i] for i ∈ eachindex(B.τ)) / V
+ϵ̄p = sum(B.ϵp[i] * geo.dΩ[i] for i ∈ eachindex(B.ϵp)) / V
+println("from the case: σ̄ = $(round(σ̄ / 1e6, digits=3)) MPa, ϵ̄p = $(round(ϵ̄p, sigdigits=3)), $(length(its)) steps, $(sum(its)) DR iterations, $(round(t)) s")

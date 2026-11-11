@@ -300,6 +300,17 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
       the thaw front as Fig 20 (≈2.05 m deep on the left against 1.97, ≈0.3 m on the right against 0.25); plastic
       strain gathers along the thaw front but stays small (max 0.0044, |u| 3.3 mm): **no failure without the pore
       pressure**, as expected (φ′ = 20° above the ~16° slope); their failure needs the thaw consolidation.
+      **Open, element-scale oscillations at the thaw front** (seen by the user): the 0 °C line zigzags at one element
+      (h = 0.1 m; theirs smooth) and the plastic strain has spots and streaks along it, an element apart. Not checked;
+      hypotheses: (1) with the lumped capacity and a steep curve each vertex holds near 0 °C until its own latent heat
+      is spent, so the front advances vertex by vertex (a known trait of lumped enthalpy schemes); (2) the cementation
+      jumps the strength 2 → ~200 kPa within the one element the front crosses, so each zigzag is a strong/weak step for
+      the mechanics. Cheap checks: a 1D column thawed from its top (front depth against time: steps of one element,
+      shrinking with h?), vertex temperatures along a vertical line through the slump (plateaus at 0 °C, one vertex
+      after another?). Remedies if confirmed: a finer mesh at the front, or the latent heat distributed over the
+      element (the curve sampled at the quadrature points; needs a source, and lumping was chosen against the
+      undershoot). To redo with the slump once `feat-hydro` and `feat-thermal` are merged (its failure needs the pore
+      pressure), as is TH2's heat map (`th2_maps.jl`: Case 1 only, the paper maps Cases 2–3, with flow).
   - **Not reproducible without the fluid** (the user's scope): the 3%/9% flow cases, the thaw consolidation (§5.2.1),
     the rock's frost-heave strains (Fig 17c–d), the footing's resistance curves (Figs 25–28; prescribed velocities too).
   - **Open:** the window shows thermal groups' kinds but the Boundaries page's preview draws only mechanical conditions;

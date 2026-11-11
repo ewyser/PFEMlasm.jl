@@ -31,6 +31,8 @@ load steps (updated Lagrangian: each step's configuration is the reference of th
   applies it in proportion to the load; zero but for a case's `displacement` groups): `node_shift`.
 - `force ::Vector{SVector{2,T2}}`: the force [N/m, per unit thickness] on each group at full load, shared equally by
   its nodes (zero but for a case's `force` groups): `node_force`.
+- `T ::Vector{T2}`: the temperature [°C] at each vertex (particle), linear in each element (`thermal.jl`); it changes
+  only in a thermal solve (`relax!(…; heat)`, `run!(…; thermal)`, `heat!`). The particles keep it through a remesh.
 
 Mutable: a remesh (`remesh!`) replaces the mesh and the quadrature-point arrays. `T2` is the float type, `M` the mesh's
 type, `ST` the strain's, `CM` the constitutive model's, `EL` the elastic law's, `FX` the fixity function's.
@@ -59,6 +61,7 @@ mutable struct Body{T2,M,ST,CM,EL,FX}
     held   ::Vector{SVector{2,Bool}}
     shift  ::Vector{SVector{2,T2}}
     force  ::Vector{SVector{2,T2}}
+    T      ::Vector{T2}
 end
 
 function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVector(false, false), spacing=nothing,
@@ -85,7 +88,7 @@ function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVe
                                                                                  cmp, law, fx, zeros(SVector{2,T2}, length(mesh.x)),
                                                                                  zeros(SVector{2,T2}, length(mesh.x)), fixed,
                                                                                  isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing),
-                                                                                 mb, hd, sh, fg)
+                                                                                 mb, hd, sh, fg, zeros(T2, mesh.nv))
 end
 
 """
@@ -249,7 +252,8 @@ struct Mixed{T2}
 end
 
 """
-    residual!(r, B, geo, Δu, g, ϵ, τ, ϵp, J; plastic=false, inverted=Ref(false), mixed=nothing, force=nothing, pore=nothing) -> r
+    residual!(r, B, geo, Δu, g, ϵ, τ, ϵp, J; plastic=false, inverted=Ref(false), mixed=nothing, force=nothing, pore=nothing,
+              heat=nothing) -> r
 
 The out-of-balance force `r = fᵉˣᵗ − fⁱⁿᵗ` of each node for the displacement increment `Δu` over the load step, on the
 step's start configuration `geo`. At each quadrature point: `ΔF = I + Σₐ Δuₐ ⊗ ∇Nₐ`, the elastic step from the step's
@@ -264,6 +268,11 @@ groups, `node_force`). With `pore`, a pore pressure per vertex [Pa] (linear in e
 inverts a quadrature point (`det ΔF ≤ 0`, where the Hencky strain has no logarithm), `inverted[]` is set and `r` is
 NaN: the increment is too large for the step's start mesh.
 
+With `heat` (`(; th, T, Tn, wp)`: the `Thermal`, the temperature iterate and the step's start temperature per vertex,
+and an `NQ × elements` array), the step's thermal strain after the elastic step (`thermal_step`), the model cemented by
+the ice (`cemented`) for the return map, and the plastic work of the return map per unit volume of the step's start
+(`plastic_work`) written into `wp` (`thermal.jl`).
+
 With `mixed` (a `Mixed`), the mixed formulation in Popov, Berlie & Kaus's trial-pressure scheme (2025, §3.3, after
 Duretz et al. 2021): the element's pressure `p*` (`mixed_pressure`) replaces the elastic law's trial pressure before the
 return map, which then gives the stress's true pressure (different from `p*` only where the return changes the pressure,
@@ -276,7 +285,7 @@ given, holds the buffers (`residual_work`), so that repeated calls allocate noth
 """
 function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2,NN,NQ,L}, Δu, g::SVector{2,T2}, ϵ, τ, ϵp, J;
                    plastic::Bool=false, inverted::Base.RefValue{Bool}=Ref(false), mixed=nothing,
-                   dynamic=nothing, work=nothing, force=nothing, pore=nothing) where {T2,NN,NQ,L}
+                   dynamic=nothing, work=nothing, force=nothing, pore=nothing, heat=nothing) where {T2,NN,NQ,L}
     e2n = B.mesh.e2n
     ne  = size(e2n, 2)
     fe, bad = work === nothing ? residual_work(geo, ne) : work
@@ -294,6 +303,10 @@ function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2,NN,NQ
             end
             ϵ[q, e], τ[q, e] = elastic_step(B.law, ΔF, B.ϵ[q, e], B.τ[q, e], B.cmp[q, e], B.J[q, e])
             J[q, e] = B.J[q, e] * det(ΔF)
+            if heat !== nothing                              # the thermal strain of the step's temperature change
+                ϵ[q, e], τ[q, e] = thermal_step(B.law, ϵ[q, e], τ[q, e], B.cmp[q, e],
+                                                T2(3) * heat.th.β[q, e] * point_value(heat.T, heat.Tn, e2n, geo, e, q), J[q, e])
+            end
         end
         bad[e] && continue
         if mixed !== nothing                                 # the element's pressure replaces the trial pressure
@@ -310,7 +323,12 @@ function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2,NN,NQ
         for q ∈ 1:NQ                                         # the return map, then the element's forces
             ϵpq = B.ϵp[q, e]
             if plastic
-                ϵ[q, e], τ[q, e], ϵpq = plastic_step(B.law, ϵ[q, e], τ[q, e], ϵpq, B.cmp[q, e], J[q, e])
+                cmp = heat === nothing ? B.cmp[q, e] : cemented(heat.th, B.cmp[q, e], e2n, geo, e, q, heat.T)
+                τtr = τ[q, e]
+                ϵ[q, e], τ[q, e], ϵpq = plastic_step(B.law, ϵ[q, e], τ[q, e], ϵpq, cmp, J[q, e])
+                heat === nothing || (heat.wp[q, e] = plastic_work(τtr, τ[q, e], cmp) / B.J[q, e])
+            elseif heat !== nothing
+                heat.wp[q, e] = zero(T2)
             end
             ϵp[q, e] = ϵpq
             σ   = get_tensor(τ[q, e], Val(2)) / J[q, e]      # the Cauchy stress (effective, with a pore pressure)
@@ -592,12 +610,14 @@ until the projected continuity residual `max|Π(pₜ − p*)/K| < tol_c` (Popov 
 With `dynamic` (a `Dynamic`), one implicit time step (`residual!`), and `B.v` updated (Zhang et al. 2013, Eq 9).
 `guess`, if given, is the iteration's starting `Δu` (only the start: the solution is the same to the tolerance).
 `admissible(Δu, geo)`, if given, may refuse the converged increment (`B` unchanged; the dynamic time step's size control).
+`heat`, if given (`(; th, Δt)`: a `Thermal` and the step's duration), makes the step thermo-mechanical: the temperature
+`B.T` is relaxed with the displacement (`solve_thermo!`) and accepted with it.
 `γ` defaults to `10 G_max`, a stated choice (Duretz et al. take 15 times the mean viscosity, §6.1.1, whose elastic
 counterpart would be `15⟨G⟩`). `iterations` sums the inner DR iterations; `outer` counts the Powell–Hestenes
 iterations (1 without `mixed`).
 """
 function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, tol_c::Real=1.0e-9, outer_max::Int=200,
-                dynamic=nothing, admissible=nothing, guess=nothing, kwargs...) where {T2}
+                dynamic=nothing, admissible=nothing, guess=nothing, heat=nothing, kwargs...) where {T2}
     geo     = Geometry(B.mesh)
     Δu      = guess === nothing ? zeros(SVector{2,T2}, length(B.mesh.x)) : copy(guess)
     ϵ, τ, ϵp, J = copy(B.ϵ), copy(B.τ), copy(B.ϵp), copy(B.J)
@@ -615,12 +635,15 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, to
         π0 = [law_pressure(B.law, B.τ[i], B.J[i]) for i ∈ CartesianIndices(B.τ)]
         mx = Mixed(π0, γm, similar(π0), similar(π0), copy(π0))
     end
+    hs = heat === nothing ? nothing : thermal_state(B, heat.th, heat.Δt)   # the temperature iterate and the step's start
     it, outer = 0, 0
     while true
-        n   = solve!(Δu, B, geo, g, ϵ, τ, ϵp, J; inverted=inv, mixed=mx, dynamic, kwargs...)
+        n   = hs === nothing ? solve!(Δu, B, geo, g, ϵ, τ, ϵp, J; inverted=inv, mixed=mx, dynamic, kwargs...) :
+                               solve_thermo!(Δu, B, geo, g, ϵ, τ, ϵp, J, hs; inverted=inv, mixed=mx, dynamic, kwargs...)
         it += n
         (inv[] || dv[] || n ≥ itmax) && return it, false, outer
-        residual!(r, B, geo, Δu, g, ϵ, τ, ϵp, J; plastic, mixed=mx, dynamic, force=get(kwargs, :force, nothing))   # the state of Δu
+        residual!(r, B, geo, Δu, g, ϵ, τ, ϵp, J; plastic, mixed=mx, dynamic, force=get(kwargs, :force, nothing),
+                  heat=hs === nothing ? nothing : (; hs.th, hs.T, hs.Tn, hs.wp))   # the state of Δu
         outer += 1
         mixed || break
         rc  = zero(T2)
@@ -635,6 +658,7 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, to
     end
     admissible === nothing || admissible(Δu, geo) || return it, false, outer
     copyto!(B.ϵ, ϵ); copyto!(B.τ, τ); copyto!(B.ϵp, ϵp); copyto!(B.J, J)
+    hs === nothing || copyto!(B.T, hs.T)
     if dynamic !== nothing                                   # vₙ₊₁ = (Δu/Δt − (1 − θ₂)vₙ)/θ₂ (Zhang et al. Eq 9)
         θ₂, Δt = dynamic.θ₂, dynamic.Δt
         for n ∈ eachindex(B.v)

@@ -79,7 +79,7 @@ takes the mean of its edge's):
    longer than `lmax·h`, and the triangulation redone;
 5. new edge and bubble nodes (`TriMesh`), the fixed components from their positions (`B.fixity`) and the particles'
    groups (`B.member`, which follow the particles as the spacing does: an added one belongs to the groups both its edge's ends
-   are; `node_fixed`), and the
+   are; `node_fixed`) and temperatures (`B.T`: an added one its edge's ends' mean), and the
    quadrature-point state carried over.
 
 Steps 2 to 4 keep the particles' spacing near `h` as the body deforms: without them, Delaunay on the §4.3 block's
@@ -152,6 +152,7 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
     uk  = B.u[ids]
     hk  = hv[ids]
     mk  = B.member[ids]
+    Tk  = B.T[ids]                                        # the temperature follows the particles
     k   = zeros(Int, nv)                                  # old vertex → new
     k[ids] .= eachindex(ids)
     long = Set{Tuple{Int,Int}}()                          # 3. the old mesh's stretched edges: split
@@ -161,7 +162,7 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
     end
     for (a, b) ∈ long
         push!(xk, (xk[a] + xk[b]) / 2); push!(uk, (uk[a] + uk[b]) / 2); push!(hk, (hk[a] + hk[b]) / 2); push!(ids, 0)
-        push!(mk, mk[a] & mk[b])
+        push!(mk, mk[a] & mk[b]); push!(Tk, (Tk[a] + Tk[b]) / 2)
     end
     tri = alpha_triangles(xk, α, hk)                      # 4.
     mids = Dict{Tuple{Int,Int},Nothing}()                 # still too long: split
@@ -172,7 +173,7 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
     if !isempty(mids)
         for (a, b) ∈ keys(mids)
             push!(xk, (xk[a] + xk[b]) / 2); push!(uk, (uk[a] + uk[b]) / 2); push!(hk, (hk[a] + hk[b]) / 2); push!(ids, 0)
-            push!(mk, mk[a] & mk[b])
+            push!(mk, mk[a] & mk[b]); push!(Tk, (Tk[a] + Tk[b]) / 2)
         end
         tri = alpha_triangles(xk, α, hk)
     end
@@ -222,6 +223,7 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
     B.mesh, B.ϵ, B.τ, B.ϵp, B.J, B.ρ₀, B.cmp = mesh, ϵ, τ, ϵp, J, ρ₀, cmp
     B.fixed  = node_fixed(mesh, B.fixity, mk, B.held; force=B.force)
     B.member = mk
+    B.T      = Tk
     B.u     = u
     B.v     = [v[n] .* .!B.fixed[n] for n ∈ eachindex(v)]
     B.spacing = hk

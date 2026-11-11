@@ -8,7 +8,8 @@ the quadrature points (`NQ × elements`, SI), `name` what it is, `unit` and `sca
 `unit`), `colormap` Makie's, `centred` whether its colour range is symmetric about zero (a signed quantity). As ElastoPlasm's `quantities()`, the one table of the plots, `quadrature_field` and the
 window's quantities (`video_window`).
 - `p`: the Cauchy pressure, positive in compression; `σxx`, `σzz`, `σxz`: the Cauchy stress;
-- `ϵp`: the equivalent plastic strain; `J`: `det F`;
+- `ϵp`: the equivalent plastic strain; `J`: `det F`; `T`: the temperature (linear in each element from the vertices,
+  at the points);
 - `u`, `ux`, `uz`: the displacement, its magnitude and components (the nodes' interpolated to the points).
 """
 function get_quantities()
@@ -18,6 +19,7 @@ function get_quantities()
               σxz = (; data=B -> stress(B, 1, 2), name="shear stress σxz", unit="kPa", scale=1.0e-3, colormap=:balance, centred=true),
               ϵp  = (; data=B -> copy(B.ϵp), name="plastic strain ϵp", unit="-", scale=1.0, colormap=:inferno, centred=false),
               J   = (; data=B -> copy(B.J), name="volume ratio J", unit="-", scale=1.0, colormap=:viridis, centred=false),
+              T   = (; data=temperature_at_points, name="temperature", unit="°C", scale=1.0, colormap=:thermal, centred=false),
               u   = (; data=B -> norm.(displacement(B)), name="displacement", unit="m", scale=1.0, colormap=:viridis, centred=false),
               ux  = (; data=B -> getindex.(displacement(B), 1), name="horizontal displacement", unit="m", scale=1.0, colormap=:balance, centred=true),
               uz  = (; data=B -> getindex.(displacement(B), 2), name="vertical displacement", unit="m", scale=1.0, colormap=:balance, centred=true))
@@ -26,6 +28,13 @@ end
 # a component of the Cauchy stress at the quadrature points
 function stress(B, a::Int, b::Int)
     return [get_tensor(B.τ[i], Val(2))[a, b] / B.J[i] for i ∈ CartesianIndices(B.τ)]
+end
+# the temperature at the quadrature points, linear in each element from its vertices (`p1_weights`)
+function temperature_at_points(B)
+    geo = Geometry(B.mesh)
+    W   = p1_weights(Val(size(B.mesh.e2n, 1)), eltype(B.J))
+    e2n = B.mesh.e2n
+    return [dot(W * geo.N[q], SVector(B.T[e2n[1, e]], B.T[e2n[2, e]], B.T[e2n[3, e]])) for q ∈ axes(B.J, 1), e ∈ axes(B.J, 2)]
 end
 # the nodes' total displacement interpolated to the quadrature points
 function displacement(B)
@@ -38,7 +47,7 @@ end
     quadrature_field(B, name) -> Matrix{T2}
 
 A quantity of `get_quantities()` at the quadrature points, `NQ × elements`, in SI: `:p`, `:σxx`, `:σzz`, `:σxz`, `:ϵp`,
-`:J`, `:u`, `:ux`, `:uz`.
+`:J`, `:T`, `:u`, `:ux`, `:uz`.
 """
 function quadrature_field(B::Union{Body,Frame}, name::Symbol)
     q = get_quantities()

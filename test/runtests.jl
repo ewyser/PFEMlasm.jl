@@ -191,6 +191,83 @@ const P = PFEMlasm
         @test maximum(abs.(pw .- 1000 * 9.81 .* (H .- z))) < 1.0e-6 * 1000 * 9.81 * H
     end
 
+    @testset "heat transfer with freezing on a rigid body (thermal step 1, dump/thermal/heat_check.jl)" begin
+        H, κ, C = 1.0, 2.0, 2.0e6                                   # conduction from a held top: the series solution
+        D  = κ / C
+        series(ζ, τ) = sum(2 / M * sin(M * ζ / H) * exp(-M^2 * τ) for M ∈ (π * (2j + 1) / 2 for j ∈ 0:400))
+        m  = TriMesh(rectangle_triangles((0.1, H), (1, 10))...; element=T6Element())
+        T  = zeros(m.nv)
+        heat!(T, m, Thermal(m; Cs=C, κs=κ, held=x -> x[2] > H - 1e-9 ? 1.0 : nothing); t_end=0.1H^2 / D, Δt=0.002H^2 / D)
+        z  = getindex.(m.x[1:m.nv], 2)
+        @test maximum(abs.(T .- (1 .- series.(H .- z, 0.1)))) < 6.0e-3              # measured 3.5e-3 (Δt's: first order)
+        th = Thermal(m; Cs=C, κs=κ, held=x -> x[2] < 1e-9 ? 0.0 : nothing, convection=x -> x[2] > H - 1e-9 ? (10.0, 1.0) : nothing)
+        T  = zeros(m.nv)                                             # steady state, a convective top: linear, exact
+        heat!(T, m, th; t_end=1.0e12, Δt=1.0e12)
+        @test maximum(abs.(T .- 10 .* z ./ 12)) < 1.0e-6
+        mb  = TriMesh(rectangle_triangles((1.0, 1.0), (4, 4))...; element=T6Element())   # energy, with latent heat
+        th  = Thermal(mb; n=0.37, Cs=2650 * 835.0, κs=9.0, sfcc=ExponentialSFCC(), convection=x -> (50.0, 5.0))
+        geo = Geometry(mb)
+        T   = fill(-5.0, mb.nv); Tn = copy(T)
+        heat!(T, mb, th; t_end=2.0e4, Δt=2.0e4)
+        E   = heat_content(mb, geo, th, T, Tn)
+        Q   = 2.0e4 * sum(th.h[k] * norm(mb.x[a] - mb.x[b]) * (th.Ta[k] - (T[a] + T[b]) / 2) for (k, (a, b)) ∈ enumerate(th.edges))
+        @test abs(E / Q - 1) < 1.0e-8 && minimum(T) < 0                # still partly frozen
+        @test liquid_saturation(VanGenuchtenSFCC(), 1.0) == 1 && 0 < liquid_saturation(VanGenuchtenSFCC(), -1.0) < 1
+        sf = VanGenuchtenSFCC(; λ=0.4)                                # the slope against a difference quotient
+        @test isapprox(saturation_slope(sf, -0.3), (liquid_saturation(sf, -0.3 + 1e-6) - liquid_saturation(sf, -0.3 - 1e-6)) / 2e-6; rtol=1e-5)
+    end
+
+    @testset "thermo-mechanics, monolithic (thermal step 2, dump/thermal/tm_check.jl)" begin
+        β, b = 1.0e-4, 1.0e-4 * 50                                   # free heating, rollers on the left and the base
+        mesh() = TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...; element=T6Element())   # one per body: relax! moves it
+        m  = mesh()
+        B  = Body(m, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; fixed=x -> SVector(x[1] < 1e-9, x[2] < 1e-9))
+        th = Thermal(m; Cs=2.0e6, κs=2.0, β, held=x -> 50.0)
+        _, ok, _ = relax!(B, SVector(0.0, 0.0); heat=(; th, Δt=1.0))
+        ν  = (3K - 2G) / (2(3K + G))
+        @test ok && isapprox(maximum(n -> n[1], B.u), exp((1 + ν) * b) - 1; rtol=1e-7) && all(==(50.0), B.T)
+        @test isapprox(sum(t -> get_tensor(t)[3, 3], B.τ) / length(B.τ), -2G * (1 + ν) * b; rtol=1e-7)
+        B2 = Body(mesh(), VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0;    # all sides rollers: p = 3KβΔT, at rest
+                  fixed=x -> SVector(x[1] < 1e-9 || x[1] > 1 - 1e-9, x[2] < 1e-9 || x[2] > 1 - 1e-9))
+        _, ok, _ = relax!(B2, SVector(0.0, 0.0); heat=(; th, Δt=1.0))
+        @test ok && all(t -> isapprox(t.p, 3K * b; rtol=1e-10), B2.τ)
+        m4 = mesh()
+        B4 = Body(m4, vm, 1000.0; fixed=x -> SVector(x[1] < 1e-9, x[2] < 1e-9 || x[2] > 1 - 1e-9))   # adiabatic shear heating
+        th4 = Thermal(m4; Cs=2.0e6, κs=0.0, χ=1.0)
+        for k ∈ 1:15
+            Hn, Tn, Jn = 1 - (k - 1) * 0.002, copy(B4.T), sum(B4.J) / length(B4.J)
+            _, ok, _ = relax!(B4, SVector(0.0, 0.0); heat=(; th=th4, Δt=1.0), plastic=true,
+                              guess=[SVector(0.0, x[2] > Hn - 1e-9 ? -0.002 : 0.0) for x ∈ B4.mesh.x])
+            @test ok
+            if k == 15                                                # flowing: C ΔT = |τzz| Δln λ/Jₙ, uniform
+                τz = sum(t -> get_tensor(t)[2, 2], B4.τ) / length(B4.τ)
+                @test isapprox(sum(B4.T .- Tn) / length(Tn), abs(τz) * log(Hn / (Hn - 0.002)) / Jn / 2.0e6; rtol=1e-4)
+                # measured 5e-6 here, 5e-10 by step 30 (the flow settling)
+            end
+        end
+        @test plastic_work(KirchhoffStress(1.0, zero(SVector{6,Float64})), KirchhoffStress(1.0, zero(SVector{6,Float64})), vm) == 0
+    end
+
+    @testset "thermal cases: a frozen inclusion, its edge at the mean heat, heat analysis through run_case" begin
+        lay  = Layout(; L=[1.0, 0.5], nel=[10, 5], ni=1,
+                        zones=[Zone("soil", Block([0.0, 0.0], [1.0, 0.5])), Zone("ice", Block([0.4, 0.15], [0.6, 0.35]))],
+                        groups=[Zone("left", Block([-0.01, -0.01], [0.01, 0.51]))])
+        pr   = Dict("n0" => 0.37, "kappa_s" => 9.0)
+        case = Case(lay, Settings(; zones=Dict("soil" => merge(pr, Dict("T0" => 5.0)), "ice" => merge(pr, Dict("T0" => -5.0))),
+                                    groups=Dict("left" => "temperature"), group_values=Dict("left" => Dict("T" => 5.0)),
+                                    options=Dict("mesh" => Dict("sizing" => "h", "h" => 0.05, "element" => "T3"),
+                                                 "thermal" => Dict("status" => "on", "sfcc" => "exponential"), "plot" => Dict("status" => "off")),
+                                    run=Dict("analysis" => "heat", "t_end" => 2000.0, "dt" => 500.0)))
+        @test isempty(check_case(case).errors)
+        B = case_body(case)
+        Te = sort(unique(B.T))                                       # the inclusion's edge at the mean heat content:
+        @test length(Te) == 3 && Te[[1, 3]] == [-5.0, 5.0] && -1 < Te[2] < 0     # in the freezing range
+        @test isempty(case_groups(case, B.mesh.x[1:B.mesh.nv], B.mesh.e2n[1:3, :]).held)   # no mechanical group
+        B, its = run_case(case)
+        @test length(its) == 4 && -5 < minimum(B.T) < 0 && maximum(B.T) ≤ 5 + 1e-9
+        @test !isempty(check_case(Case(lay, Settings(; run=Dict("analysis" => "heat")))).errors)   # needs thermal.status
+    end
+
     @testset "consolidation: Terzaghi, undrained then draining (hydro step 2)" begin
         H, q, n, k = 10.0, 1.0e4, 0.3, 1.0e-5                       # E = 10 MPa, ν = 0: M = E; incompressible fluid
         Kt, Gt = get_elastic_moduli(1.0e7, 0.0)

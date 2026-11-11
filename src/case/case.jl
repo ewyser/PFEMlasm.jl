@@ -2,7 +2,7 @@
 # in code. PFEMlasm gives the settings their meaning (the catalog, `get_catalog`), meshes the zones, and builds the body
 # and the run from them.
 export Layout, Settings, Case, Zone, Polygon, Block, Ball, Spot, save_case, load_case
-export get_catalog, get_group_kinds, case_option, case_mesh, case_groups, case_body, run_case, check_case, mesh_preview, element_preview, boundary_preview, draw_case, block_case, slump_case
+export get_catalog, get_group_kinds, case_option, case_mesh, case_groups, case_body, case_thermal, case_temperature, run_case, check_case, mesh_preview, element_preview, boundary_preview, draw_case, block_case, slump_case
 
 """
     get_catalog() -> Dict
@@ -26,12 +26,24 @@ What PFEMlasm's drawing window offers, as plain data shaped like PFEMDraw's cata
   interval [s]). Only what must be decided before the run: the frames hold the whole state, so what is shown
   (quantities, colour scales, extent, video format) is picked after it, in `video_window` (or `animate_frames`);
 - run settings: `analysis` (`static`: the load steps; `dynamic`: the load steps elastic, then the implicit dynamics
-  from that state, `run_case`), `G` [m/s²], `lstps` (the load steps), and for a dynamic analysis `t_end` [s] (its
-  duration) and `dt` [s] (its first and largest time step).
+  from that state, `run_case`; `heat`: heat transfer through the body held rigid, `heat!`; `thermal`: the load steps,
+  then quasi-static thermo-mechanical steps in time, `run!(…; inertia=false)`), `G` [m/s²], `lstps` (the load steps),
+  and for the analyses in time `t_end` [s] (their duration) and `dt` [s] (their first and largest time step).
+
+Thermal (`thermal.status` on; `thermal.jl`, after Yu et al. 2024, NAG): zone properties `T0` [°C] (the initial
+temperature), `n0` (porosity), `rho_s` [kg/m³] and `cs` [J/(kg K)] (the grains' density and specific heat), `kappa_s`
+[W/(m K)] (the grains' conductivity), `beta_s` [1/K] (the skeleton's linear expansivity), `dc_max` [Pa], `dphi_max`
+[rad], `eta_c` (the ice cementation, their Eqs 36–37); options `thermal.sfcc` (`none`, `exponential`: Eq B15 with
+`thermal.Tf`, `thermal.M`, `thermal.Sres`; `vanGenuchten`: Eq 25 with `thermal.lambda`, `thermal.P0`), `thermal.chi` (the
+plastic work turned into heat), the water's and ice's constants (`thermal.rho_l`, `cl`, `kappa_l`, `rho_c`, `cc`,
+`kappa_c`, `Lf`; their Table 1); group kinds `temperature` (`T` [°C], the group's nodes held at it) and `convection`
+(`h` [W/(m² K)], `Ta` [°C], on the boundary edges between the group's nodes), neither holding a displacement.
 """
 function get_catalog()
     els = get_elements()
     plastic = Dict("material.behaviour" => ["plastic"])
+    hot     = Dict("thermal.status" => ["on"])
+    intime  = Dict("analysis" => ["dynamic", "heat", "thermal"])
     return Dict(
         "zone" => [Dict("key" => "mesh.elements", "kind" => "integer", "label" => "elements", "default" => 200, "min" => 1),
                    Dict("key" => "E", "label" => "E [MPa]", "scale" => 1.0e-6, "default" => 1.0e6),
@@ -43,12 +55,27 @@ function get_catalog()
                    Dict("key" => "psi", "label" => "ψ [°]", "scale" => 180 / π, "default" => 0.0,
                         "show_if" => Dict("material.behaviour" => ["plastic"], "material.model" => ["DPC"])),
                    Dict("key" => "sigma_t", "label" => "σₜ [kPa]", "scale" => 1.0e-3, "default" => 1.0e4, "min" => 0.0,
-                        "show_if" => Dict("material.behaviour" => ["plastic"], "material.model" => ["DPC"]))],
+                        "show_if" => Dict("material.behaviour" => ["plastic"], "material.model" => ["DPC"])),
+                   Dict("key" => "T0", "label" => "T₀ [°C]", "default" => 0.0, "show_if" => hot),
+                   Dict("key" => "n0", "label" => "porosity n₀", "default" => 0.0, "min" => 0.0, "show_if" => hot),
+                   Dict("key" => "rho_s", "label" => "ρₛ [kg/m³]", "default" => 2650.0, "min" => 0.0, "show_if" => hot),
+                   Dict("key" => "cs", "label" => "cₛ [J/(kg K)]", "default" => 835.0, "min" => 0.0, "show_if" => hot),
+                   Dict("key" => "kappa_s", "label" => "κₛ [W/(m K)]", "default" => 2.0, "min" => 0.0, "show_if" => hot),
+                   Dict("key" => "beta_s", "label" => "βₛ [1/K]", "default" => 0.0, "show_if" => hot),
+                   Dict("key" => "dc_max", "label" => "Δc_max [kPa]", "scale" => 1.0e-3, "default" => 0.0, "min" => 0.0,
+                        "show_if" => Dict("thermal.status" => ["on"], "thermal.sfcc" => ["vanGenuchten"])),
+                   Dict("key" => "dphi_max", "label" => "Δφ_max [°]", "scale" => 180 / π, "default" => 0.0, "min" => 0.0,
+                        "show_if" => Dict("thermal.status" => ["on"], "thermal.sfcc" => ["vanGenuchten"])),
+                   Dict("key" => "eta_c", "label" => "η_c", "default" => 0.05, "min" => 0.0,
+                        "show_if" => Dict("thermal.status" => ["on"], "thermal.sfcc" => ["vanGenuchten"]))],
         "boundary" => Dict("kinds" => ["free", "roller", "fixed"], "colors" => ["#cccccc", "#4682b4", "#b22222"], "default" => "free"),
-        "group" => Dict("kinds" => get_group_kinds(), "colors" => ["#cccccc", "#4682b4", "#b22222", "#2e8b57", "#d2691e"],
+        "group" => Dict("kinds" => get_group_kinds(), "colors" => ["#cccccc", "#4682b4", "#b22222", "#2e8b57", "#d2691e", "#ff8c00", "#9932cc"],
                         "fields" => [[Dict("key" => k, "label" => "$k [m]", "show_if" => Dict("kind" => ["displacement"])) for k ∈ ("ux", "uz")];
                                      [Dict("key" => k, "label" => "$k [kN/m]", "scale" => 1.0e-3, "show_if" => Dict("kind" => ["force"]))
-                                      for k ∈ ("fx", "fz")]]),
+                                      for k ∈ ("fx", "fz")];
+                                     [Dict("key" => "T", "label" => "T [°C]", "show_if" => Dict("kind" => ["temperature"])),
+                                      Dict("key" => "h", "label" => "h [W/(m² K)]", "show_if" => Dict("kind" => ["convection"])),
+                                      Dict("key" => "Ta", "label" => "Tₐ [°C]", "show_if" => Dict("kind" => ["convection"]))]]),
         "options" => [Dict("key" => "mesh.element", "kind" => "menu", "values" => collect(string.(keys(els))),
                            "names" => [element_label(e) for e ∈ els], "default" => "T7"),
                       Dict("key" => "mesh.sizing", "label" => "sizing", "kind" => "menu", "values" => ["elements", "h"],
@@ -62,15 +89,35 @@ function get_catalog()
                            "names" => ["von Mises", "Drucker–Prager", "Drucker–Prager, tensile cap"], "default" => "VM"),
                       Dict("key" => "solver.formulation", "label" => "formulation", "kind" => "menu", "values" => ["displacement", "mixed"], "default" => "displacement"),
                       Dict("key" => "solver.gamma", "label" => "γ / G (mixed)", "values" => [3.0, 10.0, 30.0], "default" => 10.0, "min" => 0.0),
+                      Dict("key" => "thermal.status", "label" => "temperature", "kind" => "menu", "values" => ["off", "on"], "default" => "off"),
+                      Dict("key" => "thermal.sfcc", "label" => "freezing curve", "kind" => "menu", "values" => ["none", "exponential", "vanGenuchten"],
+                           "names" => ["no ice", "exponential (Eq B15)", "van Genuchten (Eq 25)"], "default" => "none"),
+                      Dict("key" => "thermal.Tf", "label" => "T_f [°C]", "values" => [0.0], "default" => 0.0,
+                           "show_if" => Dict("thermal.sfcc" => ["exponential"])),
+                      Dict("key" => "thermal.M", "label" => "M [°C]", "values" => [0.5], "default" => 0.5, "min" => 1.0e-6,
+                           "show_if" => Dict("thermal.sfcc" => ["exponential"])),
+                      Dict("key" => "thermal.Sres", "label" => "S_res", "values" => [0.05], "default" => 0.05, "min" => 0.0,
+                           "show_if" => Dict("thermal.sfcc" => ["exponential"])),
+                      Dict("key" => "thermal.lambda", "label" => "λ", "values" => [0.4, 0.5], "default" => 0.5, "min" => 1.0e-6,
+                           "show_if" => Dict("thermal.sfcc" => ["vanGenuchten"])),
+                      Dict("key" => "thermal.P0", "label" => "P₀ [kPa]", "scale" => 1.0e-3, "values" => [1.0e5], "default" => 1.0e5, "min" => 1.0,
+                           "show_if" => Dict("thermal.sfcc" => ["vanGenuchten"])),
+                      Dict("key" => "thermal.chi", "label" => "plastic work to heat χ", "values" => [0.0, 0.5, 1.0], "default" => 0.0, "min" => 0.0,
+                           "show_if" => hot),
+                      Dict("key" => "thermal.rho_l", "label" => "ρ_l [kg/m³]", "values" => [1000.0], "default" => 1000.0, "min" => 0.0, "show_if" => hot),
+                      Dict("key" => "thermal.cl", "label" => "c_l [J/(kg K)]", "values" => [4200.0, 4182.0], "default" => 4200.0, "min" => 0.0, "show_if" => hot),
+                      Dict("key" => "thermal.kappa_l", "label" => "κ_l [W/(m K)]", "values" => [0.6], "default" => 0.6, "min" => 0.0, "show_if" => hot),
+                      Dict("key" => "thermal.rho_c", "label" => "ρ_c [kg/m³]", "values" => [917.0, 920.0], "default" => 917.0, "min" => 0.0, "show_if" => hot),
+                      Dict("key" => "thermal.cc", "label" => "c_c [J/(kg K)]", "values" => [2060.0], "default" => 2060.0, "min" => 0.0, "show_if" => hot),
+                      Dict("key" => "thermal.kappa_c", "label" => "κ_c [W/(m K)]", "values" => [2.2, 2.14], "default" => 2.2, "min" => 0.0, "show_if" => hot),
+                      Dict("key" => "thermal.Lf", "label" => "L_f [J/kg]", "values" => [3.34e5], "default" => 3.34e5, "min" => 0.0, "show_if" => hot),
                       Dict("key" => "plot.status", "label" => "record", "kind" => "menu", "values" => ["on", "off"], "default" => "on"),
                       Dict("key" => "plot.every", "label" => "frame every [s]", "values" => [0.05, 0.1, 0.25], "default" => 0.1, "min" => 0.0)],
-        "run" => [Dict("key" => "analysis", "kind" => "menu", "label" => "analysis", "values" => ["static", "dynamic"], "default" => "static"),
+        "run" => [Dict("key" => "analysis", "kind" => "menu", "label" => "analysis", "values" => ["static", "dynamic", "heat", "thermal"], "default" => "static"),
                   Dict("key" => "G", "label" => "g [m/s²]", "default" => 9.81, "min" => 0.0),
                   Dict("key" => "lstps", "kind" => "integer", "label" => "load steps", "default" => 10, "min" => 1),
-                  Dict("key" => "t_end", "label" => "duration [s]", "default" => 1.0, "min" => 0.0,
-                       "show_if" => Dict("analysis" => ["dynamic"])),
-                  Dict("key" => "dt", "label" => "Δt [s] (largest)", "default" => 0.05, "min" => 0.0,
-                       "show_if" => Dict("analysis" => ["dynamic"]))])
+                  Dict("key" => "t_end", "label" => "duration [s]", "default" => 1.0, "min" => 0.0, "show_if" => intime),
+                  Dict("key" => "dt", "label" => "Δt [s] (largest)", "default" => 0.05, "min" => 0.0, "show_if" => intime)])
 end
 
 """
@@ -201,10 +248,13 @@ components the group's values give (`ux`, `uz` [m], the group's settings, `case.
 values at full load, `load!` applying them in proportion to the load (a blank one is free); `force`: a dead load, the
 force `fx`, `fz` [N/m, per unit thickness] (the group's values) on the group at full load, shared equally by its nodes
 (`node_force`), applied likewise; it holds nothing, so its nodes keep what the sides give them. A group replaces what the
-sides give its nodes (`node_fixed`), so a `free` group releases nodes on a held side.
+sides give its nodes (`node_fixed`), so a `free` group releases nodes on a held side. Thermal kinds (`case_thermal`):
+`temperature`, the group's nodes held at the temperature `T` [°C], and `convection`, the boundary edges between the
+group's nodes exchanging heat with the ambient temperature `Ta` [°C] through the coefficient `h` [W/(m² K)] (Yu et al.
+2024, Eq 24); they hold no displacement and leave the sides' and other groups' conditions as they are.
 """
 function get_group_kinds()
-    return ["free", "roller", "fixed", "displacement", "force"]
+    return ["free", "roller", "fixed", "displacement", "force", "temperature", "convection"]
 end
 
 """
@@ -237,9 +287,12 @@ function case_groups(case::Case, xv, tri)
     tol    = 1.0e-9 * maximum(case.layout.L)
     bnd    = PFEMDraw.boundary_vertices(tri, length(xv))
     length(case.layout.groups) ≤ 64 || throw(ArgumentError("at most 64 groups of nodes, got $(length(case.layout.groups))"))
-    for (j, g) ∈ enumerate(case.layout.groups)
+    j      = 0                                                # the mechanical groups' bits
+    for g ∈ case.layout.groups
         kind = get(case.settings.groups, g.name, "")
         kind ∈ get_group_kinds() || throw(ArgumentError("group \"$(g.name)\": kind \"$kind\" is not one of $(get_group_kinds())"))
+        kind ∈ thermal_group_kinds() && continue              # thermal only: case_thermal's
+        j += 1
         ks = PFEMDraw.group_members(g.shape, xv, bnd; tol)
         h = kind ∈ ("free", "force") ? SVector(false, false) : SVector(true, true)
         s = SVector(0.0, 0.0)
@@ -308,6 +361,11 @@ from its zone (`E`, `nu`, `rho0`, `c0`, `phi`, `psi`, `sigma_t`; `material.model
 fixed by the sides they lie on (`roller`: the normal component, `fixed`: both) and the particles pinned by its groups of
 nodes (`case_groups`).
 """
+# the group kinds that are thermal boundary conditions only (`case_thermal`), not mechanical (`case_groups`)
+function thermal_group_kinds()
+    return ("temperature", "convection")
+end
+
 function case_body(case::Case)
     xv, tri, _, sp = case_mesh(case)
     mesh  = TriMesh(xv, tri; element=case_element(case))
@@ -327,7 +385,92 @@ function case_body(case::Case)
         return zone_value(case, max(PFEMDraw.zone_at(case, (x[1], x[2])), 1), "rho0")
     end
     isempty(zones) && throw(ArgumentError("no zone"))
-    return Body(mesh, model, density; law, fixed=case_fixity(case), spacing=sp, groups=case_groups(case, xv, tri))
+    B = Body(mesh, model, density; law, fixed=case_fixity(case), spacing=sp, groups=case_groups(case, xv, tri))
+    case_option(case, "thermal.status") == "on" && (B.T .= case_temperature(case, B))
+    return B
+end
+
+"""
+    case_thermal(case) -> Function
+
+The case's thermal properties as `run!`'s `thermal` takes them, a function of the body returning its `Thermal`, built
+at each step: each point's zone's `n0` (the porosity `n = 1 − (1 − n₀)/J`, incompressible grains, clamped to [0, 1)),
+`rho_s`·`cs`, `kappa_s`, `beta_s`, `dc_max`, `dphi_max`, `eta_c`; the freezing curve `thermal.sfcc`; the water's and ice's
+constants `thermal.*`; `thermal.chi`; held temperatures and convective edges from the `temperature` and `convection`
+groups. Zones and groups found at the initial positions `x − u` (a deformed boundary stays the group's).
+"""
+function case_thermal(case::Case)
+    opt(k) = Float64(case_option(case, "thermal.$k"))
+    sfcc   = case_sfcc(case)
+    tol    = 1.0e-9 * maximum(case.layout.L)
+    zone(x) = max(PFEMDraw.zone_at(case, (x[1], x[2])), 1)
+    groups = [(g, kind, get(case.settings.group_values, g.name, Dict{String,Any}())) for g ∈ case.layout.groups
+              for kind ∈ (get(case.settings.groups, g.name, ""),) if kind ∈ thermal_group_kinds()]
+    function thermal(B)
+        geo = Geometry(B.mesh)
+        nv  = B.mesh.nv
+        X   = [B.mesh.x[i] - B.u[i] for i ∈ eachindex(B.mesh.x)]
+        zq  = zone.(initial_points(B, geo, X))
+        at(key) = [zone_value(case, zq[i], key) for i ∈ CartesianIndices(B.J)]
+        n   = [clamp(1 - (1 - zone_value(case, zq[i], "n0")) / B.J[i], 0.0, 1 - 1e-12) for i ∈ CartesianIndices(B.J)]
+        held, Tb = falses(nv), zeros(nv)
+        conv = Dict{Int,NTuple{2,Float64}}()
+        bnd  = PFEMDraw.boundary_vertices(B.mesh.e2n[1:3, :], nv)
+        for (g, kind, vals) ∈ groups, k ∈ PFEMDraw.group_members(g.shape, X[1:nv], bnd; tol)
+            if kind == "temperature"
+                held[k], Tb[k] = true, Float64(vals["T"])
+            else
+                conv[k] = (Float64(vals["h"]), Float64(vals["Ta"]))
+            end
+        end
+        edges = [(a, b) for (a, b) ∈ boundary_edges(B.mesh) if haskey(conv, a) && haskey(conv, b)]
+        return Thermal(n, at("rho_s") .* at("cs"), at("kappa_s"), opt("rho_l"), opt("cl"), opt("kappa_l"), opt("rho_c"),
+                       opt("cc"), opt("kappa_c"), opt("Lf"), sfcc, collect(held), Tb, edges,
+                       [conv[a][1] for (a, _) ∈ edges], [conv[a][2] for (a, _) ∈ edges],
+                       at("beta_s"), at("dc_max"), at("dphi_max"), at("eta_c"), opt("chi"))
+    end
+    return thermal
+end
+
+# the case's freezing curve (`thermal.sfcc`)
+function case_sfcc(case::Case)
+    kind = case_option(case, "thermal.sfcc")
+    opt(k) = Float64(case_option(case, "thermal.$k"))
+    kind == "exponential" && return ExponentialSFCC(; Sres=opt("Sres"), Tf=opt("Tf"), M=opt("M"))
+    kind == "vanGenuchten" && return VanGenuchtenSFCC(; λ=opt("lambda"), P0=opt("P0"), ρc=opt("rho_c"), Lf=opt("Lf"))
+    return NoFreezing()
+end
+
+"""
+    case_temperature(case, B) -> Vector{Float64}
+
+The initial temperature [°C] of each vertex of `B`: its elements' zone's `T0` (each element's zone at its centroid),
+and where it lies between zones the temperature of their mean heat content, one value per zone whatever the number of
+its elements, with the zones' mean porosity and grains (`mean_enthalpy_temperature`, a stated choice: a vertex on a
+frozen inclusion's edge then holds half its share of ice, so the inclusion holds its own ice, `dump/thermal/th2.jl`).
+"""
+function case_temperature(case::Case, B)
+    zs = [Set{Int}() for _ ∈ 1:B.mesh.nv]
+    for e ∈ axes(B.mesh.e2n, 2)
+        v = B.mesh.e2n[1:3, e]
+        c = sum(B.mesh.x[v] .- B.u[v]) / 3
+        z = max(PFEMDraw.zone_at(case, (c[1], c[2])), 1)
+        foreach(i -> push!(zs[i], z), v)
+    end
+    th = case_thermal(case)(B)
+    function initial(z)
+        isempty(z) && return 0.0
+        length(z) == 1 && return zone_value(case, first(z), "T0")
+        mean(key) = sum(k -> zone_value(case, k, key), z) / length(z)
+        return mean_enthalpy_temperature(th, mean("n0"), mean("rho_s") * mean("cs"), [zone_value(case, k, "T0") for k ∈ z])
+    end
+    return [initial(z) for z ∈ zs]
+end
+
+# the quadrature points' initial positions: the element's shape functions on its nodes' initial positions
+function initial_points(B, geo::Geometry{T2,NN,NQ}, X) where {T2,NN,NQ}
+    e2n = B.mesh.e2n
+    return [sum(geo.N[q][a] * X[e2n[a, e]] for a ∈ 1:NN) for q ∈ 1:NQ, e ∈ axes(e2n, 2)]
 end
 
 """
@@ -350,6 +493,12 @@ choice: plastic flow then happens in time), then runs the implicit dynamics from
 plastic as `material.behaviour` says, from `Δt = dt` (also the largest), adaptive, the strain increment limited to
 `β = 0.05` (`limit = :strain`, the plastic slump's), gravity `G` throughout; `result` is then `(; load, dynamic)`, the
 load steps' iterations and `run!`'s time series. `kwargs` go to `load!` (static) or `run!` (dynamic), over these.
+
+With the temperature (`thermal.status` on, `case_thermal`): a `heat` analysis is heat transfer through the body held
+rigid (`heat!`, `t_end` in steps of `dt`; `result` its DR iterations per step); a `thermal` analysis is the static
+state (elastic, as a dynamic one's), then quasi-static thermo-mechanical steps in time (`run!(…; thermal,
+inertia=false)`); a `dynamic` one runs its dynamics thermo-mechanically. The initial temperature is each zone's `T0`
+(`case_temperature`).
 """
 function run_case(case::Case; kwargs...)
     B     = case_body(case)
@@ -358,10 +507,10 @@ function run_case(case::Case; kwargs...)
     record  = case_option(case, "plot.status") == "on"
     folder  = isempty(case.layout.folder) ? joinpath(pwd(), "run") : case.layout.folder
     frames  = joinpath(folder, "frames.jld2")
-    dynamic = case_option(case, "analysis") == "dynamic"
-    t_end   = dynamic ? Float64(case_option(case, "t_end")) : Inf
+    analysis = case_option(case, "analysis")
+    t_end   = analysis == "static" ? Inf : Float64(case_option(case, "t_end"))
     after   = record ? record_frames(frames; every=Float64(case_option(case, "plot.every")), t_end) : nothing
-    B, res  = solve_case(case, B, mixed, γ, after, dynamic, t_end; kwargs...)
+    B, res  = solve_case(case, B, mixed, γ, after, analysis, t_end; kwargs...)
     if record
         @info "run_case: frames recorded in $frames; to look at them, using GLMakie and video_window(\"$frames\") " *
               "(quantities, colour scales, extent, Save video), or animate_frames(\"$frames\"; what, logscale) from code"
@@ -369,19 +518,28 @@ function run_case(case::Case; kwargs...)
     return B, res
 end
 # the case's static or dynamic analysis on its body
-function solve_case(case, B, mixed, γ, after, dynamic, t_end; kwargs...)
+function solve_case(case, B, mixed, γ, after, analysis, t_end; kwargs...)
     G       = Float64(case_option(case, "G"))
     plastic = case_option(case, "material.behaviour") == "plastic"
     remesh  = (; remesh_angle=Float64(case_option(case, "mesh.remesh")), α=Float64(case_option(case, "mesh.alpha")))
-    if !dynamic
+    thermal = case_option(case, "thermal.status") == "on" ? case_thermal(case) : nothing
+    if analysis == "heat"                                     # the body rigid: its temperature alone
+        isnothing(after) || after(B, (; step=0, t=0.0))
+        its = heat!(B.T, B.mesh, thermal(B); t_end, Δt=Float64(case_option(case, "dt")),
+                    after=isnothing(after) ? nothing : (T, s) -> after(B, s), kwargs...)
+        return B, its
+    end
+    if analysis == "static"
         its = load!(B; G, lstps=Int(case_option(case, "lstps")), plastic, mixed, γ, remesh..., after, kwargs...)
         return B, its
     end
     its = load!(B; G, lstps=Int(case_option(case, "lstps")), plastic=false, mixed, γ, remesh..., after)
     dt  = Float64(case_option(case, "dt"))
-    @info "run_case: the static state reached; implicit dynamics to t = $t_end s"
+    inertia = analysis == "dynamic"
+    @info "run_case: the static state reached; $(inertia ? "implicit dynamics" : "quasi-static steps in time")" *
+          "$(thermal === nothing ? "" : ", thermo-mechanical,") to t = $t_end s"
     out = run!(B; t_end, Δt=dt, Δt_max=dt, G, plastic, mixed, γ, remesh...,
-               limit=:strain, β=0.05, after, kwargs...)
+               limit=:strain, β=0.05, after, thermal, inertia, kwargs...)
     return B, (; load=its, dynamic=out)
 end
 
@@ -408,11 +566,23 @@ function check_case(case::Case)
         if kind == "force" && !haskey(vals, "fx") && !haskey(vals, "fz")
             push!(errors, "group \"$(g.name)\": a force group needs a value for fx or fz (or both)")
         end
+        if kind == "temperature" && !haskey(vals, "T")
+            push!(errors, "group \"$(g.name)\": a temperature group needs its temperature T")
+        end
+        if kind == "convection" && !(haskey(vals, "h") && haskey(vals, "Ta"))
+            push!(errors, "group \"$(g.name)\": a convection group needs h and Ta")
+        end
         if kind ∉ get_group_kinds()
             push!(errors, "group \"$(g.name)\": kind \"$kind\" is not one of $(join(get_group_kinds(), ", "))")
         elseif kind == "roller" && g.shape isa Spot
             push!(errors, "group \"$(g.name)\": a roller on one node has no direction to slide along (use fixed, or pick several nodes)")
         end
+    end
+    hot = case_option(case, "thermal.status") == "on"
+    case_option(case, "analysis") ∈ ("heat", "thermal") && !hot &&
+        push!(errors, "a $(case_option(case, "analysis")) analysis needs the temperature: thermal.status on")
+    if !hot && any(g -> get(case.settings.groups, g.name, "") ∈ thermal_group_kinds(), case.layout.groups)
+        push!(warnings, "thermal groups (temperature, convection) are ignored with thermal.status off")
     end
     try
         length(case.layout.L) == 2 || throw(ArgumentError("PFEMlasm is 2D (x–z): this layout is $(length(case.layout.L))D"))

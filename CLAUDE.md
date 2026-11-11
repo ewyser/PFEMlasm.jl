@@ -235,6 +235,77 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     wet, every element); consistent forces give the exact oedometric settlement. A force group stands for a point load;
     a distributed load needs consistent nodal forces (a `traction` group kind: follow-up). Plasticity with a pore
     pressure, cases and remeshing: step 3.
+- **Thermal and thermo-mechanics, dry, with freeze–thaw** (branch `feat-thermal` off `dev`, 2026-11-10/11; plan
+  `~/.claude/plans/drifting-growing-simon.md`). After Yu, Zhao, Zhao & Liang (2024, NAG, THM-MPM for freezing and
+  thawing, `../refs/ElastoPlasm/hydromechanical/2024-NAG-Jidu.pdf`, also in `refs/RBF_FD/`) and Yu et al. (2025, JMPS,
+  hydrate THMC-MPM, `2025JMPS_MHBS.pdf`: the shear-heating term). **The user's scope: thermal and thermo-mechanical
+  only, no fluid coupling** (no Darcy convection, no thermal pressurisation, no pore pressure, no frost heave); freeze–thaw
+  as thermal physics (the ice saturation from the temperature, latent heat, ice-weighted capacity and conductivity, ice
+  cementation); the hydrate model out of scope. **Monolithic in DR** (the user's choice; both papers stagger, T first).
+  Code: `src/solver/thermal.jl`; hooks in `residual!` (`heat`), `relax!` (`heat`), `run!` (`thermal`, `inertia`),
+  `dyrel2!` (`stop`, `λp_update`, `nλp`), `remesh!` (`B.T` follows the particles), `Frame.T`, quantity `T`, the case
+  layer. Checks and reproductions in `dump/thermal/` (one script each, figures beside; `rerun_all.sh` reruns them).
+  - **Equations.** Energy (NAG Eq 17 without convection; JMPS Eq 27 for `χ σ:ε̇ᵖ`), backward Euler in enthalpy form,
+    `ΔH = C_m(Tₙ)(T − Tₙ) + ρ_c L_f n (S_l(T) − S_l(Tₙ))` (exact latent heat over a step, stated), `C_m`, `κ_m`
+    algebraic averages (NAG §2.4), `n = 1 − (1 − n₀)/J`; freezing curves: exponential (Eq B15, read piecewise: 1 above
+    `T_f`) and van Genuchten (Eq 25 with `p_l = 0`); convection `h(T_a − T)` (Eq 24); thermal strain (Eq 29, `β_s`
+    linear) as `F = Fᵉ exp(βΔT) I` (Hencky: the log strain's volume loses `3βΔT`; hypoelastic: `p += 3KβΔT`; a wrapper
+    `thermal_step`, the copied `steps.jl` untouched); ice cementation (Eqs 34, 36, 37: `s_c` is Eq 25's `X`, so van
+    Genuchten only) on DP/DPC/VM's `c` and `φ` (NAG's Menetrey–Willam MC not ported, stated); plastic work
+    `τ : C⁻¹(τ_trial − τ)` per point (exact for the Hencky return maps). Temperatures in °C.
+  - **Discretisation.** Temperature P1 on the vertices (`p1_weights`, as the pore pressure). **Lumped** capacity,
+    latent heat and convection (each vertex's `ΔH` at its own temperature, weighted by `∫N̂ᵢ dΩ` with the points'
+    porosity and grains), a stated choice: the consistent form cooled a surface's neighbours from −10 to −17.8 °C when
+    the surface jumped to 10 °C with `Δt` short against `h²C/κ` (the thaw slump), and the latent heat then stalled DR.
+    The DR diagonal takes the freezing curve's **peak slope** (`peak_slope`) for the latent capacity at every vertex
+    (stated): the slope at the iterate, or the steepest between the step's start and the iterate refreshed every 10
+    iterations, both let DR overshoot and diverge (a frozen block, −96 … 31 °C); with the peak, 120–160 iterations per
+    step. `heat!`'s own DR loop (`relax_heat!`) refreshes the diagonal and damping every `ncheck` (10). **Its scale is
+    `heat_scale`**: the step's start residual, at least the heat of 1 K over the free vertices (stated; with the start
+    residual alone, one daily step of the footing stalled at 2e-9 against 1e-9 and ran to the 1e6 cap: 1,858 → 408 s,
+    results within 8e-5 °C). `solve_thermo!` uses the same scale.
+  - **Monolithic step (`solve_thermo!`).** `dyrel2!` on `(Δu, T)`: the momentum with the thermal strain, cemented
+    strength and plastic work; the energy balance with `χ wᵖ`. Start: a heat-only predictor to the step's scale.
+    Scales (stated): mechanics `max(‖fᵉˣᵗ‖, ‖∫3KβΔT∇N‖ unassembled, inertia at Δu = 0 in a dynamic step)`, else the
+    held values' force; temperature `max(‖r(start)‖, ‖Σ C N̂ dΩ‖·1 K)`. **Two traps found:** the residual at Δu = 0
+    in a static step is the last step's round-off, not a scale (it made a plastic step need 1e9 relative reduction); a
+    self-equilibrated thermal load (all sides on rollers) has a round-off assembled residual, hence the unassembled
+    thermal force. The predictor needs the step's scale, not its own start (a later Powell–Hestenes iteration starts
+    converged and otherwise ground to the cap).
+  - **Exact checks** (`heat_check.jl`, `tm_check.jl`, tests): conduction series, first order in Δt (0.0135 → 0.0018
+    °C for Δτ 0.01 → 0.00125); a convective face's steady state to 8e-8 °C; energy with latent heat to 3e-10; free
+    heating `exp((1+ν)βΔT)` to 7e-9 and `τyy = −EβΔT`; all rollers `p = 3KβΔT` to 4e-16; a column heated at its top
+    within 1.1% of the exact top displacement (T6 and mixed T7, the temperature's Δt error; mixed 5× the iterations);
+    adiabatic shear heating `CΔT = |τzz|Δln λ/Jₙ` to 3e-10 once the flow is steady, plastic steps taking exactly the
+    isothermal iteration counts. Three thermal testsets in `test/runtests.jl`; the suite 231/231.
+  - **NAG reproductions** (digitized curves `nag_fig*_digitized.csv`, their panels cropped `nag_fig*.png`):
+    - **TH2 frozen inclusion, Case 1** (§5.1.1, `th2.jl`, `th2_plot.jl`, `th2_compare.png`): the axis profiles as
+      Fig 4a; the inclusion thaws (`T_min > 0`) at 1.270e5 s (h = 0.04 m) and 1.246e5 s (0.02 m), theirs 1.27e5 s, the
+      other codes 1.18–1.44e5 s; the initial water 1.0713/1.0716 m³ against the exact 1.0717. **The inclusion's edge
+      vertices start at the temperature of the two zones' mean heat content** (`mean_enthalpy_temperature`, stated;
+      `case_temperature` does the same between zones): at −5 °C the elements around it froze too (25% more ice at
+      h = 0.04 m, the thaw 30% late), at 0 °C it held no ice (the thaw 14–25% early).
+    - **TH3 talik, Case 1** (§5.1.2, `th3.jl`, `th3_plot.jl`, `th3_compare.png`, h = 0.02 m, Δt = 100 s): the
+      vertical-axis profiles as Fig 8a (the talik closes, the centre near −0.5 °C at 2.34e5 s) and the contours and
+      0 °C line as Fig 9a at its six times.
+    - **Footing, thermal only** (§5.3.2, `footing_heat.jl`, `nag_heat_plot.jl`, `nag_heat_compare.png`, Δt = 1 day,
+      60 months): at h = 0.2 / 0.1 m `T_A` 6.28 / 6.28 °C (theirs 6.31 at h = 0.05 m), `T_B` 0.13 / 0.11 (0.11), thaw depth
+      4.43 m (~4.45); the 0 °C lines of Fig 24d on their axis marks. h = 0.2 m: 408 s, ≤ 120 iterations per step.
+      (Runs at h = 0.05 m and Δt = 0.25 day were dropped: too long, 8 h and more, for a check the two meshes already
+      give.)
+    - **Rock freezing temperatures** (§5.2.2, `rock.jl`, quarter of the 45 × 30 cm sample, h = 2 mm, Robin h = 100,
+      T_a = −20 °C): at 5e4 s `T_A` −9.65 °C (their MPM −9.73), `T_B` −2.33 (−2.59); both curves on theirs through the
+      run, the experiment a little colder at B, as theirs (Fig 17a–b).
+    - **Thaw slump** (§5.3.1, `slump.jl`, `slump_plot.jl`, `slump_compare_h0.1.png`, h = 0.1 m, 400 steps, 515 s):
+      the thaw front as Fig 20 (≈2.05 m deep on the left against 1.97, ≈0.3 m on the right against 0.25); plastic
+      strain gathers along the thaw front but stays small (max 0.0044, |u| 3.3 mm): **no failure without the pore
+      pressure**, as expected (φ′ = 20° above the ~16° slope); their failure needs the thaw consolidation.
+  - **Not reproducible without the fluid** (the user's scope): the 3%/9% flow cases, the thaw consolidation (§5.2.1),
+    the rock's frost-heave strains (Fig 17c–d), the footing's resistance curves (Figs 25–28; prescribed velocities too).
+  - **Open:** the window shows thermal groups' kinds but the Boundaries page's preview draws only mechanical conditions;
+    the ice cementation for the exponential curve (Eq 37 needs Eq 25's λ); `Frame` holds `T`, not `S_c` (needs the
+    case's curve); merging with `feat-hydro` (`Body.pw`/`T`, `Frame`, `remesh!`, the catalog, `dyrel2!` all touched by
+    both); the thermal strain's coupling to a pore pressure (thermal pressurisation) once both branches meet.
 
 ## Plots of a run (`get_quantities`, `plot_steps`, `record_frames`)
 

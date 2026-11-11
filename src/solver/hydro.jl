@@ -251,16 +251,19 @@ end
 
 """
     dyrel2!(u, p, res!, ru, rp, dgu, dgp, λu, λp, nu, np; tol, itmax, c_cfl=0.98, c_damp=0.9, ncheck=10,
-            λu_update=nothing, nλ=500) -> iterations
+            λu_update=nothing, λp_update=nothing, nλ=500, nλp=nλ, stop=nothing) -> iterations
 
 `dyrel!` for two fields relaxed together (Duretz et al. 2026, §7.2: the fluid pressure inside the DR iterations, each
 field with its own pseudo-time step and damping): `res!(ru, rp, u, p)` evaluates both residuals at once, each field
 moves with its own step `c_cfl·2/√λ` and its own damping from its own Rayleigh quotient; converged when both
-`‖ru‖/nu` and `‖rp‖/np` are below `tol`. `λu_update(u)` re-measures the first field's spectrum every `nλ` iterations.
+`‖ru‖/nu` and `‖rp‖/np` are below `tol`. `λu_update(u)` re-measures the first field's spectrum every `nλ` iterations;
+`λp_update(p)` likewise the second's, every `nλp` (it may also refresh `dgp` in place: the heat equation's preconditioner where the
+latent heat makes it nonlinear, `solve_thermo!`). `stop(u)`, checked every `ncheck` iterations, ends the iteration when
+true (as `dyrel!`'s: an iterate that inverted an element, a diverging residual).
 """
 function dyrel2!(u::AbstractVector, p::AbstractVector, res!, ru, rp, dgu, dgp, λu::T2, λp::T2, nu::T2, np::T2; tol::T2,
                  itmax::Int, c_cfl::T2=T2(0.98), c_damp::T2=T2(0.9), ncheck::Int=10, λu_update=nothing,
-                 nλ::Int=500) where {T2}
+                 λp_update=nothing, nλ::Int=500, nλp::Int=nλ, stop=nothing) where {T2}
     Δτu, Δτp = c_cfl * T2(2) / sqrt(λu), c_cfl * T2(2) / sqrt(λp)
     pu, pp   = zero(u), zero(p)
     ru₀, rp₀ = similar(ru), similar(rp)
@@ -277,7 +280,11 @@ function dyrel2!(u::AbstractVector, p::AbstractVector, res!, ru, rp, dgu, dgp, �
             au, bu = Δτu^2, one(T2)
             res!(ru, rp, u, p)
         end
+        if λp_update !== nothing && it > 0 && it % nλp == 0
+            Δτp = c_cfl * T2(2) / sqrt(λp_update(p))
+        end
         if it > 0 && it % ncheck == 0
+            stop !== nothing && stop(u) && break
             au, bu = field_damping(au, pu, ru, ru₀, dgu, Δτu, c_damp)
             ap, bp = field_damping(ap, pp, rp, rp₀, dgp, Δτp, c_damp)
         end

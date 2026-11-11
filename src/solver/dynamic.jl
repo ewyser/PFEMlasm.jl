@@ -110,7 +110,7 @@ end
 """
     run!(B; t_end, Δt, θ₁=0.5, θ₂=0.5, G=9.81, tg=0, t=0, adaptive=true, limit=:displacement, β=0.1 (0.02 for :strain),
          Δt_max=Δt, Δt_min=Δt/1024, tol=1e-6, monitor=SVector{2,Float64}[], remesh_angle=0, α=1.2, smooth=0.2,
-         after=nothing, verbose=true, stall=5, itmax=nothing, kwargs...)
+         after=nothing, verbose=true, stall=5, itmax=nothing, thermal=nothing, inertia=true, kwargs...)
         -> NamedTuple
 
 Implicit dynamics from time `t` to `t_end` (`step!`, `kwargs` passed on to `relax!`): gravity `G` downwards, ramped
@@ -133,6 +133,11 @@ iterations an accepted step has taken so far, at least 20,000 (a body starting a
 at first; 1e6 before the first step), as `load!` does. Both numbers are stated choices. Before, the cap was 1e6: the
 capped plastic slump (`dump/popov/`) once spent over 20 min (300k+ iterations) on one step, where accepted steps took ~30.
 
+With `thermal` (a `Thermal`, or a function of the body returning one, called at each step: a remeshed body needs its
+own), each step is thermo-mechanical (`relax!`'s `heat`: the temperature `B.T` relaxed with the displacement, the step's
+`Δt` its time step). Without `inertia`, the steps are quasi-static in time (`relax!` without inertia: a body heated or
+cooled slowly, its velocity zero), with the same step control.
+
 `tol` is the DR tolerance of each step (`solve!`'s, 1e-9 for a load step): 1e-6 here, a stated choice, far below the
 time discretisation's error (on the plastic slump, `dump/cost/tol.jl`: 1e-9 → 1e-6 moved the surface by 4e-5 m after
 3 s, against 1e-3 from halving Δt, and cut the iterations by 31%).
@@ -150,7 +155,7 @@ function run!(B::Body{T2}; t_end::Real, Δt::Real, θ₁::Real=0.5, θ₂::Real=
               adaptive::Bool=true, limit::Symbol=:displacement, β::Real=(limit === :strain ? 0.02 : 0.1),
               Δt_max::Real=Δt, Δt_min::Real=Δt / 1024, tol::Real=1.0e-6,
               monitor=SVector{2,Float64}[], remesh_angle::Real=0, α::Real=1.2, smooth::Real=0.2, after=nothing,
-              verbose::Bool=true, stall::Real=5, itmax=nothing, kwargs...) where {T2}
+              verbose::Bool=true, stall::Real=5, itmax=nothing, thermal=nothing, inertia::Bool=true, kwargs...) where {T2}
     limit ∈ (:displacement, :strain) || throw(ArgumentError("run!: limit is :displacement or :strain, not :$limit"))
     remesh_angle > 0 && !all(isfinite, B.spacing) &&
         throw(ArgumentError("run!: remeshing needs the particles' spacing (a body from case_body)"))
@@ -184,8 +189,11 @@ function run!(B::Body{T2}; t_end::Real, Δt::Real, θ₁::Real=0.5, θ₂::Real=
         wall   = time()
         cap    = something(itmax, isempty(out.iterations) ? 1_000_000 : max(20_000, ceil(Int, stall * maximum(out.iterations))))
         F      = node_force(B)                               # the groups' forces, at their full value
-        it, ok = step!(B, g, dt; θ₁, θ₂, admissible=ok_size, λstart=λv, tol, itmax=cap,
-                       force=any(!iszero, F) ? F : nothing, kwargs...)
+        heat   = thermal === nothing ? nothing : (; th=thermal isa Thermal ? thermal : thermal(B), Δt=dt)
+        it, ok = inertia ? step!(B, g, dt; θ₁, θ₂, admissible=ok_size, λstart=λv, tol, itmax=cap,
+                                 force=any(!iszero, F) ? F : nothing, heat, kwargs...) :
+                           relax!(B, g; admissible=ok_size, λstart=λv, tol, itmax=cap,
+                                  force=any(!iszero, F) ? F : nothing, heat, kwargs...)
         wall   = time() - wall
         if !ok
             adaptive || error("run!: step at t = $tn not accepted with Δt = $dt (fixed)")

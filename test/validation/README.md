@@ -6,12 +6,28 @@ to an hour each, and judged by their numbers and figures. Until the audit of 202
 git-ignored `dump/`.
 
 ```
-julia -t 4 --project=test/validation test/validation/<area>/<script>.jl [arguments]
+julia -t 4 --project=test/validation test/validation/<folder>/<script>.jl [arguments]     # e.g. thermal/flow/th_check.jl
 ```
 
 Each area folder holds its scripts, `ref/` (digitized curves and the papers' figures, versioned) and `out/` (what a run
 writes, git-ignored). Where a case file exists the script reads it from `test/case/` (written by `test/case/make_th.jl`
 and `make_cases.jl`). Shared helpers: `common/` (`sample.jl`, point sampling on the mesh).
+The digitized curves in `ref/` are named after the figure they were read from: `nag_figN…` Yu et al. (2024, NAG),
+`liu_fig4…` Liu et al. (2024), `tang_figN…` Tang et al. (2025), Fig N.
+
+**Checked automatically:** `check.jl` reruns the quick comparisons (~7 min) and checks their key numbers against
+`expected.toml`, so that a change moving a published comparison shows without reading figures:
+
+```
+julia --project=test/validation test/validation/check.jl            # every entry: pass/fail per number
+julia --project=test/validation test/validation/check.jl terzaghi   # some, by name
+```
+
+Each script records its numbers with `record_result` (`common/results.jl`) into `out/<name>.toml`, its output into
+`out/<name>.log`. An expectation is an error bound (`max`, about 1.2–2× the value measured) or a value with a relative
+tolerance; change one only for an intended change of the result. Covered: the exact checks (`exact`, `darcy_check`,
+`terzaghi`, `heat_check`, `tm_check`, `th_check`) and Popov's Fig 5. The longer comparisons (TH2/TH3 with flow, the
+footing, Tang, Liu, the cantilever, Duretz) are still judged by hand.
 
 Kind: **exact** (an exact or series solution: verification), **code** (another code's published result: benchmark),
 **experiment** (measurements: validation).
@@ -37,7 +53,7 @@ Kind: **exact** (an exact or series solution: verification), **code** (another c
 | Tang et al. (2025) §4.1 column, against Xie & Leo | exact | — | `tang_column.jl` | settlement within 0.35 % (large strain, k ∝ λ²) |
 | Liakopoulos's drainage (unsaturated) | code | — | `docs/unsaturated/liakopoulos.jl` | see `docs/unsaturated/README.md` |
 
-## Thermal and thermo-mechanics (`thermal/`), Yu et al. (2024)
+## Heat without water flow (`thermal/no_flow/`): thermal and thermo-mechanics, Yu et al. (2024)
 
 | Comparison | Kind | Case file | Scripts | Recorded result |
 |---|---|---|---|---|
@@ -49,9 +65,7 @@ Kind: **exact** (an exact or series solution: verification), **code** (another c
 | Rock freezing (Fig 17a–b) | experiment, code | `rock/` | `rock.jl`, `nag_heat_plot.jl` | T_A −9.65 °C at 5e4 s (their MPM −9.73) |
 | Thaw slump (Figs 20–21) | experiment (shape) | `thaw_slump/` | `slump.jl`, `slump_plot.jl` | no failure without pore pressure (theirs fails) |
 
-The digitizing scripts (`digitize_fig*.py`) record how `ref/`'s curves were read off the papers.
-
-## Thermo-hydraulics (`th/`), Yu et al. (2024) §5.1 with flow
+## Heat carried by water flow (`thermal/flow/`): thermo-hydraulics, Yu et al. (2024) §5.1
 
 | Comparison | Kind | Case file | Scripts | Recorded result |
 |---|---|---|---|---|

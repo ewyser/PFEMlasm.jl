@@ -74,14 +74,6 @@ write("oedometer", "oedometer_case.toml",
                     groups=Dict("load" => "traction"), group_values=Dict("load" => Dict("tz" => -1.0e4)),
                     options=Dict("plot" => off, "mesh" => Dict("element" => "T6", "sizing" => "h", "h" => 0.5)),
                     run=Dict("G" => 0.0, "stage" => [stage("static"; lstps=1)]))), "The dry oedometer: a column 1 × 10 m, E = 10 MPa, ν = 0, laterally confined (side rollers), on a roller base, under a\ntop traction q = 10 kPa, no gravity: settlement qH/M = 1 cm (M = E), Hencky with Kirchhoff stress giving ε(1 − 1.5ε)\n(dump/hydro/oedometer.jl; dump/cases/exact.jl: 0.99850 qH/M). SI.")
-# plastic consolidation: Terzaghi with a von Mises skeleton, c0 = 3 kPa (dump/hydro/plastic_consolidation.jl)
-tz = load_case(joinpath(root, "terzaghi", "terzaghi_case.toml"))
-tz.settings.options["material"] = Dict{String,Any}("behaviour" => "plastic", "model" => "VM")
-tz.settings.zones["soil"]["c0"] = 3.0e3
-tz.settings.run["stage"][1]["t_end"] = 4900.0
-f = joinpath(root, "terzaghi", "terzaghi_plastic_case.toml")
-save_case(f, tz)
-Base.write(f, "# Terzaghi's column (terzaghi_case.toml) with a weak von Mises skeleton, c0 = 3 kPa (Lode reading: σ'v ≈ 3.7 kPa at\n# yield, ν = 0), to T ≈ 0.5 (4900 s): plastic consolidation, every point on or inside the surface\n# (dump/hydro/plastic_consolidation.jl). SI.\n\n" * read(f, String))
 # Tang et al. (2025) §4.2, consolidation under a strip load (dump/tang/strip.jl)
 write("tang", "tang_strip_case.toml",
       Case(Layout(; L=[10.0, 10.0], nel=[20, 20], ni=1, zones=[Zone("soil", Block([0.0, 0.0], [10.0, 10.0]))],

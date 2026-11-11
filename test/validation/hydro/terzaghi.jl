@@ -5,6 +5,7 @@ mkpath(joinpath(@__DIR__, "out"))
 # step), base fixed and impermeable, sides rollers. Isochrones and settlement against the series solution; the time
 # step grows (0.0005, 0.002, 0.01 in T).
 using PFEMlasm, StaticArrays, LinearAlgebra, CairoMakie
+include(joinpath(@__DIR__, "..", "common", "results.jl"))
 H, q, E, ν, n, k, Kw = 10.0, 1.0e4, 1.0e7, 0.0, 0.3, 1.0e-5, Inf
 nz = parse(Int, get(ARGS, 1, "20"))
 K, G = get_elastic_moduli(E, ν); M = K + 4G / 3
@@ -45,6 +46,7 @@ for Ts ∈ Tsnap
     lines!(ax, series.(H .- zz, T) ./ q, zz; color=:black)
     scatter!(ax, p ./ q, z; label="T = $(round(T, sigdigits=3))", markersize=7)
     println("T = $(round(T, sigdigits=4)): max |pw − series|/q = $(round(maximum(abs.(p .- series.(H .- z, T))) / q, sigdigits=3))")
+    record_result(@__DIR__, "terzaghi"; Symbol("isochrone_T", round(Int, 100Ts)) => maximum(abs.(p .- series.(H .- z, T))) / q)
 end
 axislegend(ax; position=:lb)
 ax2 = Axis(fig[1, 2]; xlabel="T = cv t / H²", ylabel="settlement / (qH/M)", xscale=log10, title="settlement (line: degree of consolidation U)")
@@ -54,4 +56,5 @@ scatter!(ax2, Tser, sser ./ (q * H / M); markersize=5, color=:darkorange)
 save(joinpath(@__DIR__, "out", "terzaghi_nz$nz.png"), fig)
 e = maximum(abs.(sser ./ (q * H / M) .- degree.(Tser))[Tser .> 0.01])
 println("settlement: max |s/(qH/M) − U| for T > 0.01 = $(round(e, sigdigits=3)); final $(round(sser[end], sigdigits=5)) m (U(1)·qH/M = $(round(degree(1.0) * q * H / M, sigdigits=5)))")
+record_result(@__DIR__, "terzaghi"; settlement=e)
 println("steps $(length(its_all)), DR iterations mean $(round(Int, sum(its_all) / length(its_all))), max $(maximum(its_all))")

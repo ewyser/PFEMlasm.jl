@@ -4,6 +4,7 @@ mkpath(joinpath(@__DIR__, "out"))
 # order in Δt; (b) the steady state with a convective face (linear profile, exact); (c) the energy balance with latent
 # heat: the heat taken up equals the heat in through convective faces, step by step.
 using PFEMlasm, StaticArrays, LinearAlgebra, CairoMakie
+include(joinpath(@__DIR__, "..", "..", "common", "results.jl"))
 const P = PFEMlasm
 
 # (a) H = 1 m, κ = 2 W/(m K), C = 2e6 J/(m³ K): D = 1e-6 m²/s; T = 0, the top held at 1 °C
@@ -25,6 +26,7 @@ for (nz, el) ∈ ((10, T6Element()), (20, T6Element()), (20, T7Element()), (20, 
         e = maximum(abs.(snaps[τ] .- (1 .- series.(H .- z, τ))))
         println("$(typeof(el)) nz = $nz, τ = $τ: max |T − series| = $(round(e, sigdigits=3)) °C; DR iterations per step ≈ $(round(Int, sum(its) / length(its)))")
         nz == 20 && el isa T6Element && scatter!(ax, snaps[τ], z; label="τ = $τ")
+        nz == 20 && el isa T6Element && record_result(@__DIR__, "heat_check"; Symbol("series_tau", round(Int, 100τ)) => e)
     end
 end
 zz = range(0, H, 100)
@@ -44,6 +46,7 @@ for dτ ∈ (0.01, 0.005, 0.0025, 0.00125)
     push!(dts, dτ); push!(errs, maximum(abs.(T .- (1 .- series.(H .- z, 0.1)))))
     println("Δτ = $dτ: error $(round(errs[end], sigdigits=3))")
 end
+record_result(@__DIR__, "heat_check"; dt_order=log2(errs[1] / errs[end]) / 3)
 scatterlines!(axdt, dts, errs); lines!(axdt, dts, errs[1] .* dts ./ dts[1]; color=:gray, linestyle=:dash, label="first order")
 axislegend(axdt; position=:lt)
 
@@ -55,6 +58,7 @@ T  = zeros(m.nv)
 its = heat!(T, m, th; t_end=1.0e12, Δt=1.0e12)
 z  = getindex.(m.x[1:m.nv], 2)
 println("(b) steady convective top: max |T − exact| = ", maximum(abs.(T .- Ta * hc .* z ./ (κ + hc * H))), " °C, ", its, " iterations")
+record_result(@__DIR__, "heat_check"; steady=maximum(abs.(T .- Ta * hc .* z ./ (κ + hc * H))))
 axb = Axis(fig[1, 3]; xlabel="T [°C]", ylabel="z [m]", title="(b) steady state, convective top (exact: line)")
 scatter!(axb, T, z); lines!(axb, Ta * hc .* zz ./ (κ + hc * H), zz; color=:black)
 
@@ -76,6 +80,7 @@ for k ∈ 1:60
 end
 println("(c) energy: heat taken up ", round(Es[end], sigdigits=6), " J/m, heat in ", round(Qs[end], sigdigits=6), " J/m, relative difference ",
         abs(Es[end] - Qs[end]) / abs(Qs[end]), "; T now in [", round(minimum(T), digits=3), ", ", round(maximum(T), digits=3), "] °C")
+record_result(@__DIR__, "heat_check"; energy=abs(Es[end] - Qs[end]) / abs(Qs[end]))
 axc = Axis(fig[1, 4]; xlabel="t [h]", ylabel="energy [MJ/m]", title="(c) frozen block thawing: heat in (line), taken up (points)")
 lines!(axc, ts ./ 3600, Qs ./ 1e6; color=:black); scatter!(axc, ts ./ 3600, Es ./ 1e6; markersize=6)
 save(joinpath(@__DIR__, "out", "heat_check.png"), fig)

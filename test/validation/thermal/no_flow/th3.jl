@@ -6,10 +6,10 @@ mkpath(joinpath(@__DIR__, "out"))
 # Fig 6 gives only its pressure). Material as TH2. Outputs: the profiles along the vertical axis x = 0.5 m (Fig 8a), the
 # temperature at A (0.5, 0.5) and fields (Fig 9a). julia -t 4 --project=.. th3.jl [h=0.02] [Δt=100]
 using PFEMlasm, StaticArrays, LinearAlgebra, DelimitedFiles
-include(joinpath(@__DIR__, "..", "common", "sample.jl"))
+include(joinpath(@__DIR__, "..", "..", "common", "sample.jl"))
 h  = length(ARGS) ≥ 1 ? parse(Float64, ARGS[1]) : 0.02
 Δt = length(ARGS) ≥ 2 ? parse(Float64, ARGS[2]) : 100.0
-case = load_case(joinpath(@__DIR__, "..", "..", "case", "th3", "th3_case1_case.toml"))   # the case file (audit: run from it)
+case = load_case(joinpath(@__DIR__, "..", "..", "..", "case", "th3", "th3_case1_case.toml"))   # the case file (audit: run from it)
 case.settings.options["mesh"]["h"] = h
 B   = case_body(case)                                         # the mesh, the thermal properties (top and base held at
 m   = B.mesh                                                  # −5 °C, corners too; the left at 5 °C), the initial field

@@ -5,9 +5,9 @@ mkpath(joinpath(@__DIR__, "out"))
 # k_eq, reported both as Q/(L ∇h) and as the paper's Q/(∫ n_l dS)/∇h), the axis profiles at x = 0.5 (Fig 8) and the
 # fields at Fig 9's times. `h` overrides the case's mesh.h. julia -t 4 --project=.. th3_flow.jl k [h] [Δt]
 using PFEMlasm, StaticArrays, DelimitedFiles, LinearAlgebra
-include(joinpath(@__DIR__, "..", "common", "sample.jl"))
+include(joinpath(@__DIR__, "..", "..", "common", "sample.jl"))
 k    = parse(Int, ARGS[1])
-case = load_case(joinpath(@__DIR__, "..", "..", "case", "th3", "th3_case$(k)_case.toml"))
+case = load_case(joinpath(@__DIR__, "..", "..", "..", "case", "th3", "th3_case$(k)_case.toml"))
 length(ARGS) ≥ 2 && (case.settings.options["mesh"]["h"] = parse(Float64, ARGS[2]))
 st   = only(case_stages(case))
 length(ARGS) ≥ 3 && (st["dt"] = parse(Float64, ARGS[3]))

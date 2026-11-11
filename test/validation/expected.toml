@@ -1,0 +1,54 @@
+# What check.jl expects of each validation script's recorded numbers (common/results.jl). `max`: an error that must stay
+# below it, set about 1.2–2× the value measured when the entry was written (2026-11-11), so that a drift shows;
+# `value` ± `rtol`: a result that must stay put. Change an entry only for an intended change of the result, and say why.
+
+[exact]                                  # the exact case files through run_case
+script = "hydro/exact.jl"
+values.hydrostatic = { max = 1.0e-6 }    # max |pw − ρw g (H − z)| / ρw g H (measured 4.5e-7)
+values.oedometer   = { value = 0.9985, rtol = 1.0e-4 }   # settlement / (qH/M): Hencky's ε(1 − 1.5ε)
+
+[darcy_check]                            # Darcy flow on a rigid column, T6, 20 elements
+script = "hydro/darcy_check.jl"
+values.series_T5   = { max = 0.005 }     # max |pw − Terzaghi's series| / p0 at T = 0.05 (measured 4.2e-3)
+values.series_T20  = { max = 0.001 }     # at T = 0.2 (7.5e-4)
+values.series_T50  = { max = 0.0012 }    # at T = 0.5 (8.6e-4)
+values.hydrostatic = { max = 1.0e-8 }    # incompressible, under gravity (1.8e-9)
+
+[terzaghi]                               # Terzaghi's consolidation, 20 T7, against the series
+script = "hydro/terzaghi.jl"
+values.isochrone_T1   = { max = 0.012 }  # max |pw − series| / q at T = 0.01 (9.6e-3)
+values.isochrone_T5   = { max = 0.005 }  # T = 0.05 (4.1e-3)
+values.isochrone_T20  = { max = 0.001 }  # T = 0.2 (8.1e-4)
+values.isochrone_T50  = { max = 0.004 }  # T = 0.5 (3.0e-3)
+values.isochrone_T100 = { max = 0.0025 } # T = 1 (2.0e-3)
+values.settlement     = { max = 0.0035 } # max |s/(qH/M) − U| for T > 0.01 (2.8e-3)
+
+[heat_check]                             # heat on a rigid body
+script = "thermal/no_flow/heat_check.jl"
+values.series_tau2  = { max = 0.02 }     # max |T − series| at τ = 0.02, T6, 20 elements (1.6e-2)
+values.series_tau10 = { max = 0.004 }    # τ = 0.1 (3.2e-3)
+values.series_tau30 = { max = 0.0015 }   # τ = 0.3 (1.1e-3)
+values.dt_order     = { value = 1.0, rtol = 0.1 }    # backward Euler: first order in Δt (0.97)
+values.steady       = { max = 1.0e-6 }   # steady state under a convective top (8e-8 °C)
+values.energy       = { max = 1.0e-7 }   # heat taken up against heat in, with latent heat (3.3e-8 relative)
+
+[tm_check]                               # thermo-mechanics, monolithic
+script = "thermal/no_flow/tm_check.jl"
+values.free_heating     = { max = 1.0e-7 }   # u against exp((1 + ν)βΔT) − 1, relative (6.6e-9)
+values.plane_strain_tyy = { max = 1.0e-7 }   # τyy against −EβΔT, relative (7.1e-9)
+values.rollers          = { max = 1.0e-10 }  # p against 3KβΔT, relative (4e-16)
+values.shear_heating    = { max = 1.0e-4 }   # C ΔT against |τzz| Δln λ/Jₙ at step 30 (3.1e-10)
+
+[th_check]                               # thermo-hydraulics (thermo_flow!)
+script = "thermal/flow/th_check.jl"
+values.no_flow     = { max = 1.0e-12 }   # no flow: thermo_flow! = heat! (0, bit for bit)
+values.ogata_banks = { max = 0.01 }      # max |T − Ogata–Banks| at the finest Δt, °C (8.6e-3)
+values.pw_linear   = { max = 1.0e-6 }    # max |pw − linear| / p1 (8.1e-8)
+values.dt_order    = { value = 1.0, rtol = 0.15 }   # first order in Δt (0.91)
+
+[popov_fig5]                             # Popov et al. (2025) Fig 5, the 0D tests on the capped cone
+script = "mechanics/popov_fig5.jl"
+values.extension_p_12yr = { value = -5.0e5, rtol = 1.0e-9 }   # (a) p stops at pT at 12 yr [Pa]
+values.shear_tII_20yr   = { value = 8.537e5, rtol = 1.0e-3 }  # (b) τII at the corner, 20 yr [Pa]
+values.mixed_p_min      = { value = -4.015e5, rtol = 1.0e-3 } # (c) onto the cap at 10 yr [Pa]
+values.max_F            = { max = 1.0e-6 }                    # every return on F = 0 [Pa] (2.5e-9)

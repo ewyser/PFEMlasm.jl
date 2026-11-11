@@ -352,7 +352,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   cementation); the hydrate model out of scope. **Monolithic in DR** (the user's choice; both papers stagger, T first).
   Code: `src/solver/thermal.jl`; hooks in `residual!` (`heat`), `relax!` (`heat`), `run!` (`thermal`, `inertia`),
   `dyrel2!` (`stop`, `λp_update`, `nλp`), `remesh!` (`B.T` follows the particles), `Frame.T`, quantity `T`, the case
-  layer. Checks and reproductions in `test/validation/thermal/` (one script each, figures beside; `rerun_all.sh` reruns them).
+  layer. Checks and reproductions in `test/validation/thermal/no_flow/` (one script each, figures in its `out/`).
   - **Equations.** Energy (NAG Eq 17 without convection; JMPS Eq 27 for `χ σ:ε̇ᵖ`), backward Euler in enthalpy form,
     `ΔH = C_m(Tₙ)(T − Tₙ) + ρ_c L_f n (S_l(T) − S_l(Tₙ))` (exact latent heat over a step, stated), `C_m`, `κ_m`
     algebraic averages (NAG §2.4), `n = 1 − (1 − n₀)/J`; freezing curves: exponential (Eq B15, read piecewise: 1 above
@@ -445,7 +445,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     kind `pressure` (`p` [Pa], a held pore pressure, an inlet's head; `drained` is its zero), drawn on the Boundaries
     page; `hydraulic.impedance`. Diagnostics `liquid_volume`, `side_outflow` (the held vertices' residual: the
     conservative outflow).
-  - **Exact checks** (`test/validation/th/th_check.jl`, `th_check.png`; tests): no flow, `thermo_flow!` = `heat!` bit for bit; a
+  - **Exact checks** (`test/validation/thermal/flow/th_check.jl`, `th_check.png`; tests): no flow, `thermo_flow!` = `heat!` bit for bit; a
     held inlet's uniform flow, pw linear to 4e-6 Pa, a heated inlet's front against Ogata & Banks, first order in Δt
     (0.057 → 0.0086 °C for 50 → 400 steps); the steady advected profile (Pe ≈ 4.1) to 1e-3 °C.
   - **Permeability: the paper's "k₀ = 1.3e-10 m/s" is an intrinsic permeability in m²** (their Appendix B's word;
@@ -453,14 +453,14 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     Resour. 114, to be added to `refs/`). As m/s the flow would be ~4e-12 m/s, no plume. Confirmed by TH3's outflow
     matching theirs to 1–3 % (below). Their plotted k_eq is Q/(L∇h) (the outflow over the side and the gradient), not
     the printed `∫ n_l v_l·n dS/∫ n_l dS` (4.6× larger).
-  - **TH2, ∇h = 3 % and 9 %** (`test/case/th2/`, `test/validation/th/th2_flow.jl`, `th_plot.jl`; their MPM times read off Fig 10,
+  - **TH2, ∇h = 3 % and 9 %** (`test/case/th2/`, `test/validation/thermal/flow/th2_flow.jl`, `th_plot.jl`; their MPM times read off Fig 10,
     `nag_fig10_readings.csv`): T3, Δt = 200 s, h = 0.04 m: T_min crosses 1 °C at 4.10e4 s (9 %; theirs 3.88e4, the
     other codes ~3.9–4.6e4) and 6.87e4 s (3 %; 6.47e4, up to ~7.5e4); liquid 1.100 m³ at 2.65e4 (2.58e4) and 4.23e4
     (4.18e4), 1.109 m³ at 3.85e4 (3.65e4) and 6.39e4 (6.12e4); 1966 vertices, 8–14 min. At h = 0.02 m (9 %, 7693 vertices, 666 DR iterations per step, 78 min shared):
     4.19e4 s, 2.68e4, 3.92e4 (within 2 % of h = 0.04: converged; ~8 % later than their MPM, inside the codes' spread);
     3 % (944 iterations per step, 64 min): 6.79e4, 4.18e4, 6.32e4 (within 1.2 % of h = 0.04; theirs 6.47e4, 4.18e4,
     6.12e4).
-    The other 12 codes' crossings of the same levels (`digitize_fig10_codes.py`, `nag_fig10_codes.csv`: their dashes on
+    The other 12 codes' crossings of the same levels (`nag_fig10_codes.csv`, digitized from their Fig 10: their dashes on
     each level's row, each assigned to the gradient of the nearest MPM crossing; unnamed, shades too close and the palest
     near white, 2–6 of 12 found per level): T_min 1 °C at 3.80–4.61e4 s (9 %), 6.38–7.45e4 (3 %), 1.20–1.46e5 (0 %);
     liquid 1.100 m³ at 2.50–2.98e4, 4.03–4.68e4, 5.79–7.24e4; PFEMlasm inside every range (`th2_flow_compare.png`).
@@ -468,14 +468,14 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     downstream from t = 120, the inclusion gone by 420; Case 2 wider, the plume drifting right through 1000), drawn
     with their colour bar's 20 bands sampled off the figure (`nag_fig5_colorbar.csv`): a palette guessed by eye first
     made the same fields look different (orange where theirs is yellow).
-  - **TH3, ∇h = 3 % and 9 %** (`test/case/th3/`, `test/validation/th/th3_flow.jl`; their Fig 11 digitized, `digitize_fig11.py`):
+  - **TH3, ∇h = 3 % and 9 %** (`test/case/th3/`, `test/validation/thermal/flow/th3_flow.jl`; their Fig 11 digitized, `ref/nag_fig11*_digitized.csv`):
     h = 0.04 m, Δt = 100 s. 9 % (opening): T at A 1.25/3.11/4.10/4.62/4.74 °C at 1e4/5e4/1e5/2e5/3e5 s against
     1.45/3.01/4.06/4.66/4.75; k_eq 1.79e-4 → 4.52e-4 m/s against 1.80e-4 → 4.54e-4. 3 % (closing): T at A −0.77 °C at
     3e5 s (−0.82), k_eq to zero by 5e4 s, a little earlier than theirs (2.2e-5 against 4.2e-5 at 3e4 s). 724 vertices,
     34–44 min (two threads, shared). h = 0.02 not run (~4 h each).
-- **Validation cases as case files** (`test/case/`, 20 files, `feat-validation-cases`; each with a header naming its
+- **Validation cases as case files** (`test/case/`, 19 files, `feat-validation-cases`; each with a header naming its
   source, figure and values; written by `test/case/make_th.jl` and `test/case/make_cases.jl`; every one passes
-  `check_case`, tested): cantilever, column (×2), duretz, slump, terzaghi (and `terzaghi_plastic`), `th2/` and `th3/`
+  `check_case`, tested): cantilever, column (×2), duretz, slump, terzaghi, `th2/` and `th3/`
   (Cases 1–3 each: T, then TH), `footing/` (thermal), `rock/`, `thaw_slump/` (TM, two stages), `darcy/` (hydrostatic,
   H: 4.5e-7 relative), `oedometer/` (0.99850 qH/M, Hencky's ε(1 − 1.5ε)), `tang/` (strip: 6.60 mm against 6.737;
   self-weight: P1 23.2 kPa at 0.1 s against 21, 16.7 at 0.5 s against 17.2, P2 5.6 against 7.0;
@@ -484,11 +484,11 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   - **Run from the file itself, or not yet** (checked 2026-11-11; every file loads and passes `check_case`, tested):
     run from the file: cantilever, column (×2), duretz (`test/validation/mechanics/cantilever.jl`, `test/validation/mechanics/duretz_case.jl`, the
     tests), terzaghi (the tests, also after the penalty fix), darcy, oedometer (`test/validation/hydro/exact.jl`), tang strip and
-    self-weight (`test/validation/hydro/tang_cases.jl`), th2 and th3 Cases 2–3 (`test/validation/th/th2_flow.jl`, `th3_flow.jl`),
+    self-weight (`test/validation/hydro/tang_cases.jl`), th2 and th3 Cases 2–3 (`test/validation/thermal/flow/th2_flow.jl`, `th3_flow.jl`),
     and since `feat-test-validation` th2 Case 1 (1.268e5 s, 1.270e5 recorded from the hand-built setup), th3 Case 1
     (`th3.jl`, runs) and the footing (as recorded); rock and thaw_slump's scripts read their files too, not rerun.
-    **Not yet run from the file:** terzaghi_plastic (its script edits terzaghi_case.toml in memory, and the
-    consolidation penalty changed since its recorded run).
+    `terzaghi_plastic` (a von Mises skeleton, c₀ = 3 kPa) was dropped (2026-11-11, the user's decision): it was never
+    run from its file.
   - **Fixed on the way:** the consolidation stage passed `consolidate!` the mixed formulation's penalty `solver.gamma ·
     G` (from the old `run_consolidation`), 10⁵ times below `consolidate!`'s own `hydro_penalty` on Tang's soft block:
     108 kPa at its base at 0.1 s (21 theirs), then NaN. The stage now leaves γ to `consolidate!`; Terzaghi's case moves
@@ -786,7 +786,13 @@ nothing fixed. No S1. Open, by severity:
   listed with captions in `test/figures/index.html` (`test/figures.jl`: `test_figure(f, name, caption)`, a no-op
   without the variable, so a plain `Pkg.test()` neither slows nor needs a plotting package; CairoMakie comes from the
   validation environment). A failing figure is a warning, not a test failure.
-- `test/validation/`: the published comparisons, run by hand (its README). `test/case/`: the case files and their
+- `test/validation/`: the published comparisons, run by hand (its README); `check.jl` reruns the quick ones and checks
+  their numbers against `expected.toml` (each script's `record_result`).
+- **No warnings in a passing run:** the full suite printed `darcy!: no convergence after 1000000 iterations`, a sliver
+  step: 100 steps of Δt summed fell a few rounding errors short of `t_end`, more than the loops' `eps` margin, so a
+  101st step of ~1e-13 Δt ran, which DR does not converge (6 s for nothing). Every time loop now uses `time_left`
+  (`dynamic.jl`: a step only while more than 1e-6 Δt remains, `consolidate!`'s rule since `75dc6a5`, which the others
+  lacked). The `load!` testset's three intended `solve!` warnings are asserted (`@test_logs`), not printed. `test/case/`: the case files and their
   generators.
 
 ## Results

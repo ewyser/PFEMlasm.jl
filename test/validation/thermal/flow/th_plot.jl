@@ -19,7 +19,7 @@ fig = Figure(; size=(1700, 520))
 a1 = Axis(fig[1, 1]; xlabel="t [10⁴ s]", ylabel="T_min [°C]", title="TH2: global minimum temperature")
 a2 = Axis(fig[1, 2]; xlabel="t [10⁴ s]", ylabel="liquid water [m³]", title="TH2: total liquid water volume")
 for (k, g) ∈ ((1, 0.0), (2, 0.03), (3, 0.09)), hh ∈ ("0.04", "0.02")
-    H = k == 1 ? csv(joinpath(d, "..", "thermal", "out", "th2_hist_h$(hh)_dt200.csv")) : csv("th2_hist_case$(k)_h$(hh)_dt200.csv")
+    H = k == 1 ? csv(joinpath(d, "..", "no_flow", "out", "th2_hist_h$(hh)_dt200.csv")) : csv("th2_hist_case$(k)_h$(hh)_dt200.csv")
     H === nothing && continue
     ls = hh == "0.02" ? :solid : :dash
     lines!(a1, H[:, 1] ./ 1e4, H[:, 2]; color=col[k], linestyle=ls, label="$(round(Int, 100g)) %, h = $hh")

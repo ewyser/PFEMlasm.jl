@@ -13,7 +13,7 @@ using PFEMlasm, StaticArrays, LinearAlgebra
 h     = length(ARGS) ≥ 1 ? parse(Float64, ARGS[1]) : 0.1
 dt    = length(ARGS) ≥ 2 ? parse(Float64, ARGS[2]) : 0.05
 t_end = length(ARGS) ≥ 3 ? parse(Float64, ARGS[3]) : 20.0
-c0   = load_case(joinpath(@__DIR__, "..", "..", "case", "thaw_slump", "thaw_slump_case.toml"))   # the case file
+c0   = load_case(joinpath(@__DIR__, "..", "..", "..", "case", "thaw_slump", "thaw_slump_case.toml"))   # the case file
 l    = c0.layout                                             # its geometry, recorded into out/slump_h<h>/
 case = Case(Layout(; L=l.L, nel=l.nel, ni=l.ni, zones=l.zones, groups=l.groups, folder=joinpath(@__DIR__, "out", "slump_h$(h)")),
             c0.settings)

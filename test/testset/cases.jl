@@ -338,7 +338,7 @@
 
     @testset "validation cases: every file in test/case loads, checks, and the TH ones run" begin
         files = [joinpath(d, f) for d ∈ filter(isdir, readdir(joinpath(@__DIR__, "..", "case"); join=true)) for f ∈ readdir(d) if endswith(f, ".toml")]
-        @test length(files) ≥ 20
+        @test length(files) ≥ 19
         for f ∈ files
             c = load_case(f)
             @test isempty(check_case(c).errors)
@@ -354,7 +354,7 @@
         @test all(i -> "pressure" ∈ bp.kinds[i], [i for (i, v) ∈ enumerate(mesh_preview(c).vertices) if v[1] < 1e-9])
         test_figure("th2_case3", "Interfrost TH2, ∇h = 9 % (test/case/th2/th2_case3), two steps of 200 s on a coarse mesh " *
                                  "(h = 0.04 m): the temperature and the pore pressure, the inlet held at 2648.7 Pa on the " *
-                                 "left. The full run against Yu et al. (2024) Fig 10 is in test/validation/th.") do
+                                 "left. The full run against Yu et al. (2024) Fig 10 is in test/validation/thermal/flow.") do
             fig = Figure(size=(1100, 360))
             xs  = B.mesh.x[1:B.mesh.nv]
             for (k, (v, label, cm)) ∈ enumerate(((B.T, "T [°C]", :thermal), (B.pw, "pw [Pa]", :Blues)))

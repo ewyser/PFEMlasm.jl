@@ -10,6 +10,7 @@ mkpath(joinpath(@__DIR__, "out"))
 # (4) shear heating, adiabatic (κ = 0): plane-strain compression of a von Mises block past yield, χ = 1: each step's
 #     C ΔT equals the plastic work, |τzz| Δln λz/Jₙ once the flow is steady (τ constant).
 using PFEMlasm, StaticArrays, LinearAlgebra, CairoMakie
+include(joinpath(@__DIR__, "..", "..", "common", "results.jl"))
 say(xs...) = (println(xs...); flush(stdout))
 const P = PFEMlasm
 E, ν, β = 1.0e7, 0.3, 1.0e-4
@@ -30,11 +31,13 @@ ux = maximum(getindex.(B.u, 1))
 say("(1) free heating: accepted $ok in $it iterations; u_right ", ux, " exact ", exp((1 + ν) * b) - 1,
         " (rel. ", abs(ux / (exp((1 + ν) * b) - 1) - 1), "); max |τ in plane| ", τ1, " Pa; τyy ", τy, " exact ", -E * b,
         " (rel. ", abs(τy / (-E * b) - 1), "); T ", extrema(B.T))
+record_result(@__DIR__, "tm_check"; free_heating=abs(ux / (exp((1 + ν) * b) - 1) - 1), plane_strain_tyy=abs(τy / (-E * b) - 1))
 # (2)
 B2 = Body(m, model, 1000.0; fixed=x -> SVector(x[1] < 1e-9 || x[1] > 1 - 1e-9, x[2] < 1e-9 || x[2] > 1 - 1e-9))
 it, ok, _ = relax!(B2, g0; heat=(; th, Δt=1.0))
 p2 = extrema(t -> t.p, B2.τ)
 say("(2) all rollers: max |u| ", maximum(norm, B2.u), " m; p in ", p2, " exact 3KβΔT = ", 3K * b, " (rel. ", maximum(abs.(p2 ./ (3K * b) .- 1)), ")")
+record_result(@__DIR__, "tm_check"; rollers=maximum(abs.(p2 ./ (3K * b) .- 1)))
 # (3)
 H, κ, C = 1.0, 2.0, 2.0e6
 D  = κ / C
@@ -84,6 +87,7 @@ end
 r = rows[end]
 say("(4) adiabatic compression, last step: ΔT = ", r.ΔT, " K, |τzz| Δln λ/(Jₙ C) = ", r.ΔTex, " (rel. ", abs(r.ΔT / r.ΔTex - 1),
         "); temperature spread ", r.spread, " K; ", r.it, " iterations; T now ", round(maximum(B4.T), sigdigits=4), " °C")
+record_result(@__DIR__, "tm_check"; shear_heating=abs(r.ΔT / r.ΔTex - 1))
 ax4 = Axis(fig[1, 2]; xlabel="step", ylabel="ΔT per step [mK]", title="(4) adiabatic shear heating: steady-flow value (line)")
 scatter!(ax4, [x.k for x ∈ rows], 1e3 .* [x.ΔT for x ∈ rows]); lines!(ax4, [x.k for x ∈ rows], 1e3 .* [x.ΔTex for x ∈ rows]; color=:black)
 save(joinpath(@__DIR__, "out", "tm_check.png"), fig)

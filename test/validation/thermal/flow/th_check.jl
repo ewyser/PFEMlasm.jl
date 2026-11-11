@@ -5,6 +5,7 @@ mkpath(joinpath(@__DIR__, "out"))
 # advected and diffused, against Ogata & Banks's (1961) solution of 1D advection–diffusion, first order in Δt.
 # julia -t 4 --project=.. th_check.jl
 using PFEMlasm, StaticArrays, SpecialFunctions, CairoMakie
+include(joinpath(@__DIR__, "..", "..", "common", "results.jl"))
 d = @__DIR__
 L, H = 1.0, 0.05
 n, Cs, κs, K = 0.37, 2650 * 835.0, 9.0, 7.11e-4
@@ -17,6 +18,7 @@ Ta, Tb = zeros(m.nv), zeros(m.nv)
 heat!(Ta, m, th; t_end=2e4, Δt=1e3)
 thermo_flow!(Tb, zeros(m.nv), m, th, dd; t_end=2e4, Δt=1e3)
 println("(a) no flow: max |T(thermo_flow!) − T(heat!)| = ", maximum(abs.(Ta .- Tb)), " °C")
+record_result(d, "th_check"; no_flow=maximum(abs.(Ta .- Tb)))
 # (b) the inlet at 2648.7 Pa (9 % over 3 m, Interfrost's Case 3 gradient, here over L): q = K Δp/(ρw g₀ L)
 p1  = 2648.7
 q   = K * p1 / (1000 * 9.81 * L)
@@ -43,8 +45,10 @@ for (nx, nt) ∈ ((400, 50), (400, 100), (400, 200), (400, 400))
     e  = maximum(abs.(T .- ob.(x, tend)))
     push!(dts, tend / nt); push!(errs, e)
     println("nx = $nx, $nt steps: max |pw − linear| = $(round(ep, sigdigits=3)) Pa, max |T − exact| = $(round(e, sigdigits=3)) °C, DR its/step ≈ $(round(Int, sum(its) / length(its)))")
+    nt == 400 && record_result(d, "th_check"; ogata_banks=e, pw_linear=ep / p1)
     nt == 400 && scatter!(ax, x[1:4:end], T[1:4:end]; markersize=5)
 end
+record_result(d, "th_check"; dt_order=log2(errs[1] / errs[end]) / 3)
 scatterlines!(axe, dts, errs); lines!(axe, dts, errs[1] .* dts ./ dts[1]; color=:gray, linestyle=:dash, label="first order")
 axislegend(axe; position=:lt)
 save(joinpath(d, "out", "th_check.png"), fig)

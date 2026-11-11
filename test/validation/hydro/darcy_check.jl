@@ -3,6 +3,7 @@ mkpath(joinpath(@__DIR__, "out"))
 # Step 1 checks: the P1 functions from the element's basis; 1D pore-pressure diffusion out of a column through its
 # drained top against the series solution; a hydrostatic steady state under gravity.
 using PFEMlasm, StaticArrays, LinearAlgebra, CairoMakie
+include(joinpath(@__DIR__, "..", "common", "results.jl"))
 const P = PFEMlasm
 # (a) P1 weights: partition of unity and the corner linear functions reproduced at the quadrature points
 xv, tri = rectangle_triangles((2.0, 1.0), (2, 1))
@@ -35,6 +36,7 @@ for (nz, el, mk) ∈ ((10, T6Element(), :circle), (20, T6Element(), :rect), (20,
         e = maximum(abs.(snaps[T] .- series.(H .- z, T))) / p0
         println("$(typeof(el)) nz = $nz, T = $T: max |pw − series|/p0 = $(round(e, sigdigits=3)), DR iterations per step ≈ $(round(Int, sum(its)/length(its)))")
         nz == 20 && el isa T6Element && scatter!(ax, snaps[T] ./ p0, z; marker=mk, label="T = $T")
+        nz == 20 && el isa T6Element && record_result(@__DIR__, "darcy_check"; Symbol("series_T", round(Int, 100T)) => e)
     end
 end
 zz = range(0, H, 100)
@@ -49,6 +51,7 @@ pw = zeros(m.nv)
 darcy!(pw, m, d; t_end=1.0, Δt=1.0)
 z  = getindex.(m.x[1:m.nv], 2)
 println("hydrostatic: max |pw − ρw g (H − z)| = ", maximum(abs.(pw .- 1000 * 9.81 .* (H .- z))), " Pa (of ", 1000 * 9.81 * H, ")")
+record_result(@__DIR__, "darcy_check"; hydrostatic=maximum(abs.(pw .- 1000 * 9.81 .* (H .- z))) / (1000 * 9.81 * H))
 ax2 = Axis(fig[1, 2]; xlabel="pw [kPa]", ylabel="z [m]", title="hydrostatic steady state (T6, 10 elements)")
 scatter!(ax2, pw ./ 1e3, z); lines!(ax2, 9.81 .* (H .- zz), zz; color=:black)
 save(joinpath(@__DIR__, "out", "darcy_check.png"), fig)

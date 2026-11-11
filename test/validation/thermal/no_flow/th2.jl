@@ -7,11 +7,11 @@ mkpath(joinpath(@__DIR__, "out"))
 # Outputs: the profiles along z = 0.5 m (Fig 4a), the minimum temperature and the liquid water volume (Fig 10a–b).
 # julia -t 4 --project=.. th2.jl [h=0.04] [Δt=200]
 using PFEMlasm, StaticArrays, LinearAlgebra, DelimitedFiles
-include(joinpath(@__DIR__, "..", "common", "sample.jl"))
+include(joinpath(@__DIR__, "..", "..", "common", "sample.jl"))
 const P = PFEMlasm
 h  = length(ARGS) ≥ 1 ? parse(Float64, ARGS[1]) : 0.04
 Δt = length(ARGS) ≥ 2 ? parse(Float64, ARGS[2]) : 200.0
-case = load_case(joinpath(@__DIR__, "..", "..", "case", "th2", "th2_case1_case.toml"))   # the case file (audit: run from it)
+case = load_case(joinpath(@__DIR__, "..", "..", "..", "case", "th2", "th2_case1_case.toml"))   # the case file (audit: run from it)
 case.settings.options["mesh"]["h"] = h
 B   = case_body(case)                                         # its mesh, its thermal properties, its initial temperature:
 m   = B.mesh                                                  # −5 °C in the inclusion, 5 °C outside, the edge at the mean

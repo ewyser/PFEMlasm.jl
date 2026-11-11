@@ -8,12 +8,12 @@ mkpath(joinpath(@__DIR__, "out"))
 # (Fig 24f), the 0 °C line at 1, 3, 6, 12, 24, 60 months (Fig 24d). julia -t 4 --project=.. footing_heat.jl [h] [Δt days]
 using PFEMlasm, StaticArrays, LinearAlgebra, DelimitedFiles
 import JLD2
-include(joinpath(@__DIR__, "..", "common", "sample.jl"))
+include(joinpath(@__DIR__, "..", "..", "common", "sample.jl"))
 h  = length(ARGS) ≥ 1 ? parse(Float64, ARGS[1]) : 0.1
 dd = length(ARGS) ≥ 2 ? parse(Float64, ARGS[2]) : 1.0
 Δt = dd * 86400
 month = 365.25 / 12 * 86400
-case = load_case(joinpath(@__DIR__, "..", "..", "case", "footing", "footing_heat_case.toml"))   # the case file (audit: run from it)
+case = load_case(joinpath(@__DIR__, "..", "..", "..", "case", "footing", "footing_heat_case.toml"))   # the case file (audit: run from it)
 case.settings.options["mesh"]["h"] = h
 B   = case_body(case)
 m   = B.mesh

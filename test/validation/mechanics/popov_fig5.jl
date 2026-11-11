@@ -6,6 +6,7 @@ mkpath(joinpath(@__DIR__, "out"))
 # with A_N = 0), the trial pressure p* = pₙ − KΔt θ̇, then the plastic corrector with the creep folded into an
 # effective shear modulus 1/(2 A_L Δt). Plus a map of the corrector's Newton iterations over trial states.
 using PFEMlasm, StaticArrays, LinearAlgebra, CairoMakie
+include(joinpath(@__DIR__, "..", "common", "results.jl"))
 yr = 365.25 * 24 * 3600
 G, K, AD = 1.0e10, 2.0e11, 5.0e-21
 ϕ, ψ, c, pT = 30π / 180, 10π / 180, 1.0e6, -5.0e5
@@ -40,6 +41,10 @@ for (name, (T, Τ, P, I)) ∈ pairs(tests)
             "\n  Newton iterations ", I, "\n  F after return [Pa] ", [round(first(cap_yield(g, Τ[i], P[i])); sigdigits=2) for i ∈ eachindex(T) if I[i] > 0])
 end
 
+let (ex, sh, mx) = (tests.extension, tests.shear, tests.mixed)
+    record_result(@__DIR__, "popov_fig5"; extension_p_12yr=ex[3][7], shear_tII_20yr=sh[2][11], mixed_p_min=minimum(mx[3]),
+                  max_F=maximum(abs(first(cap_yield(g, t[2][i], t[3][i]))) for t ∈ tests for i ∈ eachindex(t[1]) if t[4][i] > 0))
+end
 # the surface, the cone continued, the potential's boundary line
 pc = range(pT, 2.0e6; length=400)
 surf = [p ≤ g.pd ? sqrt(max(g.Ry^2 - (p - g.py)^2, 0)) : g.k * p + g.cd for p ∈ pc]

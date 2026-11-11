@@ -484,12 +484,11 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   - **Run from the file itself, or not yet** (checked 2026-11-11; every file loads and passes `check_case`, tested):
     run from the file: cantilever, column (×2), duretz (`test/validation/mechanics/cantilever.jl`, `test/validation/mechanics/duretz_case.jl`, the
     tests), terzaghi (the tests, also after the penalty fix), darcy, oedometer (`test/validation/hydro/exact.jl`), tang strip and
-    self-weight (`test/validation/hydro/tang_cases.jl`), th2 and th3 Cases 2–3 (`test/validation/th/th2_flow.jl`, `th3_flow.jl`). **Not yet run
-    from the file** (their headers name scripts that build the same setup themselves): th2 and th3 Case 1
-    (`test/validation/thermal/th2.jl`, `th3.jl`), footing (`footing_heat.jl`), rock (`rock.jl`), terzaghi_plastic (its script
-    edits terzaghi_case.toml in memory, and the consolidation penalty changed since its recorded run); thaw_slump's
-    script (`test/validation/thermal/slump.jl`) still writes the old `run.analysis` and fails. To do: those scripts read their
-    files (`load_case`), rerun, the recorded numbers checked and the headers pointed at them.
+    self-weight (`test/validation/hydro/tang_cases.jl`), th2 and th3 Cases 2–3 (`test/validation/th/th2_flow.jl`, `th3_flow.jl`),
+    and since `feat-test-validation` th2 Case 1 (1.268e5 s, 1.270e5 recorded from the hand-built setup), th3 Case 1
+    (`th3.jl`, runs) and the footing (as recorded); rock and thaw_slump's scripts read their files too, not rerun.
+    **Not yet run from the file:** terzaghi_plastic (its script edits terzaghi_case.toml in memory, and the
+    consolidation penalty changed since its recorded run).
   - **Fixed on the way:** the consolidation stage passed `consolidate!` the mixed formulation's penalty `solver.gamma ·
     G` (from the old `run_consolidation`), 10⁵ times below `consolidate!`'s own `hydro_penalty` on Tang's soft block:
     108 kPa at its base at 0.1 s (21 theirs), then NaN. The stage now leaves γ to `consolidate!`; Terzaghi's case moves
@@ -772,6 +771,23 @@ nothing fixed. No S1. Open, by severity:
   F8.1 `thermal.rho_l` vs `hydraulic.rho_w`; F8.2 no Péclet check; F9.1 `run_case` kwargs to every stage; F2.4 dead
   copied code; FX.2 plasticity thin in tests; FX.3 this file's length and stale plan pointer; FX.4 `case.jl` size,
   four Jacobi builders.
+
+## Tests (`test/`)
+
+- `test/runtests.jl` drives `test/testset/<area>.jl`, one file per area (`mesh`, `mechanics`, `dynamics`, `hydro`,
+  `thermal`, `cases`), each an `@testset` of the area's testsets; shared values (`K`, `G`, `vm`, `roll`) in
+  `test/common.jl`. All areas by default; some by name: `julia --project test/runtests.jl hydro thermal` or
+  `Pkg.test(test_args=["hydro"])`. A new testset goes into its area's file; a new area into `AREAS` too.
+  Until `feat-test-figures` it was one 870-line file, the shared values locals of an outer testset: a testset reassigning
+  `K, G` (field recovery's 1 MPa moduli) changed them for every later testset (thermo-mechanics, pure shear ran with
+  them; their checks hold for any moduli). Each testset now names its own (`Kr`, `Ku`, `Kh`).
+- **Figures, on request:** `PFEMLASM_TEST_FIGURES=1 julia --project=test/validation test/runtests.jl [areas]` draws what
+  each testset checks (the computed result against its exact solution or reference) into `test/figures/` (ignored),
+  listed with captions in `test/figures/index.html` (`test/figures.jl`: `test_figure(f, name, caption)`, a no-op
+  without the variable, so a plain `Pkg.test()` neither slows nor needs a plotting package; CairoMakie comes from the
+  validation environment). A failing figure is a warning, not a test failure.
+- `test/validation/`: the published comparisons, run by hand (its README). `test/case/`: the case files and their
+  generators.
 
 ## Results
 

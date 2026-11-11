@@ -1,0 +1,85 @@
+# Implicit dynamics and recorded runs.
+
+@testset "dynamics" begin
+    @testset "implicit dynamics: mass, static limit, free fall, rigid motion, remesh" begin
+        xv, tri = rectangle_triangles((1.0, 2.0), (2, 4))
+        for el ∈ (T3Element(), T6Element(), T6StraightElement(), T7Element(), T7StraightElement())   # consistent mass
+            Bm  = Body(TriMesh(xv, tri; element=el), vm, 1000.0)
+            geo = Geometry(Bm.mesh)
+            Ms  = [P.element_mass(Bm, geo, e) for e ∈ axes(Bm.mesh.e2n, 2)]
+            @test sum(sum, Ms) ≈ 2000.0 && all(M -> M ≈ M', Ms)
+        end
+        # T6straight's exact mass equals T6's 6-point (degree 4, exact) one on the same straight mesh
+        B6, B6s = (Body(TriMesh(xv, tri; element=el), vm, 1000.0) for el ∈ (T6Element(), T6StraightElement()))
+        g6, g6s = Geometry(B6.mesh), Geometry(B6s.mesh)
+        @test all(P.element_mass(B6, g6, e) ≈ P.element_mass(B6s, g6s, e) for e ∈ axes(B6.mesh.e2n, 2))
+        # Δt → ∞ with backward Euler: the static step
+        Bs = Body(TriMesh(xv, tri), vm, 1000.0; fixed=roll(1.0)); Bd = deepcopy(Bs)
+        relax!(Bs, SVector(0.0, -10.0)); step!(Bd, SVector(0.0, -10.0), 1.0e6; θ₁=1, θ₂=1)
+        @test maximum(norm.(Bs.u .- Bd.u)) < 1e-9 * maximum(norm, Bs.u)
+        # free fall, average acceleration: exact for a constant acceleration (u = ½gt², v = gt), no stress
+        Bf = Body(TriMesh(xv, tri), vm, 1000.0)
+        fall = [(0.0, 0.0, 0.0)]                                        # (t, u, v) of a node, for the figure
+        for k ∈ 1:4
+            step!(Bf, SVector(0.0, -10.0), 0.05)
+            push!(fall, (0.05k, Bf.u[1][2], Bf.v[1][2]))
+        end
+        test_figure("free_fall", "Free fall with the average-acceleration scheme (θ₁ = θ₂ = ½), 4 steps of 0.05 s: u and v " *
+                                 "against ½gt² and gt, exact for a constant acceleration (1e-6), no stress.") do
+            fig = Figure(size=(900, 380))
+            tt  = range(0, 0.2, 100)
+            ax  = Axis(fig[1, 1]; xlabel="t [s]", ylabel="u_z [m]")
+            lines!(ax, tt, -5 .* tt .^ 2; color=:black, label="−½gt²")
+            scatter!(ax, getindex.(fall, 1), getindex.(fall, 2); color=:orangered, label="PFEMlasm")
+            axislegend(ax; position=:lb)
+            ax2 = Axis(fig[1, 2]; xlabel="t [s]", ylabel="v_z [m/s]")
+            lines!(ax2, tt, -10 .* tt; color=:black)
+            scatter!(ax2, getindex.(fall, 1), getindex.(fall, 3); color=:orangered)
+            fig
+        end
+        @test all(u -> isapprox(u, SVector(0.0, -0.5 * 10 * 0.2^2); rtol=1e-6), Bf.u)
+        @test all(v -> isapprox(v, SVector(0.0, -2.0); rtol=1e-6), Bf.v)
+        @test maximum(τ -> abs(τ.p), Bf.τ) < 1e-3
+        # a rigid translation without gravity keeps its velocity
+        Bt = Body(TriMesh(xv, tri), vm, 1000.0); fill!(Bt.v, SVector(1.0, 0.5))
+        out = run!(Bt; t_end=0.3, Δt=0.1, G=0.0, adaptive=false)
+        @test all(u -> isapprox(u, SVector(0.3, 0.15); rtol=1e-6), Bt.u) && out.t[end] ≈ 0.3
+        @test out.kinetic[end] ≈ 0.5 * 2000.0 * 1.25 rtol = 1e-6
+        # the strain limit does not limit a rigid motion, the displacement limit does
+        nsteps = map((:strain, :displacement)) do limit           # 0.1 m per step, elements 0.5 m: β = 0.1 halves Δt
+            Bl = Body(TriMesh(xv, tri), vm, 1000.0); fill!(Bl.v, SVector(1.0, 0.0))
+            length(run!(Bl; t_end=0.3, Δt=0.1, G=0.0, limit).Δt)
+        end
+        @test nsteps == (3, 6)
+        @test P.strain_increment(Geometry(Bt.mesh), Bt.mesh.e2n, fill(SVector(1.0, 2.0), length(Bt.mesh.x))) < 1e-12
+        # the predictor changes the iteration's start, not the step's solution
+        Bp = Body(TriMesh(xv, tri), vm, 1000.0; fixed=roll(1.0)); Bp.v .= [SVector(0.0, -1.0) .* .!f for f ∈ Bp.fixed]
+        Bq = deepcopy(Bp)
+        step!(Bp, SVector(0.0, -10.0), 0.02; predict=true); step!(Bq, SVector(0.0, -10.0), 0.02; predict=false)
+        @test maximum(norm.(Bp.u .- Bq.u)) < 1e-7 * maximum(norm, Bp.u)
+        # a remesh carries a rigid motion's velocity exactly (a linear field), translation and rotation
+        for el ∈ (T7Element(), T7StraightElement())
+            xr, tr = rectangle_triangles((2.0, 2.0), (4, 4))
+            xr[13] += SVector(0.2, 0.0)                         # a vertex off the grid: Delaunay changes the mesh
+            Br = Body(TriMesh(xr, tr; element=el), vm, 1000.0; spacing=fill(0.5, length(xr)))
+            rigid(x) = SVector(0.3, -0.1) + 0.7 * SVector(-(x[2] - 1.0), x[1] - 1.0)
+            Br.v .= rigid.(Br.mesh.x)
+            remesh!(Br; smooth=0.0)
+            @test maximum(norm.(Br.v .- rigid.(Br.mesh.x))) < 1e-12
+        end
+    end
+
+    @testset "a run recorded: frames for a video" begin
+        c   = block_case(; h=2.0, element="T3", plastic=false)
+        B   = case_body(c)
+        f   = joinpath(mktempdir(), "rec", "frames.jld2")
+        rec = record_frames(f; every=0.1, t_end=0.3)
+        load!(B; G=10.0, lstps=2, after=rec, verbose=false)
+        run!(B; t_end=0.3, Δt=0.05, G=10.0, after=rec)
+        F = load_frames(f)
+        @test [x.step for x ∈ F[1:3]] == [0, 1, 2] && F[3].g ≈ 10.0 && isnan(F[3].t)       # the load steps
+        @test [round(x.t; digits=6) for x ∈ F[4:end]] == [0.1, 0.2, 0.3]                     # every 0.1 s, the start once
+        @test quadrature_field(F[end], :p) == quadrature_field(B, :p) && F[end].mesh.x == B.mesh.x   # the last: the body's
+        @test size(recover(F[end], quadrature_field(F[end], :ϵp))) == (6, size(B.mesh.e2n, 2))
+    end
+end

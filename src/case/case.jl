@@ -648,6 +648,8 @@ function check_case(case::Case)
     hydro && analysis != "consolidation" &&
         push!(errors, "a saturated case runs a consolidation analysis (static and dynamic ones with pore water: not yet)")
     !hydro && analysis == "consolidation" && push!(errors, "a consolidation needs pore water: hydro.status on")
+    hydro && case_option(case, "thermal.status") == "on" &&
+        push!(errors, "pore water and temperature together: not yet (no thermo-hydro-mechanical coupling); turn one off")
     for g ∈ case.layout.groups                                # what case_groups refuses, as far as known without the mesh
         kind = get(case.settings.groups, g.name, "")
         vals = get(case.settings.group_values, g.name, Dict{String,Any}())

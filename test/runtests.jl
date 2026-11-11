@@ -318,6 +318,8 @@ const P = PFEMlasm
         @test any(occursin("P2+ element", e) for e ∈ check_case(bad).errors)
         bad = deepcopy(tz); bad.settings.run["analysis"] = "static"
         @test any(occursin("consolidation", e) for e ∈ check_case(bad).errors)
+        bad = deepcopy(tz); bad.settings.options["thermal"] = Dict{String,Any}("status" => "on")   # no THM coupling yet
+        @test any(occursin("pore water and temperature", e) for e ∈ check_case(bad).errors)
         Bd = Body(TriMesh(rectangle_triangles((1.0, 10.0), (1, 4))...; element=T7Element()), vm, 1000.0;   # a dry
                   fixed=x -> SVector(false, x[2] < 1e-9), groups=(; member=zeros(UInt64, 10), held=[SVector(true, true)]))
         @test Bd.pw == zeros(Bd.mesh.nv)

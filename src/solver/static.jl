@@ -556,7 +556,9 @@ again every `nλ` iterations at the current `Δu`, because the tangent changes w
 re-evaluate the Gershgorin bound every 100 iterations). A stated choice: `λmax` is the smaller of the Gershgorin bound
 at rest and `λmax_safety` times a power iteration (`power_λmax`, as FEMTools' `measure_λmax`), every 500 iterations by
 default. The cap assumes the tangent does not exceed the elastic one at rest: true where plasticity softens it; Hencky's
-geometric stiffness under strong compression could exceed it slightly (then a smaller `c_cfl`). `λstart`, a vector of the nodes' length, is the power iteration's start and receives its last vector:
+geometric stiffness under strong compression can exceed it: when the power iteration's own value (a lower bound of
+`λmax`) exceeds the bound, the bound is wrong and `λmax_safety` times the measure is used (Juel et al.'s §5.3 column, a
+Hencky skeleton at `J ≈ 0.3`: measured 1.5–2.2 times the bound, the relaxation then diverged and inverted an element). `λstart`, a vector of the nodes' length, is the power iteration's start and receives its last vector:
 passed from one time step to the next (`run!`), the measure converges in a few residuals instead of ~30 (a warm start, as
 within a solve). `Δu` on entry is the starting iterate. Returns the number of iterations; stops early with `inverted[]` set if an iterate inverts a
 quadrature point (`residual!`), or with `diverged[]` set if `‖r‖` exceeds `diverge` times the residual of the starting
@@ -598,7 +600,10 @@ function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2}, g::S
         return inverted[] || diverged[]
     end
     v      = λstart !== nothing && length(λstart) == nn ? λstart : power_start(SVector{2,T2}, nn)
-    λnow   = x -> min(λg, T2(λmax_safety) * power_λmax(x, res!, dg, h; start=v))
+    function λnow(x)                                         # the bound at rest unless the measure proves it wrong:
+        λp = power_λmax(x, res!, dg, h; start=v)             # a power iteration is a lower bound of λmax
+        return λp > λg ? T2(λmax_safety) * λp : min(λg, T2(λmax_safety) * λp)
+    end
     return dyrel!(Δu, res!, r, dg, λnow(Δu), nf; tol=T2(tol), itmax, c_cfl=T2(c_cfl), c_damp=T2(c_damp), ncheck,
                   name="solve!", λmax_update=λnow, nλ, stop)
 end

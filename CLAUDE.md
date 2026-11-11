@@ -69,7 +69,9 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     integral, results equal to round-off (≤2e-12 relative, same iterations; `dump/elements/baseline.jl`);
   - Duretz's DR (`dyrel!`, Eqs 14–21) with λmax re-measured every 500 iterations by a power iteration (FEMTools'
     `measure_λmax`), capped by the Gershgorin bound at rest: a stated choice (Duretz §7.3 re-evaluates the Gershgorin
-    bound every 100 iterations);
+    bound every 100 iterations). The cap is wrong under strong compression (Hencky's tangent stiffer than at rest:
+    Juel §5.3 at `J ≈ 0.3`, measured 1.5–2.2 times the cap, the relaxation diverged), so when the power iteration's own
+    value, a lower bound, exceeds the cap, the measure is used;
   - the Jacobi diagonal and Gershgorin bound from the exact small-strain elastic element stiffness
     (`stiffness_estimate`), not ForwardDiff as the plan said: exact at rest, and the re-measure follows the nonlinear
     tangent.

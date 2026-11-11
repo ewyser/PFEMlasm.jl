@@ -285,6 +285,35 @@
         end
     end
 
+    @testset "micropolar point routine (O'Hare et al. 2026): objectivity, return, Appendix B's Jacobian" begin
+        m  = MicropolarDruckerPrager{Float64}(; E=2.0e7, ν=0.25, κ=8.0e5, ℓ=2.0e-3, c=1.0e5, φ=30π / 180, ψ=10π / 180)
+        Z  = zero(SMatrix{3,3,Float64})
+        Q  = microrotation(0.3)                                       # a rigid rotation: no stress, no couple stress
+        τ, ν = P.micropolar_stress(m, Q, Q' * Q, Z, Q)
+        @test norm(τ) < 1e-6 && norm(ν) == 0
+        F  = SMatrix{3,3}(1.0, 0, 0, 0.08, 1.0, 0, 0, 0, 1.0)         # simple shear, a wryness: plastic
+        Qθ = microrotation(-0.02)
+        Γ  = SMatrix{3,3}(0, 0, 3.0, 0, 0, -1.0, 0, 0, 0)
+        r  = micropolar_return(m, F, Qθ, F, Γ, 0.0)
+        v  = P.micropolar_invariants(m, r.τ, r.ν, r.χ)
+        @test r.it > 0 && r.Δγ > 0 && r.χ ≈ r.Δγ && abs(v.f) < 1e-9 * m.k                       # on the surface
+        @test norm(P.micropolar_residual(m, P.pack(Qθ' * r.Fᵉ, r.Γᵉ, r.χ, r.Δγ), F, Qθ, F, Γ, 0.0)[1:19]) < 1e-9
+        R  = microrotation(0.7)                                       # objectivity: a superposed rotation rotates
+        rR = micropolar_return(m, R * F, R * Qθ, R * F, Γ, 0.0)       # τ and ν, and leaves the material state
+        @test rR.τ ≈ R * r.τ * R' && rR.ν ≈ R * r.ν * R' && rR.Γᵉ ≈ r.Γᵉ && rR.Δγ ≈ r.Δγ
+        x  = P.pack(Qθ' * r.Fᵉ * 1.0001, r.Γᵉ .* 0.9 .+ 0.1, r.χ + 0.01, 1.1r.Δγ)   # Appendix B against finite differences
+        C  = P.micropolar_jacobian(m, x, F, Qθ, F, Γ)
+        Cf = similar(C)
+        for j ∈ 1:20
+            h = 1e-7 * max(1, abs(x[j])); e = zeros(20); e[j] = h
+            Cf[:, j] = (P.micropolar_residual(m, x + e, F, Qθ, F, Γ, 0.0) - P.micropolar_residual(m, x - e, F, Qθ, F, Γ, 0.0)) / 2h
+        end
+        @test maximum(abs.(C - Cf)) < 1e-7 * maximum(abs.(Cf))
+        vm = MicropolarDruckerPrager{Float64}(; E=2.0e7, ν=0.25, κ=8.0e5, ℓ=2.0e-3, c=1.0e5, φ=0.0, ψ=0.0)   # von Mises:
+        rv = micropolar_return(vm, F, Qθ, F, Z, 0.0)                  # isochoric flow, det Uᵉ = det(QᵀFᵉtr)
+        @test rv.Δγ > 0 && det(rv.Fᵉ) ≈ det(F)
+    end
+
     @testset "load!: a load it cannot reach stops with a clear message" begin
         Bn = case_body(block_case(; h=2.0))
         err = nothing                                        # each capped attempt warns (three: the step, its two halves)

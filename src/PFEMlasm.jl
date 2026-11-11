@@ -17,7 +17,7 @@ import Random
 import JLD2: jldopen
 
 # constitutive layer, in dependency order
-for f ∈ ["models.jl", "tensor.jl", "elasticity.jl", "laws.jl", "drucker_prager.jl", "capped_drucker_prager.jl", "von_mises.jl", "steps.jl"]
+for f ∈ ["models.jl", "tensor.jl", "elasticity.jl", "laws.jl", "drucker_prager.jl", "capped_drucker_prager.jl", "von_mises.jl", "micropolar.jl", "steps.jl"]
     include(joinpath(@__DIR__, "constitutive", f))
 end
 export drucker_prager, von_mises

@@ -91,7 +91,8 @@ ApplicationWindow {
                                 else { c.moveTo(xy[n2] + r, xy[n2 + 1]); c.arc(xy[n2], xy[n2 + 1], r, 0, 2*Math.PI) } }
                             c.fill() }
                         // PFEM: the Boundaries page's nodes: each by its condition (a ring: free or a group; a horizontal or
-                        // a vertical bar: x or z held; a square: fixed), and the pick (last, a larger ring)
+                        // a vertical bar: x or z held; a square: fixed; a diamond beside it, up and right, one per other
+                        // condition), and the pick (last, a larger ring)
                         // each symbol drawn twice, white and wider first, to stand out on the zones' colours
                         for (var g = 0; g < M.marks.length; g++) { var mk = M.marks[g], gx = mk.xy
                             for (var pass = 0; pass < 2; pass++) {
@@ -102,8 +103,10 @@ ApplicationWindow {
                                     if (mk.shape === "square") c.rect(u - 5 - hw, v - 5 - hw, 10 + 2*hw, 10 + 2*hw)
                                     else if (mk.shape === "vbar") { c.moveTo(u, v - 9); c.lineTo(u, v + 9) }
                                     else if (mk.shape === "hbar") { c.moveTo(u - 9, v); c.lineTo(u + 9, v) }
+                                    else if (mk.shape === "diamond") { var du = u + 7*mk.offset, dv = v - 7, s4 = 4 + hw
+                                        c.moveTo(du, dv - s4); c.lineTo(du + s4, dv); c.lineTo(du, dv + s4); c.lineTo(du - s4, dv); c.closePath() }
                                     else { var r = mk.shape === "pick" ? 9 : 5; c.moveTo(u + r, v); c.arc(u, v, r, 0, 2*Math.PI) } }
-                                if (mk.shape === "square") c.fill(); else c.stroke() } } }
+                                if (mk.shape === "square" || mk.shape === "diamond") c.fill(); else c.stroke() } } }
                 }
                 onImageLoaded: requestPaint()
                 onPainted: shots.painted()

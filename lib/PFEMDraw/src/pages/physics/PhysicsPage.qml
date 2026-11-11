@@ -5,6 +5,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import jlqml
+import "../options"
 
 Item {
     id: page
@@ -12,7 +13,9 @@ Item {
     property var d: frame.panel.data
     ScrollView { anchors.fill: parent; contentWidth: availableWidth; clip: true
     GridLayout { width: parent.width; columns: 3; columnSpacing: 8
-        Label { text: "Zones"; font.bold: true; Layout.columnSpan: 3 }
+        OptionGroups { frame: page.frame; groups: page.d.options; Layout.columnSpan: 3; Layout.fillWidth: true   // PFEM: the problem's physics
+            visible: page.d.options.length > 0 }
+        Label { text: "Zones"; font.bold: true; Layout.columnSpan: 3; Layout.topMargin: page.d.options.length > 0 ? 8 : 0 }
         RowLayout { Layout.columnSpan: 3; Layout.fillWidth: true
             Rectangle { width: 16; height: 16; radius: 3; color: page.d.zones.color; visible: page.d.zones.color !== "" }   // its colour on the canvas
             ComboBox { model: page.d.zones.names; currentIndex: page.d.zones.selected; Layout.fillWidth: true

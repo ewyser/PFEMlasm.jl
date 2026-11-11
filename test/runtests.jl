@@ -256,16 +256,22 @@ const P = PFEMlasm
         case = Case(lay, Settings(; zones=Dict("soil" => merge(pr, Dict("T0" => 5.0)), "ice" => merge(pr, Dict("T0" => -5.0))),
                                     groups=Dict("left" => "temperature"), group_values=Dict("left" => Dict("T" => 5.0)),
                                     options=Dict("mesh" => Dict("sizing" => "h", "h" => 0.05, "element" => "T3"),
-                                                 "thermal" => Dict("status" => "on", "sfcc" => "exponential"), "plot" => Dict("status" => "off")),
-                                    run=Dict("analysis" => "heat", "t_end" => 2000.0, "dt" => 500.0)))
+                                                 "thermal" => Dict("status" => "on", "sfcc" => "exponential"), "plot" => Dict("status" => "off"),
+                                                 "mechanics" => Dict("status" => "off")),   # thermal alone: heat through the rigid body
+                                    run=Dict("stage" => [Dict("analysis" => "quasi-static", "t_end" => 2000.0, "dt" => 500.0)])))
         @test isempty(check_case(case).errors)
         B = case_body(case)
         Te = sort(unique(B.T))                                       # the inclusion's edge at the mean heat content:
         @test length(Te) == 3 && Te[[1, 3]] == [-5.0, 5.0] && -1 < Te[2] < 0     # in the freezing range
         @test isempty(case_groups(case, B.mesh.x[1:B.mesh.nv], B.mesh.e2n[1:3, :]).held)   # no mechanical group
-        B, its = run_case(case)
+        B, r = run_case(case)
+        its = only(r)
         @test length(its) == 4 && -5 < minimum(B.T) < 0 && maximum(B.T) ≤ 5 + 1e-9
-        @test !isempty(check_case(Case(lay, Settings(; run=Dict("analysis" => "heat")))).errors)   # needs thermal.status
+        rigid = Dict("mechanics" => Dict("status" => "off"))
+        quasi = Dict("stage" => [Dict("analysis" => "quasi-static")])
+        @test any(occursin("no physics", e) for e ∈ check_case(Case(lay, Settings(; options=rigid, run=quasi))).errors)
+        @test any(occursin("nothing evolves", e)                            # thermal alone: no static stage
+                  for e ∈ check_case(Case(lay, Settings(; options=merge(rigid, Dict("thermal" => Dict("status" => "on")))))).errors)
     end
 
     @testset "consolidation: Terzaghi, undrained then draining (hydro step 2)" begin
@@ -316,10 +322,19 @@ const P = PFEMlasm
         @test Bz.ρ₀[1] ≈ 0.7 * 2650 + 0.3 * 1000                    # the mixture's density, rho0 the grains'
         bad = deepcopy(tz); bad.settings.options["mesh"]["element"] = "T6"
         @test any(occursin("P2+ element", e) for e ∈ check_case(bad).errors)
-        bad = deepcopy(tz); bad.settings.run["analysis"] = "static"
-        @test any(occursin("consolidation", e) for e ∈ check_case(bad).errors)
+        mp = mesh_preview(tz)                                       # the Boundaries page: the top drained and loaded
+        bp = boundary_preview(tz, mp)
+        top = [v[2] > 10 - 1e-9 for v ∈ mp.vertices]
+        @test all(k -> ("drained" ∈ bp.kinds[k]) == top[k] && ("traction" ∈ bp.kinds[k]) == top[k], eachindex(top))
+        @test [f["key"] for f ∈ get_catalog()["options"] if get(f, "page", "options") == "boundaries"] == ["hydro.drained"]
+        bad = deepcopy(tz); bad.settings.run["stage"][1]["analysis"] = "static"      # load steps with pore water: not yet
+        @test any(occursin("static analysis of a HM problem", e) for e ∈ check_case(bad).errors)
+        bad = deepcopy(tz); pushfirst!(bad.settings.run["stage"], Dict{String,Any}("analysis" => "dynamic"))
+        @test any(occursin("first stage", e) for e ∈ check_case(bad).errors)          # a consolidation starts from rest
         bad = deepcopy(tz); bad.settings.options["thermal"] = Dict{String,Any}("status" => "on")   # no THM coupling yet
-        @test any(occursin("pore water and temperature", e) for e ∈ check_case(bad).errors)
+        @test any(occursin("THM problem", e) && occursin("not yet", e) for e ∈ check_case(bad).errors)
+        bad = deepcopy(tz); bad.settings.run["analysis"] = "consolidation"           # the old form: refused, not ignored
+        @test any(occursin("run.analysis", e) for e ∈ check_case(bad).errors)
         Bd = Body(TriMesh(rectangle_triangles((1.0, 10.0), (1, 4))...; element=T7Element()), vm, 1000.0;   # a dry
                   fixed=x -> SVector(false, x[2] < 1e-9), groups=(; member=zeros(UInt64, 10), held=[SVector(true, true)]))
         @test Bd.pw == zeros(Bd.mesh.nv)
@@ -334,9 +349,10 @@ const P = PFEMlasm
         Br.pw .= [1.0e3 * x[2] for x ∈ Br.mesh.x[1:Br.mesh.nv]]
         remesh!(Br; smooth=0.0)
         @test maximum(abs(Br.pw[i] - 1.0e3 * Br.mesh.x[i][2]) for i ∈ 1:Br.mesh.nv) < 1e-9
-        tz.settings.run["t_end"], tz.settings.run["dt"] = 982.0, 98.2   # T = 0.1 in 10 steps, against the series
+        tz.settings.run["stage"][1]["t_end"], tz.settings.run["stage"][1]["dt"] = 982.0, 98.2   # T = 0.1 in 10 steps, against the series
         tz.settings.options["plot"]["status"] = "off"
-        Bt, its = run_case(tz)
+        Bt, r = run_case(tz)
+        its = only(r)
         cv = 1.0e-5 / 9810 / (0.3 / 2.2e9 + 1 / 1.0e7)
         p0 = 1.0e4 * 1.0e-7 / (0.3 / 2.2e9 + 1.0e-7)
         se(ζ) = sum(2p0 / m * sin(m * ζ / 10) * exp(-m^2 * 982 * cv / 100) for m ∈ (π * (2j + 1) / 2 for j ∈ 0:400))
@@ -480,8 +496,9 @@ const P = PFEMlasm
         Bs = case_body(sl)
         x  = Bs.mesh.x
         @test [z.name for z ∈ sl.layout.zones] == ["slope", "base"] && case_option(sl, "material.behaviour") == "plastic" && case_option(sl, "material.model") == "DP"
-        @test case_option(sl, "t_end") == slump_case().settings.run["t_end"] == 5.0 && case_option(sl, "dt") == 0.05
-        @test case_option(sl, "analysis") == slump_case().settings.run["analysis"] == "dynamic"   # plastic: no static equilibrium
+        st = case_stages(sl)                                         # plastic, no static equilibrium: loaded elastic, then flowing
+        @test st == slump_case().settings.run["stage"] && [stage_option(sl, x, "analysis") for x ∈ st] == ["static", "dynamic"]
+        @test stage_option(sl, st[1], "elastic") && stage_option(sl, st[2], "t_end") == 5.0 && stage_option(sl, st[2], "dt") == 0.05
         @test sl.settings.options == slump_case().settings.options                    # the file is slump_case()'s
         @test all(i -> Bs.fixed[i] == SVector(x[i][1] < 1e-9 || x[i][1] > sl.layout.L[1] - 1e-9, x[i][2] < 1e-9), eachindex(x))
         # Coombs' column (2018 §4.1) from its files: the error of Eq 44 (measured 1.74e-6, 128 T6), and the same held nodes
@@ -491,7 +508,7 @@ const P = PFEMlasm
             B   = case_body(c)
             geo = Geometry(B.mesh)
             Z, V = vec(getindex.(geo.xq, 2)), vec(geo.dΩ)
-            load!(B; G=case_option(c, "G"), lstps=Int(case_option(c, "lstps")), verbose=false)
+            load!(B; G=case_option(c, "G"), lstps=Int(stage_option(c, only(case_stages(c)), "lstps")), verbose=false)
             σzz = [get_tensor(B.τ[i], Val(2))[2, 2] / B.J[i] for i ∈ eachindex(B.τ)]
             ρg, l0 = case_option(c, "G") * 80.0, c.layout.L[2]
             return B, sum(abs.(σzz .+ ρg .* (l0 .- Z)) .* V) / (ρg * l0 * prod(c.layout.L))
@@ -612,7 +629,7 @@ const P = PFEMlasm
         @test h((5.0, 0.0)) == h((2.0, 0.0)) == SVector(false, true) && h((7.0, 0.0)) == SVector(true, true)   # sliding; the side's
         @test h((0.0, 0.0)) == SVector(true, true) && h((0.0, 1.0)) == SVector(true, false)   # both rollers; the wall's
         mp = mesh_preview(fc)                                                               # what the window draws
-        @test boundary_preview(fc, mp) == [(h[1], h[2]) for h ∈ Bf.fixed[1:Bf.mesh.nv]]
+        @test boundary_preview(fc, mp).held == [(h[1], h[2]) for h ∈ Bf.fixed[1:Bf.mesh.nv]]
         @test_throws ArgumentError boundary_preview(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "roller")), mp)
     end
 
@@ -665,23 +682,25 @@ const P = PFEMlasm
         @test err isa ErrorException && occursin("no static equilibrium found beyond g = 0.0", err.msg) &&
               occursin("dynamic", err.msg)
     end
-    @testset "run_case: static, or dynamic from the static state" begin
+    @testset "run_case: stages, each from the state the previous one left" begin
         c = block_case(; h=2.0, element="T3", plastic=false)
         l, s = c.layout, c.settings
-        run = merge(s.run, Dict("analysis" => "dynamic", "lstps" => 2, "t_end" => 0.1, "dt" => 0.05))
+        stage(a; kw...) = Dict{String,Any}("analysis" => a, (String(k) => v for (k, v) ∈ kw)...)
+        three = merge(s.run, Dict("stage" => [stage("static"; lstps=2), stage("dynamic"; t_end=0.1, dt=0.05),
+                                              stage("quasi-static"; t_end=0.1, dt=0.05)]))
         dc = Case(l, Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides,
-                                options=merge(s.options, Dict("plot" => Dict("status" => "off"))), run))
+                                options=merge(s.options, Dict("plot" => Dict("status" => "off"))), run=three))
         B, r = run_case(dc)
-        @test length(r.load) == 2 && r.dynamic.t[end] ≈ 0.1 && all(isfinite, r.dynamic.kinetic)
-        sc = Case(l, Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides, options=dc.settings.options,
-                                run=merge(run, Dict("analysis" => "static"))))
+        @test length(r) == 3 && length(r[1]) == 2 && r[2].t[end] ≈ 0.1 && all(isfinite, r[2].kinetic)
+        @test r[3].t[1] ≈ 0.1 && r[3].t[end] ≈ 0.2 && all(iszero, r[3].kinetic)    # time runs on; no inertia: at rest
+        run = merge(s.run, Dict("stage" => [stage("static"; lstps=2)]))
+        sc = Case(l, Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides, options=dc.settings.options, run))
         Bs, rs = run_case(sc)
-        @test rs isa AbstractVector && length(rs) == 2
+        @test only(rs) isa AbstractVector && length(only(rs)) == 2
         # recorded: the frames only, no video (what is shown is chosen after the run, video_window); the case asks
         # only what must be decided before it
         @test [f["key"] for f ∈ get_catalog()["options"] if startswith(f["key"], "plot.")] == ["plot.status", "plot.every"]
-        rc = Case(l, Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides, options=s.options,
-                                run=merge(run, Dict("analysis" => "static"))))
+        rc = Case(l, Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides, options=s.options, run))
         dir = mktempdir()
         cd(() -> run_case(rc), dir)
         @test readdir(joinpath(dir, "run")) == ["frames.jld2"] && length(load_frames(joinpath(dir, "run", "frames.jld2"))) == 3

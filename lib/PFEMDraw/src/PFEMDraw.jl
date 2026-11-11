@@ -25,7 +25,7 @@ export AbstractShape, Polygon, Block, Ball, Region, Spot, Zone, inside, inpolygo
 export Layout, Settings, save_layout, load_layout, save_settings, load_settings, Case, save_case, load_case
 export Field, Catalog, read_catalog, write_catalog, draw, assign
 export zone_at, zone_index, property, points, group_members, boundary_vertices, Partition, partition, zone_areas, write_geo
-export MeshPage, BoundariesPage                              # PFEM
+export MeshPage, BoundariesPage, WorkflowPage                # PFEM
 
 include("shapes.jl")
 include("layout.jl")
@@ -46,6 +46,7 @@ include("pages/options/options.jl")
 include("pages/create/create.jl")
 include("pages/mesh/mesh.jl")                                # PFEM: the Mesh page
 include("pages/boundaries/boundaries.jl")                    # PFEM: the Boundaries page
+include("pages/workflow/workflow.jl")                        # PFEM: the Workflow page
 include("window/window.jl")
 include("draw.jl")
 

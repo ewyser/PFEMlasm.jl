@@ -5,6 +5,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import jlqml
+import "../options"
 
 Item {
     id: page
@@ -23,6 +24,7 @@ Item {
                     onActivated: (i) => page.frame.act(() => Julia.set_side(modelData.side, i)) } } }
         Label { text: "A side holds the nodes lying on it; a group replaces that for its nodes."
             opacity: 0.6; wrapMode: Text.WordWrap; Layout.fillWidth: true; visible: page.d.sidekinds.length > 0 && page.d.kinds.length > 0 }
+        OptionGroups { frame: page.frame; groups: page.d.options; Layout.fillWidth: true; visible: page.d.options.length > 0 }   // the catalog's boundary options
         // the mesh: generated here or on the Mesh page
         Label { text: "Nodes"; font.bold: true; Layout.topMargin: 8 }
         RowLayout { visible: !page.d.ready; Layout.fillWidth: true
@@ -46,6 +48,7 @@ Item {
                         if (modelData.shape === "square") c.fillRect(3, 3, 10, 10)
                         else if (modelData.shape === "vbar") { c.beginPath(); c.moveTo(8, 1); c.lineTo(8, 15); c.stroke() }
                         else if (modelData.shape === "hbar") { c.beginPath(); c.moveTo(1, 8); c.lineTo(15, 8); c.stroke() }
+                        else if (modelData.shape === "diamond") { c.beginPath(); c.moveTo(8, 2); c.lineTo(14, 8); c.lineTo(8, 14); c.lineTo(2, 8); c.closePath(); c.fill() }
                         else { c.lineWidth = 2; c.beginPath(); c.arc(8, 8, 5, 0, 2*Math.PI); c.stroke() } } }
                 Label { text: modelData.text; Layout.fillWidth: true } } }
         Label { text: page.d.error; color: "firebrick"; visible: page.d.error !== ""; wrapMode: Text.WordWrap; Layout.fillWidth: true }

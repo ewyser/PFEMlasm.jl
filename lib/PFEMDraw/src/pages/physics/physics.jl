@@ -1,5 +1,6 @@
 # Copied from EasyDraw.jl @ 7cca3ad : src/pages/physics/physics.jl; EasyDraw renamed PFEMDraw, changes marked "PFEM:"
-# The Physics page: the values assigned to the geometry: each zone's (the selected one's), their defaults, a boundary
+# The Physics page: the values assigned to the geometry (PFEM: first the catalog's options of page "physics", e.g. which
+# physics the problem has and their constants): each zone's (the selected one's), their defaults, a boundary
 # kind per side (PFEM: unless the window has a Boundaries page, which has them). Its canvas selects a zone; its undo is the values'. The shapes are the Layout page's, or the layout's
 # when the window only assigns (`assign`).
 
@@ -32,7 +33,7 @@ function page_json(::PhysicsPage, e)
     isempty(kinds) && !apart && push!(notes, "This catalog has no boundary kinds.")
     isempty(g.regions) && !isempty(c.zone) && push!(notes, drawn ? "No zones yet: draw them on Layout." : "The layout has no zones.")
     return (; zones=(; names=zone_names(g), selected=qml_index(i == 0 ? nothing : i), color=i == 0 ? "" : zone_color(i)),
-              props, kinds, bcs, note=join(notes, " "))
+              props, kinds, bcs, note=join(notes, " "), options=option_groups(v, "physics"))   # PFEM: the catalog's physics options
 end
 
 function page_calls(::PhysicsPage)

@@ -1,7 +1,7 @@
 # Terzaghi's 1D consolidation as a case: a saturated column 1 × 10 m, elastic (E = 10 MPa, ν = 0: M = E), porosity 0.3,
 # hydraulic conductivity 1e-5 m/s, real water (Kw = 2.2 GPa: Skempton's B = 0.9986), loaded at t = 0⁺ by q = 10 kPa on
 # its top (a traction group, consistent nodal forces), the top drained (hydro.drained), the base fixed and impermeable,
-# the sides rollers, no gravity. Consolidation analysis (consolidate!: displacement, total and pore pressure, Duretz et
+# the sides rollers, no gravity. One quasi-static stage of this hydro-mechanical problem: consolidation (consolidate!: displacement, total and pore pressure, Duretz et
 # al. 2026 §7.2) to T = cv t/H² ≈ 1 (9823.0 s, cv = k/[γw (n/Kw + 1/M)]) in 100 steps. T7 (P2+, total pressure
 # P1disc, pore pressure P1 on the vertices). Its series solution: dump/hydro/terzaghi_fig.jl. SI units. PFEMlasm's tests
 # read this file (test/runtests.jl).
@@ -41,11 +41,12 @@ every = 491.0
 
 [settings.run]
 G = 0.0
-analysis = "consolidation"
+
+[[settings.run.stage]]            # a saturated, mechanical problem in time without inertia: consolidation
+analysis = "quasi-static"
 dt = 98.0
 ramp = 0.0
 t_end = 9823.0
-
 [settings.sides]
 bottom = "fixed"
 left = "roller"

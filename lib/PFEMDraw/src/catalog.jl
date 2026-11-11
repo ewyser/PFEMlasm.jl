@@ -15,15 +15,19 @@ One entry of a [`Catalog`](@ref): a zone property, an option or a run setting, a
 - `scale::Float64`: for a zone property, the factor the window shows its value with (`1e-3` shows pascals as
   kilopascals); the layout keeps the value as given.
 - `min::Union{Nothing,Float64}`: for an option or a run setting, the smallest number the window accepts.
-- `show_if::Dict{String,Vector{Any}}`: for a zone property or a run setting, show the field only while each of these
-  options or run settings has one of the listed values. Options are always listed.
+- `show_if::Vector{Dict{String,Vector{Any}}}`: show the field only while one of these conditions holds (PFEM: several,
+  any of them; given as one `Dict` or a vector of them), a condition holding while each of its options or run settings
+  (for a stage's field, the stage's own values first) has one of the listed values; none: always shown.
 - `names::Vector{String}`: the names the window shows for `values`, one per value; none to show the values.
+- `page::String` (PFEM): for an option, the page showing it: `"options"` (the default), `"physics"` or `"boundaries"`.
 
 # Constructors
-    Field(key, kind=:numeric; label=key, values=[], default=nothing, scale=1, min=nothing, show_if=Dict(), names=[])
+    Field(key, kind=:numeric; label=key, values=[], default=nothing, scale=1, min=nothing, show_if=Dict(), names=[],
+          page="options")
 
 # Throws
-- `ArgumentError`: when `kind` is not one of the four, or `names` does not have one name per value.
+- `ArgumentError`: when `kind` is not one of the four, `names` does not have one name per value, or `page` is not one
+  of the three.
 
 # Examples
 ```jldoctest
@@ -41,17 +45,25 @@ struct Field
     default :: Any
     scale   :: Float64
     min     :: Union{Nothing,Float64}
-    show_if :: Dict{String,Vector{Any}}
+    show_if :: Vector{Dict{String,Vector{Any}}}              # PFEM: any of these conditions
     names   :: Vector{String}
+    page    :: String                                         # PFEM
 end
 function Field(key::AbstractString, kind::Symbol=:numeric; label=key, values=[], default=nothing, scale=1.0, min=nothing,
-               show_if=Dict{String,Vector{Any}}(), names=String[])
+               show_if=Dict{String,Vector{Any}}(), names=String[], page="options")
     kinds = (:menu, :numeric, :integer, :list)
     kind ∈ kinds || throw(ArgumentError("field $key: kind = $kind is not one of $(kinds)"))
     isempty(names) || length(names) == length(values) || throw(ArgumentError("field $key: one name per value"))
+    pages = ("options", "physics", "boundaries")
+    page ∈ pages || throw(ArgumentError("field $key: page = $page is not one of $(pages)"))
+    condition(c) = Dict{String,Vector{Any}}(String(k) => collect(Any, v) for (k, v) ∈ c)
+    conditions = show_if isa AbstractDict ? (isempty(show_if) ? [] : [show_if]) : show_if
     return Field(String(key), kind, String(label), collect(Any, values), default, Float64(scale),
-                 isnothing(min) ? nothing : Float64(min), Dict{String,Vector{Any}}(String(k) => collect(Any, v) for (k, v) ∈ show_if),
-                 String.(names))
+                 isnothing(min) ? nothing : Float64(min), condition.(conditions), String.(names), String(page))
+end
+# whether field `f` is shown, `value(key)` the current value of an option or run setting: one of its conditions holds
+function meets(f::Field, value)
+    return isempty(f.show_if) || any(c -> all(((k, vs),) -> value(k) ∈ vs, c), f.show_if)
 end
 
 """
@@ -68,13 +80,15 @@ step.
 - `side::String`: the default kind, the first one unless given.
 - `options::Vector{Field}`: the options, shown on pages by the first part of their keys.
 - `run::Vector{Field}`: the run settings.
+- `stage::Vector{Field}`: the settings of one stage of the run (PFEM), the run's stages a list of them
+  (`settings.run["stage"]`, edited on the Workflow page); none: no stages.
 - `groups::Vector{String}`: the kinds a group of picked nodes may be (PFEM); none: the Mesh page picks no nodes.
 - `group_fields::Vector{Field}`: the values a group may set (PFEM), each shown for the kinds its `show_if` lists under
   `"kind"` (`Field("ux"; show_if=Dict("kind" => ["displacement"]))`); a blank value is not set.
 - `group_colors::Vector{String}`: the colour each group kind is drawn in, or none.
 
 # Constructors
-    Catalog(; zone=[], boundary=[], colors=[], side="", options=[], run=[], groups=[], group_colors=[], group_fields=[])
+    Catalog(; zone=[], boundary=[], colors=[], side="", options=[], run=[], stage=[], groups=[], group_colors=[], group_fields=[])
     Catalog(dict)   # plain data shaped like the catalog's TOML (write_catalog), so a host builds no PFEMDraw type
     Catalog(file)   # that TOML file, as read_catalog
 
@@ -99,18 +113,19 @@ struct Catalog
     side     :: String
     options  :: Vector{Field}
     run      :: Vector{Field}
+    stage    :: Vector{Field}                                # PFEM
     groups       :: Vector{String}                           # PFEM
     group_colors :: Vector{String}
     group_fields :: Vector{Field}
 end
-function Catalog(; zone=Field[], boundary=String[], colors=String[], side="", options=Field[], run=Field[], groups=String[],
-                   group_colors=String[], group_fields=Field[])
+function Catalog(; zone=Field[], boundary=String[], colors=String[], side="", options=Field[], run=Field[], stage=Field[],
+                   groups=String[], group_colors=String[], group_fields=Field[])
     length(colors) ∈ (0, length(boundary)) || throw(ArgumentError("a colour per boundary kind, or none"))
     length(group_colors) ∈ (0, length(groups)) || throw(ArgumentError("a colour per group kind, or none"))
     side = isempty(side) && !isempty(boundary) ? first(boundary) : String(side)
     isempty(boundary) || side ∈ boundary || throw(ArgumentError("the default side \"$side\" is not one of $(boundary)"))
     return Catalog(collect(Field, zone), String.(boundary), String.(colors), side, collect(Field, options), collect(Field, run),
-                   String.(groups), String.(group_colors), collect(Field, group_fields))
+                   collect(Field, stage), String.(groups), String.(group_colors), collect(Field, group_fields))
 end
 Catalog(c::Catalog) = c
 Catalog(file::AbstractString) = read_catalog(file)
@@ -118,12 +133,15 @@ function Catalog(d::AbstractDict)
     b = get(d, "boundary", Dict{String,Any}())
     g = get(d, "group", Dict{String,Any}())
     return Catalog(; zone=parse_field.(get(d, "zone", [])), options=parse_field.(get(d, "options", [])), run=parse_field.(get(d, "run", [])),
+                     stage=parse_field.(get(d, "stage", [])),
                      boundary=get(b, "kinds", String[]), colors=get(b, "colors", String[]), side=get(b, "default", ""),
                      groups=get(g, "kinds", String[]), group_colors=get(g, "colors", String[]),
                      group_fields=parse_field.(get(g, "fields", [])))
 end
-"The pages of a catalog's options: the first parts of their keys, in the catalog's order."
-sections(c::Catalog) = unique(first(split(f.key, ".")) for f ∈ c.options)
+"The sections of a catalog's options (on `page`, PFEM): the first parts of their keys, in the catalog's order."
+function sections(c::Catalog, page=nothing)
+    return unique(first(split(f.key, ".")) for f ∈ c.options if isnothing(page) || f.page == page)
+end
 "The field of `fields` with this key."
 function field(fields, key)
     i = findfirst(f -> f.key == key, fields)
@@ -190,15 +208,16 @@ function field_dict(f::Field)
     isempty(f.values) || (d["values"] = f.values)
     isnothing(f.default) || (d["default"] = f.default)
     isnothing(f.min) || (d["min"] = f.min)
-    isempty(f.show_if) || (d["show_if"] = f.show_if)
+    isempty(f.show_if) || (d["show_if"] = length(f.show_if) == 1 ? only(f.show_if) : f.show_if)
     isempty(f.names) || (d["names"] = f.names)
+    f.page == "options" || (d["page"] = f.page)
     return d
 end
 function parse_field(d::AbstractDict)
     haskey(d, "key") || throw(ArgumentError("a catalog field needs a key"))
     return Field(d["key"], Symbol(get(d, "kind", "numeric")); label=get(d, "label", d["key"]), values=get(d, "values", []),
                  default=get(d, "default", nothing), scale=get(d, "scale", 1.0), min=get(d, "min", nothing),
-                 show_if=get(d, "show_if", Dict()), names=get(d, "names", String[]))
+                 show_if=get(d, "show_if", Dict()), names=get(d, "names", String[]), page=get(d, "page", "options"))
 end
 """
     write_catalog(file, catalog) -> file
@@ -207,8 +226,9 @@ Write `catalog` (a [`Catalog`](@ref), or a `Dict` shaped like one) to `file` as 
 
 - `[boundary]`: `kinds`, `colors` and `default`;
 - `[group]` (PFEM): `kinds`, `colors` and `[[group.fields]]`, a table per field as below;
-- one `[[zone]]`, `[[options]]` or `[[run]]` table per field: `key`, `kind`, `label`, `values`, `default`, `scale`,
-  `min`, `show_if`, `names`, all but `key` optional when written by hand.
+- one `[[zone]]`, `[[options]]`, `[[run]]` or `[[stage]]` (PFEM) table per field: `key`, `kind`, `label`, `values`,
+  `default`, `scale`, `min`, `show_if` (a table, or an array of tables: any of them), `names`, `page` (PFEM), all but
+  `key` optional when written by hand.
 
 # Examples
 ```jldoctest
@@ -225,6 +245,7 @@ See also [`read_catalog`](@ref).
 function write_catalog(file::AbstractString, catalog)
     c = Catalog(catalog)
     d = Dict{String,Any}("zone" => field_dict.(c.zone), "options" => field_dict.(c.options), "run" => field_dict.(c.run))
+    isempty(c.stage) || (d["stage"] = field_dict.(c.stage))
     isempty(c.boundary) || (d["boundary"] = Dict{String,Any}("kinds" => c.boundary, "colors" => c.colors, "default" => c.side))
     if !isempty(c.groups)
         d["group"] = Dict{String,Any}("kinds" => c.groups, "colors" => c.group_colors)

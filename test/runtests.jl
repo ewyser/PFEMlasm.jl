@@ -695,4 +695,33 @@ const P = PFEMlasm
         @test_throws PanicError PFEMlasm.dyrel2!([SVector(0.0, 0.0)], [0.0], grow, similar(dg), [0.0], dg, [1.0], 1.0,
                                                  1.0, 1.0, 1.0; tol=1e-9, itmax=100)
     end
+    @testset "unsaturated: retention models and Liakopoulos's drainage (Liu et al. 2024, §4.3)" begin
+        @test saturation(Saturated(), -1e4) == 1 && relative_conductivity(Saturated(), 0.5) == 1
+        m = Liakopoulos()                                    # Eq 60, s in Pa
+        @test saturation(m, -1e4) ≈ 1 - 1.9722e-11 * 1e4^2.4279
+        @test relative_conductivity(m, 0.95) ≈ 1 - 2.207 * 0.05^1.0121
+        @test saturation(m, 100.0) == 1
+        vg = VanGenuchten(; pref=5e4, λ=0.09)                # at s = pref: Se = 2^−λ
+        @test saturation(vg, -5e4) ≈ 2^-0.09 && relative_conductivity(vg, 1.0) ≈ 1
+        lin = LinearRetention(; av=1e-5, Smin=0.2, krs=1e-3) # Eqs 24, 26: krs at the residual suction (0.8/av)
+        @test saturation(lin, -1e4) ≈ 0.9 && saturation(lin, -1e6) == 0.2
+        @test relative_conductivity(lin, 0.2) ≈ 1e-3 && relative_conductivity(lin, 0.6) ≈ 1e-3^0.5
+        @test PFEMlasm.moisture_capacity(m, -1e4) ≈ 1.9722e-11 * 2.4279 * 1e4^1.4279 rtol=1e-6
+        # the column drains through its base: the top desaturates and settles, the water leaves the mixture
+        E, ν, ρs, ρw, n0, k = 1.3e6, 0.4, 2000.0, 1000.0, 0.2975, 4.5e-6
+        K, G = get_elastic_moduli(E, ν)
+        mesh = TriMesh(rectangle_triangles((0.1, 1.0), (2, 5))...; element=T7Element())
+        B = Body(mesh, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), (1 - n0) * ρs + n0 * ρw;
+                 fixed=x -> SVector(x[1] < 1e-9 || x[1] > 0.1 - 1e-9 || x[2] < 1e-9, x[2] < 1e-9))
+        nv = B.mesh.nv
+        fluid(dr) = B -> (d = Darcy(B.mesh; n=n0, k, retention=m); d.drained .= dr; d)
+        consolidate!(B, fluid(trues(nv)); t_end=1.0, Δt=1.0, G=9.81)
+        @test maximum(abs, B.pw) == 0
+        mass = body_mass(B)
+        consolidate!(B, fluid([x[2] < 1e-9 for x ∈ B.mesh.x[1:nv]]); t_end=600.0, Δt=120.0, G=9.81)
+        top = argmax(i -> B.mesh.x[i][2], 1:nv)
+        @test -6e3 < B.pw[top] < -2e3                        # the 1D reference: −4.2 kPa at 5 min, −5.3 at 10
+        @test saturation(m, B.pw[top]) < 1 && B.u[top][2] < 0
+        @test body_mass(B) < mass
+    end
 end

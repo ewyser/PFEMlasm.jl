@@ -310,7 +310,38 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     compress 76% in one step); `Kw = ∞` likewise; load ramped over 1e-4 s with ΔT 1e-6: 10 steps (top element
     `J = 0.65`, ~20 s each), then NaN in the displacement at step 11. **Open:** why `dyrel2!` diverges under a large
     compression within a step (a stale stiffness estimate as Hencky stiffens, or the pressure coupling); possibly the
-    same weakness as the cyclic box's stall and Terzaghi's NaN at `γ = 5M`.
+    same weakness as the cyclic box's stall and Terzaghi's NaN at `γ = 5M`. Found since (on a split-coupling branch,
+    implicit displacement and a projection for the pressure, which the user discarded once it proved conditionally
+    stable in Δt): `solve!`'s `λmax` cap was wrong under compression (fixed, Robustness above), and the 2D column
+    buckles at `J ≈ 0.5` (a dry Hencky ν = 0 skeleton stalls at `J ≈ 0.548`, near Biot's surface instability): Morris's
+    solution is 1D, so hold every node horizontally. Not yet rerun with the monolithic solver.
+  - **Unsaturated (branch `feat-hydro-unsat`, `src/solver/retention.jl`; the user asked for rainfall-driven progressive
+    failure, restricted to 2D).** Pseudo-triphasic (air at zero pressure), Liu et al. (2024, `refs/PFEM/hydromechanical/
+    1-s2.0-S004578252400269X-main.pdf`, Eqs 11, 20, 24–27, 60) and Yamaguchi et al. (2023, Landslides 20:1617, Eq 4):
+    `Darcy(…; retention)` (`Saturated()` by default, `LinearRetention`, `VanGenuchten` with Mualem's conductivity in the
+    effective saturation, `Liakopoulos`); Bishop's stress `σ' − Sw pw I` (`bishop`, in `residual!` and `pore_law`), the
+    fluid's storage `n(Sw − Swn) + n Sw Δpw/Kw` written as a difference (mass-conservative, Celia et al. 1990), the
+    skeleton's volume change weighted by `Sw`, the conductivity `k kr(Sw)`; the relaxation's diagonal adds the moisture
+    capacity at the step's start; the mixture's density follows the water gained, one step late (`gain_water!`; the
+    porosity change's water not counted, as saturated). Saturated runs bit-identical to before (a gravity column, 5
+    steps). **Liakopoulos's drainage** (`dump/unsat/liakopoulos.jl`, `liakopoulos_nz20_s1.0.png`; Lewis & Schrefler's
+    k = 4.5e-6 m/s and real water, not Liu's scaled values): against the same equations in 1D on 400 cells (small
+    strain, same time steps) pw within 29 Pa of 9.2 kPa, top settlement within 1.1% (1.54 mm at 120 min); 194 steps
+    in 4.4 min, ~2,760 DR iterations per step (2 × 20 T7). `Darcy.held`: the pressure a drained vertex is held at
+    (0 by default; an inflow's head). **The pore pressure's relaxation, unsaturated:** a van Genuchten soil with
+    `n = 12.9` (Hidano's sand) wetted at an inflow diverged within 3 DR iterations from the step-start bound (the
+    conductivity grows ~1000× as the soil wets); rebuilt at the iterate (`dyrel2!`'s `p_update`, every iteration: every
+    10 was too late), the pore pressure then ran away where the soil dried (to −1e9 Pa: the moisture capacity and
+    conductivity vanish, so did the diagonal) and inverted elements through Bishop's stress; fixed by never letting the
+    diagonal fall below its step-start value (`hydro_operator(…; floor)`). Hidano's slope: ~4–6k DR iterations, ~20 s
+    per 10 s step (h = 0.02 m, 593 T7). **Stopped (2026-11-11), status and options in `docs/unsaturated/README.md`:**
+    Hidano's slope runs to 340 s, then one crest-surface element (c = 0) reaches the cone's apex as the wetted zone
+    below swells, a vertex loses all stiffness and the relaxation drifts unconverged; options: a small cohesion as a
+    regularisation (recommended first), remeshing inside `consolidate!` with loose particles dropped, a tension
+    cut-off. Hidano et al. (2024, IJNAMG, `refs/ElastoPlasm/
+    fractional_step/`, §5.3), a 56° sand slope (c = 0, φ = 35°) standing on suction until inflow from its back wets
+    the toe (failure from ~2,400 s); Liu et al.'s §4.6 rainfall slope was set aside: their table (φ' = 0, c ≤ 17 kPa,
+    a 27 m drop at 32.5°, c/γH ≈ 0.03) cannot stand before the rain.
 
 ## Plots of a run (`get_quantities`, `plot_steps`, `record_frames`)
 

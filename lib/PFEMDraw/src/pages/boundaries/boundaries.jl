@@ -100,18 +100,31 @@ end
 """
     node_conditions(editor) -> NamedTuple or nothing
 
-The host's condition of each vertex of the generated mesh (`editor.boundary`): `(; held)`, each vertex's held
-components `(x, z)`, or `(; error)` when the host refuses the case (a group it cannot hold); `nothing` without a host
-function or a mesh. Cached until the mesh, the sides or the groups change.
+The host's condition of each vertex of the generated mesh (`editor.boundary`): `(; held, kinds)`, each vertex's held
+components `(x, z)` and (PFEM) the names of its other conditions (a heat flux, a drained node, a load: the host's
+words, drawn in the group kind's colour of that name), or `(; error)` when the host refuses the case (a group it
+cannot hold); `nothing` without a host function or a mesh. The host returns the held components alone, or a
+`(; held, kinds)`. Cached until the mesh, the sides, the groups or the options change.
 """
 function node_conditions(e)
     (isnothing(e.boundary) || !mesh_ready(e)) && return nothing
     v, m = e.values, case_mesh(e)
-    return cached!(e, :conditions, hash((objectid(m), v.groups, v.kinds, v.gvalues, v.sides))) do
-        try (; held=[(Bool(h[1]), Bool(h[2])) for h ∈ e.boundary(current_case(e), m)]) catch err
+    return cached!(e, :conditions, hash((objectid(m), v.groups, v.kinds, v.gvalues, v.sides, v.options))) do
+        try
+            r = e.boundary(current_case(e), m)
+            held = [(Bool(h[1]), Bool(h[2])) for h ∈ (r isa NamedTuple ? r.held : r)]
+            kinds = r isa NamedTuple && haskey(r, :kinds) ? [String.(collect(k)) for k ∈ r.kinds] : [String[] for _ ∈ held]
+            (; held, kinds)
+        catch err
             (; error=sprint(showerror, err))
         end
     end
+end
+# the names of the other conditions the boundary vertices have (PFEM), in the order first met, and each one's vertices
+function other_conditions(e, c)
+    bnd = mesh_boundary(e)
+    names = unique(k for n ∈ eachindex(c.kinds) if bnd[n] for k ∈ c.kinds[n])
+    return [(; name, nodes=[n for n ∈ eachindex(c.kinds) if bnd[n] && name ∈ c.kinds[n]]) for name ∈ names]
 end
 # the conditions drawn, each a symbol, a colour and its legend: a roller's bar along the component held (the reaction),
 # so that it crosses the boundary it slides along rather than vanishing into it
@@ -127,11 +140,12 @@ function boundary_marks(e)
     v, c = e.values, node_conditions(e)
     marks = if !isnothing(c) && haskey(c, :held)
         bnd = mesh_boundary(e)
-        [(; k.color, k.shape, nodes=[n for n ∈ eachindex(c.held) if bnd[n] && c.held[n] == k.held]) for k ∈ condition_kinds()]
+        [[(; k.color, k.shape, offset=0, nodes=[n for n ∈ eachindex(c.held) if bnd[n] && c.held[n] == k.held]) for k ∈ condition_kinds()];
+         [(; color=group_color(v, o.name), shape="diamond", offset=j, o.nodes) for (j, o) ∈ enumerate(other_conditions(e, c))]]
     else
-        [(; color=group_color(v, get(v.kinds, g.name, "")), shape="ring", nodes=pick_members(e, g.shape)) for g ∈ v.groups]
+        [(; color=group_color(v, get(v.kinds, g.name, "")), shape="ring", offset=0, nodes=pick_members(e, g.shape)) for g ∈ v.groups]
     end
-    isnothing(e.selection) || push!(marks, (; color="#ff8c00", shape="pick", nodes=e.selection[2]))
+    isnothing(e.selection) || push!(marks, (; color="#ff8c00", shape="pick", offset=0, nodes=e.selection[2]))
     return marks
 end
 function page_background(::BoundariesPage, e, t)
@@ -139,8 +153,8 @@ function page_background(::BoundariesPage, e, t)
     isnothing(mesh) && return nothing
     m = case_mesh(e)
     px(p) = round.(collect(t.topx(p[1], p[2])); digits=1)
-    marks = cached!(e, :marks_px, hash((objectid(m), e.view, t.box, e.values.groups, e.values.kinds, e.values.gvalues, e.values.sides, e.selection))) do
-        [(; mk.color, mk.shape, xy=isempty(mk.nodes) ? Float64[] : reduce(vcat, px.(m.vertices[mk.nodes]))) for mk ∈ boundary_marks(e)]
+    marks = cached!(e, :marks_px, hash((objectid(m), e.view, t.box, e.values.groups, e.values.kinds, e.values.gvalues, e.values.sides, e.values.options, e.selection))) do
+        [(; mk.color, mk.shape, mk.offset, xy=isempty(mk.nodes) ? Float64[] : reduce(vcat, px.(m.vertices[mk.nodes]))) for mk ∈ boundary_marks(e)]
     end
     return merge(mesh, (; vertices=Float64[], edge=Float64[], bubble=Float64[], marks))   # the edges only: the symbols stand out
 end
@@ -165,15 +179,17 @@ function page_json(::BoundariesPage, e)
     cond = node_conditions(e)
     legend = if !isnothing(cond) && haskey(cond, :held)
         bnd = mesh_boundary(e)
-        [(; k.shape, k.color, text="$(k.label): $(count(n -> bnd[n] && cond.held[n] == k.held, eachindex(cond.held)))")
-         for k ∈ condition_kinds()]
+        [[(; k.shape, k.color, text="$(k.label): $(count(n -> bnd[n] && cond.held[n] == k.held, eachindex(cond.held)))")
+          for k ∈ condition_kinds()];
+         [(; shape="diamond", color=group_color(v, o.name), text="$(o.name): $(length(o.nodes))") for o ∈ other_conditions(e, cond)]]
     else
         []
     end
     error = !isnothing(cond) && haskey(cond, :error) ? cond.error : ""
     picked = isnothing(e.selection) ? 0 : length(e.selection[2])
     return (; sidekinds=c.boundary, sides, state, ready=state == "ready", info=state == "ready" ? "" : info,
-              kinds=c.groups, groups, pick, picked, lasso=e.pickmode == :lasso, legend, error, job=job_json(e))
+              kinds=c.groups, groups, pick, picked, lasso=e.pickmode == :lasso, legend, error, job=job_json(e),
+              options=option_groups(v, "boundaries"))                # PFEM: the catalog's options of page "boundaries"
 end
 
 function page_calls(::BoundariesPage)

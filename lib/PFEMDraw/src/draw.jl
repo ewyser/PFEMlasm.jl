@@ -9,7 +9,8 @@ Open the drawing window and wait until it closes. Its pages follow what it is gi
 - a **layout** (or a new domain): **Layout** (the domain and the zones drawn on it) and **Create**; it returns the
   layout drawn;
 - a **case** (a layout with its settings): **Layout**, **Physics** (each zone's values, their defaults, the boundary
-  kinds), **Options** and **Create**, with what `catalog` offers; it returns the case.
+  kinds; PFEM: the catalog's options of page `"physics"` first), **Options**, **Workflow** (PFEM: the run's stages,
+  when the catalog has stage fields) and **Create**, with what `catalog` offers; it returns the case.
 
 It returns `nothing` after **Cancel** or when the window is closed. To assign other values to a case's layout without
 changing it, see [`assign`](@ref). See [Drawing in the window](@ref). The first window of a session takes about
@@ -59,8 +60,9 @@ end
 function draw(c::Case; catalog, check::Function=c -> default_check(c.layout), save::Function=default_save,
               load::Function=load_case, mesh=nothing, element=nothing, boundary=nothing, title::AbstractString="PFEMDraw",
               shots=nothing, startdir=pwd())
-    pages = isnothing(mesh) ? [LayoutPage(), PhysicsPage(), OptionsPage(), CreatePage()] :   # PFEM: Mesh and Boundaries, with a mesh
-                              [LayoutPage(), PhysicsPage(), MeshPage(), BoundariesPage(), OptionsPage(), CreatePage()]
+    flow  = isempty(Catalog(catalog).stage) ? AbstractPage[] : AbstractPage[WorkflowPage()]   # PFEM: with stage fields, the Workflow page
+    pages = isnothing(mesh) ? [LayoutPage(); PhysicsPage(); OptionsPage(); flow; CreatePage()] :   # PFEM: Mesh and Boundaries, with a mesh
+                              [LayoutPage(); PhysicsPage(); MeshPage(); BoundariesPage(); OptionsPage(); flow; CreatePage()]
     e = Editor(c; pages, catalog, check, save, load, mesh, element, boundary, title)
     window(e; shots, startdir)
     return e.result
@@ -69,8 +71,8 @@ end
 """
     assign(case::Case; catalog, check, save, load, title="PFEMDraw", shots=nothing, startdir=pwd()) -> Case or nothing
 
-Open the window on a case's settings, its layout shown but not edited: the pages **Physics**, **Options** and
-**Create**, with what `catalog` offers. It returns the case with the settings assigned, or `nothing` after **Cancel**
+Open the window on a case's settings, its layout shown but not edited: the pages **Physics**, **Options**, **Workflow**
+(with stage fields) and **Create**, with what `catalog` offers. It returns the case with the settings assigned, or `nothing` after **Cancel**
 or when the window is closed. For another set of values on the same geometry: `assign(Case(layout); catalog)`.
 
 The arguments are [`draw`](@ref)'s for a case; `load(file)` returns a case whose settings are taken (by default
@@ -84,7 +86,8 @@ soft = assign(Case(load_layout("slope_layout.toml")); catalog="catalog.toml")
 function assign(c::Case; catalog, check::Function=c -> default_check(c.layout), save::Function=default_save,
                 load::Function=file -> Case(c.layout, load_settings(file)), title::AbstractString="PFEMDraw", shots=nothing,
                 startdir=pwd())
-    e = Editor(c; pages=[PhysicsPage(), OptionsPage(), CreatePage()], catalog, check, save, load, title)
+    flow = isempty(Catalog(catalog).stage) ? AbstractPage[] : AbstractPage[WorkflowPage()]
+    e = Editor(c; pages=[PhysicsPage(); OptionsPage(); flow; CreatePage()], catalog, check, save, load, title)
     window(e; shots, startdir)
     return e.result
 end

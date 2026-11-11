@@ -40,8 +40,10 @@ status = "off"
 
 [settings.run]
 G = 10.0
-lstps = 50
 
+[[settings.run.stage]]
+analysis = "static"
+lstps = 50
 [settings.sides]
 bottom = "free"
 left = "free"

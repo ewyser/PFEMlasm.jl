@@ -256,10 +256,11 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     recorded before do not load), quantity `pw` (`pore_at_points`). `consolidate!(B, fluid; …)` takes a `Darcy` or a
     function of the body returning one each step, uses `B.pw`, calls `after(B, (; step, t))` (so `record_frames`
     works), takes `plastic` (the return map on the effective stress; Popov's trial-pressure scheme puts the plastic
-    volume change into the fluid balance through the trial total pressure). Catalog: options `hydro.status` (`pore
+    volume change into the fluid balance through the trial total pressure). Catalog (keys `hydraulic.*` since `feat-workflow-stages`): options `hydro.status` (`pore
     water`), `hydro.drained` (sides), `hydro.Kw` [Pa], `hydro.rho_w`; zone properties `n0`, `kw` [m/s] (shown with hydro
     on); with hydro on a zone's `rho0` is the **grains'** density, the body's the mixture's `(1 − n₀)ρs + n₀ρw`; run
-    `analysis = "consolidation"` (`t_end`, `dt`, `ramp`; `lstps` hidden), `run_case` → `run_consolidation`;
+    `analysis = "consolidation"` (`t_end`, `dt`, `ramp`; `lstps` hidden), `run_case` → `run_consolidation` (since
+    `feat-workflow-stages`: a quasi-static or dynamic stage of an HM problem, `stage_consolidation`, see "Physics and stages");
     `case_fluid(case)` (porosity `1 − (1 − n₀)/J`, conductivity by zone, drained sides and groups, all at the points'
     **initial** positions `x − u`: at the current ones a settled column's top was no longer on its drained side and
     stopped draining after one step, `|pw − series|` 90%); `check_case`: hydro needs T7/T7straight and a consolidation,
@@ -574,7 +575,7 @@ starts from a geometry that is not the one equilibrium was found on — a candid
 - A case is PFEMDraw's `Case` (a `Layout`: domain, grid, zones; and `Settings`: zone values, sides, options, run),
   re-exported. PFEMlasm gives it meaning: `get_catalog()` (zone `E`, `nu`, `rho0`, `c0`, `phi`; sides `free`/`roller`/
   `fixed`; options `mesh.element`, `mesh.alpha`, `mesh.remesh`, `material.law`, `material.behaviour`,
-  `material.model`, `solver.formulation`, `solver.gamma`, `plot.*`; run `analysis`, `G`, `lstps`, and for a dynamic analysis `t_end`, `dt`), `case_option`, `case_mesh`
+  `material.model`, `solver.formulation`, `solver.gamma`, `plot.*`; run `G` and the stages, see "Physics and stages"), `case_option`, `case_mesh`
   (PFEMDraw's `partition` of the zones as constraints of a Delaunay triangulation, refined by DelaunayTriangulation.jl's
   `refine!` with a per-zone area bound and angles ≥ 25°, seeded; a stated choice), `case_body`, `run_case`,
   `check_case`, `block_case()` (§4.3).
@@ -866,7 +867,46 @@ is, where needed.
   legend counts each. A side change no longer makes the mesh stale (`case_key(e; sides=false)` for the mesh). Tabs
   sized to their labels (six pages cut them). Checked offscreen and natively (cocoa, dark mode):
   `dump/groups/shots_boundaries.jl`.
-- **Static or dynamic analysis** (asked for, run setting `analysis`): `static`, the load steps (`load!`); `dynamic`, the
+- **Physics and stages** (branch `feat-workflow-stages` off `feat-hydro-thermo`, 2026-11-11; asked for: "a problem is a
+  mechanical, thermal or hydro one; then it is solved in one or more stages, static or dynamic", the user to compose
+  them, and options grouped by meaning). Replaces the run setting `analysis` (below), whose names hid stages
+  (`dynamic` = elastic load steps, then dynamics).
+  - **The problem's physics** (`case_physics`: letters in the usual order, `M`, `TM`, `HM`, `THM`, `T`, `H`): options
+    `mechanical.status` (new, default on; off: a rigid body), `thermal.status`, `hydraulic.status` (renamed from
+    `hydro.*`, `mechanics.*`, the user's choice of the THM words; `check_case` refuses the old sections). The **Physics
+    page** (asked for: "the Zone, and then Mechanical, Thermal and Hydraulic subsections, that can be simply checked or
+    not, with physics unrolling when checked"): the zone and its shared values (ρ₀, n₀: always shown, the user's
+    choice), then the catalog's `sections`, each a check box (its `*.status`) unrolling its options (`material.*` under
+    Mechanical) and the zone's values of that section (a field's `section`). Which physics may be on together is the
+    solvers' (the user: "define possible combination at the solver level, not the interface"):
+    `physics_combinations()` derives them from `get_stage_solvers()`, the catalog carries them (`combinations`), the
+    page refuses a switch to another set with a message (THM today). `hydraulic.drained` on the **Boundaries page**.
+    Options keeps the numerics (`mesh.*`, `solver.*`, `plot.*`).
+  - **Stages** (`settings.run["stage"]`, TOML `[[settings.run.stage]]`; `case_stages`, `stage_option`), run in order on
+    one body, time running on across stages in time; each an `analysis`: `static` (load steps, no time: T and `pw`
+    unchanged), `quasi-static` (in time, every physics evolves, no inertia), `dynamic` (with inertia); `elastic`
+    (plasticity off for the stage, the slump's start), `lstps`, `t_end`, `dt`, `ramp`. None written: one static stage.
+    `run.G` stays case-wide. Edited on the window's **Workflow page** (add, remove, move).
+  - **`get_stage_solvers()`**, `(physics, analysis)` → a runner `(case, B, stage, t, ctx; kwargs…) -> (result, t)`:
+    M static `load!`, quasi-static/dynamic `run!(inertia)`; TM the same (static with T frozen, in time
+    `run!(thermal)`); T quasi-static `heat!`; HM quasi-static/dynamic `consolidate!(dynamic)` (first stage only: it
+    applies its load from rest; not checked from a loaded state); H quasi-static `darcy!` (wired, untested). Anything
+    else `check_case` names as "not yet" (THM, static HM, static T or H: "nothing evolves"). `run_case` runs
+    `check_case` first (throws on an error), returns `(B, results)`, one result per stage; `kwargs` go to every
+    stage's solver.
+  - `check_case` refuses the old `run.analysis` (not silently ignored); every case in `test/case/` and `block_case`/
+    `slump_case` rewritten; `boundary_preview` returns `(; held, kinds)`, the other conditions (force, traction,
+    temperature, convection, drained) drawn as diamonds on the Boundaries page.
+  - PFEMDraw: a catalog `Field` has a `page` (`options`/`physics`/`boundaries`) and a `section`; the catalog has
+    `sections` (`key`, `label`, `switch`) and `combinations`; `switch_section!`; `show_if` may list several
+    conditions, any of them (`meets`); the catalog's `stage` fields; `Values`' stage edits (like the run settings,
+    not undo steps); option rows shared by three pages (`option_groups`, `OptionGroups.qml`, the row calls moved to
+    `frame_calls`); option rows follow their `show_if` (they were always listed).
+  - Verified: the old analyses run as stages (`dump/workflow/regress.jl old|new|compare`, `-t 1`: every case and
+    each old kind incl. heat, thermal, consolidation): all 11 runs bit-identical (every state array) with equal DR
+    iteration counts; suite 265/265; PFEMDraw's tests; the pages
+    offscreen (`dump/workflow/shots.jl`, `shots/`). Not done: frames tagged with their stage (`Frame` unchanged).
+- **Static or dynamic analysis** (superseded by "Physics and stages" above; asked for, run setting `analysis`): `static`, the load steps (`load!`); `dynamic`, the
   load steps elastic, then `run!` from that state for `t_end` from `Δt = dt` (also the largest), adaptive, `limit =
   :strain`, `β = 0.05`, plastic as `material.behaviour` (the plastic slump's recipe; the user chose starting from the
   static state). `run_case` returns `(B, its)` or `(B, (; load, dynamic))`; `plot_steps` titles and names time steps

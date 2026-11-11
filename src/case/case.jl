@@ -77,12 +77,13 @@ function get_catalog()
                         "show_if" => Dict("thermal.sfcc" => ["vanGenuchten"])),
                    Dict("key" => "kw", "section" => "hydraulic", "label" => "k [m/s]", "default" => 1.0e-5, "min" => 0.0)],
         "boundary" => Dict("kinds" => ["free", "roller", "fixed"], "colors" => ["#cccccc", "#4682b4", "#b22222"], "default" => "free"),
-        "group" => Dict("kinds" => get_group_kinds(), "colors" => ["#cccccc", "#4682b4", "#b22222", "#2e8b57", "#d2691e", "#8b4513", "#1e90ff", "#ff8c00", "#9932cc"],
+        "group" => Dict("kinds" => get_group_kinds(), "colors" => ["#cccccc", "#4682b4", "#b22222", "#2e8b57", "#d2691e", "#8b4513", "#1e90ff", "#00008b", "#ff8c00", "#9932cc"],
                         "fields" => [[Dict("key" => k, "label" => "$k [m]", "show_if" => Dict("kind" => ["displacement"])) for k ∈ ("ux", "uz")];
                                      [Dict("key" => k, "label" => "$k [kN/m]", "scale" => 1.0e-3, "show_if" => Dict("kind" => ["force"]))
                                       for k ∈ ("fx", "fz")];
                                      [Dict("key" => k, "label" => "$k [kPa]", "scale" => 1.0e-3, "show_if" => Dict("kind" => ["traction"]))
                                       for k ∈ ("tx", "tz")];
+                                     [Dict("key" => "p", "label" => "p [kPa]", "scale" => 1.0e-3, "show_if" => Dict("kind" => ["pressure"]))];
                                      [Dict("key" => "T", "label" => "T [°C]", "show_if" => Dict("kind" => ["temperature"])),
                                       Dict("key" => "h", "label" => "h [W/(m² K)]", "show_if" => Dict("kind" => ["convection"])),
                                       Dict("key" => "Ta", "label" => "Tₐ [°C]", "show_if" => Dict("kind" => ["convection"]))]]),
@@ -132,6 +133,9 @@ function get_catalog()
                       Dict("key" => "hydraulic.drained", "label" => "drained sides", "kind" => "list", "values" => ["left", "right", "bottom", "top"],
                            "default" => String[], "page" => "boundaries", "show_if" => wet),
                       Dict("key" => "hydraulic.Kw", "section" => "hydraulic", "label" => "Kw [Pa]", "values" => [2.2e9], "default" => 2.2e9, "min" => 0.0, "page" => "physics"),
+                      Dict("key" => "hydraulic.impedance", "section" => "hydraulic", "label" => "ice impedance Ω (Eq B16)",
+                           "values" => [0.0, 50.0], "default" => 0.0, "min" => 0.0, "page" => "physics",
+                           "show_if" => Dict("thermal.status" => ["on"])),
                       Dict("key" => "hydraulic.rho_w", "section" => "hydraulic", "label" => "ρw [kg/m³]", "values" => [1000.0], "default" => 1000.0, "min" => 0.0, "page" => "physics"),
                       Dict("key" => "plot.status", "label" => "record", "kind" => "menu", "values" => ["on", "off"], "default" => "on"),
                       Dict("key" => "plot.every", "label" => "frame every [s]", "values" => [0.05, 0.1, 0.25], "default" => 0.1, "min" => 0.0)],
@@ -278,7 +282,8 @@ values at full load, `load!` applying them in proportion to the load (a blank on
 force `fx`, `fz` [N/m, per unit thickness] (the group's values) on the group at full load, shared equally by its nodes
 (`node_force`), applied likewise; it holds nothing, so its nodes keep what the sides give them; `traction`: a
 distributed dead load `tx`, `tz` [Pa] on the group's boundary edges, as consistent nodal forces (`node_force`), holding
-nothing either; `drained` (saturated cases, `hydraulic.status`): its nodes' pore pressure held at zero (`case_fluid`), the
+nothing either; `drained` (saturated cases, `hydraulic.status`): its nodes' pore pressure held at zero (`case_fluid`); `pressure`
+likewise, held at its value `p` [Pa] (an inflow's head; shown in kPa); for both the
 skeleton's conditions left to the sides. A group replaces what the
 sides give its nodes (`node_fixed`), so a `free` group releases nodes on a held side. Thermal kinds (`case_thermal`):
 `temperature`, the group's nodes held at the temperature `T` [°C], and `convection`, the boundary edges between the
@@ -286,7 +291,7 @@ group's nodes exchanging heat with the ambient temperature `Ta` [°C] through th
 2024, Eq 24); they hold no displacement and leave the sides' and other groups' conditions as they are.
 """
 function get_group_kinds()
-    return ["free", "roller", "fixed", "displacement", "force", "traction", "drained", "temperature", "convection"]
+    return ["free", "roller", "fixed", "displacement", "force", "traction", "drained", "pressure", "temperature", "convection"]
 end
 
 """
@@ -328,7 +333,7 @@ function case_groups(case::Case, xv, tri)
         kind ∈ thermal_group_kinds() && continue              # thermal only: case_thermal's
         j += 1
         ks = PFEMDraw.group_members(g.shape, xv, bnd; tol)
-        h = kind ∈ ("free", "force", "traction", "drained") ? SVector(false, false) : SVector(true, true)
+        h = kind ∈ ("free", "force", "traction", "drained", "pressure") ? SVector(false, false) : SVector(true, true)
         s = SVector(0.0, 0.0)
         f = SVector(0.0, 0.0)
         if kind ∈ ("force", "traction")                     # a dead load: nothing held, the sides' kept
@@ -358,7 +363,7 @@ function case_groups(case::Case, xv, tri)
         push!(shift, s)
         push!(force, f)
         push!(traction, kind == "traction")
-        kind == "drained" && continue                        # a hydraulic condition only: no member, the sides kept
+        kind ∈ ("drained", "pressure") && continue           # a hydraulic condition only: no member, the sides kept
         for k ∈ ks
             member[k] |= one(UInt64) << (j - 1)
         end
@@ -527,8 +532,9 @@ in time (a static stage takes none). `kwargs` go to every stage's solver.
   stage's result the DR iterations of each load step.
 - `quasi-static`, `dynamic` (in time, for `t_end` seconds from `Δt = dt`, also the largest): the mechanics by `run!`
   (with inertia when dynamic; adaptive, the strain increment limited to `β = 0.05`, `limit = :strain`, the plastic
-  slump's), thermo-mechanical with the temperature (`case_thermal`); heat alone through the rigid body by `heat!`; with
-  pore water, `consolidate!` (`ramp`: the load ramped over it; the stage first, since it applies the load from rest);
+  slump's), thermo-mechanical with the temperature (`case_thermal`); heat alone through the rigid body by `heat!`;
+  heat and water through the rigid body together by `thermo_flow!` (thermal and hydraulic, no mechanics: frozen
+  soil's flow, `hydraulic.impedance`); with pore water, `consolidate!` (`ramp`: the load ramped over it; the stage first, since it applies the load from rest);
   the result `run!`'s time series or the DR iterations of each step.
 
 Plastic as `material.behaviour` says, unless the stage is `elastic` (the plastic slump's start: its static state found
@@ -631,7 +637,7 @@ function get_stage_solvers()
                 ("TM", "static") => stage_load, ("TM", "quasi-static") => stage_time, ("TM", "dynamic") => stage_time,
                 ("T", "quasi-static") => stage_heat,
                 ("HM", "quasi-static") => stage_consolidation, ("HM", "dynamic") => stage_consolidation,
-                ("H", "quasi-static") => stage_flow)
+                ("H", "quasi-static") => stage_flow, ("TH", "quasi-static") => stage_thermo_flow)
 end
 # whether the stage is plastic: the material's behaviour, unless the stage is elastic
 function stage_plastic(case, st)
@@ -677,12 +683,26 @@ function stage_flow(case, B, st, t, ctx; kwargs...)
                  after=isnothing(after) ? nothing : (pw, s) -> after(B, s), kwargs...)
     return its, t + te
 end
+# in time, heat and water through the rigid body together (thermo_flow!)
+function stage_thermo_flow(case, B, st, t, ctx; kwargs...)
+    te, dt = stage_time_span(case, st)
+    after  = shifted(ctx.after, t)
+    isnothing(after) || after(B, (; step=0, t=0.0))
+    its = thermo_flow!(B.T, B.pw, B.mesh, case_thermal(case)(B), case_fluid(case)(B);
+                       impedance=Float64(case_option(case, "hydraulic.impedance")), t_end=te, Δt=dt,
+                       g=SVector(0.0, -Float64(case_option(case, "G"))),
+                       after=isnothing(after) ? nothing : (T, pw, s) -> after(B, s), kwargs...)
+    return its, t + te
+end
 # in time, the saturated body's consolidation (consolidate!), with the mixture's inertia when dynamic: the load
-# (gravity G, the groups' forces and tractions) from rest, ramped over `ramp` seconds
+# (gravity G, the groups' forces and tractions) from rest, ramped over `ramp` seconds; its penalty consolidate!'s own
+# (`hydro_penalty`, measured for consolidation), not the mixed formulation's `solver.gamma`: with `10 G` Tang et al.'s
+# soft self-weight block (E = 100 kPa, dynamic, Kw = 2.2 GPa) reached 108 kPa at its base at 0.1 s (21 kPa theirs), then
+# NaN; the default is 10⁵ times larger there
 function stage_consolidation(case, B, st, t, ctx; kwargs...)
     te, dt = stage_time_span(case, st)
     its = consolidate!(B, case_fluid(case); t_end=te, Δt=dt, G=Float64(case_option(case, "G")),
-                       ramp=Float64(stage_option(case, st, "ramp")), plastic=stage_plastic(case, st), ctx.γ,
+                       ramp=Float64(stage_option(case, st, "ramp")), plastic=stage_plastic(case, st),
                        after=shifted(ctx.after, t), dynamic=stage_option(case, st, "analysis") == "dynamic", kwargs...)
     return its, t + te
 end
@@ -693,7 +713,8 @@ end
 The case's pore fluid as `consolidate!` takes it, a function of the body returning its `Darcy`, built at each step:
 the porosity `n = 1 − (1 − n₀)/J` (incompressible grains, clamped to [0, 1)) with each point's zone's `n0`, the
 conductivity its zone's `kw` [m/s], the water's `hydraulic.Kw` and `hydraulic.rho_w`; the drained vertices those on a side
-listed in `hydraulic.drained` and those in a `drained` group of nodes (its shape on the boundary, as `case_groups` picks).
+listed in `hydraulic.drained` and those in a `drained` group of nodes (its shape on the boundary, as `case_groups` picks),
+held at zero, and those in a `pressure` group, held at its `p` [Pa] (an inflow's head; a later group wins).
 Sides, groups and zones are found at each point's **initial** position, `x − u` (the material's, as the case
 describes it): at the current one, a column that settled 1 cm had no vertex left on its drained top, which then
 stopped draining after the first step.
@@ -703,7 +724,8 @@ function case_fluid(case::Case)
     sides  = String.(case_option(case, "hydraulic.drained"))
     L      = case.layout.L
     tol    = 1.0e-9 * maximum(L)
-    shapes = [g.shape for g ∈ case.layout.groups if get(case.settings.groups, g.name, "") == "drained"]
+    shapes = [(g.shape, kind == "drained" ? 0.0 : Float64(get(get(case.settings.group_values, g.name, Dict{String,Any}()), "p", 0.0)))
+              for g ∈ case.layout.groups for kind ∈ (get(case.settings.groups, g.name, ""),) if kind ∈ ("drained", "pressure")]
     on_side(x) = ("left" ∈ sides && x[1] < tol) || ("right" ∈ sides && x[1] > L[1] - tol) ||
                  ("bottom" ∈ sides && x[2] < tol) || ("top" ∈ sides && x[2] > L[2] - tol)
     zone(x) = max(PFEMDraw.zone_at(case, (x[1], x[2])), 1)
@@ -715,14 +737,15 @@ function case_fluid(case::Case)
         n   = [clamp(1 - (1 - zone_value(case, zone(Xq[i]), "n0")) / B.J[i], 0.0, 1 - 1e-12) for i ∈ CartesianIndices(B.J)]
         k   = [zone_value(case, zone(Xq[i]), "kw") for i ∈ CartesianIndices(B.J)]
         dr  = [on_side(X[i]) for i ∈ 1:nv]
+        hp  = zeros(nv)
         if !isempty(shapes)
             xv  = X[1:nv]
             bnd = PFEMDraw.boundary_vertices(B.mesh.e2n[1:3, :], nv)
-            for sh ∈ shapes, i ∈ PFEMDraw.group_members(sh, xv, bnd; tol)
-                dr[i] = true
+            for (sh, p) ∈ shapes, i ∈ PFEMDraw.group_members(sh, xv, bnd; tol)   # in order: a later group wins
+                dr[i], hp[i] = true, p
             end
         end
-        return Darcy{Float64}(n, k, Kw, ρw, dr)
+        return Darcy{Float64}(n, k, Kw, ρw, dr; held=hp)
     end
     return fluid
 end
@@ -781,6 +804,9 @@ function check_case(case::Case)
         end
         if kind == "temperature" && !haskey(vals, "T")
             push!(errors, "group \"$(g.name)\": a temperature group needs its temperature T")
+        end
+        if kind == "pressure" && !haskey(vals, "p")
+            push!(errors, "group \"$(g.name)\": a pressure group needs its pore pressure p")
         end
         if kind == "convection" && !(haskey(vals, "h") && haskey(vals, "Ta"))
             push!(errors, "group \"$(g.name)\": a convection group needs h and Ta")
@@ -911,7 +937,7 @@ function node_kinds(case::Case, xv, tri)
     bnd   = PFEMDraw.boundary_vertices(tri, length(xv))
     tol   = 1.0e-9 * maximum(case.layout.L)
     hot, wet = case_option(case, "thermal.status") == "on", case_option(case, "hydraulic.status") == "on"
-    shown(kind) = kind ∈ ("force", "traction") || (hot && kind ∈ thermal_group_kinds()) || (wet && kind == "drained")
+    shown(kind) = kind ∈ ("force", "traction") || (hot && kind ∈ thermal_group_kinds()) || (wet && kind ∈ ("drained", "pressure"))
     for g ∈ case.layout.groups
         kind = get(case.settings.groups, g.name, "")
         shown(kind) || continue

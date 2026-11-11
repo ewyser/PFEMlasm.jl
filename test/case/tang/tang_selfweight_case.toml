@@ -1,0 +1,51 @@
+# Tang et al. (2025) §4.4, self-weight consolidation of a soft block, the right half 2 × 2 m of a symmetric one: left
+# (symmetry) and base rollers, impermeable; top and right free and drained; gravity ramped over 0.1 s, then held; to
+# 0.5 s, dynamic, no remeshing; ρs = 2650, E = 100 kPa, ν = 0.3, n = 0.4, Kw = 2.2 GPa, k = 1e-4 m/s. Monitored
+# (Fig 19): P1 (1, 0), P2 (1, 1): this file P1 23.2 kPa at 0.1 s (theirs 21), 16.7 at 0.5 s (17.2), P2 5.6 at 0.5 s (7.0)
+# (dump/cases/tang.jl; the script's structured mesh 23.5, 16.8, 5.9, dump/tang/selfweight.jl). Δt = 2.5 ms: at 5 ms (the script's, on
+# a structured mesh) this unstructured mesh failed after 0.2 s (dump/cases/selfweight_probe.jl). SI.
+
+[domain]
+L = [2.0, 2.0]
+nel = [16, 16]
+ni = 1
+
+[settings.options.hydraulic]
+Kw = 2.2e9
+drained = ["top", "right"]
+status = "on"
+
+[settings.options.mesh]
+element = "T7"
+h = 0.125
+remesh = 0.0
+sizing = "h"
+
+[settings.options.plot]
+status = "off"
+
+[settings.run]
+G = 9.81
+
+    [[settings.run.stage]]
+    analysis = "dynamic"
+    dt = 0.0025
+    ramp = 0.1
+    t_end = 0.5
+
+[settings.sides]
+bottom = "roller"
+left = "roller"
+
+[settings.zones.soil]
+E = 100000.0
+kw = 0.0001
+n0 = 0.4
+nu = 0.3
+rho0 = 2650.0
+
+[[zone]]
+hi = [2.0, 2.0]
+lo = [0.0, 0.0]
+name = "soil"
+shape = "block"

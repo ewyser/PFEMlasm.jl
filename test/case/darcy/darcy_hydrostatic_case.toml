@@ -1,0 +1,41 @@
+# A rigid saturated column 1 × 10 m, drained at its top, under gravity: the pore pressure after one long step is
+# hydrostatic, ρw g (10 − z), exactly (dump/hydro/darcy_check.jl (c); dump/cases/exact.jl: 4.5e-7 relative). SI.
+
+[domain]
+L = [1.0, 10.0]
+nel = [1, 10]
+ni = 1
+
+[settings.options.hydraulic]
+Kw = 2.2e9
+drained = ["top"]
+status = "on"
+
+[settings.options.mechanical]
+status = "off"
+
+[settings.options.mesh]
+element = "T6"
+h = 0.5
+sizing = "h"
+
+[settings.options.plot]
+status = "off"
+
+[settings.run]
+G = 9.81
+
+    [[settings.run.stage]]
+    analysis = "quasi-static"
+    dt = 1.0e6
+    t_end = 1.0e6
+
+[settings.zones.soil]
+kw = 0.0001
+n0 = 0.3
+
+[[zone]]
+hi = [1.0, 10.0]
+lo = [0.0, 0.0]
+name = "soil"
+shape = "block"

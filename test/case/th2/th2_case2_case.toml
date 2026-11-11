@@ -1,0 +1,101 @@
+# Yu et al. (2024, NAG, refs/ElastoPlasm/hydromechanical/2024-NAG-Jidu.pdf) §5.1.1, the Interfrost TH2 frozen inclusion,
+# Case 2 (∇h = 3 %): a 3 × 1 m domain at 5 °C with a 0.33 m square inclusion at −5 °C centred 1 m from
+# the left face, held at 5 °C there, the other faces insulated; the left face's pore pressure held at p₁ = 882.9 Pa, the
+# right drained (0), top and base impermeable, no gravity (a horizontal plane). n = 0.37, ρs = 2650, cs = 835, κs = 9; water and ice
+# their Table 1 [1-2]; the exponential curve (Eq B15, Sres = 0.05, M = 0.5 °C); the ice's impedance Eq B16, Ω = 50; the
+# conductivity Interfrost's, k = 1.3e-10 m² × ρw g/μ (μ = 1.793e-3 Pa s) = 7.11e-4 m/s, the paper's "1.3e-10 m/s" read as an
+# intrinsic permeability (its Appendix B's word); compressibility 1e-8 /Pa (Kw = 1e8 Pa). Measured: T_min and the liquid
+# volume (Fig 10), the axis profiles (Fig 4), the fields (Fig 5): dump/th/th2_flow.jl. SI.
+
+[domain]
+L = [3.0, 1.0]
+nel = [30, 10]
+ni = 1
+
+[[group]]
+hi = [0.01, 1.01]
+lo = [-0.01, -0.01]
+name = "left_T"
+shape = "block"
+[[group]]
+hi = [0.01, 1.01]
+lo = [-0.01, -0.01]
+name = "left_p"
+shape = "block"
+
+[settings.group_values.left_T]
+T = 5.0
+
+[settings.group_values.left_p]
+p = 882.9
+
+[settings.groups]
+left_T = "temperature"
+left_p = "pressure"
+
+[settings.options.hydraulic]
+Kw = 1.0e8
+drained = ["right"]
+impedance = 50.0
+rho_w = 1000.0
+status = "on"
+
+[settings.options.mechanical]
+status = "off"
+
+[settings.options.mesh]
+element = "T3"
+h = 0.02
+sizing = "h"
+
+[settings.options.plot]
+status = "off"
+
+[settings.options.thermal]
+Lf = 334000.0
+M = 0.5
+Sres = 0.05
+Tf = 0.0
+cc = 2060.0
+cl = 4182.0
+kappa_c = 2.14
+kappa_l = 0.6
+rho_c = 920.0
+rho_l = 1000.0
+sfcc = "exponential"
+status = "on"
+
+[settings.run]
+G = 0.0
+
+    [[settings.run.stage]]
+    analysis = "quasi-static"
+    dt = 200.0
+    t_end = 200000.0
+
+[settings.zones.inclusion]
+T0 = -5.0
+cs = 835.0
+kappa_s = 9.0
+kw = 0.0007112660345789181
+n0 = 0.37
+rho_s = 2650.0
+
+[settings.zones.soil]
+T0 = 5.0
+cs = 835.0
+kappa_s = 9.0
+kw = 0.0007112660345789181
+n0 = 0.37
+rho_s = 2650.0
+
+[[zone]]
+hi = [3.0, 1.0]
+lo = [0.0, 0.0]
+name = "soil"
+shape = "block"
+[[zone]]
+hi = [1.165, 0.665]
+lo = [0.835, 0.335]
+name = "inclusion"
+shape = "block"

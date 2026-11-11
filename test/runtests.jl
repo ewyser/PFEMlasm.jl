@@ -327,7 +327,7 @@ const P = PFEMlasm
         top = [v[2] > 10 - 1e-9 for v ∈ mp.vertices]
         @test all(k -> ("drained" ∈ bp.kinds[k]) == top[k] && ("traction" ∈ bp.kinds[k]) == top[k], eachindex(top))
         @test [f["key"] for f ∈ get_catalog()["options"] if get(f, "page", "options") == "boundaries"] == ["hydraulic.drained"]
-        @test PFEMlasm.physics_combinations() == [["hydraulic"], ["hydraulic", "mechanical"], ["mechanical"], ["mechanical", "thermal"], ["thermal"]]
+        @test PFEMlasm.physics_combinations() == [["hydraulic"], ["hydraulic", "mechanical"], ["hydraulic", "thermal"], ["mechanical"], ["mechanical", "thermal"], ["thermal"]]
         bad = deepcopy(tz); bad.settings.options["hydro"] = pop!(bad.settings.options, "hydraulic")   # the old key: refused
         @test any(occursin("options.hydro is now options.hydraulic", e) for e ∈ check_case(bad).errors)
         bad = deepcopy(tz); bad.settings.run["stage"][1]["analysis"] = "static"      # load steps with pore water: not yet
@@ -824,5 +824,42 @@ const P = PFEMlasm
         @test -6e3 < B.pw[top] < -2e3                        # the 1D reference: −4.2 kPa at 5 min, −5.3 at 10
         @test saturation(m, B.pw[top]) < 1 && B.u[top][2] < 0
         @test body_mass(B) < mass
+    end
+
+    @testset "thermo-hydraulic: heat carried by the water through freezing soil (thermo_flow!)" begin
+        L, n, Cs, κs, K = 1.0, 0.37, 2650 * 835.0, 9.0, 7.11e-4
+        m  = TriMesh(rectangle_triangles((L, 0.05), (40, 1))...; element=T3Element())
+        th = Thermal(m; n, Cs, κs, cl=4200.0, held=x -> x[1] < 1e-9 ? 1.0 : x[1] > L - 1e-9 ? 0.0 : nothing)
+        Ta, Tb = zeros(m.nv), zeros(m.nv)                      # no flow: the conduction alone, as heat!
+        heat!(Ta, m, th; t_end=2e4, Δt=1e3)
+        thermo_flow!(Tb, zeros(m.nv), m, th, Darcy(m; n, k=K, Kw=1e8); t_end=2e4, Δt=1e3)
+        @test Ta == Tb
+        p1 = 80.0                                             # uniform flow: pw linear, the steady advected profile (Pe ≈ 4.2)
+        dd = Darcy(m; n, k=K, Kw=1e8, drained=x -> x[1] < 1e-9 || x[1] > L - 1e-9, held=x -> x[1] < 1e-9 ? p1 : 0.0)
+        T, pw = zeros(m.nv), zeros(m.nv)
+        thermo_flow!(T, pw, m, th, dd; t_end=1e12, Δt=1e12)
+        x  = getindex.(m.x[1:m.nv], 1)
+        Pe = 1000 * 4200.0 * K * p1 / (1000 * 9.81 * L) * L / ((1 - n) * κs + n * 0.6)
+        @test maximum(abs.(pw .- p1 .* (1 .- x ./ L))) < 1e-6 * p1
+        @test 4 < Pe < 4.5 && maximum(abs.(T .- (exp(Pe) .- exp.(Pe .* x ./ L)) ./ (exp(Pe) - 1))) < 2e-3   # Galerkin, Pe_h ≈ 0.05
+        @test ice_conductivity(50.0, 0.37, 0.05) == 1e-6 && ice_conductivity(50.0, 0.37, 1.0) == 1.0 && ice_conductivity(0.0, 0.37, 0.05) == 1.0
+    end
+
+    @testset "validation cases: every file in test/case loads, checks, and the TH ones run" begin
+        files = [joinpath(d, f) for d ∈ readdir(joinpath(@__DIR__, "case"); join=true) for f ∈ readdir(d) if endswith(f, ".toml")]
+        @test length(files) ≥ 20
+        for f ∈ files
+            c = load_case(f)
+            @test isempty(check_case(c).errors)
+        end
+        c = load_case(joinpath(@__DIR__, "case", "th2", "th2_case3_case.toml"))      # TH: two steps on a coarse mesh
+        @test case_physics(c) == "TH" && "pressure" ∈ values(c.settings.groups)
+        c.settings.options["mesh"]["h"] = 0.04                # cell Péclet ≈ 0.9: plain Galerkin overshoots a little
+        c.settings.run["stage"][1]["t_end"], c.settings.run["stage"][1]["dt"] = 400.0, 200.0   # (5.25 °C at h = 0.1 m)
+        B, r = run_case(c)
+        left = [i for i ∈ 1:B.mesh.nv if B.mesh.x[i][1] < 1e-9]
+        @test length(only(r)) == 2 && all(B.pw[left] .== 2648.7) && -5 ≤ minimum(B.T) < 0 && maximum(B.T) ≤ 5.05
+        bp = boundary_preview(c, mesh_preview(c))                                     # the inlet drawn
+        @test all(i -> "pressure" ∈ bp.kinds[i], [i for (i, v) ∈ enumerate(mesh_preview(c).vertices) if v[1] < 1e-9])
     end
 end

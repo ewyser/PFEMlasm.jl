@@ -1,0 +1,67 @@
+# Terzaghi's column (terzaghi_case.toml) with a weak von Mises skeleton, c0 = 3 kPa (Lode reading: σ'v ≈ 3.7 kPa at
+# yield, ν = 0), to T ≈ 0.5 (4900 s): plastic consolidation, every point on or inside the surface
+# (dump/hydro/plastic_consolidation.jl). SI.
+
+[domain]
+L = [1.0, 10.0]
+nel = [2, 20]
+ni = 1
+
+[[group]]
+hi = [1.00001, 10.00001]
+lo = [-9.999999999999999e-6, 9.99999]
+name = "load"
+shape = "block"
+
+[settings.group_values.load]
+tz = -10000.0
+
+[settings.groups]
+load = "traction"
+
+[settings.options.hydraulic]
+Kw = 2.2e9
+drained = ["top"]
+status = "on"
+
+[settings.options.material]
+behaviour = "plastic"
+model = "VM"
+
+[settings.options.mesh]
+element = "T7"
+remesh = 0.0
+sizing = "elements"
+
+[settings.options.plot]
+every = 491.0
+
+[settings.run]
+G = 0.0
+
+    [[settings.run.stage]]
+    analysis = "quasi-static"
+    dt = 98.0
+    ramp = 0.0
+    t_end = 4900.0
+
+[settings.sides]
+bottom = "fixed"
+left = "roller"
+right = "roller"
+top = "free"
+
+[settings.zones.soil]
+E = 1.0e7
+c0 = 3000.0
+kw = 1.0e-5
+"mesh.elements" = 80.0
+n0 = 0.3
+nu = 0.0
+rho0 = 2650.0
+
+[[zone]]
+hi = [1.0, 10.0]
+lo = [0.0, 0.0]
+name = "soil"
+shape = "block"

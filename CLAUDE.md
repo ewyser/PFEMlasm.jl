@@ -419,12 +419,75 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
       element (the curve sampled at the quadrature points; needs a source, and lumping was chosen against the
       undershoot). To redo with the slump once `feat-hydro` and `feat-thermal` are merged (its failure needs the pore
       pressure), as is TH2's heat map (`th2_maps.jl`: Case 1 only, the paper maps Cases 2–3, with flow).
-  - **Not reproducible without the fluid** (the user's scope): the 3%/9% flow cases, the thaw consolidation (§5.2.1),
-    the rock's frost-heave strains (Fig 17c–d), the footing's resistance curves (Figs 25–28; prescribed velocities too).
-  - **Open:** the window shows thermal groups' kinds but the Boundaries page's preview draws only mechanical conditions;
-    the ice cementation for the exponential curve (Eq 37 needs Eq 25's λ); `Frame` holds `T`, not `S_c` (needs the
-    case's curve); merging with `feat-hydro` (`Body.pw`/`T`, `Frame`, `remesh!`, the catalog, `dyrel2!` all touched by
-    both); the thermal strain's coupling to a pore pressure (thermal pressurisation) once both branches meet.
+  - **Not reproducible without the fluid** (the user's scope then): the thaw consolidation (§5.2.1), the rock's
+    frost-heave strains (Fig 17c–d), the footing's resistance curves (Figs 25–28; prescribed velocities too). The
+    3 %/9 % flow cases are since reproduced by the thermo-hydraulic coupling (below).
+  - **Open:** the ice cementation for the exponential curve (Eq 37 needs Eq 25's λ); `Frame` holds `T`, not `S_c`
+    (needs the case's curve); the thermal strain's coupling to a pore pressure (thermal pressurisation, THM).
+- **Thermo-hydraulic coupling, TH** (branch `feat-validation-cases` off `feat-workflow-stages`, 2026-11-11; asked for:
+  the validation cases as case files, "and especially the one that was not possible", Yu et al.'s Fig 5, the TH2
+  inclusion with groundwater flow). `src/solver/thermohydro.jl`: water through freezing soil carrying heat, on a rigid
+  skeleton (Yu et al. 2024, the TH part of Eqs 7 and 17).
+  - **Equations.** Mass, Eq 7 without the thermal expansion terms (`β_m Ṫ`, ~1e-4 of the latent term, stated):
+    `n S_l (p − pₙ)/K_w + ζ n (S_l(T) − S_l(Tₙ)) + Δt ∇·q = 0`, `ζ = 1 − ρ_c/ρ_l` (the ice term lumped, as the latent
+    heat), `q = −(k k_r/(ρw g₀))(∇p − ρw g)`, the ice's impedance Eq B16, `k_r = max(10^(−nΩ(1 − S_l)), 1e-6)`
+    (`ice_conductivity`, `hydraulic.impedance`, Ω = 50). Energy: `heat_residual!` with the convected heat as its
+    source, `s = −Δt ρ_l c_l q·∇T`, plain Galerkin as theirs (the cell Péclet number `ρ_l c_l |q| h/(2κ_m)` must stay
+    below about 1: 0.45 at 9 %, h = 0.02 m; at h = 0.1 m, 2.3, TH2 overshot to 5.25 °C, at 0.04 m to 5.02).
+  - **Solve (`thermo_flow!`), per backward-Euler step:** the water with the temperature fixed (`dyrel!`, its operator
+    then fixed), then the energy with the pressure fixed (`relax_heat!`), repeated until both balance (block
+    Gauss–Seidel; converged, the monolithic solution). Relaxing both together (`dyrel2!`, as `solve_thermo!`) diverged
+    in the first TH2 step, twice: first a held inlet's unbalanced first pressures (a flux ~1e4× the true one) convected
+    heat wildly (a water predictor fixed that), then the ice: frozen soil's conductivity is 1e-6 of the thawed one, so
+    the water's Jacobi diagonal is tiny there, while the ice's volume change moves its balance by orders of magnitude
+    more per kelvin (rebuilding the diagonal every iteration did not help). Yu et al. stagger too.
+  - **Case layer:** physics `TH`, quasi-static (`stage_thermo_flow`), so the window offers Thermal + Hydraulic; group
+    kind `pressure` (`p` [Pa], a held pore pressure, an inlet's head; `drained` is its zero), drawn on the Boundaries
+    page; `hydraulic.impedance`. Diagnostics `liquid_volume`, `side_outflow` (the held vertices' residual: the
+    conservative outflow).
+  - **Exact checks** (`dump/th/th_check.jl`, `th_check.png`; tests): no flow, `thermo_flow!` = `heat!` bit for bit; a
+    held inlet's uniform flow, pw linear to 4e-6 Pa, a heated inlet's front against Ogata & Banks, first order in Δt
+    (0.057 → 0.0086 °C for 50 → 400 steps); the steady advected profile (Pe ≈ 4.1) to 1e-3 °C.
+  - **Permeability: the paper's "k₀ = 1.3e-10 m/s" is an intrinsic permeability in m²** (their Appendix B's word;
+    Interfrost's, with μ = 1.793e-3 Pa s): K = kρg/μ = 7.11e-4 m/s (the user's choice; Grenier et al. 2018, Adv. Water
+    Resour. 114, to be added to `refs/`). As m/s the flow would be ~4e-12 m/s, no plume. Confirmed by TH3's outflow
+    matching theirs to 1–3 % (below). Their plotted k_eq is Q/(L∇h) (the outflow over the side and the gradient), not
+    the printed `∫ n_l v_l·n dS/∫ n_l dS` (4.6× larger).
+  - **TH2, ∇h = 3 % and 9 %** (`test/case/th2/`, `dump/th/th2_flow.jl`, `th_plot.jl`; their MPM times read off Fig 10,
+    `nag_fig10_readings.csv`): T3, Δt = 200 s, h = 0.04 m: T_min crosses 1 °C at 4.10e4 s (9 %; theirs 3.88e4, the
+    other codes ~3.9–4.6e4) and 6.87e4 s (3 %; 6.47e4, up to ~7.5e4); liquid 1.100 m³ at 2.65e4 (2.58e4) and 4.23e4
+    (4.18e4), 1.109 m³ at 3.85e4 (3.65e4) and 6.39e4 (6.12e4); 1966 vertices, 8–14 min. At h = 0.02 m (9 %, 7693 vertices, 666 DR iterations per step, 78 min shared):
+    4.19e4 s, 2.68e4, 3.92e4 (within 2 % of h = 0.04: converged; ~8 % later than their MPM, inside the codes' spread).
+    The other 12 codes' crossings of the same levels (`digitize_fig10_codes.py`, `nag_fig10_codes.csv`: their dashes on
+    each level's row, each assigned to the gradient of the nearest MPM crossing; unnamed, shades too close and the palest
+    near white, 2–6 of 12 found per level): T_min 1 °C at 3.80–4.61e4 s (9 %), 6.38–7.45e4 (3 %), 1.20–1.46e5 (0 %);
+    liquid 1.100 m³ at 2.50–2.98e4, 4.03–4.68e4, 5.79–7.24e4; PFEMlasm inside every range (`th2_flow_compare.png`).
+    The fields in Fig 5's layout (`th2_flow_maps.png`): the plume's shapes and timing as theirs (Case 3 elongated
+    downstream from t = 120, the inclusion gone by 420; Case 2 wider, the plume drifting right through 1000), drawn
+    with their colour bar's 20 bands sampled off the figure (`nag_fig5_colorbar.csv`): a palette guessed by eye first
+    made the same fields look different (orange where theirs is yellow).
+  - **TH3, ∇h = 3 % and 9 %** (`test/case/th3/`, `dump/th/th3_flow.jl`; their Fig 11 digitized, `digitize_fig11.py`):
+    h = 0.04 m, Δt = 100 s. 9 % (opening): T at A 1.25/3.11/4.10/4.62/4.74 °C at 1e4/5e4/1e5/2e5/3e5 s against
+    1.45/3.01/4.06/4.66/4.75; k_eq 1.79e-4 → 4.52e-4 m/s against 1.80e-4 → 4.54e-4. 3 % (closing): T at A −0.77 °C at
+    3e5 s (−0.82), k_eq to zero by 5e4 s, a little earlier than theirs (2.2e-5 against 4.2e-5 at 3e4 s). 724 vertices,
+    34–44 min (two threads, shared). h = 0.02 not run (~4 h each).
+- **Validation cases as case files** (`test/case/`, 20 files, `feat-validation-cases`; each with a header naming its
+  source, figure and values; written by `dump/th/make_cases.jl` and `dump/cases/make_cases.jl`; every one passes
+  `check_case`, tested): cantilever, column (×2), duretz, slump, terzaghi (and `terzaghi_plastic`), `th2/` and `th3/`
+  (Cases 1–3 each: T, then TH), `footing/` (thermal), `rock/`, `thaw_slump/` (TM, two stages), `darcy/` (hydrostatic,
+  H: 4.5e-7 relative), `oedometer/` (0.99850 qH/M, Hencky's ε(1 − 1.5ε)), `tang/` (strip: 6.60 mm against 6.737;
+  self-weight: P1 23.2 kPa at 0.1 s against 21, 16.7 at 0.5 s against 17.2, P2 5.6 against 7.0;
+  `dump/cases/tang.jl`). The self-weight file uses Δt = 2.5 ms: at 5 ms the case mesher's unstructured mesh failed
+  after 0.2 s, where the script's structured one ran.
+  - **Fixed on the way:** the consolidation stage passed `consolidate!` the mixed formulation's penalty `solver.gamma ·
+    G` (from the old `run_consolidation`), 10⁵ times below `consolidate!`'s own `hydro_penalty` on Tang's soft block:
+    108 kPa at its base at 0.1 s (21 theirs), then NaN. The stage now leaves γ to `consolidate!`; Terzaghi's case moves
+    from 10 G to 2 M (the suite's Terzaghi checks hold).
+  - **Not yet expressible (follow-up, the user's scope choice):** an initial pore pressure (Tang's column, the Darcy
+    diffusion check), a time-varying load (Liu's dynamic column, Tang's cyclic box), k(J) (Tang's large-strain column,
+    Morris), several consolidation stages or a growing Δt (Terzaghi's figure, Morris, Liakopoulos), a retention model,
+    held/seepage pore pressures with a time-varying head (Liakopoulos, Hidano), an interior held temperature or a
+    displacement rate (`tm_check` (1), (2), (4)), a structured mesh.
 
 ## Plots of a run (`get_quantities`, `plot_steps`, `record_frames`)
 

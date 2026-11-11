@@ -282,11 +282,64 @@ const P = PFEMlasm
         pw = zeros(Bt.mesh.nv)
         z  = getindex.(Bt.mesh.x[1:Bt.mesh.nv], 2)
         @test_throws ArgumentError consolidate!(Body(TriMesh(rectangle_triangles((1.0, H), (1, 2))...; element=T6Element()),
-                                                     vm, 2000.0), d, zeros(3); t_end=1.0, Δt=1.0)
-        consolidate!(Bt, d, pw; t_end=1e-4 * H^2 / cv, Δt=1e-4 * H^2 / cv, force=F)
+                                                     vm, 2000.0), d; t_end=1.0, Δt=1.0)
+        consolidate!(Bt, d; t_end=1e-4 * H^2 / cv, Δt=1e-4 * H^2 / cv, force=F)
+        pw = Bt.pw
         @test isapprox(pw[argmin(z)], q; rtol=1e-3)                   # undrained: the water takes the load (B = 1)
-        consolidate!(Bt, d, pw; t_end=0.2 * H^2 / cv, Δt=0.02 * H^2 / cv, force=F)
+        consolidate!(Bt, d; t_end=0.2 * H^2 / cv, Δt=0.02 * H^2 / cv, force=F)
         @test maximum(abs.(pw .- series.(H .- z, 0.2 + 1e-4))) < 0.02q   # coarse in space and time; ~0.15% at 20 elements, ΔT = 0.002
+    end
+
+    @testset "dynamic consolidation: Liu et al. (2024) §4.1 (hydro step 4)" begin
+        E, ν, n, q = 1.0e7, 0.2, 0.35, 1.0e3                         # dump/hydro/liu_dynamic.jl, to 0.1 s
+        Kl, Gl = get_elastic_moduli(E, ν)
+        Bl = Body(TriMesh(rectangle_triangles((2.0, 10.0), (2, 10))...; element=T7Element()),
+                  VonMises{Float64,2}(Gl, Kl, 0.0, 1e12, 1e12), (1 - n) * 2540 + n * 1000;
+                  fixed=x -> SVector(x[1] < 1e-9 || x[1] > 2 - 1e-9 || x[2] < 1e-9, x[2] < 1e-9))
+        top = [x[2] > 10 - 1e-9 for x ∈ Bl.mesh.x]
+        F  = [top[i] ? SVector(0.0, -q * (i ≤ Bl.mesh.nv ? (Bl.mesh.x[i][1] ∈ (0.0, 2.0) ? 1 / 6 : 2 / 6) : 4 / 6)) : SVector(0.0, 0.0)
+              for i ∈ eachindex(Bl.mesh.x)]                          # consistent forces, two top edges
+        d  = Darcy(Bl.mesh; n, k=1.0e-2, Kw=2.2e9, drained=x -> x[2] > 10 - 1e-9)
+        iA = argmin([norm(x - SVector(1.0, 10.0)) for x ∈ Bl.mesh.x[1:Bl.mesh.nv]])
+        f1(t) = t ≤ 0.02 ? t / 0.02 : 1 + 0.25 * sin(20π * (t - 0.02))
+        consolidate!(Bl, d; t_end=0.1, Δt=0.002, force=F, load=f1, dynamic=true)
+        @test isapprox(1e3 * Bl.u[iA][2], -0.098; rtol=0.03)          # their Fig 4a at 0.1 s (PFEMlasm: −0.0983 mm)
+    end
+
+    @testset "saturated cases (hydro step 3): tractions, drained groups, remeshing, the Terzaghi case" begin
+        cases = joinpath(@__DIR__, "case")
+        tz = load_case(joinpath(cases, "terzaghi", "terzaghi_case.toml"))
+        @test isempty(check_case(tz).errors)
+        Bz = case_body(tz)
+        Fz = node_force(Bz)                                        # a traction: consistent forces, the resultant t·width
+        @test sum(Fz) ≈ SVector(0.0, -1.0e4) && all(n -> iszero(Fz[n]) || Bz.mesh.x[n][2] ≈ 10.0, eachindex(Fz))
+        @test Bz.ρ₀[1] ≈ 0.7 * 2650 + 0.3 * 1000                    # the mixture's density, rho0 the grains'
+        bad = deepcopy(tz); bad.settings.options["mesh"]["element"] = "T6"
+        @test any(occursin("P2+ element", e) for e ∈ check_case(bad).errors)
+        bad = deepcopy(tz); bad.settings.run["analysis"] = "static"
+        @test any(occursin("consolidation", e) for e ∈ check_case(bad).errors)
+        Bd = Body(TriMesh(rectangle_triangles((1.0, 10.0), (1, 4))...; element=T7Element()), vm, 1000.0;   # a dry
+                  fixed=x -> SVector(false, x[2] < 1e-9), groups=(; member=zeros(UInt64, 10), held=[SVector(true, true)]))
+        @test Bd.pw == zeros(Bd.mesh.nv)
+        dz = deepcopy(tz)                                           # a drained group: no member, the sides untouched
+        push!(dz.layout.groups, Zone("drain", Block([-0.1, -0.1], [1.1, 0.1])))
+        dz.settings.groups["drain"] = "drained"
+        Bg, gz = case_body(dz), case_groups(dz, Bz.mesh.x[1:Bz.mesh.nv], Bz.mesh.e2n[1:3, :])
+        @test Bg.fixed == Bz.fixed && all(m -> m >> (length(gz.held) - 1) & 1 == 0, gz.member)
+        fl = case_fluid(dz)(Bg)
+        @test all(i -> fl.drained[i] == (Bg.mesh.x[i][2] > 10 - 1e-9 || Bg.mesh.x[i][2] < 1e-9), 1:Bg.mesh.nv)
+        Br = case_body(tz)                                          # the remesh keeps each particle's pore pressure
+        Br.pw .= [1.0e3 * x[2] for x ∈ Br.mesh.x[1:Br.mesh.nv]]
+        remesh!(Br; smooth=0.0)
+        @test maximum(abs(Br.pw[i] - 1.0e3 * Br.mesh.x[i][2]) for i ∈ 1:Br.mesh.nv) < 1e-9
+        tz.settings.run["t_end"], tz.settings.run["dt"] = 982.0, 98.2   # T = 0.1 in 10 steps, against the series
+        tz.settings.options["plot"]["status"] = "off"
+        Bt, its = run_case(tz)
+        cv = 1.0e-5 / 9810 / (0.3 / 2.2e9 + 1 / 1.0e7)
+        p0 = 1.0e4 * 1.0e-7 / (0.3 / 2.2e9 + 1.0e-7)
+        se(ζ) = sum(2p0 / m * sin(m * ζ / 10) * exp(-m^2 * 982 * cv / 100) for m ∈ (π * (2j + 1) / 2 for j ∈ 0:400))
+        Z  = [Bt.mesh.x[i][2] - Bt.u[i][2] for i ∈ 1:Bt.mesh.nv]
+        @test length(its) == 10 && maximum(abs.(Bt.pw .- se.(10 .- Z))) < 0.02 * 1.0e4   # ΔT = 0.01 (backward Euler)
     end
 
     @testset "loaded by held displacements only: pure shear of a box, free slip" begin
@@ -703,5 +756,49 @@ const P = PFEMlasm
             remesh!(Br; smooth=0.0)
             @test maximum(norm.(Br.v .- rigid.(Br.mesh.x))) < 1e-12
         end
+    end
+
+    @testset "panic!: a relaxation stops on a residual that is not finite" begin
+        dg  = [SVector(1.0, 1.0)]
+        nan = (r, x) -> (r[1] = SVector(NaN, 0.0); r)
+        @test_throws PanicError PFEMlasm.dyrel!([SVector(0.0, 0.0)], nan, similar(dg), dg, 1.0, 1.0; tol=1e-9, itmax=10,
+                                                c_cfl=0.98, c_damp=0.9, ncheck=10)
+        @test PFEMlasm.dyrel!([SVector(0.0, 0.0)], nan, similar(dg), dg, 1.0, 1.0; tol=1e-9, itmax=10, c_cfl=0.98,
+                              c_damp=0.9, ncheck=10, stop=x -> true) == 0     # a caller's stop recovers instead
+        nan2 = (ru, rp, u, p) -> (ru[1] = SVector(NaN, 0.0); rp[1] = 0.0)
+        @test_throws PanicError PFEMlasm.dyrel2!([SVector(0.0, 0.0)], [0.0], nan2, similar(dg), [0.0], dg, [1.0], 1.0, 1.0,
+                                                 1.0, 1.0; tol=1e-9, itmax=10)
+        grow = (ru, rp, u, p) -> (ru[1] = SVector(1.0 + 1e7 * abs(u[1][1]), 0.0); rp[1] = 0.0)   # runs away
+        @test_throws PanicError PFEMlasm.dyrel2!([SVector(0.0, 0.0)], [0.0], grow, similar(dg), [0.0], dg, [1.0], 1.0,
+                                                 1.0, 1.0, 1.0; tol=1e-9, itmax=100)
+    end
+    @testset "unsaturated: retention models and Liakopoulos's drainage (Liu et al. 2024, §4.3)" begin
+        @test saturation(Saturated(), -1e4) == 1 && relative_conductivity(Saturated(), 0.5) == 1
+        m = Liakopoulos()                                    # Eq 60, s in Pa
+        @test saturation(m, -1e4) ≈ 1 - 1.9722e-11 * 1e4^2.4279
+        @test relative_conductivity(m, 0.95) ≈ 1 - 2.207 * 0.05^1.0121
+        @test saturation(m, 100.0) == 1
+        vg = VanGenuchten(; pref=5e4, λ=0.09)                # at s = pref: Se = 2^−λ
+        @test saturation(vg, -5e4) ≈ 2^-0.09 && relative_conductivity(vg, 1.0) ≈ 1
+        lin = LinearRetention(; av=1e-5, Smin=0.2, krs=1e-3) # Eqs 24, 26: krs at the residual suction (0.8/av)
+        @test saturation(lin, -1e4) ≈ 0.9 && saturation(lin, -1e6) == 0.2
+        @test relative_conductivity(lin, 0.2) ≈ 1e-3 && relative_conductivity(lin, 0.6) ≈ 1e-3^0.5
+        @test PFEMlasm.moisture_capacity(m, -1e4) ≈ 1.9722e-11 * 2.4279 * 1e4^1.4279 rtol=1e-6
+        # the column drains through its base: the top desaturates and settles, the water leaves the mixture
+        E, ν, ρs, ρw, n0, k = 1.3e6, 0.4, 2000.0, 1000.0, 0.2975, 4.5e-6
+        K, G = get_elastic_moduli(E, ν)
+        mesh = TriMesh(rectangle_triangles((0.1, 1.0), (2, 5))...; element=T7Element())
+        B = Body(mesh, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), (1 - n0) * ρs + n0 * ρw;
+                 fixed=x -> SVector(x[1] < 1e-9 || x[1] > 0.1 - 1e-9 || x[2] < 1e-9, x[2] < 1e-9))
+        nv = B.mesh.nv
+        fluid(dr) = B -> (d = Darcy(B.mesh; n=n0, k, retention=m); d.drained .= dr; d)
+        consolidate!(B, fluid(trues(nv)); t_end=1.0, Δt=1.0, G=9.81)
+        @test maximum(abs, B.pw) == 0
+        mass = body_mass(B)
+        consolidate!(B, fluid([x[2] < 1e-9 for x ∈ B.mesh.x[1:nv]]); t_end=600.0, Δt=120.0, G=9.81)
+        top = argmax(i -> B.mesh.x[i][2], 1:nv)
+        @test -6e3 < B.pw[top] < -2e3                        # the 1D reference: −4.2 kPa at 5 min, −5.3 at 10
+        @test saturation(m, B.pw[top]) < 1 && B.u[top][2] < 0
+        @test body_mass(B) < mass
     end
 end

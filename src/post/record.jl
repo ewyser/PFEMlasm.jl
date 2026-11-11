@@ -15,6 +15,8 @@ it.
 - `ϵp ::Matrix{T2}`: the equivalent plastic strain at the quadrature points.
 - `T ::Vector{T2}`: the temperature [°C] at the vertices (zero unless a thermal solve set it). Frames recorded before it
   was a field do not load.
+- `pw ::Vector{T2}`: the pore pressure [Pa] at the vertices (zero for a dry body). Frames recorded before it was a
+  field do not load.
 - `step ::Int`: the step (0: the initial state of a stage).
 - `t ::T2`: the time reached [s] (a time step, `run!`), else NaN.
 - `g ::T2`: the gravity reached [m/s²] (a load step, `load!`), else NaN.
@@ -29,12 +31,13 @@ struct Frame{T2,M,S}
     J    ::Matrix{T2}
     ϵp   ::Matrix{T2}
     T    ::Vector{T2}
+    pw   ::Vector{T2}
     step ::Int
     t    ::T2
     g    ::T2
 end
 function Frame(B::Body{T2}, s) where {T2}
-    return Frame(deepcopy(B.mesh), copy(B.u), copy(B.τ), copy(B.J), copy(B.ϵp), copy(B.T), Int(s.step),
+    return Frame(deepcopy(B.mesh), copy(B.u), copy(B.τ), copy(B.J), copy(B.ϵp), copy(B.T), copy(B.pw), Int(s.step),
                  T2(get(s, :t, NaN)), T2(get(s, :g, NaN)))
 end
 

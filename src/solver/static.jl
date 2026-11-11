@@ -31,6 +31,10 @@ load steps (updated Lagrangian: each step's configuration is the reference of th
   applies it in proportion to the load; zero but for a case's `displacement` groups): `node_shift`.
 - `force ::Vector{SVector{2,T2}}`: the force [N/m, per unit thickness] on each group at full load, shared equally by
   its nodes (zero but for a case's `force` groups): `node_force`.
+- `traction ::Vector{Bool}`: per group, whether its `force` is a traction [Pa] on its boundary edges (consistent nodal
+  forces, `node_force`) rather than a force shared equally by its nodes.
+- `pw ::Vector{T2}`: the pore pressure [Pa] at each vertex (particle), positive in compression, linear in each element
+  (saturated hydro-mechanics, `consolidate!`); zero for a dry body. The particles keep it through a remesh.
 - `T ::Vector{T2}`: the temperature [°C] at each vertex (particle), linear in each element (`thermal.jl`); it changes
   only in a thermal solve (`relax!(…; heat)`, `run!(…; thermal)`, `heat!`). The particles keep it through a remesh.
 
@@ -61,6 +65,8 @@ mutable struct Body{T2,M,ST,CM,EL,FX}
     held   ::Vector{SVector{2,Bool}}
     shift  ::Vector{SVector{2,T2}}
     force  ::Vector{SVector{2,T2}}
+    traction ::Vector{Bool}
+    pw     ::Vector{T2}
     T      ::Vector{T2}
 end
 
@@ -81,6 +87,7 @@ function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVe
     length(sh) == length(hd) || throw(ArgumentError("Body: one shift per group ($(length(hd))), got $(length(sh))"))
     fg   = isnothing(groups) || !hasproperty(groups, :force) ? zeros(SVector{2,T2}, length(hd)) : SVector{2,T2}.(groups.force)
     length(fg) == length(hd) || throw(ArgumentError("Body: one force per group ($(length(hd))), got $(length(fg))"))
+    tr   = isnothing(groups) || !hasproperty(groups, :traction) ? falses(length(hd)) : collect(Bool, groups.traction)
     length(mb) == mesh.nv || throw(ArgumentError("Body: one group membership per vertex ($(mesh.nv)), got $(length(mb))"))
     length(hd) ≤ 64 || throw(ArgumentError("Body: at most 64 groups of nodes, got $(length(hd))"))
     fx   = node_fixed(mesh, fixed, mb, hd; force=fg)
@@ -88,7 +95,7 @@ function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVe
                                                                                  cmp, law, fx, zeros(SVector{2,T2}, length(mesh.x)),
                                                                                  zeros(SVector{2,T2}, length(mesh.x)), fixed,
                                                                                  isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing),
-                                                                                 mb, hd, sh, fg, zeros(T2, mesh.nv))
+                                                                                 mb, hd, sh, fg, tr, zeros(T2, mesh.nv), zeros(T2, mesh.nv))
 end
 
 """
@@ -150,18 +157,52 @@ function node_shift(B::Body{T2}) where {T2}
     return [value(m) for m ∈ nm]
 end
 
+# the traction groups' consistent nodal forces, added into F: each boundary edge (in one element only) whose two
+# vertices are in a traction group
+function traction_forces!(F, B::Body{T2}) where {T2}
+    e2n = B.mesh.e2n
+    NN  = size(e2n, 1)
+    cnt = Dict{Tuple{Int,Int},Int}()
+    for e ∈ axes(e2n, 2), (i, j) ∈ ((1, 2), (2, 3), (3, 1))
+        k = minmax(e2n[i, e], e2n[j, e])
+        cnt[k] = get(cnt, k, 0) + 1
+    end
+    for e ∈ axes(e2n, 2), (k, (i, j)) ∈ enumerate(((1, 2), (2, 3), (3, 1)))
+        a, b = e2n[i, e], e2n[j, e]
+        cnt[minmax(a, b)] == 1 || continue
+        m = B.member[a] & B.member[b]
+        m == 0 && continue
+        L = norm(B.mesh.x[a] - B.mesh.x[b])
+        for g ∈ eachindex(B.force)
+            (B.traction[g] && (m >> (g - 1)) & one(UInt64) == 1) || continue
+            f = B.force[g] * L
+            if NN ≥ 6
+                F[a] += f / 6; F[b] += f / 6; F[e2n[3 + k, e]] += 4f / 6
+            else
+                F[a] += f / 2; F[b] += f / 2
+            end
+        end
+    end
+    return F
+end
+
 """
     node_force(B) -> Vector{SVector{2,T2}}
 
 The force [N/m] on each node of `B` at full load: each group's (`B.force`) shared equally by the nodes it has
-(`node_members`, `node_fixed`'s rule: vertices, and edge and bubble nodes between them), a stated choice (not the
-consistent nodal forces of a traction; the resultant is the group's either way). A dead load: its direction is fixed.
+(`node_members`, `node_fixed`'s rule: vertices, and edge and bubble nodes between them), a stated choice for a point
+load (the resultant is the group's); for a traction group (`B.traction`), its traction [Pa] times each boundary edge's
+length whose two vertices are in the group, as consistent nodal forces (`t L/6, 4t L/6, t L/6` on a quadratic edge,
+`t L/2` at each end of a linear one; exact for a uniform traction), on the current configuration. Equal shares on a
+distributed load put q/3 on each corner of a quadratic edge instead of q/6: a column one element wide then settled
+2.3–3% too much at its corners (`dump/hydro/oedometer.jl`). Dead loads: their direction is fixed.
 """
 function node_force(B::Body{T2}) where {T2}
     nm = node_members(B.mesh, B.member)
     F  = zeros(SVector{2,T2}, length(nm))
+    any(B.traction) && traction_forces!(F, B)
     for g ∈ eachindex(B.force)
-        iszero(B.force[g]) && continue
+        (iszero(B.force[g]) || B.traction[g]) && continue
         ns = [n for n ∈ eachindex(nm) if (nm[n] >> (g - 1)) & one(UInt64) == 1]
         isempty(ns) && continue
         for n ∈ ns
@@ -253,7 +294,7 @@ end
 
 """
     residual!(r, B, geo, Δu, g, ϵ, τ, ϵp, J; plastic=false, inverted=Ref(false), mixed=nothing, force=nothing, pore=nothing,
-              heat=nothing) -> r
+              retention=Saturated(), heat=nothing) -> r
 
 The out-of-balance force `r = fᵉˣᵗ − fⁱⁿᵗ` of each node for the displacement increment `Δu` over the load step, on the
 step's start configuration `geo`. At each quadrature point: `ΔF = I + Σₐ Δuₐ ⊗ ∇Nₐ`, the elastic step from the step's
@@ -263,7 +304,8 @@ start (`elastic_step`: the Hencky push-forward of the stored strain, or the hypo
 gradient `∇ₓN = ∇N ΔF⁻¹` and volume `dΩ = det ΔF dΩₙ` from the step's start (`geo`, fixed during the iterations);
 `fᵉˣᵗₐ = ∫ ρ g Nₐ dΩ` with `ρ = ρ₀/J`, plus `force[a]` if given (nodal forces [N/m], dead loads: a case's `force`
 groups, `node_force`). With `pore`, a pore pressure per vertex [Pa] (linear in each element, `p1_weights`): the stress
-`τ` is then the effective stress, and `fⁱⁿᵗ` uses the total `σ' − pw I` (saturated, Biot coefficient 1; `hydro.jl`). (Pulled back to the step's start, the same integral is `∫ P̂ ∇N dΩₙ` with
+`τ` is then the effective stress, and `fⁱⁿᵗ` uses the total `σ' − Sw pw I` (Biot coefficient 1, Bishop's `χ = Sw` with
+the degree of saturation `Sw` of the `retention` model, `Saturated()` by default; `hydro.jl`, `retention.jl`). (Pulled back to the step's start, the same integral is `∫ P̂ ∇N dΩₙ` with
 `P̂ = τ ΔF⁻ᵀ/Jₙ`, as ElastoPlasm's `dr_fint` writes it.) Components held fixed get `r = 0`. If `Δu`
 inverts a quadrature point (`det ΔF ≤ 0`, where the Hencky strain has no logarithm), `inverted[]` is set and `r` is
 NaN: the increment is too large for the step's start mesh.
@@ -285,7 +327,8 @@ given, holds the buffers (`residual_work`), so that repeated calls allocate noth
 """
 function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2,NN,NQ,L}, Δu, g::SVector{2,T2}, ϵ, τ, ϵp, J;
                    plastic::Bool=false, inverted::Base.RefValue{Bool}=Ref(false), mixed=nothing,
-                   dynamic=nothing, work=nothing, force=nothing, pore=nothing, heat=nothing) where {T2,NN,NQ,L}
+                   dynamic=nothing, work=nothing, force=nothing, pore=nothing,
+                   retention::Retention=Saturated(), heat=nothing) where {T2,NN,NQ,L}
     e2n = B.mesh.e2n
     ne  = size(e2n, 2)
     fe, bad = work === nothing ? residual_work(geo, ne) : work
@@ -311,7 +354,7 @@ function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2,NN,NQ
         bad[e] && continue
         if mixed !== nothing                                 # the element's pressure replaces the trial pressure
             pf = pore === nothing ? ntuple(q -> zero(T2), Val(NQ)) :      # with a pore pressure, the element's pressure
-                 ntuple(q -> pore_law(B.law, pore, e2n, geo, e, q, J[q, e]), Val(NQ))   # is the total: effective + pore
+                 ntuple(q -> pore_law(B.law, pore, e2n, geo, e, q, J[q, e], retention), Val(NQ))   # the total: effective + pore
             pt = ntuple(q -> law_pressure(B.law, τ[q, e], J[q, e]) + pf[q], Val(NQ))
             ps = mixed_pressure(geo, e, ntuple(q -> mixed.π[q, e], Val(NQ)), pt, ntuple(q -> mixed.pn[q, e], Val(NQ)),
                                 ntuple(q -> B.cmp[q, e].Kc, Val(NQ)), mixed.γ)
@@ -332,9 +375,9 @@ function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2,NN,NQ
             end
             ϵp[q, e] = ϵpq
             σ   = get_tensor(τ[q, e], Val(2)) / J[q, e]      # the Cauchy stress (effective, with a pore pressure)
-            if pore !== nothing                              # the total stress: σ' − pw I, pw linear on the corners
-                Pw = SVector{3,T2}(pore[e2n[1, e]], pore[e2n[2, e]], pore[e2n[3, e]])
-                σ -= dot(p1_weights(Val(NN), T2) * geo.N[q], Pw) * I
+            if pore !== nothing                              # the total stress: σ' − Sw pw I (Bishop), pw linear on
+                Pw = SVector{3,T2}(pore[e2n[1, e]], pore[e2n[2, e]], pore[e2n[3, e]])   # the corners
+                σ -= bishop(retention, dot(p1_weights(Val(NN), T2) * geo.N[q], Pw)) * I
             end
             ∇ₓN = geo.∇N[q, e] * inv(ΔFs[q])                 # ∂Nₐ/∂x on the current configuration
             dΩ  = det(ΔFs[q]) * geo.dΩ[q, e]                  # the current volume of the point
@@ -533,7 +576,9 @@ again every `nλ` iterations at the current `Δu`, because the tangent changes w
 re-evaluate the Gershgorin bound every 100 iterations). A stated choice: `λmax` is the smaller of the Gershgorin bound
 at rest and `λmax_safety` times a power iteration (`power_λmax`, as FEMTools' `measure_λmax`), every 500 iterations by
 default. The cap assumes the tangent does not exceed the elastic one at rest: true where plasticity softens it; Hencky's
-geometric stiffness under strong compression could exceed it slightly (then a smaller `c_cfl`). `λstart`, a vector of the nodes' length, is the power iteration's start and receives its last vector:
+geometric stiffness under strong compression can exceed it: when the power iteration's own value (a lower bound of
+`λmax`) exceeds the bound, the bound is wrong and `λmax_safety` times the measure is used (Juel et al.'s §5.3 column, a
+Hencky skeleton at `J ≈ 0.3`: measured 1.5–2.2 times the bound, the relaxation then diverged and inverted an element). `λstart`, a vector of the nodes' length, is the power iteration's start and receives its last vector:
 passed from one time step to the next (`run!`), the measure converges in a few residuals instead of ~30 (a warm start, as
 within a solve). `Δu` on entry is the starting iterate. Returns the number of iterations; stops early with `inverted[]` set if an iterate inverts a
 quadrature point (`residual!`), or with `diverged[]` set if `‖r‖` exceeds `diverge` times the residual of the starting
@@ -575,7 +620,10 @@ function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2}, g::S
         return inverted[] || diverged[]
     end
     v      = λstart !== nothing && length(λstart) == nn ? λstart : power_start(SVector{2,T2}, nn)
-    λnow   = x -> min(λg, T2(λmax_safety) * power_λmax(x, res!, dg, h; start=v))
+    function λnow(x)                                         # the bound at rest unless the measure proves it wrong:
+        λp = power_λmax(x, res!, dg, h; start=v)             # a power iteration is a lower bound of λmax
+        return λp > λg ? T2(λmax_safety) * λp : min(λg, T2(λmax_safety) * λp)
+    end
     return dyrel!(Δu, res!, r, dg, λnow(Δu), nf; tol=T2(tol), itmax, c_cfl=T2(c_cfl), c_damp=T2(c_damp), ncheck,
                   name="solve!", λmax_update=λnow, nλ, stop)
 end

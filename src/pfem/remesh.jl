@@ -153,6 +153,7 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
     hk  = hv[ids]
     mk  = B.member[ids]
     Tk  = B.T[ids]                                        # the temperature follows the particles
+    pk  = B.pw[ids]                                       # the pore pressure follows the particles
     k   = zeros(Int, nv)                                  # old vertex → new
     k[ids] .= eachindex(ids)
     long = Set{Tuple{Int,Int}}()                          # 3. the old mesh's stretched edges: split
@@ -162,7 +163,7 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
     end
     for (a, b) ∈ long
         push!(xk, (xk[a] + xk[b]) / 2); push!(uk, (uk[a] + uk[b]) / 2); push!(hk, (hk[a] + hk[b]) / 2); push!(ids, 0)
-        push!(mk, mk[a] & mk[b]); push!(Tk, (Tk[a] + Tk[b]) / 2)
+        push!(mk, mk[a] & mk[b]); push!(Tk, (Tk[a] + Tk[b]) / 2); push!(pk, (pk[a] + pk[b]) / 2)
     end
     tri = alpha_triangles(xk, α, hk)                      # 4.
     mids = Dict{Tuple{Int,Int},Nothing}()                 # still too long: split
@@ -173,7 +174,7 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
     if !isempty(mids)
         for (a, b) ∈ keys(mids)
             push!(xk, (xk[a] + xk[b]) / 2); push!(uk, (uk[a] + uk[b]) / 2); push!(hk, (hk[a] + hk[b]) / 2); push!(ids, 0)
-            push!(mk, mk[a] & mk[b]); push!(Tk, (Tk[a] + Tk[b]) / 2)
+            push!(mk, mk[a] & mk[b]); push!(Tk, (Tk[a] + Tk[b]) / 2); push!(pk, (pk[a] + pk[b]) / 2)
         end
         tri = alpha_triangles(xk, α, hk)
     end
@@ -227,6 +228,7 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
     B.u     = u
     B.v     = [v[n] .* .!B.fixed[n] for n ∈ eachindex(v)]
     B.spacing = hk
+    B.pw      = pk
     return B
 end
 

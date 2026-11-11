@@ -69,10 +69,17 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     integral, results equal to round-off (≤2e-12 relative, same iterations; `dump/elements/baseline.jl`);
   - Duretz's DR (`dyrel!`, Eqs 14–21) with λmax re-measured every 500 iterations by a power iteration (FEMTools'
     `measure_λmax`), capped by the Gershgorin bound at rest: a stated choice (Duretz §7.3 re-evaluates the Gershgorin
-    bound every 100 iterations);
+    bound every 100 iterations). The cap is wrong under strong compression (Hencky's tangent stiffer than at rest:
+    Juel §5.3 at `J ≈ 0.3`, measured 1.5–2.2 times the cap, the relaxation diverged), so when the power iteration's own
+    value, a lower bound, exceeds the cap, the measure is used;
   - the Jacobi diagonal and Gershgorin bound from the exact small-strain elastic element stiffness
     (`stiffness_estimate`), not ForwardDiff as the plan said: exact at rest, and the re-measure follows the nonlinear
     tangent.
+  - `panic!(msg)` (`dyrel.jl`, asked for by the user) throws a `PanicError` when a relaxation's residual is not finite,
+    or (`dyrel2!`) grew `diverge` = 1e6 times its start: before, a NaN iterated to `itmax` (1e6 iterations per outer
+    iteration: the "45 min without a step" of Tang's cyclic box and Juel's §5.3). `dyrel!` first asks the caller's
+    `stop` (an inverted element in `load!`/`run!` stays a refused, retried step). The body is updated only after a
+    converged step, so it stays at the last accepted one (Juel §5.3: step 13 caught in 30 s, `J` finite).
 - **Robustness:**
   - `residual!` flags an iterate that inverts a quadrature point (`det ΔF ≤ 0`, where Hencky has no log);
   - `relax!` refuses such a step, or one not converged within `itmax`;
@@ -224,6 +231,16 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     diverged for an incompressible fluid (the pore pressure then multiplies a volume constraint); the user chose
     Duretz's PH over a fixed-stress split (Kim et al. 2011, not in `refs/`). Three fields: ~8.6k–15k iterations per step
     (summed over the PH iterations), nearly independent of `Kw` (1e7 … ∞; `dump/hydro/coupled_probe.jl`).
+    **Revised in step 4:** the fluid balance reads the *augmented* pressure `mixed.ps` (`p*`, what the momentum sees),
+    not the outer iterate `mixed.π`: frozen, the fluid felt the skeleton's compression once per outer iteration, which
+    converged sublinearly when a step is nearly undrained (Liu's column, 2 ms steps: |r_c| ~ 1/outer, ~200k DR
+    iterations per step, never reaching 1e-9); the earlier stopping test `(pₜ − p*)/K` hid it for a large γ (it is
+    `(pₜ − π)/(K + γ)`), now `Π(pₜ − π)/K`. The storage the pore pressure sees becomes `n/Kw + 1/(K + γ)`, so γ is bounded:
+    `hydro_penalty` (measured, a stated choice): quasi-static `2 M_max` (Terzaghi `Kw = ∞`: 3,659 / 2,051 / 1,568 DR
+    iterations per step at 1 / 2 / 3 M, NaN at 5 M; was 9,366 with the frozen π at 5 M; same 1.1% error), dynamic
+    `10·max(G, K + Kw/n)` (inertia keeps it stable: Liu's column 2 outer iterations per step; without inertia NaN at that
+    γ). Popov et al. (2025, §4.4, Eq 70) have the same effective-stress split but a prescribed pf (spread by a plastic
+    strain rule, no fluid balance), so no coupled solve to compare with.
     **Terzaghi** (`dump/hydro/terzaghi_fig.jl`, `terzaghi_nz20.png`; column 1 × 10 m, 20 T7, E = 10 MPa, ν = 0,
     k = 1e-5 m/s, incompressible fluid, q on the drained top at t = 0⁺; ΔT 0.0005 → 0.01): undrained step `pw = q` to
     1.5e-5; isochrones within 0.15–0.43% (T = 0.05 … 1; 1% at T = 0.01, the drained boundary's layer two elements
@@ -233,8 +250,98 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     **A trap found on the way:** the load as equal nodal shares (`node_force`'s rule) on a one-element-wide column put
     q/3 on each top corner instead of the consistent q/6, 4q/6, q/6, and the corner settled 2.3–3% too much (dry or
     wet, every element); consistent forces give the exact oedometric settlement. A force group stands for a point load;
-    a distributed load needs consistent nodal forces (a `traction` group kind: follow-up). Plasticity with a pore
-    pressure, cases and remeshing: step 3.
+    a distributed load needs consistent nodal forces (a `traction` group kind: done in step 3).
+  - **Step 3, cases (branch `feat-hydro`, merged into `dev` only when the hydro work is validated, the user's rule):**
+    `Body.pw` (per vertex; `remesh!` carries it with the particles, an added one its edge ends' mean), `Frame.pw` (frames
+    recorded before do not load), quantity `pw` (`pore_at_points`). `consolidate!(B, fluid; …)` takes a `Darcy` or a
+    function of the body returning one each step, uses `B.pw`, calls `after(B, (; step, t))` (so `record_frames`
+    works), takes `plastic` (the return map on the effective stress; Popov's trial-pressure scheme puts the plastic
+    volume change into the fluid balance through the trial total pressure). Catalog: options `hydro.status` (`pore
+    water`), `hydro.drained` (sides), `hydro.Kw` [Pa], `hydro.rho_w`; zone properties `n0`, `kw` [m/s] (shown with hydro
+    on); with hydro on a zone's `rho0` is the **grains'** density, the body's the mixture's `(1 − n₀)ρs + n₀ρw`; run
+    `analysis = "consolidation"` (`t_end`, `dt`, `ramp`; `lstps` hidden), `run_case` → `run_consolidation`;
+    `case_fluid(case)` (porosity `1 − (1 − n₀)/J`, conductivity by zone, drained sides and groups, all at the points'
+    **initial** positions `x − u`: at the current ones a settled column's top was no longer on its drained side and
+    stopped draining after one step, `|pw − series|` 90%); `check_case`: hydro needs T7/T7straight and a consolidation,
+    a consolidation needs hydro. Group kinds `traction` (`tx`, `tz` [Pa] on the group's boundary edges, consistent
+    nodal forces, `traction_forces!`; a flag `Body.traction` per group, its value in `Body.force`) and `drained` (no
+    member bit: a hydraulic condition only, the sides untouched). `test/case/terzaghi/terzaghi_case.toml`
+    (`dump/hydro/make_terzaghi_case.jl`): real water (B = 0.99864), 80 T7 unstructured, 101 steps of ΔT = 0.01, through
+    `run_case`: `|pw − series| = 0.29%` of q at T = 1, 2 min. Plastic consolidation (von Mises c₀ = 3 kPa,
+    `dump/hydro/plastic_consolidation.jl`): every point on the surface to 5e-13 Pa, plastic strain from the drained top
+    down. Pictures: the load transfer (`dump/hydro/load_transfer.png`: water and skeleton sum to q to <0.2%), the
+    Options/Physics/Create pages (`dump/check/shots_hydro/`). Not yet: an initial hydrostatic state (consolidation
+    starts from pw = 0, so gravity first loads the water).
+  - **Step 4, dynamics (`consolidate!(…; dynamic=true)`):** the mixture's inertia, u–p (the fluid's relative
+    acceleration neglected: Zienkiewicz's low-frequency form; grounded in the u–pw SPH paper, IJNAMG 2026, in
+    `refs/SPHasm`, assumption 2 and Eq 4, whose Darcy law (A12) has no solid-acceleration term either; Liu et al. Eq 14
+    with `a_w = a_s` would add `ρw a_s`, not done), the momentum by Zhang et al.'s θ-scheme (`Dynamic`, as `run!`), the
+    fluid balance backward Euler. **θ = 0.6 by default** (not ½): with ½ the column grew a step-to-step oscillation
+    from ~0.3 s (1 MPa at 0.53 s under 1 kPa). **Liu et al. (2024) §4.1** (`dump/hydro/liu_dynamic.jl`,
+    `liu_plot.jl`, `liu_dynamic.png`; column 2 × 10 m, 20 T7, E = 10 MPa, ν = 0.2, n = 0.35, k = 1e-2 m/s,
+    Kw = 2.2 GPa (their printed 2.2 MPa is inconsistent with their base pressure), load f₁ as their Fig 3 and Zhang 2026
+    Eq 41): top displacement within 0.3% of their Fig 4a extremes to 0.5 s, 1.8% at 1 s; base pore pressure troughs 1–3%
+    low, peaks ~1.27 against ~1.23–1.25 kPa; θ = 0.55 and Δt = 1 ms agree to 0.4%; 500 steps in 76 s, ~560 DR
+    iterations per step. Test: the column to 0.1 s (`runtests.jl`). Not yet: Verruijt §2.4's periodic-load solution.
+  - **Tang et al. (2025, GMD 18:4743, `refs/benchmarks/gmd-18-4743-2025.pdf`), their five examples** (`dump/tang/`,
+    one script each, figures and CSVs beside them; digitized curves `tang_fig14_digitized.csv`,
+    `tang_fig19_digitized.csv`). Reproduced:
+    - small-strain column (`column.jl small`): pressure profiles within 1.35%, settlement within 1.2%. The drained top
+      is fixed from the **initial** positions in a `fluid(B)` rebuilt each step (at the current ones the top left its
+      drained side and settled 10× too little).
+    - large-strain column against Xie & Leo (`column.jl large hypo … lambda2`): settlement within 0.35%, final 0.1818
+      against 0.1812 m. Xie & Leo assume `k ∝ λ²` with Cauchy `σ' = E ln λ` (the hypoelastic law in 1D): with a
+      constant `k` the history was 8.5% off. The hypoelastic increment `sym(ΔF) − I` is first order: the final
+      settlement overshoots 0.6%, 0.3% with ΔT/4.
+    - strip load (`strip.jl`, 10 × 10 m, 20 × 20 T7, dynamic): 6.85 mm against 6.737 mm (Δt 0.5 ms: 6.854).
+    - self-weight block (`selfweight.jl`, 16 × 16 T7, drained top and right): P1 23.5 against 21 kPa at 0.1 s, peak
+      26.7 against 25.6, 16.8 against 17.2 at 0.5 s; P2 5.9 against 7.0 at 0.5 s; fields as their Figs 17, 18, 20.
+      Their Fig 15 swaps P1 and P2 (P1 is the base).
+    - **Not reproduced: the cyclic box** (`cyclic.jl`): matches their Fig 14 to t ≈ 0.3 s, then the DR stalls (45 min
+      without a step, twice). The load is `40 sin(5π(t − 0.1))` kPa from 0.1 s, what Fig 14's phases imply (printed
+      `40 sin 5πt`, which gives an undrained −25 kPa jump); `consolidate!` ramps gravity while `load(t)` scales the
+      forces. Its first step sat at a round-off floor (`‖ru‖/nu ≈ 1.75e-9` for 140k iterations), hence `dyrel2!`'s
+      floor acceptance (`nfloor`, `floor`, a stated choice).
+  - **Extreme compression, Juel et al. (2026, CMAME 461:119140, `refs/benchmarks/mpm-twopoint-twophase-gaume-2026.pdf`)
+    §5.3: fails.** Only §5.3 applies (§5.4–5.5 need free water, §5.6 contact and phase separation in 3D). Adapted to
+    Hencky (the mixed u–p writes the fluid's volume change through the law's constant `K`, exact only for Hencky):
+    `p0 = −E ln J∞/J∞ = 611.5 kPa` for their `J∞ = √5 − 2` (76% compression), `k = k0 J³/(1 − ln J)` so that Morris's
+    solution still holds (`dump/gaume/morris.jl`). Load at once: no step in 8 min (the drained top element must
+    compress 76% in one step); `Kw = ∞` likewise; load ramped over 1e-4 s with ΔT 1e-6: 10 steps (top element
+    `J = 0.65`, ~20 s each), then NaN in the displacement at step 11. **Open:** why `dyrel2!` diverges under a large
+    compression within a step (a stale stiffness estimate as Hencky stiffens, or the pressure coupling); possibly the
+    same weakness as the cyclic box's stall and Terzaghi's NaN at `γ = 5M`. Found since (on a split-coupling branch,
+    implicit displacement and a projection for the pressure, which the user discarded once it proved conditionally
+    stable in Δt): `solve!`'s `λmax` cap was wrong under compression (fixed, Robustness above), and the 2D column
+    buckles at `J ≈ 0.5` (a dry Hencky ν = 0 skeleton stalls at `J ≈ 0.548`, near Biot's surface instability): Morris's
+    solution is 1D, so hold every node horizontally. Not yet rerun with the monolithic solver.
+  - **Unsaturated (branch `feat-hydro-unsat`, `src/solver/retention.jl`; the user asked for rainfall-driven progressive
+    failure, restricted to 2D).** Pseudo-triphasic (air at zero pressure), Liu et al. (2024, `refs/PFEM/hydromechanical/
+    1-s2.0-S004578252400269X-main.pdf`, Eqs 11, 20, 24–27, 60) and Yamaguchi et al. (2023, Landslides 20:1617, Eq 4):
+    `Darcy(…; retention)` (`Saturated()` by default, `LinearRetention`, `VanGenuchten` with Mualem's conductivity in the
+    effective saturation, `Liakopoulos`); Bishop's stress `σ' − Sw pw I` (`bishop`, in `residual!` and `pore_law`), the
+    fluid's storage `n(Sw − Swn) + n Sw Δpw/Kw` written as a difference (mass-conservative, Celia et al. 1990), the
+    skeleton's volume change weighted by `Sw`, the conductivity `k kr(Sw)`; the relaxation's diagonal adds the moisture
+    capacity at the step's start; the mixture's density follows the water gained, one step late (`gain_water!`; the
+    porosity change's water not counted, as saturated). Saturated runs bit-identical to before (a gravity column, 5
+    steps). **Liakopoulos's drainage** (`dump/unsat/liakopoulos.jl`, `liakopoulos_nz20_s1.0.png`; Lewis & Schrefler's
+    k = 4.5e-6 m/s and real water, not Liu's scaled values): against the same equations in 1D on 400 cells (small
+    strain, same time steps) pw within 29 Pa of 9.2 kPa, top settlement within 1.1% (1.54 mm at 120 min); 194 steps
+    in 4.4 min, ~2,760 DR iterations per step (2 × 20 T7). `Darcy.held`: the pressure a drained vertex is held at
+    (0 by default; an inflow's head). **The pore pressure's relaxation, unsaturated:** a van Genuchten soil with
+    `n = 12.9` (Hidano's sand) wetted at an inflow diverged within 3 DR iterations from the step-start bound (the
+    conductivity grows ~1000× as the soil wets); rebuilt at the iterate (`dyrel2!`'s `p_update`, every iteration: every
+    10 was too late), the pore pressure then ran away where the soil dried (to −1e9 Pa: the moisture capacity and
+    conductivity vanish, so did the diagonal) and inverted elements through Bishop's stress; fixed by never letting the
+    diagonal fall below its step-start value (`hydro_operator(…; floor)`). Hidano's slope: ~4–6k DR iterations, ~20 s
+    per 10 s step (h = 0.02 m, 593 T7). **Stopped (2026-11-11), status and options in `docs/unsaturated/README.md`:**
+    Hidano's slope runs to 340 s, then one crest-surface element (c = 0) reaches the cone's apex as the wetted zone
+    below swells, a vertex loses all stiffness and the relaxation drifts unconverged; options: a small cohesion as a
+    regularisation (recommended first), remeshing inside `consolidate!` with loose particles dropped, a tension
+    cut-off. Hidano et al. (2024, IJNAMG, `refs/ElastoPlasm/
+    fractional_step/`, §5.3), a 56° sand slope (c = 0, φ = 35°) standing on suction until inflow from its back wets
+    the toe (failure from ~2,400 s); Liu et al.'s §4.6 rainfall slope was set aside: their table (φ' = 0, c ≤ 17 kPa,
+    a 27 m drop at 32.5°, c/γH ≈ 0.03) cannot stand before the rain.
 - **Thermal and thermo-mechanics, dry, with freeze–thaw** (branch `feat-thermal` off `dev`, 2026-11-10/11; plan
   `~/.claude/plans/drifting-growing-simon.md`). After Yu, Zhao, Zhao & Liang (2024, NAG, THM-MPM for freezing and
   thawing, `../refs/ElastoPlasm/hydromechanical/2024-NAG-Jidu.pdf`, also in `refs/RBF_FD/`) and Yu et al. (2025, JMPS,
@@ -420,7 +527,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   `bₙ = exp(2ϵₙ)` from the step's start strain, the same at every DR iteration of a step (cacheable per point, exact);
   the rest is the push-forward's eigen (atan, cos, sin) and two logs (a closed-form 2×2 log via the invariants would
   drop the trigonometry). Not done.
-- **Hydro-mechanics, scoped, not started**: refs `PFEM/hydromechanical/` (Leon Bal et al. 2022: PFEM, solid velocity
+- **Hydro-mechanics, the original scoping (superseded by the hydro section above)**: refs `PFEM/hydromechanical/` (Leon Bal et al. 2022: PFEM, solid velocity
   and water pressure, linear triangles with Fluid Pressure Laplacian stabilisation, monolithic Newton). Here: a
   continuous pore pressure on the vertices (the particles, so a remesh needs no transfer), P2–P1 with T6/T7 (inf-sup
   stable undrained, no stabilisation), effective stress into the return maps, the fluid mass balance in the residual,

@@ -25,7 +25,8 @@ What PFEMlasm's drawing window offers, as plain data shaped like PFEMDraw's cata
 - the numerics, on the Options page: `mesh.element` (`get_elements`), `mesh.sizing` (`elements`: each zone's
   `mesh.elements`; `h`: one element size `mesh.h` [m], each zone's count following from its area, `zone_sizes`),
   `mesh.alpha` (the alpha shape's `α`), `mesh.remesh` (remesh below this smallest angle [°], 0 never),
-  `solver.formulation` (`displacement`, `mixed`), `solver.gamma` (the mixed penalty `γ/G`), `plot.status` (`on`,
+  `solver.formulation` (`displacement`, `mixed`), `solver.gamma` (the mixed penalty `γ/G`; both hidden with pore water,
+  whose `consolidate!` is always the mixed three-field form with its own penalty), `plot.status` (`on`,
   `off`: record the run's frames, `run_case`), `plot.every` (the steps in time's frame interval [s]). Only what must
   be decided before the run: the frames hold the whole state, so what is shown (quantities, colour scales, extent,
   video format) is picked after it, in `video_window` (or `animate_frames`);
@@ -108,8 +109,10 @@ function get_catalog()
                       Dict("key" => "material.model", "section" => "mechanical", "label" => "model", "kind" => "menu", "values" => ["VM", "DP", "DPC", "MDP"],
                            "names" => ["von Mises", "Drucker–Prager", "Drucker–Prager, tensile cap", "micropolar Drucker–Prager"], "default" => "VM",
                            "page" => "physics", "show_if" => plastic),
-                      Dict("key" => "solver.formulation", "label" => "formulation", "kind" => "menu", "values" => ["displacement", "mixed"], "default" => "displacement"),
-                      Dict("key" => "solver.gamma", "label" => "γ / G (mixed)", "values" => [3.0, 10.0, 30.0], "default" => 10.0, "min" => 0.0),
+                      Dict("key" => "solver.formulation", "label" => "formulation", "kind" => "menu", "values" => ["displacement", "mixed"], "default" => "displacement",
+                           "show_if" => Dict("hydraulic.status" => ["off"])),   # with pore water always mixed (consolidate!)
+                      Dict("key" => "solver.gamma", "label" => "γ / G (mixed)", "values" => [3.0, 10.0, 30.0], "default" => 10.0, "min" => 0.0,
+                           "show_if" => Dict("hydraulic.status" => ["off"])),
                       Dict("key" => "thermal.status", "section" => "thermal", "label" => "thermal", "kind" => "menu", "values" => ["off", "on"], "default" => "off",
                            "page" => "physics"),
                       Dict("key" => "thermal.sfcc", "section" => "thermal", "label" => "freezing curve", "kind" => "menu", "values" => ["none", "exponential", "vanGenuchten"],

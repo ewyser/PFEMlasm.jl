@@ -363,18 +363,22 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     linear) as `F = Fᵉ exp(βΔT) I` (Hencky: the log strain's volume loses `3βΔT`; hypoelastic: `p += 3KβΔT`; a wrapper
     `thermal_step`, the copied `steps.jl` untouched); ice cementation (Eqs 34, 36, 37: `s_c` is Eq 25's `X`, so van
     Genuchten only) on DP/DPC/VM's `c` and `φ` (NAG's Menetrey–Willam MC not ported, stated); plastic work
-    `τ : C⁻¹(τ_trial − τ)` per point (exact for the Hencky return maps). Temperatures in °C.
+    `τ : C⁻¹(τ_trial − τ)` per point (exact for the Hencky return maps). **Temperatures in K** (branch `feat-kelvin`,
+    the user: "consistency is important"; in °C until then): the stored state, the case files (`T0`, `T`, `Ta`, `Tf`),
+    the catalog, the outputs and plots; the freezing curves read absolute temperatures (`Tf` = 273.15 K, van Genuchten's
+    `ln(T/273.15)`); everything else only differences. The paper's digitized curves stay in °C (`_C` columns), converted
+    when read. A body's `T` is 0 until a thermal case sets it (a reference for differences, read only by thermal runs).
   - **Discretisation.** Temperature P1 on the vertices (`p1_weights`, as the pore pressure). **Lumped** capacity,
     latent heat and convection (each vertex's `ΔH` at its own temperature, weighted by `∫N̂ᵢ dΩ` with the points'
-    porosity and grains), a stated choice: the consistent form cooled a surface's neighbours from −10 to −17.8 °C when
-    the surface jumped to 10 °C with `Δt` short against `h²C/κ` (the thaw slump), and the latent heat then stalled DR.
+    porosity and grains), a stated choice: the consistent form cooled a surface's neighbours from 263.15 to 255.35 K when
+    the surface jumped to 283.15 K with `Δt` short against `h²C/κ` (the thaw slump), and the latent heat then stalled DR.
     The DR diagonal takes the freezing curve's **peak slope** (`peak_slope`) for the latent capacity at every vertex
     (stated): the slope at the iterate, or the steepest between the step's start and the iterate refreshed every 10
-    iterations, both let DR overshoot and diverge (a frozen block, −96 … 31 °C); with the peak, 120–160 iterations per
+    iterations, both let DR overshoot and diverge (a frozen block, 177 … 304 K); with the peak, 120–160 iterations per
     step. `heat!`'s own DR loop (`relax_heat!`) refreshes the diagonal and damping every `ncheck` (10). **Its scale is
     `heat_scale`**: the step's start residual, at least the heat of 1 K over the free vertices (stated; with the start
     residual alone, one daily step of the footing stalled at 2e-9 against 1e-9 and ran to the 1e6 cap: 1,858 → 408 s,
-    results within 8e-5 °C). `solve_thermo!` uses the same scale.
+    results within 8e-5 K). `solve_thermo!` uses the same scale.
   - **Monolithic step (`solve_thermo!`).** `dyrel2!` on `(Δu, T)`: the momentum with the thermal strain, cemented
     strength and plastic work; the energy balance with `χ wᵖ`. Start: a heat-only predictor to the step's scale.
     Scales (stated): mechanics `max(‖fᵉˣᵗ‖, ‖∫3KβΔT∇N‖ unassembled, inertia at Δu = 0 in a dynamic step)`, else the
@@ -384,40 +388,40 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     thermal force. The predictor needs the step's scale, not its own start (a later Powell–Hestenes iteration starts
     converged and otherwise ground to the cap).
   - **Exact checks** (`heat_check.jl`, `tm_check.jl`, tests): conduction series, first order in Δt (0.0135 → 0.0018
-    °C for Δτ 0.01 → 0.00125); a convective face's steady state to 8e-8 °C; energy with latent heat to 3e-10 (3.3e-8 since `heat_scale`'s floor, rerun in `test/validation/`); free
+    K for Δτ 0.01 → 0.00125); a convective face's steady state to 8e-8 K; energy with latent heat to 3e-10 (3.3e-8 since `heat_scale`'s floor, rerun in `test/validation/`); free
     heating `exp((1+ν)βΔT)` to 7e-9 and `τyy = −EβΔT`; all rollers `p = 3KβΔT` to 4e-16; a column heated at its top
     within 1.1% of the exact top displacement (T6 and mixed T7, the temperature's Δt error; mixed 5× the iterations);
     adiabatic shear heating `CΔT = |τzz|Δln λ/Jₙ` to 3e-10 once the flow is steady, plastic steps taking exactly the
     isothermal iteration counts. Three thermal testsets in `test/runtests.jl`; the suite 231/231.
   - **NAG reproductions** (digitized curves `nag_fig*_digitized.csv`, their panels cropped `nag_fig*.png`):
     - **TH2 frozen inclusion, Case 1** (§5.1.1, `th2.jl`, `th2_plot.jl`, `th2_compare.png`): the axis profiles as
-      Fig 4a; the inclusion thaws (`T_min > 0`) at 1.270e5 s (h = 0.04 m) and 1.246e5 s (0.02 m), theirs 1.27e5 s, the
+      Fig 4a; the inclusion thaws (`T_min > 273.15 K`) at 1.270e5 s (h = 0.04 m) and 1.246e5 s (0.02 m), theirs 1.27e5 s, the
       other codes 1.18–1.44e5 s; the initial water 1.0713/1.0716 m³ against the exact 1.0717. **The inclusion's edge
       vertices start at the temperature of the two zones' mean heat content** (`mean_enthalpy_temperature`, stated;
-      `case_temperature` does the same between zones): at −5 °C the elements around it froze too (25% more ice at
-      h = 0.04 m, the thaw 30% late), at 0 °C it held no ice (the thaw 14–25% early).
+      `case_temperature` does the same between zones): at 268.15 K the elements around it froze too (25% more ice at
+      h = 0.04 m, the thaw 30% late), at 273.15 K it held no ice (the thaw 14–25% early).
     - **TH3 talik, Case 1** (§5.1.2, `th3.jl`, `th3_plot.jl`, `th3_compare.png`, h = 0.02 m, Δt = 100 s): the
-      vertical-axis profiles as Fig 8a (the talik closes, the centre near −0.5 °C at 2.34e5 s) and the contours and
-      0 °C line as Fig 9a at its six times.
+      vertical-axis profiles as Fig 8a (the talik closes, the centre near 272.65 K at 2.34e5 s) and the contours and
+      273.15 K line as Fig 9a at its six times.
     - **Footing, thermal only** (§5.3.2, `footing_heat.jl`, `nag_heat_plot.jl`, `nag_heat_compare.png`, Δt = 1 day,
-      60 months): at h = 0.2 / 0.1 m `T_A` 6.28 / 6.28 °C (theirs 6.31 at h = 0.05 m), `T_B` 0.13 / 0.11 (0.11), thaw depth
-      4.43 m (~4.45); the 0 °C lines of Fig 24d on their axis marks. h = 0.2 m: 408 s, ≤ 120 iterations per step.
+      60 months): at h = 0.2 / 0.1 m `T_A` 279.43 / 279.43 K (theirs 279.46 at h = 0.05 m), `T_B` 273.28 / 273.26 (273.26), thaw depth
+      4.43 m (~4.45); the 273.15 K lines of Fig 24d on their axis marks. h = 0.2 m: 408 s, ≤ 120 iterations per step.
       (Runs at h = 0.05 m and Δt = 0.25 day were dropped: too long, 8 h and more, for a check the two meshes already
       give.)
     - **Rock freezing temperatures** (§5.2.2, `rock.jl`, quarter of the 45 × 30 cm sample, h = 2 mm, Robin h = 100,
-      T_a = −20 °C): at 5e4 s `T_A` −9.65 °C (their MPM −9.73), `T_B` −2.33 (−2.59); both curves on theirs through the
+      T_a = 253.15 K): at 5e4 s `T_A` 263.50 K (their MPM 263.42), `T_B` 270.82 (270.56); both curves on theirs through the
       run, the experiment a little colder at B, as theirs (Fig 17a–b).
     - **Thaw slump** (§5.3.1, `slump.jl`, `slump_plot.jl`, `slump_compare_h0.1.png`, h = 0.1 m, 400 steps, 515 s):
       the thaw front as Fig 20 (≈2.05 m deep on the left against 1.97, ≈0.3 m on the right against 0.25); plastic
       strain gathers along the thaw front but stays small (max 0.0044, |u| 3.3 mm): **no failure without the pore
       pressure**, as expected (φ′ = 20° above the ~16° slope); their failure needs the thaw consolidation.
-      **Open, element-scale oscillations at the thaw front** (seen by the user): the 0 °C line zigzags at one element
+      **Open, element-scale oscillations at the thaw front** (seen by the user): the 273.15 K line zigzags at one element
       (h = 0.1 m; theirs smooth) and the plastic strain has spots and streaks along it, an element apart. Not checked;
-      hypotheses: (1) with the lumped capacity and a steep curve each vertex holds near 0 °C until its own latent heat
+      hypotheses: (1) with the lumped capacity and a steep curve each vertex holds near 273.15 K until its own latent heat
       is spent, so the front advances vertex by vertex (a known trait of lumped enthalpy schemes); (2) the cementation
       jumps the strength 2 → ~200 kPa within the one element the front crosses, so each zigzag is a strong/weak step for
       the mechanics. Cheap checks: a 1D column thawed from its top (front depth against time: steps of one element,
-      shrinking with h?), vertex temperatures along a vertical line through the slump (plateaus at 0 °C, one vertex
+      shrinking with h?), vertex temperatures along a vertical line through the slump (plateaus at 273.15 K, one vertex
       after another?). Remedies if confirmed: a finer mesh at the front, or the latent heat distributed over the
       element (the curve sampled at the quadrature points; needs a source, and lumping was chosen against the
       undershoot). To redo with the slump once `feat-hydro` and `feat-thermal` are merged (its failure needs the pore
@@ -436,7 +440,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     heat), `q = −(k k_r/(ρw g₀))(∇p − ρw g)`, the ice's impedance Eq B16, `k_r = max(10^(−nΩ(1 − S_l)), 1e-6)`
     (`ice_conductivity`, `hydraulic.impedance`, Ω = 50). Energy: `heat_residual!` with the convected heat as its
     source, `s = −Δt ρ_l c_l q·∇T`, plain Galerkin as theirs (the cell Péclet number `ρ_l c_l |q| h/(2κ_m)` must stay
-    below about 1: 0.45 at 9 %, h = 0.02 m; at h = 0.1 m, 2.3, TH2 overshot to 5.25 °C, at 0.04 m to 5.02).
+    below about 1: 0.45 at 9 %, h = 0.02 m; at h = 0.1 m, 2.3, TH2 overshot to 278.40 K, at 0.04 m to 278.17).
   - **Solve (`thermo_flow!`), per backward-Euler step:** the water with the temperature fixed (`dyrel!`, its operator
     then fixed), then the energy with the pressure fixed (`relax_heat!`), repeated until both balance (block
     Gauss–Seidel; converged, the monolithic solution). Relaxing both together (`dyrel2!`, as `solve_thermo!`) diverged
@@ -450,14 +454,14 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     conservative outflow).
   - **Exact checks** (`test/validation/thermal/flow/th_check.jl`, `th_check.png`; tests): no flow, `thermo_flow!` = `heat!` bit for bit; a
     held inlet's uniform flow, pw linear to 4e-6 Pa, a heated inlet's front against Ogata & Banks, first order in Δt
-    (0.057 → 0.0086 °C for 50 → 400 steps); the steady advected profile (Pe ≈ 4.1) to 1e-3 °C.
+    (0.057 → 0.0086 K for 50 → 400 steps); the steady advected profile (Pe ≈ 4.1) to 1e-3 K.
   - **Permeability: the paper's "k₀ = 1.3e-10 m/s" is an intrinsic permeability in m²** (their Appendix B's word;
     Interfrost's, with μ = 1.793e-3 Pa s): K = kρg/μ = 7.11e-4 m/s (the user's choice; Grenier et al. 2018, Adv. Water
     Resour. 114, to be added to `refs/`). As m/s the flow would be ~4e-12 m/s, no plume. Confirmed by TH3's outflow
     matching theirs to 1–3 % (below). Their plotted k_eq is Q/(L∇h) (the outflow over the side and the gradient), not
     the printed `∫ n_l v_l·n dS/∫ n_l dS` (4.6× larger).
   - **TH2, ∇h = 3 % and 9 %** (`test/case/th2/`, `test/validation/thermal/flow/th2_flow.jl`, `th_plot.jl`; their MPM times read off Fig 10,
-    `nag_fig10_readings.csv`): T3, Δt = 200 s, h = 0.04 m: T_min crosses 1 °C at 4.10e4 s (9 %; theirs 3.88e4, the
+    `nag_fig10_readings.csv`): T3, Δt = 200 s, h = 0.04 m: T_min crosses 274.15 K at 4.10e4 s (9 %; theirs 3.88e4, the
     other codes ~3.9–4.6e4) and 6.87e4 s (3 %; 6.47e4, up to ~7.5e4); liquid 1.100 m³ at 2.65e4 (2.58e4) and 4.23e4
     (4.18e4), 1.109 m³ at 3.85e4 (3.65e4) and 6.39e4 (6.12e4); 1966 vertices, 8–14 min. At h = 0.02 m (9 %, 7693 vertices, 666 DR iterations per step, 78 min shared):
     4.19e4 s, 2.68e4, 3.92e4 (within 2 % of h = 0.04: converged; ~8 % later than their MPM, inside the codes' spread);
@@ -465,16 +469,16 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     6.12e4).
     The other 12 codes' crossings of the same levels (`nag_fig10_codes.csv`, digitized from their Fig 10: their dashes on
     each level's row, each assigned to the gradient of the nearest MPM crossing; unnamed, shades too close and the palest
-    near white, 2–6 of 12 found per level): T_min 1 °C at 3.80–4.61e4 s (9 %), 6.38–7.45e4 (3 %), 1.20–1.46e5 (0 %);
+    near white, 2–6 of 12 found per level): T_min 274.15 K at 3.80–4.61e4 s (9 %), 6.38–7.45e4 (3 %), 1.20–1.46e5 (0 %);
     liquid 1.100 m³ at 2.50–2.98e4, 4.03–4.68e4, 5.79–7.24e4; PFEMlasm inside every range (`th2_flow_compare.png`).
     The fields in Fig 5's layout (`th2_flow_maps.png`): the plume's shapes and timing as theirs (Case 3 elongated
     downstream from t = 120, the inclusion gone by 420; Case 2 wider, the plume drifting right through 1000), drawn
     with their colour bar's 20 bands sampled off the figure (`nag_fig5_colorbar.csv`): a palette guessed by eye first
     made the same fields look different (orange where theirs is yellow).
   - **TH3, ∇h = 3 % and 9 %** (`test/case/th3/`, `test/validation/thermal/flow/th3_flow.jl`; their Fig 11 digitized, `ref/nag_fig11*_digitized.csv`):
-    h = 0.04 m, Δt = 100 s. 9 % (opening): T at A 1.25/3.11/4.10/4.62/4.74 °C at 1e4/5e4/1e5/2e5/3e5 s against
-    1.45/3.01/4.06/4.66/4.75; k_eq 1.79e-4 → 4.52e-4 m/s against 1.80e-4 → 4.54e-4. 3 % (closing): T at A −0.77 °C at
-    3e5 s (−0.82), k_eq to zero by 5e4 s, a little earlier than theirs (2.2e-5 against 4.2e-5 at 3e4 s). 724 vertices,
+    h = 0.04 m, Δt = 100 s. 9 % (opening): T at A 274.40/276.26/277.25/277.77/277.89 K at 1e4/5e4/1e5/2e5/3e5 s against
+    274.60/276.16/277.21/277.81/277.90; k_eq 1.79e-4 → 4.52e-4 m/s against 1.80e-4 → 4.54e-4. 3 % (closing): T at A 272.38 K at
+    3e5 s (272.33), k_eq to zero by 5e4 s, a little earlier than theirs (2.2e-5 against 4.2e-5 at 3e4 s). 724 vertices,
     34–44 min (two threads, shared). h = 0.02 not run (~4 h each).
 - **Validation cases as case files** (`test/case/`, 19 files, `feat-validation-cases`; each with a header naming its
   source, figure and values; written by `test/case/make_th.jl` and `test/case/make_cases.jl`; every one passes
@@ -757,7 +761,7 @@ nothing fixed. No S1. Open, by severity:
   which rewrite the files byte for byte). Rerun from there: the exact checks (oedometer, hydrostatics, heat, thermo-
   mechanics, TH advection, Darcy, Popov's 0D test) give their recorded numbers; Terzaghi (its script brought to the
   current `consolidate!`) 0.08–0.41 % for T = 0.05 … 1; TH2 Case 1 and the footing **from their case files** give
-  1.268e5 s (recorded 1.270e5 from the hand-built setup) and T_A 6.28, T_B 0.13 °C, depth 4.43 m (as recorded). The
+  1.268e5 s (recorded 1.270e5 from the hand-built setup) and T_A 279.43, T_B 273.28 K, depth 4.43 m (as recorded). The
   heat check's energy now closes to 3.3e-8 relative (3e-10 recorded before `heat_scale`'s floor). The `dump/` paths
   still cited here are exploration and the measurements behind stated choices: local, not reproducible.
 - **Fixed:** F5.1 (and F6.4), a quasi-static stage in time kept a preceding dynamic stage's velocities: a step without

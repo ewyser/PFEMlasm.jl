@@ -12,7 +12,7 @@ ax0 = Axis(fig[1:2, 1]; aspect=DataAspect(), title="Yu et al. (2024) Fig 8a (MPM
 image!(ax0, rotr90(load(joinpath(d, "ref", joinpath(@__DIR__, "ref", "nag_fig8ac.png"))))); hidedecorations!(ax0); hidespines!(ax0)
 pr  = readdlm(joinpath(d, "out", "th3_prof_$tag.csv"), ',')
 tp  = [0; 100 .* [1, 8, 40, 90, 180, 360, 540, 900, 1260, 1620, 1800, 1980, 2340, 3600]]   # columns in order of passage
-ax1 = Axis(fig[1, 2]; xlabel="distance along the vertical axis [m]", ylabel="T [°C]", limits=(0, 1, -6, 6),
+ax1 = Axis(fig[1, 2]; xlabel="distance along the vertical axis [m]", ylabel="T [K]", limits=(0, 1, 267.15, 279.15),
            title="PFEMlasm (T3, h = 0.02 m, Δt = 100 s), Case 1")
 cm  = cgrad([:blue, :red], 14; categorical=true)
 for k ∈ 2:size(pr, 2)
@@ -22,7 +22,7 @@ for k ∈ 2:size(pr, 2)
 end
 Legend(fig[1, 3], ax1, "t [×100 s]")
 hA  = readdlm(joinpath(d, "out", "th3_hist_$tag.csv"), ',')
-ax2 = Axis(fig[2, 2]; xlabel="t [10⁴ s]", ylabel="T at A (0.5, 0.5) [°C]", title="the talik closes: T at the centre")
+ax2 = Axis(fig[2, 2]; xlabel="t [10⁴ s]", ylabel="T at A (0.5, 0.5) [K]", title="the talik closes: T at the centre")
 lines!(ax2, hA[:, 1] ./ 1e4, hA[:, 2]; color=:black)
 ax3 = Axis(fig[1:2, 4]; aspect=DataAspect(), title="Fig 9a (theirs)")
 image!(ax3, rotr90(load(joinpath(d, "ref", joinpath(@__DIR__, "ref", "nag_fig9a.png"))))); hidedecorations!(ax3); hidespines!(ax3)
@@ -33,10 +33,10 @@ g   = fig[1:2, 5] = GridLayout()
 for (k, t) ∈ enumerate(100 .* [40, 90, 180, 360, 1800, 3600])
     a = Axis(g[k, 1]; aspect=DataAspect(), title="t = $(Int(t / 100)) ×100 s (upper half, as theirs)", limits=(0, 1, 0.5, 1))
     hidedecorations!(a)
-    tricontourf!(a, getindex.(x, 1), getindex.(x, 2), snaps[t]; levels=range(-5, 5, 21), colormap=:turbo,
+    tricontourf!(a, getindex.(x, 1), getindex.(x, 2), snaps[t]; levels=range(268.15, 278.15, 21), colormap=:turbo,
                  triangulation=tri[1:3, :])
-    tricontourf!(a, getindex.(x, 1), getindex.(x, 2), snaps[t]; levels=[-0.05, 0.05], colormap=[:white],
-                 triangulation=tri[1:3, :])            # the 0 °C line, white as theirs
+    tricontourf!(a, getindex.(x, 1), getindex.(x, 2), snaps[t]; levels=[273.1, 273.2], colormap=[:white],
+                 triangulation=tri[1:3, :])            # the 273.15 K line, white as theirs
 end
-Colorbar(fig[1:2, 6]; colormap=:turbo, limits=(-5, 5), label="T [°C]")
+Colorbar(fig[1:2, 6]; colormap=:turbo, limits=(268.15, 278.15), label="T [K]")
 save(joinpath(d, "out", "th3_compare.png"), fig)

@@ -30,16 +30,16 @@
             fig
         end
         mb  = TriMesh(rectangle_triangles((1.0, 1.0), (4, 4))...; element=T6Element())   # energy, with latent heat
-        th  = Thermal(mb; n=0.37, Cs=2650 * 835.0, κs=9.0, sfcc=ExponentialSFCC(), convection=x -> (50.0, 5.0))
+        th  = Thermal(mb; n=0.37, Cs=2650 * 835.0, κs=9.0, sfcc=ExponentialSFCC(), convection=x -> (50.0, 278.15))
         geo = Geometry(mb)
-        T   = fill(-5.0, mb.nv); Tn = copy(T)
+        T   = fill(268.15, mb.nv); Tn = copy(T)
         heat!(T, mb, th; t_end=2.0e4, Δt=2.0e4)
         E   = heat_content(mb, geo, th, T, Tn)
         Q   = 2.0e4 * sum(th.h[k] * norm(mb.x[a] - mb.x[b]) * (th.Ta[k] - (T[a] + T[b]) / 2) for (k, (a, b)) ∈ enumerate(th.edges))
-        @test abs(E / Q - 1) < 1.0e-8 && minimum(T) < 0                # still partly frozen
-        @test liquid_saturation(VanGenuchtenSFCC(), 1.0) == 1 && 0 < liquid_saturation(VanGenuchtenSFCC(), -1.0) < 1
+        @test abs(E / Q - 1) < 1.0e-8 && minimum(T) < 273.15           # still partly frozen
+        @test liquid_saturation(VanGenuchtenSFCC(), 274.15) == 1 && 0 < liquid_saturation(VanGenuchtenSFCC(), 272.15) < 1
         sf = VanGenuchtenSFCC(; λ=0.4)                                # the slope against a difference quotient
-        @test isapprox(saturation_slope(sf, -0.3), (liquid_saturation(sf, -0.3 + 1e-6) - liquid_saturation(sf, -0.3 - 1e-6)) / 2e-6; rtol=1e-5)
+        @test isapprox(saturation_slope(sf, 272.85), (liquid_saturation(sf, 272.85 + 1e-6) - liquid_saturation(sf, 272.85 - 1e-6)) / 2e-6; rtol=1e-5)
     end
 
     @testset "thermo-mechanics, monolithic (thermal step 2, dump/thermal/tm_check.jl)" begin
@@ -76,7 +76,7 @@
                                      "mean temperature rise of each step against C ΔT = |τzz| Δln λ/Jₙ, the plastic work once " *
                                      "the block flows (tested at step 15, within 1e-4); elastic steps heat nothing.") do
             fig = Figure(size=(560, 400))
-            ax  = Axis(fig[1, 1]; xlabel="step", ylabel="ΔT per step [°C]")
+            ax  = Axis(fig[1, 1]; xlabel="step", ylabel="ΔT per step [K]")
             scatterlines!(ax, first.(heating); color=:orangered, label="PFEMlasm")
             lines!(ax, last.(heating); color=:black, linestyle=:dash, label="|τzz| Δln λ/(Jₙ C)")
             axislegend(ax; position=:lt)
@@ -90,8 +90,8 @@
                         zones=[Zone("soil", Block([0.0, 0.0], [1.0, 0.5])), Zone("ice", Block([0.4, 0.15], [0.6, 0.35]))],
                         groups=[Zone("left", Block([-0.01, -0.01], [0.01, 0.51]))])
         pr   = Dict("n0" => 0.37, "kappa_s" => 9.0)
-        case = Case(lay, Settings(; zones=Dict("soil" => merge(pr, Dict("T0" => 5.0)), "ice" => merge(pr, Dict("T0" => -5.0))),
-                                    groups=Dict("left" => "temperature"), group_values=Dict("left" => Dict("T" => 5.0)),
+        case = Case(lay, Settings(; zones=Dict("soil" => merge(pr, Dict("T0" => 278.15)), "ice" => merge(pr, Dict("T0" => 268.15))),
+                                    groups=Dict("left" => "temperature"), group_values=Dict("left" => Dict("T" => 278.15)),
                                     options=Dict("mesh" => Dict("sizing" => "h", "h" => 0.05, "element" => "T3"),
                                                  "thermal" => Dict("status" => "on", "sfcc" => "exponential"), "plot" => Dict("status" => "off"),
                                                  "mechanical" => Dict("status" => "off")),   # thermal alone: heat through the rigid body
@@ -99,18 +99,18 @@
         @test isempty(check_case(case).errors)
         B = case_body(case)
         Te = sort(unique(B.T))                                       # the inclusion's edge at the mean heat content:
-        @test length(Te) == 3 && Te[[1, 3]] == [-5.0, 5.0] && -1 < Te[2] < 0     # in the freezing range
+        @test length(Te) == 3 && Te[[1, 3]] == [268.15, 278.15] && 272.15 < Te[2] < 273.15   # in the freezing range
         @test isempty(case_groups(case, B.mesh.x[1:B.mesh.nv], B.mesh.e2n[1:3, :]).held)   # no mechanical group
         B, r = run_case(case)
         its = only(r)
-        @test length(its) == 4 && -5 < minimum(B.T) < 0 && maximum(B.T) ≤ 5 + 1e-9
-        test_figure("frozen_inclusion", "A frozen inclusion (−5 °C) in soil at 5 °C, heated from the left, after 2000 s " *
-                                        "through run_case: the temperature at the vertices, between −5 and 5 °C.") do
+        @test length(its) == 4 && 268.15 < minimum(B.T) < 273.15 && maximum(B.T) ≤ 278.15 + 1e-9
+        test_figure("frozen_inclusion", "A frozen inclusion (268.15 K) in soil at 278.15 K, heated from the left, after 2000 s " *
+                                        "through run_case: the temperature at the vertices, between 268.15 and 278.15 K.") do
             fig = Figure(size=(800, 420))
             ax  = Axis(fig[1, 1]; aspect=DataAspect(), title="T after 2000 s")
             mesh_lines!(ax, B.mesh.x, B.mesh.e2n)
-            s   = vertex_field!(ax, B.mesh.x[1:B.mesh.nv], B.T; colormap=:thermal, colorrange=(-5, 5), markersize=8)
-            Colorbar(fig[1, 2], s; label="T [°C]")
+            s   = vertex_field!(ax, B.mesh.x[1:B.mesh.nv], B.T; colormap=:thermal, colorrange=(268.15, 278.15), markersize=8)
+            Colorbar(fig[1, 2], s; label="T [K]")
             fig
         end
         rigid = Dict("mechanical" => Dict("status" => "off"))

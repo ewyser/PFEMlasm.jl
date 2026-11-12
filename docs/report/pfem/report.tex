@@ -77,7 +77,7 @@ problem combines are mechanical (M), thermal (T) and hydraulic (H), solved toget
 HM and TH (THM is not yet supported). A problem is solved in stages, each static (load steps), quasi-static (in time,
 without inertia) or dynamic (with inertia), from the state the previous stage left.
 
-\paragraph{Notation and conventions.} SI units; temperatures in~°C. Bold symbols are vectors and second-order tensors;
+\paragraph{Notation and conventions.} SI units; temperatures in~K (the freezing point $T_f = 273.15$~K). Bold symbols are vectors and second-order tensors;
 $\vec A:\vec B = A_{ij}B_{ij}$; $\dev\vec A = \vec A - \frac13(\tr\vec A)\vec I$. Pressure $p$ is positive in
 compression, $p = -\frac13\tr\vec\sigma$; the deviator norm is $\|\vec s\| = \sqrt{\vec s:\vec s} = \sqrt{2J_2}$ and
 $\tau_{II} = \sqrt{J_2}$. Strains are stored with engineering shears. $\Delta t$ is a physical time step,
@@ -375,7 +375,7 @@ writing the ice content $n_c = n(1 - S_l)$,
 H(T) = \int^TC_m\dd T + \rho_cL_f\,nS_l(T),\qquad
 \frac{\partial H}{\partial t} = \underbrace{\left(C_m + \rho_cL_fn\frac{\dd S_l}{\dd T}\right)}_{C_{app}}\frac{\partial T}{\partial t},
 \end{equation}
-the \emph{apparent heat capacity} $C_{app}$, which for a steep curve is a narrow, tall peak near 0~°C. Integrating $H$
+the \emph{apparent heat capacity} $C_{app}$, which for a steep curve is a narrow, tall peak near 273.15~K. Integrating $H$
 rather than $C_{app}$ over a step (the enthalpy method; \citealp{voller1990}) captures the latent heat exactly whatever
 the step, which is what the code does. Two SFCCs: exponential \citep[Eq.~B15]{yu2024}, read as 1 above the freezing
 point $T_f$,
@@ -383,7 +383,7 @@ point $T_f$,
 S_l = S_{res} + (1 - S_{res})\exp\!\left(-\left(\frac{T - T_f}{M}\right)^2\right)\ (T < T_f),
 \end{equation}
 and van~Genuchten (their Eq.~25 with $p_l = 0$),
-$X = -a\ln\frac{T + 273.15}{273.15}$, $S_l = (1 + X^{1/(1-\lambda)})^{-\lambda}$.
+$X = -a\ln\frac{T}{273.15}$, $S_l = (1 + X^{1/(1-\lambda)})^{-\lambda}$.
 
 \subsection{Advection, diffusion and the Péclet number}
 
@@ -782,13 +782,13 @@ The weak form of \eqref{eq:energy} by backward Euler, in enthalpy form,
 \end{equation}
 the latent heat exact over a step \stated, $n = 1 - (1 - n_0)/J$. Capacity, latent heat and convection are
 \emph{lumped} at the vertices, each vertex's $\Delta H$ at its own temperature \stated: the consistent form undershot
-(a surface jumping to 10~°C cooled its neighbours from $-10$ to $-17.8$~°C), the known non-monotonicity of a consistent
+(a surface jumping to 283.15~K cooled its neighbours from 263.15 to 255.35~K), the known non-monotonicity of a consistent
 capacity with short time steps, and the latent heat then stalled the relaxation. The DR diagonal takes the freezing
 curve's steepest slope as the latent capacity at every vertex \stated: the apparent capacity's peak bounds the operator,
 while its value at the iterate let the relaxation overshoot and diverge. A two-zone problem's interface vertices start
 at the temperature of the zones' mean heat content \stated, without which the frozen inclusion of TH2 thawed
 14--30~\% early or late. Checked: conduction series (first order in $\Delta t$), a convective face's steady state to
-$8\times10^{-8}$~°C, the energy balance with latent heat to $3\times10^{-8}$ (Fig.~\ref{fig:heat}).
+$8\times10^{-8}$~K, the energy balance with latent heat to $3\times10^{-8}$ (Fig.~\ref{fig:heat}).
 
 \begin{figure}[!htbp]\centering
 \includegraphics[width=0.99\textwidth]{heat_check}
@@ -817,7 +817,7 @@ against the plastic work.}\label{fig:tm}
 The water's balance with ice and the energy balance with convected heat (Section~\ref{sec:heat}), discretised as above,
 with the ice term lumped as the latent heat and the convected heat a source $s = -\rho_lc_l\,\vec q\cdot\nabla T$, plain
 Galerkin as \citet{yu2024}. The cell Péclet number must stay below about 1: 0.45 for TH2 at 9~\%, $h = 0.02$~m; at
-$h = 0.1$~m it is 2.3, and the temperature overshot to 5.25~°C. Each step alternates the water with the temperature
+$h = 0.1$~m it is 2.3, and the temperature overshot to 278.40~K. Each step alternates the water with the temperature
 fixed and the energy with the pressure fixed until both balance (block Gauss--Seidel; converged, it is the monolithic
 solution). Relaxing both together diverged: the frozen soil's conductivity is $10^{-6}$ of the thawed one, so the water's
 Jacobi diagonal is tiny there, while the ice's volume change moves the mass balance by orders of magnitude per kelvin.
@@ -1217,9 +1217,9 @@ Terzaghi & exact & isochrones 0.08--0.41~\%, settlement 0.3~\%\\
 Heat, thermo-mechanics & exact & see Figs.~\ref{fig:heat}, \ref{fig:tm}\\
 TH2 frozen inclusion, Case~1 & code & thaw at $1.268\times10^5$~s (theirs $1.27\times10^5$; other codes 1.18--1.44)\\
 TH3 talik, Case~1 & code & profiles and contours as their Figs.~8a, 9a\\
-Footing (Fig.~24) & code & $T_A$ 6.28~°C (6.31), thaw depth 4.43~m ($\approx4.45$)\\
-Rock freezing (Fig.~17) & exp., code & $T_A = -9.65$~°C at $5\times10^4$~s (their MPM $-9.73$)\\
-TH2 with flow, 9~\%, 3~\% & code & $T_{min}$ crosses 1~°C at $4.19\times10^4$ / $6.79\times10^4$~s (theirs 3.88 / 6.47; other codes 3.8--4.6 / 6.4--7.5)\\
+Footing (Fig.~24) & code & $T_A$ 279.43~K (279.46), thaw depth 4.43~m ($\approx4.45$)\\
+Rock freezing (Fig.~17) & exp., code & $T_A = 263.50$~K at $5\times10^4$~s (their MPM 263.42)\\
+TH2 with flow, 9~\%, 3~\% & code & $T_{min}$ crosses 274.15~K at $4.19\times10^4$ / $6.79\times10^4$~s (theirs 3.88 / 6.47; other codes 3.8--4.6 / 6.4--7.5)\\
 TH3 with flow, 9~\%, 3~\% & code & 9~\%: $T_A$ and $k_{eq}$ within 1--3~\%; 3~\%: closes slightly early\\\bottomrule
 \end{longtable}
 
@@ -1272,7 +1272,7 @@ Fig.~10).}\label{fig:th2flow}
 \item Extreme compression (\citealp[§5.3]{juel2026}, 76~\%) fails: the coupled relaxation diverges under a large
   compression within a step. Tang et al.'s cyclic box stalls after 0.3~s.
 \item The three plasticity models use three measures of plastic strain for the same softening modulus.
-\item At a thaw front the 0~°C line zigzags at the element scale; suspected: the lumped latent heat, the front advancing
+\item At a thaw front the 273.15~K line zigzags at the element scale; suspected: the lumped latent heat, the front advancing
   vertex by vertex.
 \item Implicit dynamics is several times slower than explicit MPM on soft slopes, whose accurate time step is close to
   the explicit limit.

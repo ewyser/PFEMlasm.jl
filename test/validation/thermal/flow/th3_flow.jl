@@ -43,7 +43,7 @@ else
         global prev = (copy(T), copy(pw))
         global hist = vcat(hist, [s.t sample(m, T, locA)[1] Q / ∇h Q / nl / ∇h 0])
         any(abs.(s.t .- marks) .< Δt / 2) && (global prof = hcat(prof, sample(m, T, loc)); global maps = hcat(maps, T))
-        s.step % 100 == 0 && println("t = $(s.t) s: T_A = $(round(hist[end, 2], digits=3)) °C, Q/∇h = $(round(hist[end, 3], sigdigits=3)) m²/s, $(round(time() - t0, digits=1)) s")
+        s.step % 100 == 0 && println("t = $(s.t) s: T_A = $(round(hist[end, 2], digits=3)) K, Q/∇h = $(round(hist[end, 3], sigdigits=3)) m²/s, $(round(time() - t0, digits=1)) s")
     end)
 end
 hist[2:end, 5] .= its

@@ -12,7 +12,7 @@ export Thermal, heat_residual!, heat!, boundary_edges, enthalpy, heat_content, m
     AbstractSFCC
 
 A soil freezing characteristic curve: the liquid water's share of the pores, `S_l`, as a function of the temperature
-[°C] (`liquid_saturation`), and its slope `∂S_l/∂T` (`saturation_slope`). The ice's share is `S_c = 1 − S_l`.
+[K] (`liquid_saturation`), and its slope `∂S_l/∂T` (`saturation_slope`). The ice's share is `S_c = 1 − S_l`.
 
 See also `NoFreezing`, `ExponentialSFCC`, `VanGenuchtenSFCC`.
 """
@@ -35,20 +35,20 @@ the piecewise reading is a stated one).
 
 # Fields
 - `Sres ::T2`: the residual liquid saturation.
-- `Tf ::T2`: the freezing point [°C].
-- `M ::T2`: the curve's width [°C].
+- `Tf ::T2`: the freezing point [K].
+- `M ::T2`: the curve's width [K].
 
 # Constructors
-    ExponentialSFCC(; Sres=0.05, Tf=0.0, M=0.5)
+    ExponentialSFCC(; Sres=0.05, Tf=273.15, M=0.5)
 
-The defaults are the paper's (Appendix B.1): the water freezes between 0 and about −1 °C.
+The defaults are the paper's (Appendix B.1): the water freezes between 273.15 and about 272.15 K.
 """
 struct ExponentialSFCC{T2} <: AbstractSFCC
     Sres ::T2
     Tf   ::T2
     M    ::T2
 end
-function ExponentialSFCC(; Sres::Real=0.05, Tf::Real=0.0, M::Real=0.5)
+function ExponentialSFCC(; Sres::Real=0.05, Tf::Real=273.15, M::Real=0.5)
     return ExponentialSFCC{Float64}(Sres, Tf, M)
 end
 
@@ -56,13 +56,13 @@ end
     VanGenuchtenSFCC{T2}
 
 The van Genuchten-type freezing curve of Yu et al. (2024, Eq 25) with no liquid pressure (`p_l = 0`, no fluid here):
-`S_l = [1 + X^{1/(1−λ)}]^{−λ}`, `X = −(ρ_c L_f/P₀) ln((T + 273.15)/273.15)`, below 0 °C, and 1 above.
+`S_l = [1 + X^{1/(1−λ)}]^{−λ}`, `X = −(ρ_c L_f/P₀) ln(T/273.15)`, below 273.15 K, and 1 above.
 
 # Fields
 - `λ ::T2`: the curve's shape (larger: steeper).
 - `P0 ::T2`: the reference pressure [Pa].
 - `a ::T2`: `ρ_c L_f/P₀`, the ice's density times the latent heat over `P₀`.
-- `Tp ::T2`: where the curve is steepest [°C] (`peak_slope`).
+- `Tp ::T2`: where the curve is steepest [K] (`peak_slope`).
 
 # Constructors
     VanGenuchtenSFCC(; λ=0.5, P0=1.0e5, ρc=917.0, Lf=3.34e5)
@@ -75,7 +75,7 @@ struct VanGenuchtenSFCC{T2} <: AbstractSFCC
 end
 function VanGenuchtenSFCC(; λ::Real=0.5, P0::Real=1.0e5, ρc::Real=917.0, Lf::Real=3.34e5)
     c = VanGenuchtenSFCC{Float64}(λ, P0, ρc * Lf / P0, 0.0)
-    lo, hi = -100.0, 0.0                                     # the slope's peak (unimodal below 0 °C): golden section
+    lo, hi = 173.15, 273.15                                  # the slope's peak (unimodal below 273.15 K): golden section
     for _ ∈ 1:200
         m1, m2 = hi - 0.618 * (hi - lo), lo + 0.618 * (hi - lo)
         saturation_slope(c, m1) < saturation_slope(c, m2) ? (lo = m1) : (hi = m2)
@@ -86,7 +86,7 @@ end
 """
     liquid_saturation(sfcc, T) -> S_l
 
-The liquid water's share of the pores at temperature `T` [°C].
+The liquid water's share of the pores at temperature `T` [K].
 """
 function liquid_saturation(::NoFreezing, T::T2) where {T2}
     return one(T2)
@@ -96,15 +96,15 @@ function liquid_saturation(c::ExponentialSFCC, T::T2) where {T2}
     return T2(c.Sres) + (one(T2) - T2(c.Sres)) * exp(-((T - T2(c.Tf)) / T2(c.M))^2)
 end
 function liquid_saturation(c::VanGenuchtenSFCC, T::T2) where {T2}
-    T ≥ zero(T2) && return one(T2)
-    X = -T2(c.a) * log((T + T2(273.15)) / T2(273.15))
+    T ≥ T2(273.15) && return one(T2)
+    X = -T2(c.a) * log(T / T2(273.15))
     return (one(T2) + X^(one(T2) / (one(T2) - T2(c.λ))))^(-T2(c.λ))
 end
 
 """
     saturation_slope(sfcc, T) -> ∂S_l/∂T
 
-The slope of the freezing curve at `T` [1/°C], zero where there is no ice.
+The slope of the freezing curve at `T` [1/K], zero where there is no ice.
 """
 function saturation_slope(::NoFreezing, T::T2) where {T2}
     return zero(T2)
@@ -115,18 +115,18 @@ function saturation_slope(c::ExponentialSFCC, T::T2) where {T2}
     return -(one(T2) - T2(c.Sres)) * exp(-u^2) * T2(2) * u / T2(c.M)
 end
 function saturation_slope(c::VanGenuchtenSFCC, T::T2) where {T2}
-    T ≥ zero(T2) && return zero(T2)
+    T ≥ T2(273.15) && return zero(T2)
     λ  = T2(c.λ)
     m  = one(T2) / (one(T2) - λ)
-    X  = -T2(c.a) * log((T + T2(273.15)) / T2(273.15))
-    dX = -T2(c.a) / (T + T2(273.15))
+    X  = -T2(c.a) * log(T / T2(273.15))
+    dX = -T2(c.a) / T
     return -λ * (one(T2) + X^m)^(-λ - one(T2)) * m * X^(m - one(T2)) * dX
 end
 
 """
     peak_slope(sfcc) -> s
 
-The freezing curve's steepest slope `∂S_l/∂T` [1/°C]: both curves' slopes rise from nothing to one peak below the
+The freezing curve's steepest slope `∂S_l/∂T` [1/K]: both curves' slopes rise from nothing to one peak below the
 freezing point and fall again (unimodal), at `T_f − M/√2` for the exponential one, at `Tp` for the van Genuchten one. It
 bounds the latent heat's secant capacity between any two temperatures (the DR diagonal, `heat_operator`).
 """
@@ -157,11 +157,11 @@ conductivity of the mixture are Yu et al.'s (2024, §2.4, an algebraic average):
 - `Lf ::T2`: the latent heat of fusion [J/kg].
 - `sfcc ::S`: the freezing curve (`AbstractSFCC`).
 - `held ::Vector{Bool}`: per vertex, whether its temperature is held.
-- `Tb ::Vector{T2}`: the temperature a held vertex is held at [°C] (read only where `held`).
+- `Tb ::Vector{T2}`: the temperature a held vertex is held at [K] (read only where `held`).
 - `edges ::Vector{NTuple{2,Int}}`: the boundary edges (vertex pairs) exchanging heat with their surroundings by
   convection, `−q·n = h (T_a − T)` (Yu et al. 2024, Eq 24); the other boundaries are insulated (natural).
 - `h ::Vector{T2}`: each convective edge's heat transfer coefficient [W/(m² K)].
-- `Ta ::Vector{T2}`: each convective edge's ambient temperature [°C].
+- `Ta ::Vector{T2}`: each convective edge's ambient temperature [K].
 - `β ::Matrix{T2}`: the skeleton's linear thermal expansivity [1/K] at each quadrature point (Yu et al. 2024, Eq 29,
   `β_s`); read by the thermo-mechanical solve (`thermal_step`).
 - `dc ::Matrix{T2}`, `dφ ::Matrix{T2}`, `ηc ::Matrix{T2}`: the ice cementation's largest added cohesion [Pa] and
@@ -270,12 +270,12 @@ end
 """
     mean_enthalpy_temperature(th, n, Cs, Ts) -> T
 
-The temperature [°C] whose heat content is the mean of those of the temperatures `Ts` (a point of porosity `n` and
+The temperature [K] whose heat content is the mean of those of the temperatures `Ts` (a point of porosity `n` and
 grains' capacity `Cs`, `enthalpy` from the lowest of them; by bisection, the heat content rising with the temperature):
 the initial temperature of a vertex between zones (`case_temperature`), so that with the lumped heat content
-(`heat_residual!`) it holds the mean of the zones' heat, latent heat included. Their mean temperature instead (0 °C
-for −5 and 5 °C) left the vertices on a frozen inclusion's edge without ice, the inclusion 14% short of its ice at
-h = 0.02 m, 25% at 0.04 m, and its thaw that much early (TH2, `dump/thermal/th2.jl`); at −5 °C it was one element too
+(`heat_residual!`) it holds the mean of the zones' heat, latent heat included. Their mean temperature instead (273.15 K
+for 268.15 and 278.15 K) left the vertices on a frozen inclusion's edge without ice, the inclusion 14% short of its ice at
+h = 0.02 m, 25% at 0.04 m, and its thaw that much early (TH2, `dump/thermal/th2.jl`); at 268.15 K it was one element too
 much ice. Without ice it is the mean temperature (for equal capacities).
 """
 function mean_enthalpy_temperature(th::Thermal{T2}, n::Real, Cs::Real, Ts) where {T2}
@@ -294,7 +294,7 @@ end
 """
     heat_residual!(r, mesh, geo, th, T, Tₙ, Δt; source=nothing, work=nothing) -> r
 
-The energy balance's out-of-balance at each vertex for the temperature `T` [°C] at the step's end, from `Tₙ` at its
+The energy balance's out-of-balance at each vertex for the temperature `T` [K] at the step's end, from `Tₙ` at its
 start, over `Δt` (backward Euler), on `geo` (the step's start configuration):
 `rᵢ = −∫ N̂ᵢ ΔH(Tᵢ) dΩ − Δt ∫ ∇N̂ᵢ · κ_m ∇T dΩ + ∫ N̂ᵢ s dΩ + Δt (Lᵢ/2) h (T_a − Tᵢ)`, the weak form of Yu et
 al.'s (2024) Eq 17 without the liquid's convection (dry body) and with their Eq 24 on the convective edges: `ΔH` the
@@ -302,8 +302,8 @@ heat taken up (`enthalpy`), `κ_m` at the iterate's temperature, `s` the heat re
 step (`source`, `NQ × elements`, if given: plastic dissipation). `N̂` the corner linear functions (`p1_weights`).
 **Lumped:** the heat taken up and the convection are each vertex's own, at its own temperature (`ΔH(Tᵢ)` weighted by
 `∫ N̂ᵢ dΩ` with the points' porosity and grains, `Lᵢ/2` the half lengths of its convective edges), a stated choice: with
-the consistent capacity (`ΔH` at the points' interpolated temperature), a surface brought from −10 to 10 °C at once
-cooled the vertices below it to −17.8 °C (a step `Δt` short against `h²C/κ` breaks the discrete maximum principle;
+the consistent capacity (`ΔH` at the points' interpolated temperature), a surface brought from 263.15 to 283.15 K at once
+cooled the vertices below it to 255.35 K (a step `Δt` short against `h²C/κ` breaks the discrete maximum principle;
 the thaw slump, `dump/thermal/slump.jl`), and the latent heat then coupled neighbouring vertices, stalling DR. The
 energy stays exact (`Σᵢ N̂ᵢ = 1`). A held vertex gets `r = 0`. The sign is the pseudo-transient one (relaxing `T` along `r` converges). `work`, if given, holds
 the elements' shares (one `SVector{3}` each), so that repeated calls allocate nothing.
@@ -367,7 +367,7 @@ end
 # secant is at most that whatever path the iterate takes. The slope at the iterate, or the steepest between the
 # step's start and the iterate (refreshed every 10 iterations), let DR overshoot and diverge when the iterate crossed
 # the curve's steep part between refreshes (a frozen block thawed through its sides, `dump/thermal/heat_check.jl` (c):
-# −96 … 31 °C); with the peak, 120–160 iterations per step
+# 177 … 304 K); with the peak, 120–160 iterations per step
 function heat_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, th::Thermal{T2}, T, Δt::T2; Tn=T) where {T2,NN,NQ}
     W  = p1_weights(Val(NN), T2)
     dg = zeros(T2, mesh.nv)
@@ -420,7 +420,7 @@ end
 """
     heat!(T, mesh, th; t_end, Δt, tol=1e-9, itmax=1_000_000, ncheck=10, after=nothing) -> Vector{Int}
 
-Heat transfer through the rigid body `mesh` with thermal properties `th` (`Thermal`), the temperature `T` [°C] at its
+Heat transfer through the rigid body `mesh` with thermal properties `th` (`Thermal`), the temperature `T` [K] at its
 vertices advanced from its current values to `t_end` in steps of `Δt` (the last shortened to land on it), each by
 backward Euler (`heat_residual!`) solved by DR (`relax_heat!`), the held vertices at their values. The energy balance
 is nonlinear where water freezes (the latent heat, the ice-dependent conductivity): the Jacobi diagonal and Gershgorin
@@ -526,12 +526,12 @@ end
     ice_measure(sfcc, T) -> s_c
 
 Yu et al.'s (2024) Eq 37 ice-saturation variable, `s_c = [(1 − S_c)^{−1/λ} − 1]^{1−λ}`, which for their freezing curve
-(Eq 25, `VanGenuchtenSFCC`) is `X = −(ρ_c L_f/P₀) ln((T + 273.15)/273.15)`, zero where there is no ice. Defined for that
+(Eq 25, `VanGenuchtenSFCC`) is `X = −(ρ_c L_f/P₀) ln(T/273.15)`, zero where there is no ice. Defined for that
 curve only (Eq 37 takes its `λ`): zero for the others, which then get no cementation.
 """
 function ice_measure(c::VanGenuchtenSFCC, T::T2) where {T2}
-    T ≥ zero(T2) && return zero(T2)
-    return -T2(c.a) * log((T + T2(273.15)) / T2(273.15))
+    T ≥ T2(273.15) && return zero(T2)
+    return -T2(c.a) * log(T / T2(273.15))
 end
 function ice_measure(::AbstractSFCC, T::T2) where {T2}
     return zero(T2)

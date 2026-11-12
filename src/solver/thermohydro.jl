@@ -168,7 +168,7 @@ end
                  after=nothing) -> Vector{Int}
 
 Heat and water through the rigid porous body `mesh` (Yu et al. 2024, the thermo-hydraulic part of their Eqs 7 and 17):
-the temperature `T` [°C] and the pore pressure `pw` [Pa] at its vertices advanced to `t_end` in steps of `Δt` (the
+the temperature `T` [K] and the pore pressure `pw` [Pa] at its vertices advanced to `t_end` in steps of `Δt` (the
 last shortened to land on it), each by backward Euler (`th_residual!`), its two balances relaxed in turn until both
 hold (block Gauss–Seidel, at most `outer_max` passes): the water with the temperature fixed (`dyrel!`, its operator
 then fixed, `th_flow_operator`), then the energy with the pore pressure fixed (`relax_heat!`, its preconditioner

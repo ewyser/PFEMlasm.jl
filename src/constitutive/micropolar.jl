@@ -13,10 +13,10 @@ stiffness of Eqs 62–63) and a Drucker–Prager yield function and plastic pote
 (Eqs 68–74), after O'Hare et al. (2026).
 
 # Fields
-- `λ  ::T2`: Lamé's first parameter [Pa]
-- `μ  ::T2`: shear modulus [Pa]
+- `Gc ::T2`: shear modulus [Pa] (the paper's μ)
+- `Kc ::T2`: bulk modulus [Pa]; the paper's Lamé λ is `Kc − 2Gc/3` (`lame`)
 - `κ  ::T2`: Cosserat coupling modulus [Pa] (> 0 for a regularisation; the paper's examples take μ/10)
-- `α  ::T2`, `β ::T2`, `γ ::T2`: Cosserat twist coefficients [N]; bounded stiffness: `β = 0`, `γ = 4ℓ²μ`, `α = −2γ/3`
+- `α  ::T2`, `β ::T2`, `γ ::T2`: Cosserat twist coefficients [N]; bounded stiffness: `β = 0`, `γ = 4ℓ²Gc`, `α = −2γ/3`
 - `ℓp ::T2`: plastic characteristic length [m] (Eq 68)
 - `k  ::T2`: yield strength `6c cos φ/(3 − sin φ)` [Pa] (Eq 74)
 - `αdp::T2`, `βdp::T2`: `6 sin φ/(3 − sin φ)`, `6 sin ψ/(3 − sin ψ)` (Eqs 72–73)
@@ -31,8 +31,8 @@ stiffness of Eqs 62–63) and a Drucker–Prager yield function and plastic pote
   code, Coombs' GIMPM).
 """
 struct MicropolarDruckerPrager{T2}
-    λ   ::T2
-    μ   ::T2
+    Gc  ::T2
+    Kc  ::T2
     κ   ::T2
     α   ::T2
     β   ::T2
@@ -44,11 +44,16 @@ struct MicropolarDruckerPrager{T2}
     H   ::T2
 end
 function MicropolarDruckerPrager{T2}(; E::Real, ν::Real, κ::Real, ℓ::Real, c::Real, φ::Real, ψ::Real, H::Real=0, ℓp::Real=ℓ) where {T2}
-    λ = E * ν / ((1 + ν) * (1 - 2ν))
-    μ = E / (2(1 + ν))
-    γ = 4ℓ^2 * μ                                            # bounded stiffness (Eq 62)
-    return MicropolarDruckerPrager{T2}(λ, μ, κ, -2γ / 3, 0, γ, ℓp, 6c * cos(φ) / (3 - sin(φ)),
+    Gc = E / (2(1 + ν))
+    Kc = E / (3(1 - 2ν))
+    γ  = 4ℓ^2 * Gc                                          # bounded stiffness (Eq 62)
+    return MicropolarDruckerPrager{T2}(Gc, Kc, κ, -2γ / 3, 0, γ, ℓp, 6c * cos(φ) / (3 - sin(φ)),
                                        6sin(φ) / (3 - sin(φ)), 6sin(ψ) / (3 - sin(ψ)), H)
+end
+
+# the paper's Lamé λ (Eq 56) from the bulk and shear moduli
+@inline function lame(m::MicropolarDruckerPrager)
+    return m.Kc - 2m.Gc / 3
 end
 
 """
@@ -118,7 +123,7 @@ with `Fᵉ = QUᵉ`, `ν = Q S Fᵀ` (Eqs 50–51).
 """
 function micropolar_stress(m::MicropolarDruckerPrager{T2}, Q::M3{T2}, Uᵉ::M3{T2}, Γᵉ::M3{T2}, F::M3{T2}) where {T2}
     E = Uᵉ - I
-    B = m.λ * tr(E) * I + (m.μ + m.κ) * E + (m.μ - m.κ) * E'
+    B = lame(m) * tr(E) * I + (m.Gc + m.κ) * E + (m.Gc - m.κ) * E'
     S = m.α * tr(Γᵉ) * I + (m.γ + m.β) * Γᵉ + (m.γ - m.β) * Γᵉ'
     return Q * B * Uᵉ' * Q', Q * S * F'
 end
@@ -193,12 +198,12 @@ function micropolar_jacobian(m::MicropolarDruckerPrager{T2}, x, F, Q, Fᵉtr, Γ
     τ, ν = micropolar_stress(m, Q, Uᵉ, Γᵉ, F)
     v    = micropolar_invariants(m, τ, ν, χ)
     E    = Uᵉ - I
-    B    = m.λ * tr(E) * I + (m.μ + m.κ) * E + (m.μ - m.κ) * E'
+    B    = lame(m) * tr(E) * I + (m.Gc + m.κ) * E + (m.Gc - m.κ) * E'
     A    = -Δγ * v.Nτ
     λA, VA = eigen(Symmetric(A))                             # 𝔼's eigen-decomposition, once for the 20 columns
     function column(j)
         dU, dΓ, dχ, dΔγ = unpack(SVector{20,T2}(ntuple(i -> T2(i == j), Val(20))))
-        dB  = m.λ * tr(dU) * I + (m.μ + m.κ) * dU + (m.μ - m.κ) * dU'
+        dB  = lame(m) * tr(dU) * I + (m.Gc + m.κ) * dU + (m.Gc - m.κ) * dU'
         dτ  = Q * (dB * Uᵉ' + B * dU') * Q'
         dS  = m.α * tr(dΓ) * I + (m.γ + m.β) * dΓ + (m.γ - m.β) * dΓ'
         dν  = Q * dS * F'
@@ -294,7 +299,7 @@ function micropolar_apex(m::MicropolarDruckerPrager{T2}, F::M3{T2}, Q::M3{T2}, F
     Gs  = (Γᵉtr + Γᵉtr') / 2
     Γᵉ  = Γᵉtr - (Gs - tr(Gs) / 3 * I3)                    # dev sym removed: no couple stress
     Bs  = sym_basis(T2)
-    K   = m.λ + 2m.μ / 3
+    K   = m.Kc
     τtr = first(micropolar_stress(m, Q, Q' * Fᵉtr, Γᵉ, F))
     a₀  = -(tr(τtr) / 3 - (m.k + m.H * χ̃) / m.αdp) / (3K) # the volumetric contraction a linear law would need
     a   = SVector{6,T2}(a₀, a₀, a₀, 0, 0, 0)
@@ -303,7 +308,7 @@ function micropolar_apex(m::MicropolarDruckerPrager{T2}, F::M3{T2}, Q::M3{T2}, F
         λA, VA = eigen(Symmetric(A))
         Uᵉ     = Q' * (VA * Diagonal(exp.(λA)) * VA') * Fᵉtr
         E      = Uᵉ - I3
-        B      = m.λ * tr(E) * I3 + (m.μ + m.κ) * E + (m.μ - m.κ) * E'
+        B      = lame(m) * tr(E) * I3 + (m.Gc + m.κ) * E + (m.Gc - m.κ) * E'
         τ      = Q * B * Uᵉ' * Q'
         Δγ     = -tr(A) / m.βdp
         pa     = (m.k + m.H * (χ̃ + Δγ)) / m.αdp
@@ -319,7 +324,7 @@ function micropolar_apex(m::MicropolarDruckerPrager{T2}, F::M3{T2}, Q::M3{T2}, F
         end
         J = hcat(ntuple(Val(6)) do i
             dU  = Q' * sym_exp_derivative(λA, VA, Bs[i]) * Fᵉtr
-            dB  = m.λ * tr(dU) * I3 + (m.μ + m.κ) * dU + (m.μ - m.κ) * dU'
+            dB  = lame(m) * tr(dU) * I3 + (m.Gc + m.κ) * dU + (m.Gc - m.κ) * dU'
             dτ  = Q * (dB * Uᵉ' + B * dU') * Q'
             dpa = -m.H * tr(Bs[i]) / m.βdp / m.αdp
             sym_components((dτ + dτ') / 2 - dpa * I3)

@@ -785,7 +785,8 @@ O'Hare, Coombs, Gourgiotis & Augarde (2026, CMAME 449:118516), finite-strain mic
 (microrotation θ about e₃). Transcription, equation by equation, with what their MATLAB code settles:
 `docs/notes/micropolar_ohare2026.md`. Report: "Micropolar elastoplasticity" (Part I) and "A micropolar body" (DR).
 - **Model** (`MicropolarDruckerPrager`): Saint-Venant–Kirchhoff Biot law in `Eᵉ = QᵀFᵉ − I` and the wryness `Γᵉ`
-  (bounded stiffness β = 0, γ = 4ℓ²μ, α = −2γ/3), DP on `q = √(3/2(s:s + ν:ν/ℓp²))`, local Newton on 20 unknowns
+  (bounded stiffness β = 0, γ = 4ℓ²μ, α = −2γ/3; stored as every model's `Gc`, `Kc`, the paper's λ = `lame(m)`, so
+  generic code reading `cmp.Gc` works on it: `run_case` crashed on a micropolar case while the fields were `λ`, `μ`), DP on `q = √(3/2(s:s + ν:ν/ℓp²))`, local Newton on 20 unknowns
   (`micropolar_return`, Appendix B's Jacobian, `𝔼` by Daleckii–Krein, checked against finite differences). Their `p`
   is positive in tension inside the point routine; the stored `KirchhoffStress` is PFEMlasm's.
 - **Apex** (`micropolar_apex`, stated choice after de Souza Neto §8.3.1; the paper has none): a trial with

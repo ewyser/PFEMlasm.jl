@@ -123,7 +123,7 @@ end
 
 The Jacobi diagonals and Gershgorin row sums of the small-strain elastic Cosserat element stiffness, a stated choice
 (`stiffness_estimate`'s for a micropolar body): the displacement block with the classical plane-strain moduli, the shear
-modulus raised to `μ + κ` (the Biot stress's coupling), the microrotation block
+modulus raised to `Gc + κ` (the Biot stress's coupling), the microrotation block
 `∫ γ ∇Nₐ·∇N_b + 4κ NₐN_b` (the couple stress `µ₃ⱼ ≈ γ θ,ⱼ`; the skew stress `σ₁₂ − σ₂₁ ≈ 4κ θ` per radian).
 """
 function micropolar_estimate(B::Body{T2}, geo::Geometry{T2,NN,NQ}) where {T2,NN,NQ}
@@ -135,9 +135,9 @@ function micropolar_estimate(B::Body{T2}, geo::Geometry{T2,NN,NQ}) where {T2,NN,
         Kθ = zero(SMatrix{NN,NN,T2,NN * NN})
         for q ∈ 1:NQ
             m  = B.cmp[q, e]
-            G  = m.μ + m.κ
-            M  = m.λ + 2m.μ
-            C  = SMatrix{3,3,T2}(M, m.λ, 0, m.λ, M, 0, 0, 0, G)
+            G  = m.Gc + m.κ
+            M  = lame(m) + 2m.Gc
+            C  = SMatrix{3,3,T2}(M, lame(m), 0, lame(m), M, 0, 0, 0, G)
             ∂x, ∂z = geo.∇N[q, e][:, 1], geo.∇N[q, e][:, 2]
             Bq = vcat(hcat(∂x', zero(∂z')), hcat(zero(∂x'), ∂z'), hcat(∂z', ∂x'))
             Ke += Bq' * C * Bq * geo.dΩ[q, e]

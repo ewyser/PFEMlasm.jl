@@ -1,8 +1,9 @@
 # O'Hare et al. (2026) §4.1, the shear layer, from its case file (test/case/micropolar/shear_layer_<kind>_<mesh>_case.toml):
-# the shear stress against the top displacement after each load step, and the final state (χ, θ per point).
+# the shear stress against the top displacement after each load step, and the final state (χ, θ per point, and the
+# body, serialised, for the field plots).
 # julia -t 2 --project=test/validation test/validation/mechanics/micropolar/shear_layer.jl micropolar coarse
 mkpath(joinpath(@__DIR__, "out"))
-using PFEMlasm, StaticArrays, LinearAlgebra, DelimitedFiles
+using PFEMlasm, StaticArrays, LinearAlgebra, DelimitedFiles, Serialization
 kind, mesh = length(ARGS) ≥ 2 ? (ARGS[1], ARGS[2]) : ("micropolar", "coarse")
 case = load_case(joinpath(@__DIR__, "..", "..", "..", "case", "micropolar", "shear_layer_$(kind)_$(mesh)_case.toml"))
 B    = case_body(case)
@@ -34,4 +35,5 @@ geo  = Geometry(B.mesh)
 xq   = vec(geo.xq)
 writedlm(joinpath(@__DIR__, "out", "shear_layer_$(kind)_$(mesh)_points.csv"),
          hcat(getindex.(xq, 1), getindex.(xq, 2), vec(B.ϵp), vec([dot(geo.N[q], B.mp.θ[B.mesh.e2n[:, e]]) for q ∈ axes(B.J, 1), e ∈ axes(B.J, 2)])), ',')
+serialize(joinpath(@__DIR__, "out", "shear_layer_$(kind)_$(mesh)_body.jls"), B)
 println("$kind $mesh: $(length(hist) - 1) steps, top u = $(round(1e3 * hist[end][1], digits=2)) mm, τ = $(round(hist[end][2] / 1e6, digits=2)) MPa, χmax = $(round(hist[end][3], sigdigits=3)), $(round(t)) s")

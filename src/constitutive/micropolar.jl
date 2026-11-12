@@ -221,7 +221,8 @@ end
 
 Algorithm 1 at one point: the elastic predictor (`Uᵉ = QᵀFᵉtr`, `Γᵉ = Γᵉtr`, `χ = χ̃`) and, when `f > k·tol`, the plastic
 corrector: Newton on the residuals (Eqs 106–109) with their Jacobian (`micropolar_jacobian`) until
-`√(‖rᵁ‖² + ‖rᴳ‖² + rᵡ²) < tol` and `f < k·tol` (Eq 113). `it` is the number of Newton iterations (0: elastic; −1: not
+`√(‖rᵁ‖² + ‖rᴳ‖² + rᵡ²) < tol` and `f < k·tol` (Eq 113). A trial beyond the cone's apex, where the cone return
+cannot converge, returns to the apex (`micropolar_apex`, a stated choice). `it` is the number of Newton iterations (0: elastic; −1: not
 converged in `itmax`, from `start` nor from the trial state, the trial state returned: `micropolar_residual!` then
 refuses the iterate, as an inverted element, and `load!` splits the step; their code flags it alike).
 """
@@ -254,5 +255,77 @@ function micropolar_return(m::MicropolarDruckerPrager{T2}, F::M3{T2}, Q::M3{T2},
             end
         end
     end
+    if m.αdp > 0 && v.p > (m.k + m.H * χ̃) / m.αdp            # the trial beyond the cone's apex: no cone point to return
+        r = micropolar_apex(m, F, Q, Fᵉtr, Γᵉtr, χ̃; tol, itmax)   # to, the return to the apex instead
+        r === nothing || return r
+    end
     return (; Fᵉ=Fᵉtr, Γᵉ=Γᵉtr, χ=χ̃, Δγ=zero(T2), τ, ν, it=-1, x=trial)   # not converged: the caller refuses the iterate
+end
+
+# the six independent components of a symmetric 3×3 tensor, and the basis they multiply
+function sym_components(M::M3{T2}) where {T2}
+    return SVector{6,T2}(M[1, 1], M[2, 2], M[3, 3], M[1, 2], M[1, 3], M[2, 3])
+end
+function sym_basis(::Type{T2}) where {T2}
+    E(i, j) = M3{T2}(ntuple(n -> T2(((n - 1) % 3 + 1, (n - 1) ÷ 3 + 1) ∈ ((i, j), (j, i))), Val(9)))
+    return (E(1, 1), E(2, 2), E(3, 3), E(1, 2), E(1, 3), E(2, 3))
+end
+
+"""
+    micropolar_apex(m, F, Q, Fᵉtr, Γᵉtr, χ̃; tol, itmax) -> NamedTuple or nothing
+
+The return to the Drucker–Prager cone's apex, for a trial state beyond it (`p > (k + Hχ)/α_DP`, no point of the cone
+to return to; O'Hare et al.'s Algorithm 1 has no such case, so this is a stated choice, after the classical apex return
+of de Souza Neto et al. 2008, §8.3.1). At the apex `q = 0`: the symmetric deviatoric stress and the couple stress vanish,
+`sym τ = p_a I` with `p_a = (k + Hχ)/α_DP`; the skew stress (`κ`) does not enter `f` and stays elastic.
+- Couple stress: with the bounded stiffness (`β = 0`, `α = −2γ/3`, as the constructor sets) `S = 2γ dev sym Γᵉ`, so
+  `Γᵉ = Γᵉtr − dev sym Γᵉtr`, the removed part plastic.
+- Stress: `Fᵉ = exp(A) Fᵉtr` with `A` symmetric (the flow's exponential map, Eq 103), the six components of `A` solved
+  by Newton's method on `sym τ(A) − p_a I = 0` with the exact derivative (`sym_exp_derivative`).
+- `Δγ = −tr A/β_DP` (the flow's volumetric part, `tr ∂g/∂τ = β_DP`), `χ = χ̃ + Δγ` (Eq 108).
+Valid when the flow lies in the plastic potential's normal cone at its apex, `|dev A|² + ℓp²|Q ΔΓᵖ F⁻¹|² ≤ (3/2) Δγ²`
+(the deviatoric flow at most that of a cone point), and `Δγ > 0`; otherwise, or for `β_DP = 0` (no dilatancy: the
+apex cannot be reached), `nothing`.
+"""
+function micropolar_apex(m::MicropolarDruckerPrager{T2}, F::M3{T2}, Q::M3{T2}, Fᵉtr::M3{T2}, Γᵉtr::M3{T2}, χ̃::T2;
+                         tol::Real=1.0e-9, itmax::Int=50) where {T2}
+    m.βdp > 0 || return nothing
+    I3  = one(M3{T2})
+    Gs  = (Γᵉtr + Γᵉtr') / 2
+    Γᵉ  = Γᵉtr - (Gs - tr(Gs) / 3 * I3)                    # dev sym removed: no couple stress
+    Bs  = sym_basis(T2)
+    K   = m.λ + 2m.μ / 3
+    τtr = first(micropolar_stress(m, Q, Q' * Fᵉtr, Γᵉ, F))
+    a₀  = -(tr(τtr) / 3 - (m.k + m.H * χ̃) / m.αdp) / (3K) # the volumetric contraction a linear law would need
+    a   = SVector{6,T2}(a₀, a₀, a₀, 0, 0, 0)
+    for it ∈ 1:itmax
+        A      = sum(a[i] * Bs[i] for i ∈ 1:6)
+        λA, VA = eigen(Symmetric(A))
+        Uᵉ     = Q' * (VA * Diagonal(exp.(λA)) * VA') * Fᵉtr
+        E      = Uᵉ - I3
+        B      = m.λ * tr(E) * I3 + (m.μ + m.κ) * E + (m.μ - m.κ) * E'
+        τ      = Q * B * Uᵉ' * Q'
+        Δγ     = -tr(A) / m.βdp
+        pa     = (m.k + m.H * (χ̃ + Δγ)) / m.αdp
+        R      = sym_components((τ + τ') / 2 - pa * I3)
+        if sqrt(sum(abs2, R)) < tol * m.k
+            dA  = A - tr(A) / 3 * I3
+            ΔΓᵖ = Γᵉtr - Γᵉ
+            Nν  = Q * ΔΓᵖ * inv(F)
+            (Δγ > 0 && sum(abs2, dA) + m.ℓp^2 * sum(abs2, Nν) ≤ T2(1.5) * Δγ^2 * (1 + T2(1.0e-9))) || return nothing
+            ν = last(micropolar_stress(m, Q, Uᵉ, Γᵉ, F))
+            χ = χ̃ + Δγ
+            return (; Fᵉ=Q * Uᵉ, Γᵉ, χ, Δγ, τ, ν, it, x=pack(Uᵉ, Γᵉ, χ, Δγ))
+        end
+        J = hcat(ntuple(Val(6)) do i
+            dU  = Q' * sym_exp_derivative(λA, VA, Bs[i]) * Fᵉtr
+            dB  = m.λ * tr(dU) * I3 + (m.μ + m.κ) * dU + (m.μ - m.κ) * dU'
+            dτ  = Q * (dB * Uᵉ' + B * dU') * Q'
+            dpa = -m.H * tr(Bs[i]) / m.βdp / m.αdp
+            sym_components((dτ + dτ') / 2 - dpa * I3)
+        end...)
+        a -= J \ R
+        all(isfinite, a) || return nothing
+    end
+    return nothing
 end

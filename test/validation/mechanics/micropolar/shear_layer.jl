@@ -15,10 +15,17 @@ function traction(B)
     geo = Geometry(B.mesh)
     return sum(B.mp.τ[i][1, 2] / B.J[i] * geo.dΩ[i] for i ∈ CartesianIndices(B.J)) / sum(geo.dΩ)
 end
-after(B, s) = s.step > 0 && push!(hist, (B.u[top][1], traction(B), maximum(B.ϵp)))
+function after(B, s)
+    s.step > 0 || return
+    push!(hist, (B.u[top][1], traction(B), maximum(B.ϵp)))
+    println("step $(s.step): load $(round(100s.load, digits=2)) %, top u $(round(1e3hist[end][1], digits=3)) mm, ",
+            "τ $(round(hist[end][2] / 1e6, digits=2)) MPa, χmax $(round(hist[end][3], sigdigits=3)), $(round(time() - t₀)) s")
+    flush(stdout)
+end
+t₀ = time()
 st   = only(case_stages(case))
 t    = @elapsed try
-    load!(B; G=0.0, lstps=Int(stage_option(case, st, "lstps")), plastic=true, after, verbose=false)
+    load!(B; G=0.0, lstps=Int(stage_option(case, st, "lstps")), plastic=true, after, verbose=true)
 catch err
     println("stopped: ", sprint(showerror, err))
 end

@@ -317,6 +317,14 @@
         rc = micropolar_return(cl, F, Qc, F, Z, 0.0)                  # τ symmetric, no couple stress, the return keeping
         Uc = Qc' * rc.Fᵉ                                              # Fᵉ's rotation (Uᵉ symmetric)
         @test rc.it > 0 && norm(rc.τ - rc.τ') < 1e-9 * norm(rc.τ) && norm(rc.ν) == 0 && norm(Uc - Uc') < 1e-12
+        Ft = SMatrix{3,3}(1.04, 0.01, 0, 0.03, 1.05, 0, 0, 0, 1.0)    # in-plane tension beyond the cone's apex (no cone
+        Γt = SMatrix{3,3}(0, 0, 2.0, 0, 0, -1.0, 0, 0, 0)            # point to return to): the apex, sym τ = (k/α_DP) I,
+        ra = micropolar_return(m, Ft, Qθ, Ft, Γt, 0.0)                # no couple stress, the skew stress left elastic
+        va = P.micropolar_invariants(m, ra.τ, ra.ν, ra.χ)
+        @test ra.it > 0 && ra.Δγ > 0 && ra.χ ≈ ra.Δγ && va.q < 1e-9 * m.k && isapprox(va.p, m.k / m.αdp; rtol=1e-12) &&
+              norm(ra.ν) == 0 && abs(ra.τ[1, 2] - ra.τ[2, 1]) > 1e-3 * m.k
+        rR = micropolar_return(m, R * Ft, R * Qθ, R * Ft, Γt, 0.0)
+        @test rR.τ ≈ R * ra.τ * R' && rR.Δγ ≈ ra.Δγ
     end
 
     @testset "micropolar body: patch test, elastic Cosserat shear layer against its closed form" begin

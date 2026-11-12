@@ -35,7 +35,7 @@ load steps (updated Lagrangian: each step's configuration is the reference of th
   forces, `node_force`) rather than a force shared equally by its nodes.
 - `pw ::Vector{T2}`: the pore pressure [Pa] at each vertex (particle), positive in compression, linear in each element
   (saturated hydro-mechanics, `consolidate!`); zero for a dry body. The particles keep it through a remesh.
-- `T ::Vector{T2}`: the temperature [°C] at each vertex (particle), linear in each element (`thermal.jl`); it changes
+- `T ::Vector{T2}`: the temperature [K] at each vertex (particle), linear in each element (`thermal.jl`); it changes
   only in a thermal solve (`relax!(…; heat)`, `run!(…; thermal)`, `heat!`). The particles keep it through a remesh.
 - `mp ::MP`: `nothing`, or a `MicropolarState` when the model is micropolar (`MicropolarDruckerPrager`, O'Hare et al.
   2026): the nodes' microrotation and the points' deformation and plastic history; `relax!` then solves the

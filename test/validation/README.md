@@ -57,12 +57,12 @@ Kind: **exact** (an exact or series solution: verification), **code** (another c
 
 | Comparison | Kind | Case file | Scripts | Recorded result |
 |---|---|---|---|---|
-| Heat: conduction series, steady convection, energy with latent heat | exact | — | `heat_check.jl` | first order in Δt; steady 8e-8 °C; energy 3.3e-8 (rerun here) |
+| Heat: conduction series, steady convection, energy with latent heat | exact | — | `heat_check.jl` | first order in Δt; steady 8e-8 K; energy 3.3e-8 (rerun here) |
 | Thermo-mechanics: free heating, rollers, heated column, shear heating | exact | — | `tm_check.jl` | exp((1+ν)βΔT) to 7e-9; p = 3KβΔT to 4e-16 |
 | TH2 frozen inclusion, Case 1 (Figs 4a, 10) | code | `th2/th2_case1` | `th2.jl`, `th2_plot.jl`, `th2_maps.jl` | thaw at 1.268e5 s from the case file (h = 0.04), 1.246e5 (0.02); theirs 1.27e5 |
 | TH3 talik, Case 1 (Figs 8a, 9a) | code | `th3/th3_case1` | `th3.jl`, `th3_plot.jl` | as their Figs 8a, 9a |
-| Footing, thermal only (Fig 24) | code | `footing/` | `footing_heat.jl`, `nag_heat_plot.jl` | h = 0.2, from the case file: T_A 6.28 °C (6.31), T_B 0.13 (0.11), thaw depth 4.43 m (~4.45) |
-| Rock freezing (Fig 17a–b) | experiment, code | `rock/` | `rock.jl`, `nag_heat_plot.jl` | T_A −9.65 °C at 5e4 s (their MPM −9.73) |
+| Footing, thermal only (Fig 24) | code | `footing/` | `footing_heat.jl`, `nag_heat_plot.jl` | h = 0.2, from the case file: T_A 279.43 K (279.46), T_B 273.28 K (273.26), thaw depth 4.43 m (~4.45) |
+| Rock freezing (Fig 17a–b) | experiment, code | `rock/` | `rock.jl`, `nag_heat_plot.jl` | T_A 263.5 K at 5e4 s (their MPM 263.42 K) |
 | Thaw slump (Figs 20–21) | experiment (shape) | `thaw_slump/` | `slump.jl`, `slump_plot.jl` | no failure without pore pressure (theirs fails) |
 
 ## Heat carried by water flow (`thermal/flow/`): thermo-hydraulics, Yu et al. (2024) §5.1
@@ -70,7 +70,7 @@ Kind: **exact** (an exact or series solution: verification), **code** (another c
 | Comparison | Kind | Case file | Scripts | Recorded result |
 |---|---|---|---|---|
 | Advection–diffusion, no flow, uniform flow | exact | — | `th_check.jl` | Ogata–Banks first order; pw linear to 4e-6 Pa |
-| TH2, ∇h = 3 %, 9 % (Figs 5, 10) | code | `th2/th2_case2`, `th2_case3` | `th2_flow.jl k [h]`, `th_plot.jl` | T_min crosses 1 °C at 6.79e4 s / 4.19e4 s (theirs 6.47e4 / 3.88e4; other codes 6.4–7.5e4 / 3.8–4.6e4) |
+| TH2, ∇h = 3 %, 9 % (Figs 5, 10) | code | `th2/th2_case2`, `th2_case3` | `th2_flow.jl k [h]`, `th_plot.jl` | T_min crosses 274.15 K at 6.79e4 s / 4.19e4 s (theirs 6.47e4 / 3.88e4; other codes 6.4–7.5e4 / 3.8–4.6e4) |
 | TH3, ∇h = 3 %, 9 % (Fig 11) | code | `th3/th3_case2`, `th3_case3` | `th3_flow.jl k [h]`, `th_plot.jl` | 9 %: T_A and k_eq within 1–3 % of theirs; 3 % closes slightly early |
 
 ## Not here

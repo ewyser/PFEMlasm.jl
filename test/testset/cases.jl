@@ -346,10 +346,10 @@
         c = load_case(joinpath(@__DIR__, "..", "case", "th2", "th2_case3_case.toml"))      # TH: two steps on a coarse mesh
         @test case_physics(c) == "TH" && "pressure" ∈ values(c.settings.groups)
         c.settings.options["mesh"]["h"] = 0.04                # cell Péclet ≈ 0.9: plain Galerkin overshoots a little
-        c.settings.run["stage"][1]["t_end"], c.settings.run["stage"][1]["dt"] = 400.0, 200.0   # (5.25 °C at h = 0.1 m)
+        c.settings.run["stage"][1]["t_end"], c.settings.run["stage"][1]["dt"] = 400.0, 200.0   # (278.4 K at h = 0.1 m)
         B, r = run_case(c)
         left = [i for i ∈ 1:B.mesh.nv if B.mesh.x[i][1] < 1e-9]
-        @test length(only(r)) == 2 && all(B.pw[left] .== 2648.7) && -5 ≤ minimum(B.T) < 0 && maximum(B.T) ≤ 5.05
+        @test length(only(r)) == 2 && all(B.pw[left] .== 2648.7) && 268.15 ≤ minimum(B.T) < 273.15 && maximum(B.T) ≤ 278.2
         bp = boundary_preview(c, mesh_preview(c))                                     # the inlet drawn
         @test all(i -> "pressure" ∈ bp.kinds[i], [i for (i, v) ∈ enumerate(mesh_preview(c).vertices) if v[1] < 1e-9])
         test_figure("th2_case3", "Interfrost TH2, ∇h = 9 % (test/case/th2/th2_case3), two steps of 200 s on a coarse mesh " *
@@ -357,7 +357,7 @@
                                  "left. The full run against Yu et al. (2024) Fig 10 is in test/validation/thermal/flow.") do
             fig = Figure(size=(1100, 360))
             xs  = B.mesh.x[1:B.mesh.nv]
-            for (k, (v, label, cm)) ∈ enumerate(((B.T, "T [°C]", :thermal), (B.pw, "pw [Pa]", :Blues)))
+            for (k, (v, label, cm)) ∈ enumerate(((B.T, "T [K]", :thermal), (B.pw, "pw [Pa]", :Blues)))
                 ax = Axis(fig[1, 2k-1]; aspect=DataAspect())
                 mesh_lines!(ax, B.mesh.x, B.mesh.e2n; color=(:black, 0.15))
                 s  = vertex_field!(ax, xs, v; colormap=cm, markersize=5)

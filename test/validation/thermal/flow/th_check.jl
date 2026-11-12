@@ -17,7 +17,7 @@ dd = Darcy(m; n, k=K, Kw=1e8)
 Ta, Tb = zeros(m.nv), zeros(m.nv)
 heat!(Ta, m, th; t_end=2e4, Δt=1e3)
 thermo_flow!(Tb, zeros(m.nv), m, th, dd; t_end=2e4, Δt=1e3)
-println("(a) no flow: max |T(thermo_flow!) − T(heat!)| = ", maximum(abs.(Ta .- Tb)), " °C")
+println("(a) no flow: max |T(thermo_flow!) − T(heat!)| = ", maximum(abs.(Ta .- Tb)), " K")
 record_result(d, "th_check"; no_flow=maximum(abs.(Ta .- Tb)))
 # (b) the inlet at 2648.7 Pa (9 % over 3 m, Interfrost's Case 3 gradient, here over L): q = K Δp/(ρw g₀ L)
 p1  = 2648.7
@@ -29,8 +29,8 @@ ob(x, t) = (erfc((x - u * t) / (2sqrt(D * t))) + exp(u * x / D) * erfc((x + u * 
 tend = 0.4 * L / u
 println("(b) q = $(round(q, sigdigits=4)) m/s, front speed $(round(u, sigdigits=4)) m/s, Péclet uL/D = $(round(u * L / D, sigdigits=3)), t = $(round(tend)) s")
 fig = Figure(; size=(1200, 450))
-ax  = Axis(fig[1, 1]; xlabel="x [m]", ylabel="T [°C]", title="(b) advected front: Ogata–Banks (line), thermo_flow! (points)")
-axe = Axis(fig[1, 2]; xlabel="Δt [s]", ylabel="max |T − exact| [°C]", xscale=log10, yscale=log10, title="(b) error against Δt (nx = 400)")
+ax  = Axis(fig[1, 1]; xlabel="x [m]", ylabel="T [K]", title="(b) advected front: Ogata–Banks (line), thermo_flow! (points)")
+axe = Axis(fig[1, 2]; xlabel="Δt [s]", ylabel="max |T − exact| [K]", xscale=log10, yscale=log10, title="(b) error against Δt (nx = 400)")
 xs = range(0, L, 300)
 lines!(ax, xs, ob.(xs, tend); color=:black)
 dts, errs = Float64[], Float64[]
@@ -44,7 +44,7 @@ for (nx, nt) ∈ ((400, 50), (400, 100), (400, 200), (400, 400))
     ep = maximum(abs.(pw .- p1 .* (1 .- x ./ L)))
     e  = maximum(abs.(T .- ob.(x, tend)))
     push!(dts, tend / nt); push!(errs, e)
-    println("nx = $nx, $nt steps: max |pw − linear| = $(round(ep, sigdigits=3)) Pa, max |T − exact| = $(round(e, sigdigits=3)) °C, DR its/step ≈ $(round(Int, sum(its) / length(its)))")
+    println("nx = $nx, $nt steps: max |pw − linear| = $(round(ep, sigdigits=3)) Pa, max |T − exact| = $(round(e, sigdigits=3)) K, DR its/step ≈ $(round(Int, sum(its) / length(its)))")
     nt == 400 && record_result(d, "th_check"; ogata_banks=e, pw_linear=ep / p1)
     nt == 400 && scatter!(ax, x[1:4:end], T[1:4:end]; markersize=5)
 end

@@ -30,7 +30,7 @@ function record(T, pw, s)
         global prof = hcat(prof, sample(m, T, loc))
         global maps = hcat(maps, T)
     end
-    s.step % 50 == 0 && println("t = $(s.t) s: Tmin = $(round(minimum(T), digits=3)) °C, water $(round(hist[end, 3], digits=5)) m³, $(round(time() - t0, digits=1)) s")
+    s.step % 50 == 0 && println("t = $(s.t) s: Tmin = $(round(minimum(T), digits=3)) K, water $(round(hist[end, 3], digits=5)) m³, $(round(time() - t0, digits=1)) s")
 end
 if k == 1
     its = heat!(B.T, m, th; t_end, Δt, after=(T, s) -> record(T, nothing, s))

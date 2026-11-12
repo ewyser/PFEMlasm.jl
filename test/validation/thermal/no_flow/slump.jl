@@ -3,7 +3,7 @@ mkpath(joinpath(@__DIR__, "out"))
 # Yu et al. (2024, NAG) §5.3.1, the thaw slump (Harris et al.'s centrifuge Test 6), thermo-mechanical, without the pore
 # water (no pressure, no flow): a 0.7 m layer on a fixed base, its geometry read off Figs 19–20 (stated): surface
 # (0, 2.5) → (0.5, 2.5) → (6.5, 0.75) → (7, 0.75) m, the base 0.7 m below; rollers on both ends; the surface held at
-# 10 °C, the base insulated (stated: not given), −10 °C at first; 10 g; E = 20 MPa, ν = 0.3, n0 = 0.4, ρs = 2650,
+# 283.15 K, the base insulated (stated: not given), 263.15 K at first; 10 g; E = 20 MPa, ν = 0.3, n0 = 0.4, ρs = 2650,
 # cs = 837, κs = 1.0 ×86,400 (their scaling: 1 s is a day), c′ = 2 kPa, φ′ = 20°, Δc_max = 200 kPa, Δφ_max = 15°,
 # η_c = 0.05 (their Eqs 34–37, on Drucker–Prager's plane-strain Mohr–Coulomb fit, stated), no softening, no thermal
 # expansion (none given); Eq 25 with λ = 0.4, P0 = 100 kPa. Gravity by load steps (elastic, frozen), then 20 s of

@@ -1,9 +1,9 @@
 # Moved from dump/thermal/th2.jl (audit FX.1): references in ref/, outputs in out/ (git-ignored).
 mkpath(joinpath(@__DIR__, "out"))
 # Yu et al. (2024, NAG) §5.1.1, the Interfrost TH2 frozen inclusion, Case 1 (∇h = 0%: conduction only, no flow):
-# a 3 × 1 m saturated domain at 5 °C with a 0.33 m square inclusion at −5 °C centred 1 m from the left face, held at
-# 5 °C there; the other faces insulated (read from Fig 4a, whose x = 3 m values fall below 5 °C). n = 0.37, ρs = 2650,
-# cs = 835, κs = 9; water and ice as their Table 1 [1–2]; the exponential curve (Eq B15, Sres = 0.05, M = 0.5 °C).
+# a 3 × 1 m saturated domain at 278.15 K with a 0.33 m square inclusion at 268.15 K centred 1 m from the left face, held at
+# 278.15 K there; the other faces insulated (read from Fig 4a, whose x = 3 m values fall below 278.15 K). n = 0.37, ρs = 2650,
+# cs = 835, κs = 9; water and ice as their Table 1 [1–2]; the exponential curve (Eq B15, Sres = 0.05, M = 0.5 K).
 # Outputs: the profiles along z = 0.5 m (Fig 4a), the minimum temperature and the liquid water volume (Fig 10a–b).
 # julia -t 4 --project=.. th2.jl [h=0.04] [Δt=200]
 using PFEMlasm, StaticArrays, LinearAlgebra, DelimitedFiles
@@ -14,10 +14,10 @@ h  = length(ARGS) ≥ 1 ? parse(Float64, ARGS[1]) : 0.04
 case = load_case(joinpath(@__DIR__, "..", "..", "..", "case", "th2", "th2_case1_case.toml"))   # the case file (audit: run from it)
 case.settings.options["mesh"]["h"] = h
 B   = case_body(case)                                         # its mesh, its thermal properties, its initial temperature:
-m   = B.mesh                                                  # −5 °C in the inclusion, 5 °C outside, the edge at the mean
+m   = B.mesh                                                  # 268.15 K in the inclusion, 278.15 K outside, the edge at the mean
 th  = case_thermal(case)(B)                                   # heat content (`case_temperature`, a stated choice: with its
-T   = copy(B.T)                                               # edge at −5 °C the elements around it froze too, delaying
-                                                              # the thaw by 15–30 %; at 0 °C it came 14–25 % early)
+T   = copy(B.T)                                               # edge at 268.15 K the elements around it froze too, delaying
+                                                              # the thaw by 15–30 %; at 273.15 K it came 14–25 % early)
 geo = Geometry(m)
 W   = p1_weights(Val(3), Float64)
 function water(T)                                             # ∫ n S_l dΩ [m³ per m], lumped as the solver holds it
@@ -33,7 +33,7 @@ t0    = time()
 its   = heat!(T, m, th; t_end=2.0e5, Δt, after=function (T, s)
     global hist = vcat(hist, [s.t minimum(T) water(T) 0])
     any(abs.(s.t .- marks) .< Δt / 2) && (global prof = hcat(prof, sample(m, T, loc)))
-    s.step % 100 == 0 && println("t = $(s.t) s: Tmin = $(round(minimum(T), digits=3)) °C, water $(round(hist[end, 3], digits=4)) m³, ",
+    s.step % 100 == 0 && println("t = $(s.t) s: Tmin = $(round(minimum(T), digits=3)) K, water $(round(hist[end, 3], digits=4)) m³, ",
                                  "$(round(time() - t0, digits=1)) s")
 end)
 hist[2:end, 4] .= its

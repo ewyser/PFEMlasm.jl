@@ -77,7 +77,7 @@ problem combines are mechanical (M), thermal (T) and hydraulic (H), solved toget
 HM and TH (THM is not yet supported). A problem is solved in stages, each static (load steps), quasi-static (in time,
 without inertia) or dynamic (with inertia), from the state the previous stage left.
 
-\paragraph{Notation and conventions.} SI units; temperatures in~°C. Bold symbols are vectors and second-order tensors;
+\paragraph{Notation and conventions.} SI units; temperatures in~K (the freezing point $T_f = 273.15$~K). Bold symbols are vectors and second-order tensors;
 $\vec A:\vec B = A_{ij}B_{ij}$; $\dev\vec A = \vec A - \frac13(\tr\vec A)\vec I$. Pressure $p$ is positive in
 compression, $p = -\frac13\tr\vec\sigma$; the deviator norm is $\|\vec s\| = \sqrt{\vec s:\vec s} = \sqrt{2J_2}$ and
 $\tau_{II} = \sqrt{J_2}$. Strains are stored with engineering shears. $\Delta t$ is a physical time step,
@@ -93,27 +93,106 @@ ElastoPlasm.jl, an MPM code by the same author, the element library with FEMTool
 \part{Continuum foundations}
 
 %======================================================================================================================
-\section{Kinematics and balance laws}\label{sec:kinematics}
+\section{Kinematics, stress and balance laws}\label{sec:kinematics}
 
-\subsection{Motion and deformation}
+This section sets out the large-deformation continuum mechanics the code rests on, in the notation of
+\citet{bonet2008} and \citet[Ch.~3]{desouza2008} (with \citet[Ch.~2]{bower2010}, \citet{spencer2004} and, for finite
+strain, \citet{hashiguchi2012}): the configurations and the maps between them, the strain measures and
+why the logarithmic one is used, the rates and objectivity, the stress measures and their work-conjugate strains, the
+invariants and sign conventions, plane strain, and the balance laws with their weak form.
+
+\subsection{Configurations and the deformation gradient}
 
 A body occupies the reference configuration $\Omega_0$ and, at time $t$, the current configuration
 $\Omega = \vec\varphi(\Omega_0, t)$; a material point at $\vec X$ is at $\vec x = \vec\varphi(\vec X, t)$, its
-displacement $\vec u = \vec x - \vec X$ and velocity $\vec v = \partial_t\vec\varphi$. The deformation gradient and its
-determinant,
+displacement $\vec u = \vec x - \vec X$ and velocity $\vec v = \partial_t\vec\varphi(\vec X, t)$. Quantities are
+\emph{material} (functions of $\vec X$, gradient $\nabla_0$) or \emph{spatial} (functions of $\vec x$, gradient
+$\nabla$). The deformation gradient
 \begin{equation}
 \vec F = \frac{\partial\vec x}{\partial\vec X} = \vec I + \nabla_0\vec u,\qquad J = \det\vec F > 0,
 \end{equation}
-map line and volume elements, $\dd\vec x = \vec F\dd\vec X$, $\dd\Omega = J\dd\Omega_0$. The left Cauchy--Green tensor
-$\vec b = \vec F\vec F^\T$ has the spectral form $\vec b = \sum_a\lambda_a^2\,\vec n_a\otimes\vec n_a$, the principal
-stretches $\lambda_a$ along the Eulerian principal directions $\vec n_a$. The logarithmic (Hencky) strain
+maps material line elements to spatial ones, and with them volumes and oriented areas (Nanson's formula):
 \begin{equation}
-\vec\varepsilon = \tfrac12\ln\vec b = \sum_a\ln\lambda_a\,\vec n_a\otimes\vec n_a
+\dd\vec x = \vec F\dd\vec X,\qquad \dd\Omega = J\dd\Omega_0,\qquad \vec n\dd\Gamma = J\vec F^{-\T}\vec N\dd\Gamma_0 .
+\label{eq:maps}
 \end{equation}
-is the natural measure for large strains in soils: $\tr\vec\varepsilon = \ln J$ exactly, so the volumetric and
-isochoric parts separate additively. The velocity gradient $\vec l = \nabla\vec v = \dot{\vec F}\vec F^{-1}$ splits into
-the rate of deformation $\vec d = \sym\vec l$ and the spin $\vec w = \skw\vec l$; $\dot J = J\tr\vec d$
-\citep{bonet2008,belytschko2014}.
+$J > 0$ is the local impenetrability of matter; an element whose $J$ reaches zero is inverted, which the solvers detect
+and refuse (Section~\ref{sec:dr}).
+
+\paragraph{Polar decomposition.} $\vec F$ factors uniquely into a rotation and a symmetric positive-definite stretch
+(\citealp[§2.5]{spencer2004}; \citealp[§3.1.6]{desouza2008}),
+\begin{equation}
+\vec F = \vec R\vec U = \vec V\vec R,\qquad \vec U = \sqrt{\vec C},\quad \vec C = \vec F^\T\vec F,\qquad
+\vec V = \sqrt{\vec b},\quad \vec b = \vec F\vec F^\T,
+\end{equation}
+$\vec C$ and $\vec b$ the right and left Cauchy--Green tensors. They share the principal stretches $\lambda_a$
+($a = 1, 2, 3$): $\vec C = \sum_a\lambda_a^2\,\vec N_a\otimes\vec N_a$ on the material principal directions $\vec N_a$,
+$\vec b = \sum_a\lambda_a^2\,\vec n_a\otimes\vec n_a$ on the spatial ones, $\vec n_a = \vec R\vec N_a$, and
+$J = \lambda_1\lambda_2\lambda_3$. Stretch is what strains a material; $\vec R$ moves it rigidly and must not.
+
+\begin{figure}[!htbp]\centering
+\begin{tikzpicture}[>=Stealth, every node/.style={font=\small}]
+\draw[thick, fill=gray!10] (0,0) .. controls (0.4,1.3) and (1.8,1.6) .. (2.4,0.9) .. controls (2.8,0.3) and (1.6,-0.6) .. (0.6,-0.4) .. controls (0.1,-0.3) .. (0,0);
+\node at (1.2,0.4) {$\Omega_0$};
+\fill (1.6,0.7) circle (1.2pt) node[below] {$\vec X$};
+\draw[thick, fill=gray!10] (8,0.3) .. controls (8.2,1.9) and (10.2,2.2) .. (10.9,1.1) .. controls (11.4,0.2) and (9.6,-0.9) .. (8.7,-0.5) .. controls (8.1,-0.3) .. (8,0.3);
+\node at (9.5,0.5) {$\Omega$};
+\fill (10.1,1.2) circle (1.2pt) node[below] {$\vec x$};
+\draw[thick, dashed, fill=blue!5] (4.3,-1.9) rectangle (6.1,-0.7); \node at (5.2,-1.3) {$\bar\Omega$};
+\draw[->, thick] (2.6,1.4) to[bend left=18] node[above] {$\vec F = \vec R\vec U = \vec V\vec R$} (7.9,1.6);
+\draw[->] (2.3,-0.4) to[bend right=12] node[below left] {$\vec F^p$} (4.2,-1.2);
+\draw[->] (6.2,-1.2) to[bend right=12] node[below right] {$\vec F^e$} (8.2,-0.5);
+\draw[thick, dotted, fill=green!5] (4.5,0.1) rectangle (6.0,0.9); \node[font=\scriptsize] at (5.25,0.5) {stretched};
+\draw[->] (2.5,0.5) to node[above] {$\vec U$} (4.45,0.5);
+\draw[->] (6.05,0.5) to node[above] {$\vec R$} (7.95,0.5);
+\end{tikzpicture}
+\caption{The configurations: reference $\Omega_0$, current $\Omega$, and the stress-free intermediate configuration
+$\bar\Omega$ of elastoplasticity (Section~\ref{sec:constitutive}); $\vec F$ stretches ($\vec U$) then rotates
+($\vec R$), or rotates then stretches ($\vec V$).}\label{fig:configurations}
+\end{figure}
+
+\subsection{Strain measures}
+
+Every strain measure vanishes for a rigid motion and agrees with the small-strain tensor
+$\vec\epsilon = \sym\nabla\vec u$ to first order; they differ at finite strain (\citealp[§2.1.15]{bower2010}; \citealp[§4.2]{hashiguchi2012}):
+\begin{center}\small
+\begin{tabular}{lll}
+\toprule
+measure & material & spatial \\
+\midrule
+Green--Lagrange / Euler--Almansi & $\vec E = \frac12(\vec C - \vec I)$ & $\vec e = \frac12(\vec I - \vec b^{-1})$ \\
+Biot & $\vec U - \vec I$ & $\vec V - \vec I$ \\
+logarithmic (Hencky) & $\ln\vec U = \sum_a\ln\lambda_a\,\vec N_a\otimes\vec N_a$ &
+$\vec\varepsilon = \ln\vec V = \frac12\ln\vec b = \sum_a\ln\lambda_a\,\vec n_a\otimes\vec n_a$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+The code uses the spatial logarithmic strain $\vec\varepsilon$ (\citealp[§4.2.3]{hashiguchi2012}; \citealp[§13.2.3]{desouza2008}). Three properties make it
+the natural measure for soils at large strain. (i) $\tr\vec\varepsilon = \ln J$ exactly, so its volumetric and
+deviatoric parts measure volume change and distortion separately, at any strain: an isochoric motion has a trace-free
+$\vec\varepsilon$, which no polynomial measure gives. (ii) It is symmetric in extension and compression
+($\ln\lambda$ against $\ln(1/\lambda)$), so a law linear in it stays well behaved in both, where Green--Lagrange
+stiffens without bound in extension and softens in compression. (iii) Coaxial loadings compose additively:
+$\ln(\lambda\lambda') = \ln\lambda + \ln\lambda'$, the property that turns the multiplicative plastic update into an
+additive one (Eq.~\ref{eq:expmap}).
+
+\subsection{Rates and objectivity}
+
+The spatial velocity gradient $\vec l = \nabla\vec v = \dot{\vec F}\vec F^{-1}$ splits into the rate of deformation
+$\vec d = \sym\vec l$ and the spin $\vec w = \skw\vec l$; $\dot J = J\tr\vec d$ and $\dot{\vec E} = \vec F^\T\vec d\vec F$.
+A superposed rigid motion $\vec x^* = \vec Q(t)\vec x + \vec c(t)$ (an observer's change) gives
+\begin{equation}
+\vec F^* = \vec Q\vec F,\quad \vec C^* = \vec C,\quad \vec b^* = \vec Q\vec b\vec Q^\T,\quad
+\vec d^* = \vec Q\vec d\vec Q^\T,\quad \vec w^* = \vec Q\vec w\vec Q^\T + \dot{\vec Q}\vec Q^\T .
+\end{equation}
+A spatial tensor transforming as $\vec A^* = \vec Q\vec A\vec Q^\T$ is \emph{objective}: $\vec b$, $\vec d$,
+$\vec\varepsilon$ and the stresses below are; $\vec w$ is not, and neither is the material time derivative of an
+objective tensor, $\dot{\vec\sigma}^* = \vec Q\dot{\vec\sigma}\vec Q^\T + \dot{\vec Q}\vec\sigma\vec Q^\T +
+\vec Q\vec\sigma\dot{\vec Q}^\T$ \citep[§5.3, §6.8]{hashiguchi2012}. A rate law therefore needs an objective rate, such as Jaumann's
+$\overset{\nabla}{\vec\sigma} = \dot{\vec\sigma} - \vec w\vec\sigma + \vec\sigma\vec w$, or the Lie derivative
+$\mathcal L_v\vec b = \vec F\,\tfrac{\dd}{\dd t}(\vec C^{-1})\,\vec F^\T = \dot{\vec b} - \vec l\vec b - \vec b\vec l^\T$
+(\citealp{bonet2008}; \citealp[§11.1.2]{deborst2012}). The hyperelastic laws of Section~\ref{sec:constitutive} need none: they give the stress from
+the current elastic strain, objective by construction. Only the hypoelastic alternative integrates a rate.
 
 \paragraph{Updated Lagrangian increments.} A step from $t_n$ to $t_{n+1}$ is posed on the configuration at its start:
 with the increment $\Delta\vec u$,
@@ -122,15 +201,60 @@ with the increment $\Delta\vec u$,
 \nabla_{n+1}(\cdot) = \nabla_n(\cdot)\,\Delta\vec F^{-1},\qquad \dd\Omega_{n+1} = \det\Delta\vec F\dd\Omega_n.
 \label{eq:incremental}
 \end{equation}
-The PFEM needs this description \citep[the updated Lagrangian formulation of][]{belytschko2014}: the mesh is rebuilt from
-the particles' current positions, so no fixed reference configuration survives a remesh.
+The PFEM needs this description, the updated Lagrangian formulation (\citealp{belytschko2014}; \citealp[§3.1.2]{deborst2012}): the mesh is rebuilt from
+the particles' current positions, so no fixed reference configuration survives a remesh; the state each point carries
+($\vec F$, $\vec b^e$ through $\vec\varepsilon^e$, the stress, the plastic variables) is what links the steps.
 
-\subsection{Stress}
+\subsection{Stress measures and work conjugacy}
 
-The Cauchy stress $\vec\sigma$ maps the current normal to the traction, $\vec t = \vec\sigma\vec n$. The Kirchhoff
-stress $\vec\tau = J\vec\sigma$ is work-conjugate to $\vec d$ per unit reference volume ($\vec\tau:\vec d$) and, for
-isotropic materials, to the logarithmic strain rate; it is what the constitutive layer computes. The first
-Piola--Kirchhoff stress $\vec P = \vec\tau\vec F^{-\T}$ maps reference areas to current forces.
+Cauchy's theorem gives the traction on a surface of current normal $\vec n$ as $\vec t = \vec\sigma\vec n$, the Cauchy
+(true) stress $\vec\sigma$ being force per current area; the balance of angular momentum makes it symmetric (below).
+Other measures refer forces or areas to the reference configuration (\citealp[§3.3]{desouza2008}; \citealp[§2.2.4]{bower2010}):
+\begin{equation}
+\vec\tau = J\vec\sigma,\qquad \vec P = J\vec\sigma\vec F^{-\T} = \vec\tau\vec F^{-\T},\qquad
+\vec S = \vec F^{-1}\vec\tau\vec F^{-\T},
+\end{equation}
+the Kirchhoff stress (symmetric, spatial), the first Piola--Kirchhoff or nominal stress (force per reference area,
+$\vec P\vec N\dd\Gamma_0 = \vec t\dd\Gamma$; not symmetric) and the second Piola--Kirchhoff stress (symmetric,
+material). Each is paired with a strain rate so that the stress power per unit reference volume is the same
+\citep[§2.4.2]{bower2010}:
+\begin{equation}
+w = \vec\tau:\vec d = \vec P:\dot{\vec F} = \vec S:\dot{\vec E} = J\,\vec\sigma:\vec d .
+\label{eq:power}
+\end{equation}
+For an isotropic hyperelastic material the Kirchhoff stress is the derivative of the stored energy with respect to the
+spatial logarithmic strain, $\vec\tau = \partial\psi/\partial\vec\varepsilon$ \citep[§13.2.3, Eq.~13.59]{desouza2008}: this is why
+the constitutive layer computes $\vec\tau$ from $\vec\varepsilon^e$, and the solvers divide by $J$ where the
+Cauchy stress is needed (the internal forces on the current configuration).
+
+\subsection{Invariants, sign conventions and plane strain}
+
+\paragraph{Pressure and deviator.} Geomechanics counts compression positive. The code splits a stress into the
+pressure and the deviator,
+\begin{equation}
+p = -\tfrac13\tr\vec\sigma,\qquad \vec s = \dev\vec\sigma = \vec\sigma + p\vec I,\qquad
+J_2 = \tfrac12\vec s:\vec s,\qquad J_3 = \det\vec s,
+\end{equation}
+and uses the deviator's magnitude in three equivalent forms: $\tau_{II} = \sqrt{J_2}$ (Drucker--Prager), the Lode radius
+$\|\vec s\| = \sqrt{2J_2}$ (von Mises) and the equivalent stress $q = \sqrt{3J_2}$ (equal to the axial stress
+difference in a triaxial test; \citealp[§2.2.7]{bower2010}). The Lode angle $\theta$,
+$\cos 3\theta = \frac{3\sqrt3}{2}J_3/J_2^{3/2}$, $0\le\theta\le\pi/3$ \citep[§4.5, Eq.~4.42]{borja2013}, places the
+deviator in its sector of the deviatoric plane; the cone models used here do not depend on it. Strain likewise splits
+into the volumetric $\varepsilon_v = \tr\vec\varepsilon$ (positive in extension, so a compaction is negative) and the
+trace-free $\dev\vec\varepsilon$. The same symbols carry the Kirchhoff stress where the constitutive layer works with it.
+
+\paragraph{Plane strain.} The problems are two-dimensional: in-plane axes 1 and 2 (horizontal $x$ and vertical $z$ in
+the case files and the figures), out-of-plane axis 3 along which nothing varies and nothing moves. Hence
+\begin{equation}
+\vec F = \begin{pmatrix} F_{11} & F_{12} & 0\\ F_{21} & F_{22} & 0\\ 0 & 0 & 1\end{pmatrix},\qquad
+\varepsilon_{33} = \ln F_{33} = 0,\qquad \sigma_{33} \neq 0\ \text{in general}.
+\end{equation}
+The out-of-plane stress is what keeps $\varepsilon_{33}$ zero; it enters the pressure and $J_2$, and a plastic flow with an
+out-of-plane component makes the elastic $\varepsilon^e_{33}$ nonzero while the total stays zero. Kinematic quantities
+($\vec F$, $\Delta\vec F$, $\vec l$) are therefore stored $2\times2$, and stress and strain as full three-dimensional
+tensors, so that one constitutive routine serves plane strain and 3D: the pressure (or volumetric strain) and a trace-free
+Voigt deviator $(s_{11}, s_{22}, s_{33}, s_{23}, s_{13}, s_{12})$, strains with engineering shears
+$\gamma_{ij} = 2\varepsilon_{ij}$.
 
 \subsection{Balance laws}
 
@@ -139,17 +263,22 @@ Mass, linear and angular momentum read, in the current configuration,
 \rho J &= \rho_0, \\
 \Div\vec\sigma + \rho\vec g &= \rho\vec a \quad\text{in }\Omega,\qquad \vec\sigma = \vec\sigma^\T,\label{eq:momentum}
 \end{align}
-with the boundary conditions $\vec u = \bar{\vec u}$ on $\Gamma_u$ and $\vec\sigma\vec n = \bar{\vec t}$ on $\Gamma_t$.
-Multiplying by a virtual velocity $\delta\vec v$ vanishing on $\Gamma_u$ and integrating by parts gives the principle of
-virtual power,
+and, pulled back with Eq.~\eqref{eq:maps}, in the reference configuration as $\nabla_0\cdot\vec P + \rho_0\vec g =
+\rho_0\vec a$; the symmetry of $\vec\sigma$ is the balance of angular momentum (\citealp[§2.3]{bower2010}; \citealp[§3.4.2]{desouza2008}). The boundary conditions are $\vec u = \bar{\vec u}$ on $\Gamma_u$ and
+$\vec\sigma\vec n = \bar{\vec t}$ on $\Gamma_t$; a load fixed per reference area (a dead load) is
+$\bar{\vec t}\dd\Gamma = \bar{\vec t}_0\dd\Gamma_0$. Multiplying by a virtual velocity $\delta\vec v$ vanishing on
+$\Gamma_u$ and integrating by parts gives the principle of virtual power,
 \begin{equation}
 \int_\Omega\vec\sigma:\nabla\delta\vec v\dd\Omega + \int_\Omega\rho\vec a\cdot\delta\vec v\dd\Omega
 = \int_\Omega\rho\vec g\cdot\delta\vec v\dd\Omega + \int_{\Gamma_t}\bar{\vec t}\cdot\delta\vec v\dd\Gamma,
 \label{eq:weak}
 \end{equation}
-the weak form every mechanical solver of the code discretises: the first integral is the internal power, the right side
-the external power. A static problem drops the inertia; a quasi-static one drops it while keeping time for the other
-physics. The energy balance is set out with the thermal physics (Section~\ref{sec:heat}).
+the weak form every mechanical solver of the code discretises \citep[§3.6]{desouza2008}: the first integral is the internal power, the right side
+the external power. It holds on any configuration: with Eq.~\eqref{eq:incremental}, the internal power is integrated on
+the step-start mesh as $\int_{\Omega_n}\vec\tau:\nabla_n\delta\vec v\,\Delta\vec F^{-1}\,J_n^{-1}\dd\Omega_n$, the form
+the code evaluates. The symmetry of $\vec\sigma$ lets $\nabla\delta\vec v$ be replaced by its symmetric part. A static
+problem drops the inertia; a quasi-static one drops it while keeping time for the other physics. The energy balance is
+set out with the thermal physics (Section~\ref{sec:heat}).
 
 %======================================================================================================================
 \section{Constitutive theory of the solid skeleton}\label{sec:constitutive}
@@ -201,7 +330,7 @@ the trial state being the elastic push-forward of the step-start elastic strain.
 geomaterials: any small-strain model keeps its yield criterion and its hyperelastic stress--strain relation. The stress then follows from
 \eqref{eq:hencky}, and the return is the small-strain closest-point projection in the variables
 $(\vec\tau,\vec\varepsilon^e)$: every small-strain return map applies unchanged at finite strain. This is why the code
-computes the trial strain by \eqref{eq:expmap} (on the in-plane $2\times2$ block; with $\Delta F_{zz} = 1$ the
+computes the trial strain by \eqref{eq:expmap} (on the in-plane $2\times2$ block; with $\Delta F_{33} = 1$ the
 out-of-plane component is unchanged) and calls return maps written for small strain on Kirchhoff stress, rebuilding the
 elastic strain from the returned stress, $\vec\varepsilon^e = -\frac{p}{3K}\vec I + \frac{1}{2G}\dev\vec\tau$.
 
@@ -375,7 +504,7 @@ writing the ice content $n_c = n(1 - S_l)$,
 H(T) = \int^TC_m\dd T + \rho_cL_f\,nS_l(T),\qquad
 \frac{\partial H}{\partial t} = \underbrace{\left(C_m + \rho_cL_fn\frac{\dd S_l}{\dd T}\right)}_{C_{app}}\frac{\partial T}{\partial t},
 \end{equation}
-the \emph{apparent heat capacity} $C_{app}$, which for a steep curve is a narrow, tall peak near 0~°C. Integrating $H$
+the \emph{apparent heat capacity} $C_{app}$, which for a steep curve is a narrow, tall peak near 273.15~K. Integrating $H$
 rather than $C_{app}$ over a step (the enthalpy method; \citealp{voller1990}) captures the latent heat exactly whatever
 the step, which is what the code does. Two SFCCs: exponential \citep[Eq.~B15]{yu2024}, read as 1 above the freezing
 point $T_f$,
@@ -383,7 +512,7 @@ point $T_f$,
 S_l = S_{res} + (1 - S_{res})\exp\!\left(-\left(\frac{T - T_f}{M}\right)^2\right)\ (T < T_f),
 \end{equation}
 and van~Genuchten (their Eq.~25 with $p_l = 0$),
-$X = -a\ln\frac{T + 273.15}{273.15}$, $S_l = (1 + X^{1/(1-\lambda)})^{-\lambda}$.
+$X = -a\ln\frac{T}{273.15}$, $S_l = (1 + X^{1/(1-\lambda)})^{-\lambda}$.
 
 \subsection{Advection, diffusion and the Péclet number}
 
@@ -782,13 +911,13 @@ The weak form of \eqref{eq:energy} by backward Euler, in enthalpy form,
 \end{equation}
 the latent heat exact over a step \stated, $n = 1 - (1 - n_0)/J$. Capacity, latent heat and convection are
 \emph{lumped} at the vertices, each vertex's $\Delta H$ at its own temperature \stated: the consistent form undershot
-(a surface jumping to 10~°C cooled its neighbours from $-10$ to $-17.8$~°C), the known non-monotonicity of a consistent
+(a surface jumping to 283.15~K cooled its neighbours from 263.15 to 255.35~K), the known non-monotonicity of a consistent
 capacity with short time steps, and the latent heat then stalled the relaxation. The DR diagonal takes the freezing
 curve's steepest slope as the latent capacity at every vertex \stated: the apparent capacity's peak bounds the operator,
 while its value at the iterate let the relaxation overshoot and diverge. A two-zone problem's interface vertices start
 at the temperature of the zones' mean heat content \stated, without which the frozen inclusion of TH2 thawed
 14--30~\% early or late. Checked: conduction series (first order in $\Delta t$), a convective face's steady state to
-$8\times10^{-8}$~°C, the energy balance with latent heat to $3\times10^{-8}$ (Fig.~\ref{fig:heat}).
+$8\times10^{-8}$~K, the energy balance with latent heat to $3\times10^{-8}$ (Fig.~\ref{fig:heat}).
 
 \begin{figure}[!htbp]\centering
 \includegraphics[width=0.99\textwidth]{heat_check}
@@ -817,7 +946,7 @@ against the plastic work.}\label{fig:tm}
 The water's balance with ice and the energy balance with convected heat (Section~\ref{sec:heat}), discretised as above,
 with the ice term lumped as the latent heat and the convected heat a source $s = -\rho_lc_l\,\vec q\cdot\nabla T$, plain
 Galerkin as \citet{yu2024}. The cell Péclet number must stay below about 1: 0.45 for TH2 at 9~\%, $h = 0.02$~m; at
-$h = 0.1$~m it is 2.3, and the temperature overshot to 5.25~°C. Each step alternates the water with the temperature
+$h = 0.1$~m it is 2.3, and the temperature overshot to 278.40~K. Each step alternates the water with the temperature
 fixed and the energy with the pressure fixed until both balance (block Gauss--Seidel; converged, it is the monolithic
 solution). Relaxing both together diverged: the frozen soil's conductivity is $10^{-6}$ of the thawed one, so the water's
 Jacobi diagonal is tiny there, while the ice's volume change moves the mass balance by orders of magnitude per kelvin.
@@ -1217,9 +1346,9 @@ Terzaghi & exact & isochrones 0.08--0.41~\%, settlement 0.3~\%\\
 Heat, thermo-mechanics & exact & see Figs.~\ref{fig:heat}, \ref{fig:tm}\\
 TH2 frozen inclusion, Case~1 & code & thaw at $1.268\times10^5$~s (theirs $1.27\times10^5$; other codes 1.18--1.44)\\
 TH3 talik, Case~1 & code & profiles and contours as their Figs.~8a, 9a\\
-Footing (Fig.~24) & code & $T_A$ 6.28~°C (6.31), thaw depth 4.43~m ($\approx4.45$)\\
-Rock freezing (Fig.~17) & exp., code & $T_A = -9.65$~°C at $5\times10^4$~s (their MPM $-9.73$)\\
-TH2 with flow, 9~\%, 3~\% & code & $T_{min}$ crosses 1~°C at $4.19\times10^4$ / $6.79\times10^4$~s (theirs 3.88 / 6.47; other codes 3.8--4.6 / 6.4--7.5)\\
+Footing (Fig.~24) & code & $T_A$ 279.43~K (279.46), thaw depth 4.43~m ($\approx4.45$)\\
+Rock freezing (Fig.~17) & exp., code & $T_A = 263.50$~K at $5\times10^4$~s (their MPM 263.42)\\
+TH2 with flow, 9~\%, 3~\% & code & $T_{min}$ crosses 274.15~K at $4.19\times10^4$ / $6.79\times10^4$~s (theirs 3.88 / 6.47; other codes 3.8--4.6 / 6.4--7.5)\\
 TH3 with flow, 9~\%, 3~\% & code & 9~\%: $T_A$ and $k_{eq}$ within 1--3~\%; 3~\%: closes slightly early\\\bottomrule
 \end{longtable}
 
@@ -1272,7 +1401,7 @@ Fig.~10).}\label{fig:th2flow}
 \item Extreme compression (\citealp[§5.3]{juel2026}, 76~\%) fails: the coupled relaxation diverges under a large
   compression within a step. Tang et al.'s cyclic box stalls after 0.3~s.
 \item The three plasticity models use three measures of plastic strain for the same softening modulus.
-\item At a thaw front the 0~°C line zigzags at the element scale; suspected: the lumped latent heat, the front advancing
+\item At a thaw front the 273.15~K line zigzags at the element scale; suspected: the lumped latent heat, the front advancing
   vertex by vertex.
 \item Implicit dynamics is several times slower than explicit MPM on soft slopes, whose accurate time step is close to
   the explicit limit.
@@ -1283,9 +1412,12 @@ Fig.~10).}\label{fig:th2flow}
 \item[] \hspace{-\labelsep}A dagger (†) marks the works whose PDF is in the repository's \code{refs/} or the author's reference library.
 \bibitem[Belytschko et~al.(2014)]{belytschko2014} † Belytschko, T., Liu, W.~K., Moran, B., Elkhodary, K.~I. (2014). \textit{Nonlinear Finite Elements for Continua and Structures}, 2nd ed. Wiley.
 \bibitem[Biot(1941)]{biot1941} † Biot, M.~A. (1941). General theory of three-dimensional consolidation. \textit{Journal of Applied Physics} 12, 155--164.
+\bibitem[Borja(2013)]{borja2013} † Borja, R.~I. (2013). \textit{Plasticity: Modeling \& Computation}. Springer.
+\bibitem[Bower(2010)]{bower2010} † Bower, A.~F. (2010). \textit{Applied Mechanics of Solids}. CRC Press.
 \bibitem[Bonet \& Wood(2008)]{bonet2008} Bonet, J., Wood, R.~D. (2008). \textit{Nonlinear Continuum Mechanics for Finite Element Analysis}, 2nd ed. Cambridge University Press.
 \bibitem[Brezzi \& Fortin(1991)]{brezzi1991} Brezzi, F., Fortin, M. (1991). \textit{Mixed and Hybrid Finite Element Methods}. Springer.
 \bibitem[Celia et~al.(1990)]{celia1990} Celia, M.~A., Bouloutas, E.~T., Zarba, R.~L. (1990). A general mass-conservative numerical solution for the unsaturated flow equation. \textit{Water Resources Research} 26(7), 1483--1496.
+\bibitem[de Borst et~al.(2012)]{deborst2012} † de Borst, R., Crisfield, M.~A., Remmers, J.~J.~C., Verhoosel, C.~V. (2012). \textit{Non-linear Finite Element Analysis of Solids and Structures}, 2nd ed. Wiley.
 \bibitem[Coombs et~al.(2018)]{coombs2018} Coombs, W.~M., Charlton, T.~J., Cortis, M., Augarde, C.~E. (2018). Overcoming volumetric locking in material point methods. \textit{Computer Methods in Applied Mechanics and Engineering} 333.
 \bibitem[Coombs \& Augarde(2020)]{coombs2020} Coombs, W.~M., Augarde, C.~E. (2020). AMPLE: a material point learning environment. \textit{Advances in Engineering Software} 139, 102748.
 \bibitem[Coussy(2004)]{coussy2004} † Coussy, O. (2004). \textit{Poromechanics}. Wiley.
@@ -1298,6 +1430,7 @@ Fig.~10).}\label{fig:th2flow}
 \bibitem[Duretz et~al.(2026)]{duretz2026} † Duretz, T., de~Montserrat, A., Sevilla, R., Räss, L., Utkin, I., Spang, A. (2026). Automatic tuning of iterative pseudo-transient solvers for modeling the deformation of heterogeneous media. \textit{Geoscientific Model Development} 19, 5343.
 \bibitem[Fortin \& Glowinski(1983)]{fortin1983} Fortin, M., Glowinski, R. (1983). \textit{Augmented Lagrangian Methods: Applications to the Numerical Solution of Boundary-Value Problems}. North-Holland.
 \bibitem[Grenier et~al.(2018)]{grenier2018} Grenier, C., et~al. (2018). Groundwater flow and heat transport for systems undergoing freeze-thaw: intercomparison of numerical simulators for 2D test cases. \textit{Advances in Water Resources} 114, 196--218.
+\bibitem[Hashiguchi \& Yamakawa(2012)]{hashiguchi2012} † Hashiguchi, K., Yamakawa, Y. (2012). \textit{Introduction to Finite Strain Theory for Continuum Elasto-Plasticity}. Wiley.
 \bibitem[Hu \& Randolph(1998)]{hu1998} Hu, Y., Randolph, M.~F. (1998). A practical numerical approach for large deformation problems in soil. \textit{International Journal for Numerical and Analytical Methods in Geomechanics} 22, 327--350.
 \bibitem[Huang et~al.(2015)]{huang2015} † Huang, P., Li, S., Guo, H., Hao, Z. (2015). Large deformation failure analysis of the soil slope based on the material point method. \textit{Computational Geosciences}, doi:10.1007/s10596-015-9512-9.
 \bibitem[Hughes(2000)]{hughes2000} Hughes, T.~J.~R. (2000). \textit{The Finite Element Method: Linear Static and Dynamic Finite Element Analysis}. Dover.
@@ -1311,6 +1444,7 @@ Fig.~10).}\label{fig:th2flow}
 \bibitem[Simo(1992)]{simo1992} Simo, J.~C. (1992). Algorithms for static and dynamic multiplicative plasticity that preserve the classical return mapping schemes of the infinitesimal theory. \textit{Computer Methods in Applied Mechanics and Engineering} 99, 61--112.
 \bibitem[Simo \& Meschke(1993)]{simo1993} † Simo, J.~C., Meschke, G. (1993). A new class of algorithms for classical plasticity extended to finite strains. Application to geomaterials. \textit{Computational Mechanics} 11, 253--278.
 \bibitem[Simo \& Hughes(1998)]{simo1998} † Simo, J.~C., Hughes, T.~J.~R. (1998). \textit{Computational Inelasticity}. Springer.
+\bibitem[Spencer(2004)]{spencer2004} † Spencer, A.~J.~M. (2004). \textit{Continuum Mechanics}. Dover (first published 1980, Longman).
 \bibitem[Sutcliffe et~al.(2026)]{sutcliffe2026} Sutcliffe, S.~J.~V., Augarde, C.~E., Coombs, W.~M., Zhang, W., Duddu, R., Pretti, G., et~al. (2026). A matrix-free, scalable and robust implicit material point method. \textit{International Journal for Numerical Methods in Engineering} 127, e70384.
 \bibitem[Tang et~al.(2025)]{tang2025} † Tang, X., Liu, W., He, S., Zhu, L., Jaboyedoff, M., Zhang, H., Sun, Y., Huo, Z. (2025). Stabilized two-phase material point method for hydromechanical coupling problems in solid--fluid porous media. \textit{Geoscientific Model Development} 18, 4743.
 \bibitem[Terzaghi(1943)]{terzaghi1943} Terzaghi, K. (1943). \textit{Theoretical Soil Mechanics}. Wiley.

@@ -1,8 +1,8 @@
 # Moved from dump/thermal/th3.jl (audit FX.1): references in ref/, outputs in out/ (git-ignored).
 mkpath(joinpath(@__DIR__, "out"))
 # Yu et al. (2024, NAG) §5.1.2, the Interfrost TH3 talik, Case 1 (∇h = 0%: conduction only): a 1 × 1 m domain at
-# 5 °C between two frozen half-discs at −5 °C (r = 0.51 m, centred 0.1 m above the top and below the bottom), the top
-# and bottom held at −5 °C (also at the corners, a stated choice), the left face at 5 °C, the right insulated (stated:
+# 278.15 K between two frozen half-discs at 268.15 K (r = 0.51 m, centred 0.1 m above the top and below the bottom), the top
+# and bottom held at 268.15 K (also at the corners, a stated choice), the left face at 278.15 K, the right insulated (stated:
 # Fig 6 gives only its pressure). Material as TH2. Outputs: the profiles along the vertical axis x = 0.5 m (Fig 8a), the
 # temperature at A (0.5, 0.5) and fields (Fig 9a). julia -t 4 --project=.. th3.jl [h=0.02] [Δt=100]
 using PFEMlasm, StaticArrays, LinearAlgebra, DelimitedFiles
@@ -12,7 +12,7 @@ h  = length(ARGS) ≥ 1 ? parse(Float64, ARGS[1]) : 0.02
 case = load_case(joinpath(@__DIR__, "..", "..", "..", "case", "th3", "th3_case1_case.toml"))   # the case file (audit: run from it)
 case.settings.options["mesh"]["h"] = h
 B   = case_body(case)                                         # the mesh, the thermal properties (top and base held at
-m   = B.mesh                                                  # −5 °C, corners too; the left at 5 °C), the initial field
+m   = B.mesh                                                  # 268.15 K, corners too; the left at 278.15 K), the initial field
 th  = case_thermal(case)(B)                                   # (the discs −5, the talik 5, shared vertices at the mean heat
 T   = copy(B.T)                                               # content, `case_temperature`)
 for i ∈ 1:m.nv
@@ -32,7 +32,7 @@ its  = heat!(T, m, th; t_end=3.6e5, Δt, after=function (T, s)
     if k !== nothing
         global prof = hcat(prof, sample(m, T, loc)); snaps[marks[k]] = copy(T)
     end
-    s.step % 500 == 0 && println("t = $(s.t) s: T_A = $(round(hist[end, 2], digits=3)) °C, $(round(time() - t0, digits=1)) s")
+    s.step % 500 == 0 && println("t = $(s.t) s: T_A = $(round(hist[end, 2], digits=3)) K, $(round(time() - t0, digits=1)) s")
 end)
 println("$(m.nv) vertices, $(size(m.e2n, 2)) elements; DR iterations per step: mean $(round(Int, sum(its) / length(its))), max $(maximum(its)); ",
         "$(round(time() - t0, digits=1)) s")

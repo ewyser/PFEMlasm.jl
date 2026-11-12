@@ -1,6 +1,6 @@
 # Yu et al. (2024, NAG) §5.2.2, rock freezing, the temperatures (Fig 17a-b): a quarter of the 45 × 30 cm sample with a
-# quarter of its 4.6 cm hole (48 chords), the hole convective, h = 100 W/(m² K), Ta = −20 °C (Eq 24; the group "hole"),
-# the other faces insulated, T0 = 22 °C. n0 = 0.224, ρs = 1830, cs = 816, κs = 1.046; Eq 25 with λ = 0.5, P0 = 100 kPa.
+# quarter of its 4.6 cm hole (48 chords), the hole convective, h = 100 W/(m² K), Ta = 253.15 K (Eq 24; the group "hole"),
+# the other faces insulated, T0 = 295.15 K. n0 = 0.224, ρs = 1830, cs = 816, κs = 1.046; Eq 25 with λ = 0.5, P0 = 100 kPa.
 # Measured: T at A (3.3 cm, 0), B (6.3 cm, 0) to 5e4 s (dump/thermal/rock.jl). SI.
 
 [domain]
@@ -15,7 +15,7 @@ radius = 0.02323
 shape = "ball"
 
 [settings.group_values.hole]
-Ta = -20.0
+Ta = 253.15
 h = 100.0
 
 [settings.groups]
@@ -47,7 +47,7 @@ G = 0.0
     t_end = 50000.0
 
 [settings.zones.rock]
-T0 = 22.0
+T0 = 295.15
 cs = 816.0
 kappa_s = 1.046
 n0 = 0.224

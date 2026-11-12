@@ -19,7 +19,7 @@ function get_quantities()
               σxz = (; data=B -> stress(B, 1, 2), name="shear stress σxz", unit="kPa", scale=1.0e-3, colormap=:balance, centred=true),
               ϵp  = (; data=B -> copy(B.ϵp), name="plastic strain ϵp", unit="-", scale=1.0, colormap=:inferno, centred=false),
               J   = (; data=B -> copy(B.J), name="volume ratio J", unit="-", scale=1.0, colormap=:viridis, centred=false),
-              T   = (; data=temperature_at_points, name="temperature", unit="°C", scale=1.0, colormap=:thermal, centred=false),
+              T   = (; data=temperature_at_points, name="temperature", unit="K", scale=1.0, colormap=:thermal, centred=false),
               pw  = (; data=pore_at_points, name="pore pressure pw", unit="kPa", scale=1.0e-3, colormap=:Blues, centred=false),
               u   = (; data=B -> norm.(displacement(B)), name="displacement", unit="m", scale=1.0, colormap=:viridis, centred=false),
               ux  = (; data=B -> getindex.(displacement(B), 1), name="horizontal displacement", unit="m", scale=1.0, colormap=:balance, centred=true),

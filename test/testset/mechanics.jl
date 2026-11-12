@@ -285,6 +285,92 @@
         end
     end
 
+    @testset "micropolar point routine (O'Hare et al. 2026): objectivity, return, Appendix B's Jacobian" begin
+        m  = MicropolarDruckerPrager{Float64}(; E=2.0e7, ν=0.25, κ=8.0e5, ℓ=2.0e-3, c=1.0e5, φ=30π / 180, ψ=10π / 180)
+        Z  = zero(SMatrix{3,3,Float64})
+        Q  = microrotation(0.3)                                       # a rigid rotation: no stress, no couple stress
+        τ, ν = P.micropolar_stress(m, Q, Q' * Q, Z, Q)
+        @test norm(τ) < 1e-6 && norm(ν) == 0
+        F  = SMatrix{3,3}(1.0, 0, 0, 0.08, 1.0, 0, 0, 0, 1.0)         # simple shear, a wryness: plastic
+        Qθ = microrotation(-0.02)
+        Γ  = SMatrix{3,3}(0, 0, 3.0, 0, 0, -1.0, 0, 0, 0)
+        r  = micropolar_return(m, F, Qθ, F, Γ, 0.0)
+        v  = P.micropolar_invariants(m, r.τ, r.ν, r.χ)
+        @test r.it > 0 && r.Δγ > 0 && r.χ ≈ r.Δγ && abs(v.f) < 1e-9 * m.k                       # on the surface
+        @test norm(P.micropolar_residual(m, P.pack(Qθ' * r.Fᵉ, r.Γᵉ, r.χ, r.Δγ), F, Qθ, F, Γ, 0.0)[1:19]) < 1e-9
+        R  = microrotation(0.7)                                       # objectivity: a superposed rotation rotates
+        rR = micropolar_return(m, R * F, R * Qθ, R * F, Γ, 0.0)       # τ and ν, and leaves the material state
+        @test rR.τ ≈ R * r.τ * R' && rR.ν ≈ R * r.ν * R' && rR.Γᵉ ≈ r.Γᵉ && rR.Δγ ≈ r.Δγ
+        x  = P.pack(Qθ' * r.Fᵉ * 1.0001, r.Γᵉ .* 0.9 .+ 0.1, r.χ + 0.01, 1.1r.Δγ)   # Appendix B against finite differences
+        C  = P.micropolar_jacobian(m, x, F, Qθ, F, Γ)
+        Cf = similar(C)
+        for j ∈ 1:20
+            h = 1e-7 * max(1, abs(x[j])); e = zeros(20); e[j] = h
+            Cf[:, j] = (P.micropolar_residual(m, x + e, F, Qθ, F, Γ, 0.0) - P.micropolar_residual(m, x - e, F, Qθ, F, Γ, 0.0)) / 2h
+        end
+        @test maximum(abs.(C - Cf)) < 1e-7 * maximum(abs.(Cf))
+        vm = MicropolarDruckerPrager{Float64}(; E=2.0e7, ν=0.25, κ=8.0e5, ℓ=2.0e-3, c=1.0e5, φ=0.0, ψ=0.0)   # von Mises:
+        rv = micropolar_return(vm, F, Qθ, F, Z, 0.0)                  # isochoric flow, det Uᵉ = det(QᵀFᵉtr)
+        @test rv.Δγ > 0 && det(rv.Fᵉ) ≈ det(F)
+        cl = MicropolarDruckerPrager{Float64}(; E=2.0e7, ν=0.25, κ=8.0e5, ℓ=0.0, c=1.0e5, φ=30π / 180, ψ=10π / 180)
+        Qc = P.polar_rotation(F)                                      # the classical counterpart (ℓ = 0): Q = R of F = RU,
+        rc = micropolar_return(cl, F, Qc, F, Z, 0.0)                  # τ symmetric, no couple stress, the return keeping
+        Uc = Qc' * rc.Fᵉ                                              # Fᵉ's rotation (Uᵉ symmetric)
+        @test rc.it > 0 && norm(rc.τ - rc.τ') < 1e-9 * norm(rc.τ) && norm(rc.ν) == 0 && norm(Uc - Uc') < 1e-12
+        Ft = SMatrix{3,3}(1.04, 0.01, 0, 0.03, 1.05, 0, 0, 0, 1.0)    # in-plane tension beyond the cone's apex (no cone
+        Γt = SMatrix{3,3}(0, 0, 2.0, 0, 0, -1.0, 0, 0, 0)            # point to return to): the apex, sym τ = (k/α_DP) I,
+        ra = micropolar_return(m, Ft, Qθ, Ft, Γt, 0.0)                # no couple stress, the skew stress left elastic
+        va = P.micropolar_invariants(m, ra.τ, ra.ν, ra.χ)
+        @test ra.it > 0 && ra.Δγ > 0 && ra.χ ≈ ra.Δγ && va.q < 1e-9 * m.k && isapprox(va.p, m.k / m.αdp; rtol=1e-12) &&
+              norm(ra.ν) == 0 && abs(ra.τ[1, 2] - ra.τ[2, 1]) > 1e-3 * m.k
+        rR = micropolar_return(m, R * Ft, R * Qθ, R * Ft, Γt, 0.0)
+        @test rR.τ ≈ R * ra.τ * R' && rR.Δγ ≈ ra.Δγ
+    end
+
+    @testset "micropolar body: patch test, elastic Cosserat shear layer against its closed form" begin
+        # a finite homogeneous deformation held on the boundary: inside, u = Hx, θ the polar rotation of F, the Biot
+        # law's stress, no couple stress
+        me  = MicropolarDruckerPrager{Float64}(; E=1.0e7, ν=0.25, κ=4.0e5, ℓ=0.05, c=1.0e9, φ=0.0, ψ=0.0)
+        bnd(x) = x[1] < 1e-9 || x[1] > 1 - 1e-9 || x[2] < 1e-9 || x[2] > 1 - 1e-9
+        B   = Body(TriMesh(rectangle_triangles((1.0, 1.0), (4, 4))...; element=T6Element()), me, 1000.0; fixed=x -> SVector(bnd(x), bnd(x)))
+        Hm  = SMatrix{2,2}(0.02, 0.05, -0.03, -0.01)
+        X0  = copy(B.mesh.x)
+        _, ok = relax!(B, SVector(0.0, 0.0); guess=[bnd(x) ? Hm * x : SVector(0.0, 0.0) for x ∈ X0])
+        Fh  = SMatrix{2,2}(I) + Hm
+        θR  = atan(Fh[2, 1] - Fh[1, 2], Fh[1, 1] + Fh[2, 2])
+        U3  = P.embed3(Fh); QR = microrotation(θR)
+        τex, _ = P.micropolar_stress(me, QR, QR' * U3, zero(SMatrix{3,3,Float64}), U3)
+        @test ok && maximum(norm(B.u[i] - Hm * X0[i]) for i ∈ eachindex(X0)) < 1e-8 && maximum(abs.(B.mp.θ .- θR)) < 1e-8
+        @test maximum(t -> norm(t - τex), B.mp.τ) < 1e-6 * norm(τex) && maximum(norm, B.mp.ν) < 1e-3
+        # an elastic shear layer (H = 1 m, top displaced U, θ held at both faces): from the paper's equations linearised,
+        # θ = −t/2μ (1 − cosh λ(z − H/2)/cosh λH/2), λ = n/ℓ, n² = κ/(μ + κ), and the shear t from U; measured 1.6e-4 (θ),
+        # t to 3e-5, 3 % stiffer than the classical μU/H
+        Hl, U, ℓ = 1.0, 1.0e-5, 0.05
+        μ, κ = 4.0e6, 4.0e5
+        ml  = MicropolarDruckerPrager{Float64}(; E=1.0e7, ν=0.25, κ, ℓ, c=1.0e12, φ=0.0, ψ=0.0)
+        Bl  = Body(TriMesh(rectangle_triangles((0.1, Hl), (2, 20))...; element=T6Element()), ml, 1000.0;
+                   fixed=x -> SVector(x[2] < 1e-9 || x[2] > Hl - 1e-9, true))
+        Bl.mp.held .= [x[2] < 1e-9 || x[2] > Hl - 1e-9 for x ∈ Bl.mesh.x]
+        z   = getindex.(Bl.mesh.x, 2)
+        _, ok = relax!(Bl, SVector(0.0, 0.0); guess=[x[2] > Hl - 1e-9 ? SVector(U, 0.0) : SVector(0.0, 0.0) for x ∈ Bl.mesh.x])
+        λ   = sqrt(κ / (μ + κ)) / ℓ
+        t   = U * (μ + κ) / (Hl + κ / μ * (Hl - 2tanh(λ * Hl / 2) / λ))
+        θex = -t / (2μ) .* (1 .- cosh.(λ .* (z .- Hl / 2)) ./ cosh(λ * Hl / 2))
+        @test ok && maximum(abs.(Bl.mp.θ .- θex)) < 3e-4 * maximum(abs, θex)
+        @test isapprox(sum(s -> s[1, 2], Bl.mp.τ) / length(Bl.mp.τ), t; rtol=1e-4) && t > 1.02μ * U / Hl
+        test_figure("micropolar_shear_layer", "An elastic Cosserat shear layer (H = 1 m, ℓ = 5 cm, κ = μ/10, rotations held at " *
+                                              "both faces): the microrotation against the closed form from O'Hare et al.'s " *
+                                              "equations linearised, a boundary layer of thickness ~ℓ/n at each face.") do
+            fig = Figure(size=(560, 420))
+            ax  = Axis(fig[1, 1]; xlabel="θ [10⁻⁶ rad]", ylabel="z [m]")
+            zz  = range(0, Hl, 300)
+            lines!(ax, 1e6 .* (-t / (2μ) .* (1 .- cosh.(λ .* (zz .- Hl / 2)) ./ cosh(λ * Hl / 2))), zz; color=:black, label="closed form")
+            scatter!(ax, 1e6 .* Bl.mp.θ, z; color=:orangered, markersize=5, label="PFEMlasm, 20 T6")
+            axislegend(ax; position=:rt)
+            fig
+        end
+    end
+
     @testset "load!: a load it cannot reach stops with a clear message" begin
         Bn = case_body(block_case(; h=2.0))
         err = nothing                                        # each capped attempt warns (three: the step, its two halves)

@@ -134,6 +134,13 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
     Threads.@threads for e ∈ 1:neo
         fits[e] = p1_fit(geo, e, state_fields(B, geo, e))
     end
+    mp    = B.mp                                          # a micropolar body: F, Fᵉ, Γ, Γᵖ, τ, ν (54 fields) alike
+    mfits = mp === nothing ? nothing : Vector{Tuple{SMatrix{3,54,T2,162},SVector{2,T2}}}(undef, neo)
+    if mp !== nothing
+        Threads.@threads for e ∈ 1:neo
+            mfits[e] = p1_fit(geo, e, micropolar_fields(mp, geo, e))
+        end
+    end
     xv = old.x[1:nv]
     hv = h isa Real ? fill(T2(h), nv) : T2.(h)
     length(hv) == nv && all(>(0), hv) || throw(ArgumentError("remesh!: h must be positive, one value or one per particle ($nv)"))
@@ -196,12 +203,18 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
     τ    = Matrix{KirchhoffStress{T2}}(undef, NQ, ne)
     ϵp, J, ρ₀ = (Matrix{T2}(undef, NQ, ne) for _ ∈ 1:3)
     cmp  = Matrix{eltype(B.cmp)}(undef, NQ, ne)
+    M3   = SMatrix{3,3,T2,9}
+    mpF, mpFe, mpΓ, mpΓp, mpτ, mpν = (Matrix{M3}(undef, NQ, ne) for _ ∈ 1:6)
     Threads.@threads for e ∈ 1:ne                        # each new element's points, in parallel
         eo = same[e]
         if eo > 0                                         # the same element: its state, point by point (the
             for q ∈ 1:NQ                                  # vertices may be listed from another one: match by place)
                 qo = argmin([norm(geo.xq[k, eo] - ngeo.xq[q, e]) for k ∈ 1:NQ])
                 ϵ[q, e], τ[q, e], ϵp[q, e], J[q, e], ρ₀[q, e], cmp[q, e] = B.ϵ[qo, eo], B.τ[qo, eo], B.ϵp[qo, eo], B.J[qo, eo], B.ρ₀[qo, eo], B.cmp[qo, eo]
+                if mp !== nothing
+                    mpF[q, e], mpFe[q, e], mpΓ[q, e] = mp.F[qo, eo], mp.Fe[qo, eo], mp.Γ[qo, eo]
+                    mpΓp[q, e], mpτ[q, e], mpν[q, e] = mp.Γp[qo, eo], mp.τ[qo, eo], mp.ν[qo, eo]
+                end
             end
             continue
         end
@@ -216,11 +229,27 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
             τ[q, e]  = KirchhoffStress(f[8], trace_free(f[SVector(9, 10, 11, 12, 13, 14)]))
             ϵp[q, e], J[q, e], ρ₀[q, e] = max(f[15], zero(T2)), f[16], f[17]
             cmp[q, e] = B.cmp[1, eo]
+            if mp !== nothing
+                Cm, xm = mfits[eo]
+                g = Cm' * SVector(one(T2), x[1] - xm[1], x[2] - xm[2])
+                mpF[q, e], mpFe[q, e], mpΓ[q, e] = M3(g[1:9]), M3(g[10:18]), M3(g[19:27])
+                mpΓp[q, e], mpτ[q, e], mpν[q, e] = M3(g[28:36]), M3(g[37:45]), M3(g[46:54])
+                τ[q, e]  = symmetric_stress(mpτ[q, e])
+                J[q, e]  = det(mpF[q, e])
+            end
         end
     end
     u = zeros(SVector{2,T2}, length(mesh.x))
     u[1:mesh.nv] .= uk
     v = remesh_velocity(B, old, mesh, ids, around)
+    if mp !== nothing                                     # θ as the velocity: particles keep theirs, others the old
+        θ    = nodal_transfer(mp.θ, old, mesh, ids, around)   # field at their position; a held θ stays with its particle
+        held = falses(length(mesh.x))
+        for k ∈ 1:mesh.nv
+            ids[k] > 0 && (held[k] = mp.held[ids[k]])
+        end
+        B.mp = MicropolarState{T2}(θ, held, mpF, mpFe, mpΓ, mpΓp, mpτ, mpν)
+    end
     B.mesh, B.ϵ, B.τ, B.ϵp, B.J, B.ρ₀, B.cmp = mesh, ϵ, τ, ϵp, J, ρ₀, cmp
     B.fixed  = node_fixed(mesh, B.fixity, mk, B.held; force=B.force)
     B.member = mk
@@ -238,12 +267,17 @@ end
 # nodal counterpart of the UEM's step (c) (Zhang et al. 2017, §5: "similar steps apply for mapping variables at mesh
 # nodes"); a rigid motion (a linear field) is carried exactly
 function remesh_velocity(B, old::TriMesh{T2}, mesh::TriMesh{T2}, ids, around) where {T2}
-    v   = zeros(SVector{2,T2}, length(mesh.x))
-    any(!iszero, B.v) || return v
+    any(!iszero, B.v) || return zeros(SVector{2,T2}, length(mesh.x))
+    return nodal_transfer(B.v, old, mesh, ids, around)
+end
+
+# a nodal field through a remesh (`remesh_velocity`'s rule, for any field: the velocity, a micropolar body's θ)
+function nodal_transfer(f::AbstractVector{V}, old::TriMesh{T2}, mesh::TriMesh{T2}, ids, around) where {V,T2}
+    v   = zeros(V, length(mesh.x))
     ref = ReferenceElement(shape_element(old.element, T2))
     NN  = nodes_per_element(old.element)
     for k ∈ 1:mesh.nv                                     # particles keep theirs
-        ids[k] > 0 && (v[k] = B.v[ids[k]])
+        ids[k] > 0 && (v[k] = f[ids[k]])
     end
     owner = zeros(Int, length(mesh.x))                    # the first new element listing a node interpolates it
     for e ∈ axes(mesh.e2n, 2), a ∈ 1:size(mesh.e2n, 1)
@@ -260,9 +294,15 @@ function remesh_velocity(B, old::TriMesh{T2}, mesh::TriMesh{T2}, ids, around) wh
         p, q, r = old.x[old.e2n[1, eo]], old.x[old.e2n[2, eo]], old.x[old.e2n[3, eo]]
         ξη   = SMatrix{2,2,T2}(hcat(q - p, r - p)) \ (x - p)
         N    = eval_shape_function(ref, (ξη[1], ξη[2]))
-        v[n] = sum(N[b] * B.v[old.e2n[b, eo]] for b ∈ 1:NN)
+        v[n] = sum(N[b] * f[old.e2n[b, eo]] for b ∈ 1:NN)
     end
     return v
+end
+
+# a micropolar element's 54 quadrature-point fields, `NQ × 54`: F, Fᵉ, Γ, Γᵖ, τ, ν (each 3×3, column-major)
+function micropolar_fields(mp, ::Geometry{T2,NN,NQ}, e::Int) where {T2,NN,NQ}
+    return hcat(ntuple(q -> vcat(vec(mp.F[q, e]), vec(mp.Fe[q, e]), vec(mp.Γ[q, e]), vec(mp.Γp[q, e]), vec(mp.τ[q, e]),
+                                 vec(mp.ν[q, e])), Val(NQ))...)'
 end
 
 # an element's 17 quadrature-point fields, `NQ × 17`: the elastic strain (vol, dev), the Kirchhoff stress (p, dev), ϵp,

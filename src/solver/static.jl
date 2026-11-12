@@ -37,9 +37,13 @@ load steps (updated Lagrangian: each step's configuration is the reference of th
   (saturated hydro-mechanics, `consolidate!`); zero for a dry body. The particles keep it through a remesh.
 - `T ::Vector{T2}`: the temperature [K] at each vertex (particle), linear in each element (`thermal.jl`); it changes
   only in a thermal solve (`relax!(…; heat)`, `run!(…; thermal)`, `heat!`). The particles keep it through a remesh.
+- `mp ::MP`: `nothing`, or a `MicropolarState` when the model is micropolar (`MicropolarDruckerPrager`, O'Hare et al.
+  2026): the nodes' microrotation and the points' deformation and plastic history; `relax!` then solves the
+  displacement and the microrotation together (`micropolar_relax!`).
 
 Mutable: a remesh (`remesh!`) replaces the mesh and the quadrature-point arrays. `T2` is the float type, `M` the mesh's
-type, `ST` the strain's, `CM` the constitutive model's, `EL` the elastic law's, `FX` the fixity function's.
+type, `ST` the strain's, `CM` the constitutive model's, `EL` the elastic law's, `FX` the fixity function's, `MP` the
+micropolar part's.
 
 # Constructors
 - `Body(mesh, model, ρ₀; law=HenckySolid(), fixed=x -> SVector(false, false), spacing=nothing, groups=nothing)`:
@@ -47,7 +51,7 @@ type, `ST` the strain's, `CM` the constitutive model's, `EL` the elastic law's, 
   components; `spacing` the particles' (one per vertex); `groups` a `(; member, held)` (`case_groups`; none: no
   group); the element is the mesh's (`TriMesh(…; element)`).
 """
-mutable struct Body{T2,M,ST,CM,EL,FX}
+mutable struct Body{T2,M,ST,CM,EL,FX,MP}
     mesh  ::M
     ϵ     ::Matrix{ST}
     τ     ::Matrix{KirchhoffStress{T2}}
@@ -68,6 +72,7 @@ mutable struct Body{T2,M,ST,CM,EL,FX}
     traction ::Vector{Bool}
     pw     ::Vector{T2}
     T      ::Vector{T2}
+    mp     ::MP
 end
 
 function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVector(false, false), spacing=nothing,
@@ -91,11 +96,18 @@ function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVe
     length(mb) == mesh.nv || throw(ArgumentError("Body: one group membership per vertex ($(mesh.nv)), got $(length(mb))"))
     length(hd) ≤ 64 || throw(ArgumentError("Body: at most 64 groups of nodes, got $(length(hd))"))
     fx   = node_fixed(mesh, fixed, mb, hd; force=fg)
-    return Body{T2,typeof(mesh),eltype(ϵ),eltype(cmp),typeof(law),typeof(fixed)}(mesh, ϵ, τ, zeros(T2, sz), ones(T2, sz), ρ,
+    mp   = eltype(cmp) <: MicropolarDruckerPrager ? MicropolarState{T2}(length(mesh.x), sz) : nothing
+    if mp !== nothing                                        # ℓ = 0 everywhere: the classical counterpart, θ held
+        classical = iszero.(getfield.(cmp, :ℓp))
+        all(classical) || !any(classical) ||
+            throw(ArgumentError("Body: a micropolar body is micropolar (ℓ > 0) or classical (ℓ = 0) everywhere, not both"))
+        all(classical) && fill!(mp.held, true)
+    end
+    return Body{T2,typeof(mesh),eltype(ϵ),eltype(cmp),typeof(law),typeof(fixed),typeof(mp)}(mesh, ϵ, τ, zeros(T2, sz), ones(T2, sz), ρ,
                                                                                  cmp, law, fx, zeros(SVector{2,T2}, length(mesh.x)),
                                                                                  zeros(SVector{2,T2}, length(mesh.x)), fixed,
                                                                                  isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing),
-                                                                                 mb, hd, sh, fg, tr, zeros(T2, mesh.nv), zeros(T2, mesh.nv))
+                                                                                 mb, hd, sh, fg, tr, zeros(T2, mesh.nv), zeros(T2, mesh.nv), mp)
 end
 
 """
@@ -679,6 +691,12 @@ iterations (1 without `mixed`).
 """
 function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, tol_c::Real=1.0e-9, outer_max::Int=200,
                 dynamic=nothing, admissible=nothing, guess=nothing, heat=nothing, Δt=nothing, kwargs...) where {T2}
+    if B.mp !== nothing                                      # a micropolar body: displacement and microrotation
+        (mixed || dynamic !== nothing || heat !== nothing) &&
+            throw(ArgumentError("relax!: a micropolar body is solved quasi-statically in the displacement formulation " *
+                                "(no mixed, dynamic or thermal step yet)"))
+        return micropolar_relax!(B, g; guess, Δt, kwargs...)
+    end
     geo     = Geometry(B.mesh)
     Δu      = guess === nothing ? zeros(SVector{2,T2}, length(B.mesh.x)) : copy(guess)
     ϵ, τ, ϵp, J = copy(B.ϵ), copy(B.τ), copy(B.ϵp), copy(B.J)

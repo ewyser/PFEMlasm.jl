@@ -1,6 +1,6 @@
 # Yu et al. (2024, NAG) §5.3.1, the thaw slump (Harris et al.'s centrifuge Test 6), thermo-mechanical without pore
 # water: a 0.7 m layer, its surface (0, 2.5) → (0.5, 2.5) → (6.5, 0.75) → (7, 0.75) m read off Figs 19-20, on a fixed
-# base; the surface held at 10 °C, −10 °C at first; 10 g; E = 20 MPa, ν = 0.3, DP c' = 2 kPa, φ' = 20°, ice cementation
+# base; the surface held at 283.15 K, 263.15 K at first; 10 g; E = 20 MPa, ν = 0.3, DP c' = 2 kPa, φ' = 20°, ice cementation
 # Δc_max = 200 kPa, Δφ_max = 15°, η_c = 0.05; conductivities ×86,400 (their scaling: 1 s is a day). Gravity in elastic
 # load steps, then 20 s of implicit dynamics (dump/thermal/slump.jl, Fig 20). SI, angles in radians.
 
@@ -19,7 +19,7 @@ shape = "polygon"
 vertices = [[-0.02, 1.82], [0.5, 1.82], [6.5, 0.07000000000000005], [7.02, 0.07000000000000005], [7.02, 0.030000000000000044], [6.5, 0.030000000000000044], [0.5, 1.78], [-0.02, 1.78]]
 
 [settings.group_values.surface]
-T = 10.0
+T = 283.15
 
 [settings.groups]
 base = "fixed"
@@ -63,7 +63,7 @@ right = "roller"
 
 [settings.zones.soil]
 E = 2.0e7
-T0 = -10.0
+T0 = 263.15
 c0 = 2000.0
 cs = 837.0
 dc_max = 200000.0

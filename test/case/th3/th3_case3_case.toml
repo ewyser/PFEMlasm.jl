@@ -1,6 +1,6 @@
-# Yu et al. (2024, NAG) §5.1.2, the Interfrost TH3 talik, Case 3 (∇h = 9 %): a 1 × 1 m domain at 5 °C between
-# two frozen half-discs at −5 °C (r = 0.51 m, centred 0.1 m outside the top and base), top and base held at −5 °C (also
-# at the corners), the left face at 5 °C, the right insulated; the left face's pore pressure p₁ = 882.9 Pa (the text's
+# Yu et al. (2024, NAG) §5.1.2, the Interfrost TH3 talik, Case 3 (∇h = 9 %): a 1 × 1 m domain at 278.15 K between
+# two frozen half-discs at 268.15 K (r = 0.51 m, centred 0.1 m outside the top and base), top and base held at 268.15 K (also
+# at the corners), the left face at 278.15 K, the right insulated; the left face's pore pressure p₁ = 882.9 Pa (the text's
 # value; their Table 2 repeats TH2's), the right drained, top and base impermeable, no gravity. Material as TH2.
 # Measured: T at A (0.5, 0.5), the axis profiles (Fig 8), the fields (Fig 9), the outflow (Fig 11b): dump/th/. SI.
 
@@ -31,16 +31,16 @@ name = "bottom"
 shape = "block"
 
 [settings.group_values.bottom]
-T = -5.0
+T = 268.15
 
 [settings.group_values.left_T]
-T = 5.0
+T = 278.15
 
 [settings.group_values.left_p]
 p = 882.9
 
 [settings.group_values.top]
-T = -5.0
+T = 268.15
 
 [settings.groups]
 bottom = "temperature"
@@ -70,7 +70,7 @@ status = "off"
 Lf = 334000.0
 M = 0.5
 Sres = 0.05
-Tf = 0.0
+Tf = 273.15
 cc = 2060.0
 cl = 4182.0
 kappa_c = 2.14
@@ -89,7 +89,7 @@ G = 0.0
     t_end = 300000.0
 
 [settings.zones.bottom]
-T0 = -5.0
+T0 = 268.15
 cs = 835.0
 kappa_s = 9.0
 kw = 0.0007112660345789181
@@ -97,7 +97,7 @@ n0 = 0.37
 rho_s = 2650.0
 
 [settings.zones.talik]
-T0 = 5.0
+T0 = 278.15
 cs = 835.0
 kappa_s = 9.0
 kw = 0.0007112660345789181
@@ -105,7 +105,7 @@ n0 = 0.37
 rho_s = 2650.0
 
 [settings.zones.top]
-T0 = -5.0
+T0 = 268.15
 cs = 835.0
 kappa_s = 9.0
 kw = 0.0007112660345789181

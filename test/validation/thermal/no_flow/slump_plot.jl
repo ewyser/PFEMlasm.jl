@@ -1,7 +1,7 @@
 # Moved from dump/thermal/slump_plot.jl (audit FX.1): references in ref/, outputs in out/ (git-ignored).
 mkpath(joinpath(@__DIR__, "out"))
 # The thaw slump (slump.jl) against Yu et al. (2024) Figs 20–21 (cropped beside): the temperature and the plastic
-# strain after 20 days (20 s), the 0 °C line (black), the initial surface (grey dashes).
+# strain after 20 days (20 s), the 273.15 K line (black), the initial surface (grey dashes).
 # julia --project=.. slump_plot.jl [h=0.1]
 using PFEMlasm, CairoMakie, LinearAlgebra
 const load_png = CairoMakie.FileIO.load
@@ -11,7 +11,8 @@ fr = load_frames(joinpath(d, "out", "slump_h$h", "frames.jld2"))
 F  = fr[end]
 println("frames ", length(fr), ", last t = ", F.t, " s; max |u| ", round(maximum(norm, F.u), sigdigits=3), " m, max ϵp ",
         round(maximum(F.ϵp), sigdigits=3), "; T ", extrema(F.T))
-function isoline(x, tri, T)                                  # the 0 °C line through the linear triangles
+function isoline(x, tri, T)                                  # the 273.15 K line through the linear triangles
+    T   = T .- 273.15                                         # relative to the freezing point
     seg = Point2f[]
     for e ∈ axes(tri, 2)
         v, p = tri[1:3, e], Point2f[]
@@ -33,6 +34,6 @@ for (k, (name, img, q)) ∈ enumerate((("temperature", joinpath(@__DIR__, "ref",
     pl = plot_field!(ax, F, q; edges=false)
     lines!(ax, top; color=:gray, linestyle=:dash)
     linesegments!(ax, isoline(F.mesh.x[1:F.mesh.nv], F.mesh.e2n, F.T); color=:black, linewidth=2)
-    Colorbar(fig[k, 3], pl; label=q === :T ? "T [°C]" : "ϵp")
+    Colorbar(fig[k, 3], pl; label=q === :T ? "T [K]" : "ϵp")
 end
 save(joinpath(d, "out", "slump_compare_h$h.png"), fig)

@@ -42,7 +42,7 @@ record_result(@__DIR__, "tm_check"; rollers=maximum(abs.(p2 ./ (3K * b) .- 1)))
 H, κ, C = 1.0, 2.0, 2.0e6
 D  = κ / C
 series(ζ, τ) = sum(2 / M * sin(M * ζ / H) * exp(-M^2 * τ) for M ∈ (π * (2j + 1) / 2 for j ∈ 0:400))
-c(Z, τ) = (1 + ν) / (1 - ν) * β * 100 * (1 - series(H - Z, τ))               # ΔT = 100 °C at the top
+c(Z, τ) = (1 + ν) / (1 - ν) * β * 100 * (1 - series(H - Z, τ))               # ΔT = 100 K at the top
 Zs = range(0, H, 2001)
 utop(τ) = sum((exp(c(Z, τ)) - 1) for Z ∈ Zs) * step(Zs) - (exp(c(0, τ)) - 1 + exp(c(H, τ)) - 1) / 2 * step(Zs)
 fig = Figure(; size=(1500, 480))
@@ -86,7 +86,7 @@ for k ∈ 1:30
 end
 r = rows[end]
 say("(4) adiabatic compression, last step: ΔT = ", r.ΔT, " K, |τzz| Δln λ/(Jₙ C) = ", r.ΔTex, " (rel. ", abs(r.ΔT / r.ΔTex - 1),
-        "); temperature spread ", r.spread, " K; ", r.it, " iterations; T now ", round(maximum(B4.T), sigdigits=4), " °C")
+        "); temperature spread ", r.spread, " K; ", r.it, " iterations; T now ", round(maximum(B4.T), sigdigits=4), " K")
 record_result(@__DIR__, "tm_check"; shear_heating=abs(r.ΔT / r.ΔTex - 1))
 ax4 = Axis(fig[1, 2]; xlabel="step", ylabel="ΔT per step [mK]", title="(4) adiabatic shear heating: steady-flow value (line)")
 scatter!(ax4, [x.k for x ∈ rows], 1e3 .* [x.ΔT for x ∈ rows]); lines!(ax4, [x.k for x ∈ rows], 1e3 .* [x.ΔTex for x ∈ rows]; color=:black)

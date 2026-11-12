@@ -13,7 +13,7 @@ it.
 - `τ ::Matrix{S}`: the Kirchhoff stress at the quadrature points (`NQ × elements`) [Pa].
 - `J ::Matrix{T2}`: `det F` at the quadrature points.
 - `ϵp ::Matrix{T2}`: the equivalent plastic strain at the quadrature points.
-- `T ::Vector{T2}`: the temperature [°C] at the vertices (zero unless a thermal solve set it). Frames recorded before it
+- `T ::Vector{T2}`: the temperature [K] at the vertices (zero unless a thermal solve set it). Frames recorded before it
   was a field do not load.
 - `pw ::Vector{T2}`: the pore pressure [Pa] at the vertices (zero for a dry body). Frames recorded before it was a
   field do not load.

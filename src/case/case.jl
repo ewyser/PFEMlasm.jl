@@ -37,14 +37,14 @@ What PFEMlasm's drawing window offers, as plain data shaped like PFEMDraw's cata
 Hydraulic (`hydraulic.status` on): zone properties `n0`, `kw` [m/s]; options `hydraulic.Kw`, `hydraulic.rho_w`, and on the
 Boundaries page `hydraulic.drained` (the drained sides); the group kind `drained`.
 
-Thermal (`thermal.status` on; `thermal.jl`, after Yu et al. 2024, NAG): zone properties `T0` [°C] (the initial
+Thermal (`thermal.status` on; `thermal.jl`, after Yu et al. 2024, NAG): zone properties `T0` [K] (the initial
 temperature), `n0` (porosity), `rho_s` [kg/m³] and `cs` [J/(kg K)] (the grains' density and specific heat), `kappa_s`
 [W/(m K)] (the grains' conductivity), `beta_s` [1/K] (the skeleton's linear expansivity), `dc_max` [Pa], `dphi_max`
 [rad], `eta_c` (the ice cementation, their Eqs 36–37); options `thermal.sfcc` (`none`, `exponential`: Eq B15 with
 `thermal.Tf`, `thermal.M`, `thermal.Sres`; `vanGenuchten`: Eq 25 with `thermal.lambda`, `thermal.P0`), `thermal.chi` (the
 plastic work turned into heat), the water's and ice's constants (`thermal.rho_l`, `cl`, `kappa_l`, `rho_c`, `cc`,
-`kappa_c`, `Lf`; their Table 1); group kinds `temperature` (`T` [°C], the group's nodes held at it) and `convection`
-(`h` [W/(m² K)], `Ta` [°C], on the boundary edges between the group's nodes), neither holding a displacement.
+`kappa_c`, `Lf`; their Table 1); group kinds `temperature` (`T` [K], the group's nodes held at it) and `convection`
+(`h` [W/(m² K)], `Ta` [K], on the boundary edges between the group's nodes), neither holding a displacement.
 """
 function get_catalog()
     els = get_elements()
@@ -63,7 +63,7 @@ function get_catalog()
                         "show_if" => merge(plastic, Dict("material.model" => ["DPC"]))),
                    Dict("key" => "sigma_t", "section" => "mechanical", "label" => "σₜ [kPa]", "scale" => 1.0e-3, "default" => 1.0e4, "min" => 0.0,
                         "show_if" => merge(plastic, Dict("material.model" => ["DPC"]))),
-                   Dict("key" => "T0", "section" => "thermal", "label" => "T₀ [°C]", "default" => 0.0),
+                   Dict("key" => "T0", "section" => "thermal", "label" => "T₀ [K]", "default" => 273.15),
                    Dict("key" => "n0", "label" => "porosity n₀", "default" => 0.0, "min" => 0.0),
                    Dict("key" => "rho_s", "section" => "thermal", "label" => "ρₛ [kg/m³]", "default" => 2650.0, "min" => 0.0),
                    Dict("key" => "cs", "section" => "thermal", "label" => "cₛ [J/(kg K)]", "default" => 835.0, "min" => 0.0),
@@ -84,9 +84,9 @@ function get_catalog()
                                      [Dict("key" => k, "label" => "$k [kPa]", "scale" => 1.0e-3, "show_if" => Dict("kind" => ["traction"]))
                                       for k ∈ ("tx", "tz")];
                                      [Dict("key" => "p", "label" => "p [kPa]", "scale" => 1.0e-3, "show_if" => Dict("kind" => ["pressure"]))];
-                                     [Dict("key" => "T", "label" => "T [°C]", "show_if" => Dict("kind" => ["temperature"])),
+                                     [Dict("key" => "T", "label" => "T [K]", "show_if" => Dict("kind" => ["temperature"])),
                                       Dict("key" => "h", "label" => "h [W/(m² K)]", "show_if" => Dict("kind" => ["convection"])),
-                                      Dict("key" => "Ta", "label" => "Tₐ [°C]", "show_if" => Dict("kind" => ["convection"]))]]),
+                                      Dict("key" => "Ta", "label" => "Tₐ [K]", "show_if" => Dict("kind" => ["convection"]))]]),
         "options" => [Dict("key" => "mesh.element", "kind" => "menu", "values" => collect(string.(keys(els))),
                            "names" => [element_label(e) for e ∈ els], "default" => "T7"),
                       Dict("key" => "mesh.sizing", "label" => "sizing", "kind" => "menu", "values" => ["elements", "h"],
@@ -109,9 +109,9 @@ function get_catalog()
                            "page" => "physics"),
                       Dict("key" => "thermal.sfcc", "section" => "thermal", "label" => "freezing curve", "kind" => "menu", "values" => ["none", "exponential", "vanGenuchten"],
                            "names" => ["no ice", "exponential (Eq B15)", "van Genuchten (Eq 25)"], "default" => "none", "page" => "physics"),
-                      Dict("key" => "thermal.Tf", "section" => "thermal", "label" => "T_f [°C]", "values" => [0.0], "default" => 0.0,
+                      Dict("key" => "thermal.Tf", "section" => "thermal", "label" => "T_f [K]", "values" => [273.15], "default" => 273.15,
                            "show_if" => Dict("thermal.sfcc" => ["exponential"]), "page" => "physics"),
-                      Dict("key" => "thermal.M", "section" => "thermal", "label" => "M [°C]", "values" => [0.5], "default" => 0.5, "min" => 1.0e-6,
+                      Dict("key" => "thermal.M", "section" => "thermal", "label" => "M [K]", "values" => [0.5], "default" => 0.5, "min" => 1.0e-6,
                            "show_if" => Dict("thermal.sfcc" => ["exponential"]), "page" => "physics"),
                       Dict("key" => "thermal.Sres", "section" => "thermal", "label" => "S_res", "values" => [0.05], "default" => 0.05, "min" => 0.0,
                            "show_if" => Dict("thermal.sfcc" => ["exponential"]), "page" => "physics"),
@@ -286,8 +286,8 @@ nothing either; `drained` (saturated cases, `hydraulic.status`): its nodes' pore
 likewise, held at its value `p` [Pa] (an inflow's head; shown in kPa); for both the
 skeleton's conditions left to the sides. A group replaces what the
 sides give its nodes (`node_fixed`), so a `free` group releases nodes on a held side. Thermal kinds (`case_thermal`):
-`temperature`, the group's nodes held at the temperature `T` [°C], and `convection`, the boundary edges between the
-group's nodes exchanging heat with the ambient temperature `Ta` [°C] through the coefficient `h` [W/(m² K)] (Yu et al.
+`temperature`, the group's nodes held at the temperature `T` [K], and `convection`, the boundary edges between the
+group's nodes exchanging heat with the ambient temperature `Ta` [K] through the coefficient `h` [W/(m² K)] (Yu et al.
 2024, Eq 24); they hold no displacement and leave the sides' and other groups' conditions as they are.
 """
 function get_group_kinds()
@@ -491,7 +491,7 @@ end
 """
     case_temperature(case, B) -> Vector{Float64}
 
-The initial temperature [°C] of each vertex of `B`: its elements' zone's `T0` (each element's zone at its centroid),
+The initial temperature [K] of each vertex of `B`: its elements' zone's `T0` (each element's zone at its centroid),
 and where it lies between zones the temperature of their mean heat content, one value per zone whatever the number of
 its elements, with the zones' mean porosity and grains (`mean_enthalpy_temperature`, a stated choice: a vertex on a
 frozen inclusion's edge then holds half its share of ice, so the inclusion holds its own ice, `dump/thermal/th2.jl`).

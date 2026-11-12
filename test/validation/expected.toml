@@ -29,7 +29,7 @@ values.series_tau2  = { max = 0.02 }     # max |T − series| at τ = 0.02, T6, 
 values.series_tau10 = { max = 0.004 }    # τ = 0.1 (3.2e-3)
 values.series_tau30 = { max = 0.0015 }   # τ = 0.3 (1.1e-3)
 values.dt_order     = { value = 1.0, rtol = 0.1 }    # backward Euler: first order in Δt (0.97)
-values.steady       = { max = 1.0e-6 }   # steady state under a convective top (8e-8 °C)
+values.steady       = { max = 1.0e-6 }   # steady state under a convective top (8e-8 K)
 values.energy       = { max = 1.0e-7 }   # heat taken up against heat in, with latent heat (3.3e-8 relative)
 
 [tm_check]                               # thermo-mechanics, monolithic
@@ -42,7 +42,7 @@ values.shear_heating    = { max = 1.0e-4 }   # C ΔT against |τzz| Δln λ/Jₙ
 [th_check]                               # thermo-hydraulics (thermo_flow!)
 script = "thermal/flow/th_check.jl"
 values.no_flow     = { max = 1.0e-12 }   # no flow: thermo_flow! = heat! (0, bit for bit)
-values.ogata_banks = { max = 0.01 }      # max |T − Ogata–Banks| at the finest Δt, °C (8.6e-3)
+values.ogata_banks = { max = 0.01 }      # max |T − Ogata–Banks| at the finest Δt, K (8.6e-3)
 values.pw_linear   = { max = 1.0e-6 }    # max |pw − linear| / p1 (8.1e-8)
 values.dt_order    = { value = 1.0, rtol = 0.15 }   # first order in Δt (0.91)
 

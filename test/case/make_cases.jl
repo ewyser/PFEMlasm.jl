@@ -18,12 +18,12 @@ write("footing", "footing_heat_case.toml",
       Case(Layout(; L=[9.0, 6.0], nel=[9, 6], ni=1, zones=[Zone("soil", Block([0.0, 0.0], [9.0, 6.0]))],
                   groups=[Zone("top", band([-0.01, 5.99], [9.01, 6.01])), Zone("right", band([8.99, -0.01], [9.01, 6.01])),
                           Zone("base", band([-0.01, -0.01], [9.01, 0.01]))]),
-           Settings(; zones=Dict("soil" => Dict("n0" => 0.4, "rho_s" => 2650.0, "cs" => 837.0, "kappa_s" => 2.1, "T0" => -5.0)),
+           Settings(; zones=Dict("soil" => Dict("n0" => 0.4, "rho_s" => 2650.0, "cs" => 837.0, "kappa_s" => 2.1, "T0" => 268.15)),
                     groups=Dict("top" => "temperature", "right" => "temperature", "base" => "temperature"),
-                    group_values=Dict("top" => Dict("T" => 20.0), "right" => Dict("T" => -5.0), "base" => Dict("T" => -5.0)),
+                    group_values=Dict("top" => Dict("T" => 293.15), "right" => Dict("T" => 268.15), "base" => Dict("T" => 268.15)),
                     options=Dict("mechanical" => off, "plot" => off, "mesh" => Dict("element" => "T3", "sizing" => "h", "h" => 0.1),
                                  "thermal" => Dict("status" => "on", "sfcc" => "vanGenuchten", "lambda" => 0.4, "P0" => 1.0e5)),
-                    run=Dict("G" => 0.0, "stage" => [stage("quasi-static"; t_end=60month, dt=86400.0)]))), "Yu et al. (2024, NAG 48, refs/ElastoPlasm/hydromechanical/2024-NAG-Jidu.pdf) §5.3.2, the strip footing's thermal-only\ntest (Fig 24): the half domain 9 × 6 m at −5 °C, its top held at 20 °C, the right face and base at −5 °C (they win at\nthe corners, listed last), the axis insulated. n0 = 0.4, ρs = 2650, cs = 837, κs = 2.1; water and ice their Table 1\n[3-6] (the catalog's defaults); Eq 25 with λ = 0.4, P0 = 100 kPa. 60 months (a month 365.25/12 days), daily steps.\nMeasured: T at A (0, 3), B (0, 1.6), the thaw depth on the axis (dump/thermal/footing_heat.jl, nag_heat_plot.jl). SI.")
+                    run=Dict("G" => 0.0, "stage" => [stage("quasi-static"; t_end=60month, dt=86400.0)]))), "Yu et al. (2024, NAG 48, refs/ElastoPlasm/hydromechanical/2024-NAG-Jidu.pdf) §5.3.2, the strip footing's thermal-only\ntest (Fig 24): the half domain 9 × 6 m at 268.15 K, its top held at 293.15 K, the right face and base at 268.15 K (they win at\nthe corners, listed last), the axis insulated. n0 = 0.4, ρs = 2650, cs = 837, κs = 2.1; water and ice their Table 1\n[3-6] (the catalog's defaults); Eq 25 with λ = 0.4, P0 = 100 kPa. 60 months (a month 365.25/12 days), daily steps.\nMeasured: T at A (0, 3), B (0, 1.6), the thaw depth on the axis (dump/thermal/footing_heat.jl, nag_heat_plot.jl). SI.")
 # rock freezing, temperatures (Yu et al. 2024 §5.2.2, Fig 17a–b; dump/thermal/rock.jl)
 r   = 0.023
 arc = [[r * cospi(k / 96), r * sinpi(k / 96)] for k ∈ 48:-1:0]
@@ -31,11 +31,11 @@ write("rock", "rock_case.toml",
       Case(Layout(; L=[0.225, 0.15], nel=[45, 30], ni=1,
                   zones=[Zone("rock", Polygon([[[r, 0.0], [0.225, 0.0], [0.225, 0.15], [0.0, 0.15]]; arc[1:end-1]]))],
                   groups=[Zone("hole", Ball([0.0, 0.0], 1.01r))]),
-           Settings(; zones=Dict("rock" => Dict("n0" => 0.224, "rho_s" => 1830.0, "cs" => 816.0, "kappa_s" => 1.046, "T0" => 22.0)),
-                    groups=Dict("hole" => "convection"), group_values=Dict("hole" => Dict("h" => 100.0, "Ta" => -20.0)),
+           Settings(; zones=Dict("rock" => Dict("n0" => 0.224, "rho_s" => 1830.0, "cs" => 816.0, "kappa_s" => 1.046, "T0" => 295.15)),
+                    groups=Dict("hole" => "convection"), group_values=Dict("hole" => Dict("h" => 100.0, "Ta" => 253.15)),
                     options=Dict("mechanical" => off, "plot" => off, "mesh" => Dict("element" => "T3", "sizing" => "h", "h" => 0.002),
                                  "thermal" => Dict("status" => "on", "sfcc" => "vanGenuchten", "lambda" => 0.5, "P0" => 1.0e5)),
-                    run=Dict("G" => 0.0, "stage" => [stage("quasi-static"; t_end=5.0e4, dt=100.0)]))), "Yu et al. (2024, NAG) §5.2.2, rock freezing, the temperatures (Fig 17a-b): a quarter of the 45 × 30 cm sample with a\nquarter of its 4.6 cm hole (48 chords), the hole convective, h = 100 W/(m² K), Ta = −20 °C (Eq 24; the group \"hole\"),\nthe other faces insulated, T0 = 22 °C. n0 = 0.224, ρs = 1830, cs = 816, κs = 1.046; Eq 25 with λ = 0.5, P0 = 100 kPa.\nMeasured: T at A (3.3 cm, 0), B (6.3 cm, 0) to 5e4 s (dump/thermal/rock.jl). SI.")
+                    run=Dict("G" => 0.0, "stage" => [stage("quasi-static"; t_end=5.0e4, dt=100.0)]))), "Yu et al. (2024, NAG) §5.2.2, rock freezing, the temperatures (Fig 17a-b): a quarter of the 45 × 30 cm sample with a\nquarter of its 4.6 cm hole (48 chords), the hole convective, h = 100 W/(m² K), Ta = 253.15 K (Eq 24; the group \"hole\"),\nthe other faces insulated, T0 = 295.15 K. n0 = 0.224, ρs = 1830, cs = 816, κs = 1.046; Eq 25 with λ = 0.5, P0 = 100 kPa.\nMeasured: T at A (3.3 cm, 0), B (6.3 cm, 0) to 5e4 s (dump/thermal/rock.jl). SI.")
 # thaw slump, thermo-mechanical (Yu et al. 2024 §5.3.1, Fig 20; dump/thermal/slump.jl)
 top  = [[0.0, 2.5], [0.5, 2.5], [6.5, 0.75], [7.0, 0.75]]
 base = [[x, z - 0.7] for (x, z) ∈ top]
@@ -49,15 +49,15 @@ write("thaw_slump", "thaw_slump_case.toml",
       Case(Layout(; L=[7.0, 2.6], nel=[70, 26], ni=1, zones=[Zone("soil", Polygon([top; reverse(base)]))],
                   groups=[Zone("surface", Polygon(strip(top, 0.02))), Zone("base", Polygon(strip(base, 0.02)))]),
            Settings(; zones=Dict("soil" => Dict("E" => 2.0e7, "nu" => 0.3, "rho0" => 0.6 * 2650 + 0.4 * 1000, "c0" => 2.0e3,
-                                                "phi" => 20π / 180, "T0" => -10.0, "n0" => 0.4, "rho_s" => 2650.0, "cs" => 837.0,
+                                                "phi" => 20π / 180, "T0" => 263.15, "n0" => 0.4, "rho_s" => 2650.0, "cs" => 837.0,
                                                 "kappa_s" => 1.0 * 86400, "dc_max" => 2.0e5, "dphi_max" => 15π / 180, "eta_c" => 0.05)),
                     sides=Dict("left" => "roller", "right" => "roller"),
-                    groups=Dict("surface" => "temperature", "base" => "fixed"), group_values=Dict("surface" => Dict("T" => 10.0)),
+                    groups=Dict("surface" => "temperature", "base" => "fixed"), group_values=Dict("surface" => Dict("T" => 283.15)),
                     options=Dict("plot" => off, "mesh" => Dict("sizing" => "h", "h" => 0.1, "element" => "T6straight", "remesh" => 20.0),
                                  "material" => Dict("behaviour" => "plastic", "model" => "DP"),
                                  "thermal" => Dict("status" => "on", "sfcc" => "vanGenuchten", "lambda" => 0.4,
                                                    "kappa_l" => 0.6 * 86400, "kappa_c" => 2.2 * 86400)),
-                    run=Dict("G" => 98.1, "stage" => [stage("static"; elastic=true, lstps=10), stage("dynamic"; t_end=20.0, dt=0.05)]))), "Yu et al. (2024, NAG) §5.3.1, the thaw slump (Harris et al.'s centrifuge Test 6), thermo-mechanical without pore\nwater: a 0.7 m layer, its surface (0, 2.5) → (0.5, 2.5) → (6.5, 0.75) → (7, 0.75) m read off Figs 19-20, on a fixed\nbase; the surface held at 10 °C, −10 °C at first; 10 g; E = 20 MPa, ν = 0.3, DP c' = 2 kPa, φ' = 20°, ice cementation\nΔc_max = 200 kPa, Δφ_max = 15°, η_c = 0.05; conductivities ×86,400 (their scaling: 1 s is a day). Gravity in elastic\nload steps, then 20 s of implicit dynamics (dump/thermal/slump.jl, Fig 20). SI, angles in radians.")
+                    run=Dict("G" => 98.1, "stage" => [stage("static"; elastic=true, lstps=10), stage("dynamic"; t_end=20.0, dt=0.05)]))), "Yu et al. (2024, NAG) §5.3.1, the thaw slump (Harris et al.'s centrifuge Test 6), thermo-mechanical without pore\nwater: a 0.7 m layer, its surface (0, 2.5) → (0.5, 2.5) → (6.5, 0.75) → (7, 0.75) m read off Figs 19-20, on a fixed\nbase; the surface held at 283.15 K, 263.15 K at first; 10 g; E = 20 MPa, ν = 0.3, DP c' = 2 kPa, φ' = 20°, ice cementation\nΔc_max = 200 kPa, Δφ_max = 15°, η_c = 0.05; conductivities ×86,400 (their scaling: 1 s is a day). Gravity in elastic\nload steps, then 20 s of implicit dynamics (dump/thermal/slump.jl, Fig 20). SI, angles in radians.")
 # hydrostatic pore pressure in a rigid column, exact (dump/hydro/darcy_check.jl (c)): one long step to steady state
 write("darcy", "darcy_hydrostatic_case.toml",
       Case(Layout(; L=[1.0, 10.0], nel=[1, 10], ni=1, zones=[Zone("soil", Block([0.0, 0.0], [1.0, 10.0]))]),

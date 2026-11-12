@@ -830,6 +830,13 @@ O'Hare, Coombs, Gourgiotis & Augarde (2026, CMAME 449:118516), finite-strain mic
   listed with captions in `test/figures/index.html` (`test/figures.jl`: `test_figure(f, name, caption)`, a no-op
   without the variable, so a plain `Pkg.test()` neither slows nor needs a plotting package; CairoMakie comes from the
   validation environment). A failing figure is a warning, not a test failure.
+- **Progress bars** (`src/solver/progress.jl`, ProgressMeter): every solver loop draws one (`load!`, `run!`,
+  `consolidate!`, `heat!`, `darcy!`, `thermo_flow!`; so every `run_case` stage), in thousandths of its load or time, the
+  step's values beneath: `iteration` first (`relax`: its DR iterations; `PH`: `consolidate!`'s Powell–Hestenes
+  iterations of the total pressure), then step, load or t, Δt, wall time (ProgressMeter right-aligns the names, so no
+  nested block). Asked for by the user after a dynamic HM run showed
+  nothing for minutes. `progress=false` turns one call's off; `PFEMLASM_PROGRESS=0` all of them (`show_progress()`),
+  which `runtests.jl` sets. `load!`'s and `run!`'s per-step `@info` lines are off by default since (`verbose=true`).
 - `test/validation/`: the published comparisons, run by hand (its README); `check.jl` reruns the quick ones and checks
   their numbers against `expected.toml` (each script's `record_result`).
 - **No warnings in a passing run:** the full suite printed `darcy!: no convergence after 1000000 iterations`, a sliver

@@ -418,7 +418,7 @@ function heat_scale(r::Vector{T2}, mesh::TriMesh{T2}, geo, th::Thermal{T2}, Tn::
 end
 
 """
-    heat!(T, mesh, th; t_end, Δt, tol=1e-9, itmax=1_000_000, ncheck=10, after=nothing) -> Vector{Int}
+    heat!(T, mesh, th; t_end, Δt, tol=1e-9, itmax=1_000_000, ncheck=10, after=nothing, progress=show_progress()) -> Vector{Int}
 
 Heat transfer through the rigid body `mesh` with thermal properties `th` (`Thermal`), the temperature `T` [K] at its
 vertices advanced from its current values to `t_end` in steps of `Δt` (the last shortened to land on it), each by
@@ -433,11 +433,12 @@ of the 60-month footing test stalled at 2e-9 and ran to the iteration cap).
 `after(T, (; step, t))`, if given, after each step. Returns the DR iterations of each step.
 """
 function heat!(T::Vector{T2}, mesh::TriMesh{T2}, th::Thermal{T2}; t_end::Real, Δt::Real, tol::Real=1.0e-9,
-               itmax::Int=1_000_000, ncheck::Int=10, after=nothing) where {T2}
+               itmax::Int=1_000_000, ncheck::Int=10, after=nothing, progress::Bool=show_progress()) where {T2}
     length(T) == mesh.nv || throw(ArgumentError("heat!: one temperature per vertex ($(mesh.nv)), got $(length(T))"))
     geo = Geometry(mesh)
     its = Int[]
     t   = zero(T2)
+    bar = progress_bar("heat!", progress)
     while time_left(t, t_end, Δt)
         dt   = min(T2(Δt), T2(t_end) - t)
         Tn   = copy(T)
@@ -452,8 +453,10 @@ function heat!(T::Vector{T2}, mesh::TriMesh{T2}, th::Thermal{T2}; t_end::Real, �
                            nf=heat_scale(r, mesh, geo, th, Tn))
         t   += dt
         push!(its, it)
+        progress!(bar, t / T2(t_end), ["iteration" => "relax $it", "step" => length(its), "t" => "$(round(t, sigdigits=4)) s"])
         isnothing(after) || after(T, (; step=length(its), t))
     end
+    progress_done!(bar)
     return its
 end
 

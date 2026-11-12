@@ -754,7 +754,7 @@ end
 
 """
     load!(B; G=9.81, lstps=10, split=8, stall=5, itmax=nothing, diverge=10, soften=0.3, remesh_angle=0, α=1.2, h=0, smooth=0.2, after=nothing,
-          verbose=true, kwargs...) -> Vector{Int}
+          verbose=false, progress=show_progress(), kwargs...) -> Vector{Int}
 
 Self-weight in `lstps` uniform load steps, `g = (k/lstps)·G` downwards along z, as ElastoPlasm's
 `elastoquasistatic!`; the iterations of each accepted step (`relax!`, `kwargs` passed on). The displacements held by
@@ -776,7 +776,8 @@ each step costs more (the static plastic slump: 30% at g ≈ 3.4 m/s², where it
 iterations, `dump/limit/`). A stated choice, after Bergan et al.'s current stiffness parameter, not transcribed. Near the collapse load a small load increment can slide material by more than an element within one
 step on the step's start mesh. `mixed`, `γ`, `tol_c` (the mixed formulation) and the
 solver's options pass through `kwargs` to `relax!`. `after(B, (; step, g, load))`, if given (`load`: the fraction of the full load reached), is called on the initial state
-(`step = 0`) and after each accepted step, `g` the gravity reached: `plot_steps` gives one that plots. With `verbose`,
+(`step = 0`) and after each accepted step, `g` the gravity reached: `plot_steps` gives one that plots. A progress bar
+shows the load reached, the step, its DR iterations (`iteration: relax`) and time (`progress`, `show_progress()` by default). With `verbose`, also
 a line per accepted step (its gravity, iterations, time, whether it was remeshed).
 
 A step that does not converge runs to its iteration cap before it is split. Without `itmax`, the cap is `stall` times
@@ -788,8 +789,8 @@ step's residual stays below its start, a refused one's jumps to ~30 times it aft
 choice.
 """
 function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, stall::Real=5, itmax=nothing, diverge::Real=10, soften::Real=0.3,
-               remesh_angle::Real=0, α::Real=1.2, h::Real=0, smooth::Real=0.2, after=nothing, verbose::Bool=true,
-               kwargs...) where {T2}
+               remesh_angle::Real=0, α::Real=1.2, h::Real=0, smooth::Real=0.2, after=nothing, verbose::Bool=false,
+               progress::Bool=show_progress(), kwargs...) where {T2}
     h > 0 && fill!(B.spacing, T2(h))
     remesh_angle > 0 && !all(isfinite, B.spacing) &&
         throw(ArgumentError("load!: remeshing needs the particles' spacing: h, or a body from case_body"))
@@ -802,6 +803,7 @@ function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, stall::Re
     u0, k1, warned = umax(), T2(NaN), false                   # the secant stiffness: its first step's, warned once
     isnothing(after) || after(B, (; step=0, g=zero(T2), load=zero(T2)))
     at(f) = iszero(G) ? "$(round(100f, sigdigits=4))% of the load" : "g = $(round(f * G, sigdigits=4))"   # for the messages
+    bar     = progress_bar("load!", progress)
     while !isempty(targets)
         f  = done + inc ≥ first(targets) - T2(1.0e-9) ? first(targets) : done + inc
         rm = min_angle(B.mesh) < remesh_angle
@@ -834,6 +836,8 @@ function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, stall::Re
                       "Its collapse is a dynamic analysis (run!, or the case's analysis = \"dynamic\")."
             end
             done, inc, u0 = f, min(Δ, 2inc), u1
+            progress!(bar, f, ["iteration" => "relax $it", "step" => length(its), "load" => at(f),
+                               "time" => "$(round(t, digits=1)) s"])
             isnothing(after) || after(B, (; step=length(its), g=T2(f * G), load=f))
         else
             why = if dv[]
@@ -853,5 +857,6 @@ function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, stall::Re
             @info "load!: step to $(at(f)) not accepted ($why); $(round(100inc, sigdigits=3))% of the load more next"
         end
     end
+    progress_done!(bar)
     return its
 end

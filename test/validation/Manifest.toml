@@ -1212,7 +1212,7 @@ uuid = "1eda4862-681f-42ce-8a83-7d2c71e97da7"
 version = "0.1.0"
 
 [[deps.PFEMlasm]]
-deps = ["Adapt", "DelaunayTriangulation", "JLD2", "LinearAlgebra", "PFEMDraw", "PrecompileTools", "Random", "StaticArrays"]
+deps = ["Adapt", "DelaunayTriangulation", "JLD2", "LinearAlgebra", "PFEMDraw", "PrecompileTools", "ProgressMeter", "Random", "StaticArrays"]
 path = "../.."
 uuid = "7e9d70b4-98b5-4b1e-8f87-670ec9ab1f05"
 version = "0.1.0"

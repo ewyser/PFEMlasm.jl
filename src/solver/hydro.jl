@@ -147,7 +147,7 @@ function darcy_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, Δ
 end
 
 """
-    darcy!(pw, mesh, d; t_end, Δt, g=(0, −9.81), tol=1e-9, itmax=1_000_000, after=nothing) -> Vector{Int}
+    darcy!(pw, mesh, d; t_end, Δt, g=(0, −9.81), tol=1e-9, itmax=1_000_000, after=nothing, progress=show_progress()) -> Vector{Int}
 
 Transient Darcy flow through the rigid porous body `mesh` with fluid `d` (`Darcy`), the pore pressure `pw` [Pa] at its
 vertices advanced from its current values to `t_end` in steps of `Δt` (the last shortened to land on it), each by
@@ -157,7 +157,8 @@ on its spectrum (exact enough: the operator is linear and does not change within
 each step. Returns the DR iterations of each step.
 """
 function darcy!(pw::Vector{T2}, mesh::TriMesh{T2}, d::Darcy{T2}; t_end::Real, Δt::Real,
-                g=SVector{2,T2}(0, -9.81), tol::Real=1.0e-9, itmax::Int=1_000_000, after=nothing) where {T2}
+                g=SVector{2,T2}(0, -9.81), tol::Real=1.0e-9, itmax::Int=1_000_000, after=nothing,
+                progress::Bool=show_progress()) where {T2}
     length(pw) == mesh.nv || throw(ArgumentError("darcy!: one pore pressure per vertex ($(mesh.nv)), got $(length(pw))"))
     geo = Geometry(mesh)
     g   = SVector{2,T2}(g)
@@ -166,6 +167,7 @@ function darcy!(pw::Vector{T2}, mesh::TriMesh{T2}, d::Darcy{T2}; t_end::Real, Δ
     for i ∈ eachindex(pw)
         d.drained[i] && (pw[i] = d.held[i])
     end
+    bar = progress_bar("darcy!", progress)
     while time_left(t, t_end, Δt)
         dt  = min(T2(Δt), T2(t_end) - t)
         pwn = copy(pw)
@@ -179,8 +181,10 @@ function darcy!(pw::Vector{T2}, mesh::TriMesh{T2}, d::Darcy{T2}; t_end::Real, Δ
                      name="darcy!")
         t  += dt
         push!(its, it)
+        progress!(bar, t / T2(t_end), ["iteration" => "relax $it", "step" => length(its), "t" => "$(round(t, sigdigits=4)) s"])
         isnothing(after) || after(pw, (; step=length(its), t))
     end
+    progress_done!(bar)
     return its
 end
 
@@ -424,7 +428,7 @@ end
 
 """
     consolidate!(B, fluid; t_end, Δt, G=0, force=nothing, ramp=0, load=nothing, dynamic=false, θ₁=0.6, θ₂=0.6,
-                 plastic=false, γ=nothing, tol=1e-9, tol_c=1e-9, outer_max=200, itmax=1_000_000, after=nothing) -> Vector{Int}
+                 plastic=false, γ=nothing, tol=1e-9, tol_c=1e-9, outer_max=200, itmax=1_000_000, after=nothing, progress=show_progress()) -> Vector{Int}
 
 Quasi-static consolidation of the saturated body `B` (a mixed element, `T7Element` or `T7StraightElement`) with its
 pore fluid `fluid` (a `Darcy`, or a function of the body returning one, called at each step: the porosity follows the
@@ -456,13 +460,14 @@ Powell–Hestenes iterations).
 """
 function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, force=nothing, ramp::Real=0,
                       load=nothing, dynamic::Bool=false, θ₁::Real=0.6, θ₂::Real=0.6, plastic::Bool=false, γ=nothing, tol::Real=1.0e-9, tol_c::Real=1.0e-9, outer_max::Int=200,
-                      itmax::Int=1_000_000, after=nothing) where {T2}
+                      itmax::Int=1_000_000, after=nothing, progress::Bool=show_progress()) where {T2}
     has_pressure(B.mesh.element) ||
         throw(ArgumentError("consolidate!: the total pressure needs a mixed element (T7Element, T7StraightElement), not $(B.mesh.element)"))
     F   = something(force, node_force(B))
     its = Int[]
     t   = zero(T2)
     isnothing(after) || after(B, (; step=0, t))
+    bar = progress_bar("consolidate!", progress)
     while time_left(t, t_end, Δt)                           # no sliver step from a rounding remainder (its pressure
                                                              # system has neither flow nor projection: singular)
         d    = fluid isa Darcy ? fluid : fluid(B)
@@ -541,7 +546,10 @@ function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, for
         B.pw .= x
         t += dt
         push!(its, it)
+        progress!(bar, t / T2(t_end), ["iteration" => "relax $it, PH $outer", "step" => length(its),
+                                       "t" => "$(round(t, sigdigits=4)) s"])
         isnothing(after) || after(B, (; step=length(its), t))
     end
+    progress_done!(bar)
     return its
 end

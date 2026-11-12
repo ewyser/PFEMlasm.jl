@@ -118,7 +118,8 @@ end
 """
     run!(B; t_end, Δt, θ₁=0.5, θ₂=0.5, G=9.81, tg=0, t=0, adaptive=true, limit=:displacement, β=0.1 (0.02 for :strain),
          Δt_max=Δt, Δt_min=Δt/1024, tol=1e-6, monitor=SVector{2,Float64}[], remesh_angle=0, α=1.2, smooth=0.2,
-         after=nothing, verbose=true, stall=5, itmax=nothing, thermal=nothing, inertia=true, kwargs...)
+         after=nothing, verbose=false, stall=5, itmax=nothing, thermal=nothing, inertia=true,
+         progress=show_progress(), kwargs...)
         -> NamedTuple
 
 Implicit dynamics from time `t` to `t_end` (`step!`, `kwargs` passed on to `relax!`): gravity `G` downwards, ramped
@@ -151,9 +152,10 @@ time discretisation's error (on the plastic slump, `dump/cost/tol.jl`: 1e-9 → 
 3 s, against 1e-3 from halving Δt, and cut the iterations by 31%).
 
 Before each step, a remesh (`remesh!`) when the smallest element angle is below `remesh_angle` degrees (0 = never), as
-`load!`. `after(B, (; step, t))` is called on the initial state and after each step. With `verbose` (the default, as
-`load!`), one line per step (the time reached, `Δt`, iterations, wall time, the largest node speed), per refused step
-and per remesh.
+`load!`. `after(B, (; step, t))` is called on the initial state and after each step. A progress bar shows the
+time reached, the step, `Δt`, its DR iterations (`iteration: relax`) and wall time (`progress`, `show_progress()` by default). With `verbose`, also
+one line per step (the time reached, `Δt`, iterations, wall time, the largest node speed), per refused step and per
+remesh.
 
 Returns the time series `(; t, Δt, iterations, kinetic, vmax, u)`: time [s], step [s], DR iterations, kinetic energy
 [J/m], the largest node speed [m/s], and the displacement [m] of the vertex nearest each `monitor` point (one vector of
@@ -163,7 +165,8 @@ function run!(B::Body{T2}; t_end::Real, Δt::Real, θ₁::Real=0.5, θ₂::Real=
               adaptive::Bool=true, limit::Symbol=:displacement, β::Real=(limit === :strain ? 0.02 : 0.1),
               Δt_max::Real=Δt, Δt_min::Real=Δt / 1024, tol::Real=1.0e-6,
               monitor=SVector{2,Float64}[], remesh_angle::Real=0, α::Real=1.2, smooth::Real=0.2, after=nothing,
-              verbose::Bool=true, stall::Real=5, itmax=nothing, thermal=nothing, inertia::Bool=true, kwargs...) where {T2}
+              verbose::Bool=false, stall::Real=5, itmax=nothing, thermal=nothing, inertia::Bool=true,
+              progress::Bool=show_progress(), kwargs...) where {T2}
     limit ∈ (:displacement, :strain) || throw(ArgumentError("run!: limit is :displacement or :strain, not :$limit"))
     remesh_angle > 0 && !all(isfinite, B.spacing) &&
         throw(ArgumentError("run!: remeshing needs the particles' spacing (a body from case_body)"))
@@ -176,6 +179,7 @@ function run!(B::Body{T2}; t_end::Real, Δt::Real, θ₁::Real=0.5, θ₂::Real=
     hsize() = sqrt(2 * sum(Geometry(B.mesh).dΩ) / size(B.mesh.e2n, 2))
     λv   = power_start(SVector{2,T2}, length(B.mesh.x))     # the power iteration's start, kept between steps
     isnothing(after) || after(B, (; step=0, t))
+    t₀, bar = t, progress_bar("run!", progress)
     while time_left(t, t_end, Δt)
         if remesh_angle > 0 && min_angle(B.mesh) < remesh_angle
             remesh!(B; α, smooth)
@@ -218,8 +222,12 @@ function run!(B::Body{T2}; t_end::Real, Δt::Real, θ₁::Real=0.5, θ₂::Real=
         end
         verbose && @info "run!: step $(length(out.Δt)) to t = $(round(t, sigdigits=4)) of $(t_end) s, Δt = $(round(dt, sigdigits=3)) s: " *
                          "$it iterations, $(round(wall, digits=1)) s, vmax = $(round(out.vmax[end], sigdigits=3)) m/s"
+        progress!(bar, (t - t₀) / (T2(t_end) - t₀), ["iteration" => "relax $it", "step" => length(out.Δt),
+                                                    "t" => "$(round(t, sigdigits=4)) s", "Δt" => "$(round(dt, sigdigits=3)) s",
+                                                    "time" => "$(round(wall, digits=1)) s"])
         isnothing(after) || after(B, (; step=length(out.Δt), t))
         adaptive && big[] < β / 2 && (dt = min(dt * T2(1.25), T2(Δt_max)))
     end
+    progress_done!(bar)
     return out
 end

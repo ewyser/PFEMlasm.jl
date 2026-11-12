@@ -5,6 +5,7 @@
 
 using Test, LinearAlgebra, StaticArrays, PFEMlasm
 const P = PFEMlasm
+haskey(ENV, "PFEMLASM_PROGRESS") || (ENV["PFEMLASM_PROGRESS"] = "0")   # no progress bars in the test log
 include("figures.jl")
 include("common.jl")
 

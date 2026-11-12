@@ -15,6 +15,7 @@ import PFEMDraw
 import PFEMDraw: Layout, Settings, Case, Zone, Polygon, Block, Ball, Spot, save_case, load_case
 import Random
 import JLD2: jldopen
+import ProgressMeter
 
 # constitutive layer, in dependency order
 for f ∈ ["models.jl", "tensor.jl", "elasticity.jl", "laws.jl", "drucker_prager.jl", "capped_drucker_prager.jl", "von_mises.jl", "micropolar.jl", "steps.jl"]
@@ -29,7 +30,7 @@ end
 export LinearElement, QuadraticElement, ReferenceElement, ShapeFunctions, IntegrationPoints
 
 # solver
-for f ∈ ["dyrel.jl", "retention.jl", "static.jl", "dynamic.jl", "hydro.jl", "thermal.jl", "thermohydro.jl", "micropolar.jl"]
+for f ∈ ["progress.jl", "dyrel.jl", "retention.jl", "static.jl", "dynamic.jl", "hydro.jl", "thermal.jl", "thermohydro.jl", "micropolar.jl"]
     include(joinpath(@__DIR__, "solver", f))
 end
 

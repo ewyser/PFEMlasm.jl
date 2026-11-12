@@ -165,7 +165,7 @@ end
 
 """
     thermo_flow!(T, pw, mesh, th, d; impedance=0, t_end, Δt, g=(0, 0), tol=1e-9, itmax=1_000_000, ncheck=10,
-                 after=nothing) -> Vector{Int}
+                 after=nothing, progress=show_progress()) -> Vector{Int}
 
 Heat and water through the rigid porous body `mesh` (Yu et al. 2024, the thermo-hydraulic part of their Eqs 7 and 17):
 the temperature `T` [K] and the pore pressure `pw` [Pa] at its vertices advanced to `t_end` in steps of `Δt` (the
@@ -185,7 +185,7 @@ its passes).
 """
 function thermo_flow!(T::Vector{T2}, pw::Vector{T2}, mesh::TriMesh{T2}, th::Thermal{T2}, d::Darcy{T2}; impedance::Real=0,
                       t_end::Real, Δt::Real, g=SVector{2,T2}(0, 0), tol::Real=1.0e-9, itmax::Int=1_000_000,
-                      ncheck::Int=10, outer_max::Int=200, after=nothing) where {T2}
+                      ncheck::Int=10, outer_max::Int=200, after=nothing, progress::Bool=show_progress()) where {T2}
     nv = mesh.nv
     (length(T) == nv && length(pw) == nv) ||
         throw(ArgumentError("thermo_flow!: one temperature and one pore pressure per vertex ($nv)"))
@@ -197,6 +197,7 @@ function thermo_flow!(T::Vector{T2}, pw::Vector{T2}, mesh::TriMesh{T2}, th::Ther
     rp, rT = similar(pw), similar(T)
     its  = Int[]
     t    = zero(T2)
+    bar  = progress_bar("thermo_flow!", progress)
     while time_left(t, t_end, Δt)
         dt  = min(T2(Δt), T2(t_end) - t)
         Tn, pwn = copy(T), copy(pw)
@@ -223,8 +224,10 @@ function thermo_flow!(T::Vector{T2}, pw::Vector{T2}, mesh::TriMesh{T2}, th::Ther
         done || @warn "thermo_flow!: step to t = $(t + dt) s not converged after $outer_max outer iterations"
         t += dt
         push!(its, it)
+        progress!(bar, t / T2(t_end), ["iteration" => "relax $it", "step" => length(its), "t" => "$(round(t, sigdigits=4)) s"])
         isnothing(after) || after(T, pw, (; step=length(its), t))
     end
+    progress_done!(bar)
     return its
 end
 

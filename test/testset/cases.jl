@@ -338,7 +338,7 @@
 
     @testset "validation cases: every file in test/case loads, checks, and the TH ones run" begin
         files = [joinpath(d, f) for d ∈ filter(isdir, readdir(joinpath(@__DIR__, "..", "case"); join=true)) for f ∈ readdir(d) if endswith(f, ".toml")]
-        @test length(files) ≥ 19
+        @test length(files) ≥ 31
         for f ∈ files
             c = load_case(f)
             @test isempty(check_case(c).errors)

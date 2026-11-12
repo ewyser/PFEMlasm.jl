@@ -24,7 +24,11 @@ stiffness of Eqs 62–63) and a Drucker–Prager yield function and plastic pote
 
 # Constructors
 - `MicropolarDruckerPrager{T2}(; E, ν, κ, ℓ, c, φ, ψ, H=0, ℓp=ℓ)`: from Young's modulus, Poisson's ratio, the coupling
-  modulus, the bending length `ℓ` (`ℓb`), the cohesion and the friction and dilatancy angles [rad].
+  modulus, the bending length `ℓ` (`ℓb`), the cohesion and the friction and dilatancy angles [rad]. `ℓ = ℓp = 0` is
+  the classical counterpart, the same law and yield function without microrotation: a body of it holds every node's θ
+  and takes `Q` as the rotation of the elastic deformation's polar decomposition (`polar_rotation`), so the Biot strain
+  is symmetric, `κ` drops out and the couple stress is zero (a stated choice: O'Hare et al.'s classical runs are another
+  code, Coombs' GIMPM).
 """
 struct MicropolarDruckerPrager{T2}
     λ   ::T2
@@ -56,7 +60,8 @@ it).
 
 # Fields
 - `θ  ::Vector{T2}`: the microrotation about e₃ at every displacement node [rad], counter-clockwise.
-- `held ::Vector{Bool}`: per node, whether its θ is held (none by default: both of the paper's 2D examples leave θ free).
+- `held ::Vector{Bool}`: per node, whether its θ is held (none by default: both of the paper's 2D examples leave θ free;
+  all for the classical counterpart, `ℓ = 0`).
 - `F  ::Matrix{SMatrix{3,3,T2,9}}`: the total deformation gradient (from the initial configuration), `NQ × elements`.
 - `Fe ::Matrix{SMatrix{3,3,T2,9}}`: the elastic deformation gradient Fᵉ (Eq 28).
 - `Γ  ::Matrix{SMatrix{3,3,T2,9}}`: the total wryness (Eq 19; plane strain: Γ₃J = ∂θ/∂X_J).
@@ -80,6 +85,16 @@ function MicropolarState{T2}(nn::Int, sz) where {T2}
     I3, Z3 = SMatrix{3,3,T2,9}(I), zero(SMatrix{3,3,T2,9})
     return MicropolarState{T2}(zeros(T2, nn), falses(nn), fill(I3, sz), fill(I3, sz), fill(Z3, sz), fill(Z3, sz),
                                fill(Z3, sz), fill(Z3, sz))
+end
+
+"""
+    polar_rotation(F) -> SMatrix{3,3}
+
+The rotation `R` of the polar decomposition `F = RU` of a plane deformation gradient (in the 1–2 block, e₃ unrotated):
+the angle `atan(F₂₁ − F₁₂, F₁₁ + F₂₂)`. The classical counterpart's `Q` (`MicropolarDruckerPrager` with `ℓ = 0`).
+"""
+function polar_rotation(F::SMatrix{3,3,T2,9}) where {T2}
+    return microrotation(atan(F[2, 1] - F[1, 2], F[1, 1] + F[2, 2]))
 end
 
 """
@@ -108,14 +123,19 @@ function micropolar_stress(m::MicropolarDruckerPrager{T2}, Q::M3{T2}, Uᵉ::M3{T
     return Q * B * Uᵉ' * Q', Q * S * F'
 end
 
+# 1/ℓp², zero for the classical counterpart (ℓ = 0: no couple stress, so its term in q is absent rather than 0/0)
+function inv_ℓp²(m::MicropolarDruckerPrager{T2}) where {T2}
+    return iszero(m.ℓp) ? zero(T2) : inv(m.ℓp^2)
+end
+
 # the invariants and flow directions of a stress state (Eqs 68–71, 103–104): p (tension positive), s, q, f, ∂g/∂τ, ∂g/∂ν
 function micropolar_invariants(m::MicropolarDruckerPrager{T2}, τ::M3{T2}, ν::M3{T2}, χ::T2) where {T2}
     p = tr(τ) / 3
     s = (τ + τ') / 2 - p * I
-    q = sqrt(T2(1.5) * (sum(abs2, s) + sum(abs2, ν) / m.ℓp^2))
+    q = sqrt(T2(1.5) * (sum(abs2, s) + sum(abs2, ν) * inv_ℓp²(m)))
     f = q + m.αdp * p - (m.k + m.H * χ)
     Nτ = q > 0 ? T2(1.5) / q * s + m.βdp / 3 * I : m.βdp / 3 * one(M3{T2})
-    Nν = q > 0 ? T2(1.5) / (m.ℓp^2 * q) * ν : zero(M3{T2})
+    Nν = q > 0 ? T2(1.5) * inv_ℓp²(m) / q * ν : zero(M3{T2})
     return (; p, s, q, f, Nτ, Nν)
 end
 
@@ -126,6 +146,9 @@ function sym_exp(A::M3{T2}) where {T2}
 end
 function sym_exp_derivative(A::M3{T2}, dA::M3{T2}) where {T2}
     λ, V = eigen(Symmetric(A))
+    return sym_exp_derivative(λ, V, dA)
+end
+function sym_exp_derivative(λ, V, dA::M3{T2}) where {T2}
     e    = exp.(λ)
     G    = MMatrix{3,3,T2}(undef)
     for a ∈ 1:3, b ∈ 1:3                                    # divided differences of exp at the eigenvalues
@@ -137,10 +160,10 @@ end
 
 # the local unknowns 𝒳 = {Uᵉ, Γᵉ, χ, Δγ} (Eq 110) as one vector of 20 and back
 function pack(Uᵉ::M3{T2}, Γᵉ::M3{T2}, χ::T2, Δγ::T2) where {T2}
-    return vcat(vec(Uᵉ), vec(Γᵉ), χ, Δγ)
+    return SVector{20,T2}(Uᵉ..., Γᵉ..., χ, Δγ)
 end
 function unpack(x::AbstractVector{T2}) where {T2}
-    return M3{T2}(x[1:9]), M3{T2}(x[10:18]), x[19], x[20]
+    return M3{T2}(ntuple(i -> x[i], Val(9))), M3{T2}(ntuple(i -> x[9 + i], Val(9))), x[19], x[20]
 end
 
 """
@@ -155,7 +178,7 @@ function micropolar_residual(m::MicropolarDruckerPrager{T2}, x, F, Q, Fᵉtr, Γ
     v    = micropolar_invariants(m, τ, ν, χ)
     rU   = Uᵉ - Q' * sym_exp(-Δγ * v.Nτ) * Fᵉtr
     rΓ   = Γᵉ + Δγ * Q' * v.Nν * F - Γᵉtr
-    return vcat(vec(rU), vec(rΓ), χ - χ̃ - Δγ, v.f)
+    return pack(rU, rΓ, χ - χ̃ - Δγ, v.f)
 end
 
 """
@@ -172,26 +195,25 @@ function micropolar_jacobian(m::MicropolarDruckerPrager{T2}, x, F, Q, Fᵉtr, Γ
     E    = Uᵉ - I
     B    = m.λ * tr(E) * I + (m.μ + m.κ) * E + (m.μ - m.κ) * E'
     A    = -Δγ * v.Nτ
-    C    = zeros(T2, 20, 20)
-    for j ∈ 1:20
-        dx = zeros(T2, 20); dx[j] = 1
-        dU, dΓ, dχ, dΔγ = unpack(dx)
+    λA, VA = eigen(Symmetric(A))                             # 𝔼's eigen-decomposition, once for the 20 columns
+    function column(j)
+        dU, dΓ, dχ, dΔγ = unpack(SVector{20,T2}(ntuple(i -> T2(i == j), Val(20))))
         dB  = m.λ * tr(dU) * I + (m.μ + m.κ) * dU + (m.μ - m.κ) * dU'
         dτ  = Q * (dB * Uᵉ' + B * dU') * Q'
         dS  = m.α * tr(dΓ) * I + (m.γ + m.β) * dΓ + (m.γ - m.β) * dΓ'
         dν  = Q * dS * F'
         dp  = tr(dτ) / 3
         ds  = (dτ + dτ') / 2 - dp * I
-        dq  = T2(1.5) * (sum(v.s .* ds) + sum(ν .* dν) / m.ℓp^2) / v.q
+        dq  = T2(1.5) * (sum(v.s .* ds) + sum(ν .* dν) * inv_ℓp²(m)) / v.q
         df  = dq + m.αdp * dp - m.H * dχ
         dNτ = T2(1.5) * (ds / v.q - v.s * dq / v.q^2)
-        dNν = T2(1.5) / m.ℓp^2 * (dν / v.q - ν * dq / v.q^2)
+        dNν = T2(1.5) * inv_ℓp²(m) * (dν / v.q - ν * dq / v.q^2)
         dA  = -dΔγ * v.Nτ - Δγ * dNτ
-        drU = dU - Q' * sym_exp_derivative(A, dA) * Fᵉtr
+        drU = dU - Q' * sym_exp_derivative(λA, VA, dA) * Fᵉtr
         drΓ = dΓ + dΔγ * Q' * v.Nν * F + Δγ * Q' * dNν * F
-        C[:, j] = vcat(vec(drU), vec(drΓ), dχ - dΔγ, df)
+        return pack(drU, drΓ, dχ - dΔγ, df)
     end
-    return C
+    return hcat(ntuple(column, Val(20))...)
 end
 
 """
@@ -199,26 +221,38 @@ end
 
 Algorithm 1 at one point: the elastic predictor (`Uᵉ = QᵀFᵉtr`, `Γᵉ = Γᵉtr`, `χ = χ̃`) and, when `f > k·tol`, the plastic
 corrector: Newton on the residuals (Eqs 106–109) with their Jacobian (`micropolar_jacobian`) until
-`√(‖rᵁ‖² + ‖rᴳ‖² + rᵡ²) < tol` and `f < k·tol` (Eq 113). `it` is the number of Newton iterations (0: elastic).
-
-# Throws
-- `ErrorException` when the corrector does not converge in `itmax` iterations.
+`√(‖rᵁ‖² + ‖rᴳ‖² + rᵡ²) < tol` and `f < k·tol` (Eq 113). `it` is the number of Newton iterations (0: elastic; −1: not
+converged in `itmax`, from `start` nor from the trial state, the trial state returned: `micropolar_residual!` then
+refuses the iterate, as an inverted element, and `load!` splits the step; their code flags it alike).
 """
 function micropolar_return(m::MicropolarDruckerPrager{T2}, F::M3{T2}, Q::M3{T2}, Fᵉtr::M3{T2}, Γᵉtr::M3{T2}, χ̃::T2;
-                           tol::Real=1.0e-9, itmax::Int=50) where {T2}
+                           tol::Real=1.0e-9, itmax::Int=50, start=nothing) where {T2}
     Uᵉ = Q' * Fᵉtr
     τ, ν = micropolar_stress(m, Q, Uᵉ, Γᵉtr, F)
     v = micropolar_invariants(m, τ, ν, χ̃)
-    v.f ≤ m.k * tol && return (; Fᵉ=Fᵉtr, Γᵉ=Γᵉtr, χ=χ̃, Δγ=zero(T2), τ, ν, it=0)
-    x = pack(Uᵉ, Γᵉtr, χ̃, zero(T2))
-    for it ∈ 1:itmax
-        x -= micropolar_jacobian(m, x, F, Q, Fᵉtr, Γᵉtr) \ micropolar_residual(m, x, F, Q, Fᵉtr, Γᵉtr, χ̃)
-        r  = micropolar_residual(m, x, F, Q, Fᵉtr, Γᵉtr, χ̃)
-        if sqrt(sum(abs2, @view r[1:19])) < tol && abs(r[20]) < m.k * tol
-            Uᵉ, Γᵉ, χ, Δγ = unpack(x)
-            τ, ν = micropolar_stress(m, Q, Uᵉ, Γᵉ, F)
-            return (; Fᵉ=Q * Uᵉ, Γᵉ, χ, Δγ, τ, ν, it)
+    v.f ≤ m.k * tol && return (; Fᵉ=Fᵉtr, Γᵉ=Γᵉtr, χ=χ̃, Δγ=zero(T2), τ, ν, it=0, x=pack(Uᵉ, Γᵉtr, χ̃, zero(T2)))
+    trial = pack(Uᵉ, Γᵉtr, χ̃, zero(T2))
+    for x₀ ∈ (start === nothing || !(start[20] > 0) ? (trial,) : (SVector{20,T2}(start), trial))
+        x = x₀                                               # a nearby converged state first, if given (a stated choice:
+        r = micropolar_residual(m, x, F, Q, Fᵉtr, Γᵉtr, χ̃)   # the solution is unique), else Algorithm 1's trial start
+        for it ∈ 1:itmax
+            Jx = micropolar_jacobian(m, x, F, Q, Fᵉtr, Γᵉtr)
+            all(isfinite, Jx) || break                       # a non-finite or singular Jacobian: this start fails
+            dx = try
+                Jx \ r
+            catch err
+                err isa SingularException || rethrow()
+                break
+            end
+            x -= dx
+            r  = micropolar_residual(m, x, F, Q, Fᵉtr, Γᵉtr, χ̃)
+            all(isfinite, r) || break
+            if sqrt(sum(abs2, r) - r[20]^2) < tol && abs(r[20]) < m.k * tol && x[20] > 0
+                Uᵉ, Γᵉ, χ, Δγ = unpack(x)
+                τ, ν = micropolar_stress(m, Q, Uᵉ, Γᵉ, F)
+                return (; Fᵉ=Q * Uᵉ, Γᵉ, χ, Δγ, τ, ν, it, x)
+            end
         end
     end
-    error("micropolar_return: no convergence in $itmax Newton iterations")
+    return (; Fᵉ=Fᵉtr, Γᵉ=Γᵉtr, χ=χ̃, Δγ=zero(T2), τ, ν, it=-1, x=trial)   # not converged: the caller refuses the iterate
 end

@@ -97,6 +97,12 @@ function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVe
     length(hd) ≤ 64 || throw(ArgumentError("Body: at most 64 groups of nodes, got $(length(hd))"))
     fx   = node_fixed(mesh, fixed, mb, hd; force=fg)
     mp   = eltype(cmp) <: MicropolarDruckerPrager ? MicropolarState{T2}(length(mesh.x), sz) : nothing
+    if mp !== nothing                                        # ℓ = 0 everywhere: the classical counterpart, θ held
+        classical = iszero.(getfield.(cmp, :ℓp))
+        all(classical) || !any(classical) ||
+            throw(ArgumentError("Body: a micropolar body is micropolar (ℓ > 0) or classical (ℓ = 0) everywhere, not both"))
+        all(classical) && fill!(mp.held, true)
+    end
     return Body{T2,typeof(mesh),eltype(ϵ),eltype(cmp),typeof(law),typeof(fixed),typeof(mp)}(mesh, ϵ, τ, zeros(T2, sz), ones(T2, sz), ρ,
                                                                                  cmp, law, fx, zeros(SVector{2,T2}, length(mesh.x)),
                                                                                  zeros(SVector{2,T2}, length(mesh.x)), fixed,

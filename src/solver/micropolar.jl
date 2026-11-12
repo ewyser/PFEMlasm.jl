@@ -21,9 +21,9 @@ end
 
 The load step's out-of-balance forces `ru` and couples `rθ` at the increments `Δu`, `Δθ` (external minus internal; zero
 on held components), and in `buf` the state of each point. At each quadrature point: `ΔF = I + ∇ₙΔu`, `F = ΔF Fₙ`
-(Eqs 85–86), θ interpolated and `Q = Q(θ)` (Eqs 82, 84), the wryness `Γ₃J = Γₙ₃J + (∇ₙΔθ)ₖ Fₙ,kJ` (Eq 91 about e₃),
+(Eqs 85–86), θ interpolated and `Q = Q(θ)` (Eqs 82, 84; the classical counterpart, `ℓ = 0`: `Fᵉ`'s polar rotation), the wryness `Γ₃J = Γₙ₃J + (∇ₙΔθ)ₖ Fₙ,kJ` (Eq 91 about e₃),
 the trial `Fᵉ = ΔF Fᵉₙ`, `Γᵉ = Γ − Γᵖₙ` (Eqs 89, 93) and, if `plastic`, the return (`micropolar_return`; else its
-elastic predictor). Then, on the current configuration (`σ = τ/J`, `µ = ν/J`, `∇ₓN = ∇ₙN ΔF⁻¹`,
+elastic predictor; a return that does not converge refuses the iterate, as an inverted point). Then, on the current configuration (`σ = τ/J`, `µ = ν/J`, `∇ₓN = ∇ₙN ΔF⁻¹`,
 `dΩ = det ΔF dΩₙ`; Eqs 75–76): forces `∫ σᵢⱼ ∂N/∂xⱼ`, couples `∫ µ₃ⱼ ∂N/∂xⱼ + N (σ₁₂ − σ₂₁)`. An inverted point
 (`det ΔF ≤ 0`) sets `inverted[]` and fills the residuals with NaN.
 """
@@ -50,25 +50,33 @@ function micropolar_residual!(ru::Vector{SVector{2,T2}}, rθ::Vector{T2}, B::Bod
             ΔF  = embed3(ΔF2)
             Fn  = mp.F[q, e]
             F   = ΔF * Fn
-            θq  = sum(Nq[a] * (mp.θ[nodes[a]] + Δθ[nodes[a]]) for a ∈ 1:NN)
-            Q   = microrotation(θq)
+            Fet = ΔF * mp.Fe[q, e]
+            m   = B.cmp[q, e]
+            Q   = if iszero(m.ℓp)                             # the classical counterpart: Fᵉ's polar rotation
+                polar_rotation(Fet)
+            else
+                microrotation(sum(Nq[a] * (mp.θ[nodes[a]] + Δθ[nodes[a]]) for a ∈ 1:NN))
+            end
             gθ  = sum(Δθ[nodes[a]] * ∇N[a, :] for a ∈ 1:NN)    # ∇ₙΔθ
             dX  = SVector(gθ[1] * Fn[1, 1] + gθ[2] * Fn[2, 1], gθ[1] * Fn[1, 2] + gθ[2] * Fn[2, 2])   # ∂Δθ/∂X_J
             Γn  = mp.Γ[q, e]
             Γ   = SMatrix{3,3,T2,9}(Γn[1, 1], Γn[2, 1], Γn[3, 1] + dX[1], Γn[1, 2], Γn[2, 2], Γn[3, 2] + dX[2],
                                     Γn[1, 3], Γn[2, 3], Γn[3, 3])
-            Fet = ΔF * mp.Fe[q, e]
             Γet = Γ - mp.Γp[q, e]
             χn  = B.ϵp[q, e]
-            m   = B.cmp[q, e]
-            r   = if plastic
-                micropolar_return(m, F, Q, Fet, Γet, χn)
+            r   = if plastic                                  # from the point's last state, a warm start
+                micropolar_return(m, F, Q, Fet, Γet, χn; start=buf.x[q, e])
             else
                 τe, νe = micropolar_stress(m, Q, Q' * Fet, Γet, F)
-                (; Fᵉ=Fet, Γᵉ=Γet, χ=χn, Δγ=zero(T2), τ=τe, ν=νe, it=0)
+                (; Fᵉ=Fet, Γᵉ=Γet, χ=χn, Δγ=zero(T2), τ=τe, ν=νe, it=0, x=zero(SVector{20,T2}))
+            end
+            if r.it < 0                                       # a return that did not converge: refused as an inversion
+                bad[e] = true
+                break
             end
             buf.F[q, e], buf.Fe[q, e], buf.Γ[q, e], buf.Γp[q, e] = F, r.Fᵉ, Γ, Γ - r.Γᵉ
             buf.τ[q, e], buf.ν[q, e], buf.χ[q, e], buf.J[q, e] = r.τ, r.ν, r.χ, det(F)
+            plastic && (buf.x[q, e] = r.x)
             Jn  = B.J[q, e]                                   # the step's start: dΩ = det ΔF dΩₙ, σ = τ/J, J = det ΔF Jₙ
             ∇x  = ∇N * inv(ΔF2)                               # NN × 2, current gradients
             w   = geo.dΩ[q, e] / Jn                           # σ dΩ = τ dΩₙ / Jₙ
@@ -177,7 +185,7 @@ function micropolar_relax!(B::Body{T2}, g::SVector{2,T2}; plastic::Bool=false, g
     Δθ   = zeros(T2, nn)
     sz   = size(B.J)
     buf  = (; F=similar(mp.F), Fe=similar(mp.Fe), Γ=similar(mp.Γ), Γp=similar(mp.Γp), τ=similar(mp.τ), ν=similar(mp.ν),
-            χ=similar(B.ϵp), J=similar(B.J))
+            χ=similar(B.ϵp), J=similar(B.J), x=fill(zero(SVector{20,T2}), sz))
     inv  = Ref(false)
     res! = (ru, rθ, x, θ) -> micropolar_residual!(ru, rθ, B, geo, x, θ, g, buf; plastic, inverted=inv, force)
     ru, rθ = similar(Δu), similar(Δθ)
@@ -192,6 +200,7 @@ function micropolar_relax!(B::Body{T2}, g::SVector{2,T2}; plastic::Bool=false, g
     dgu, rsu, dgθ, rsθ = micropolar_estimate(B, geo)
     λgu  = maximum(n -> maximum(rsu[n] ./ dgu[n]), 1:nn)
     λθ   = maximum(n -> rsθ[n] / dgθ[n], 1:nn)
+    iszero(λθ) && (λθ = one(T2))                             # every θ held (the classical counterpart): any finite step
     rmax = T2(Inf)
     if isfinite(diverge)
         res!(ru, rθ, Δu, Δθ)

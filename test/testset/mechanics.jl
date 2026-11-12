@@ -312,6 +312,11 @@
         vm = MicropolarDruckerPrager{Float64}(; E=2.0e7, ν=0.25, κ=8.0e5, ℓ=2.0e-3, c=1.0e5, φ=0.0, ψ=0.0)   # von Mises:
         rv = micropolar_return(vm, F, Qθ, F, Z, 0.0)                  # isochoric flow, det Uᵉ = det(QᵀFᵉtr)
         @test rv.Δγ > 0 && det(rv.Fᵉ) ≈ det(F)
+        cl = MicropolarDruckerPrager{Float64}(; E=2.0e7, ν=0.25, κ=8.0e5, ℓ=0.0, c=1.0e5, φ=30π / 180, ψ=10π / 180)
+        Qc = P.polar_rotation(F)                                      # the classical counterpart (ℓ = 0): Q = R of F = RU,
+        rc = micropolar_return(cl, F, Qc, F, Z, 0.0)                  # τ symmetric, no couple stress, the return keeping
+        Uc = Qc' * rc.Fᵉ                                              # Fᵉ's rotation (Uᵉ symmetric)
+        @test rc.it > 0 && norm(rc.τ - rc.τ') < 1e-9 * norm(rc.τ) && norm(rc.ν) == 0 && norm(Uc - Uc') < 1e-12
     end
 
     @testset "micropolar body: patch test, elastic Cosserat shear layer against its closed form" begin

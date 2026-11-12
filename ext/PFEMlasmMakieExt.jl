@@ -271,6 +271,8 @@ function PFEMlasm.video_window(file::AbstractString; what=[:p, :ϵp], framerate:
     function show_range!()
         v = menu.selection[]
         a, b = ranges[v]
+        lo.placeholder[] = "min $(round(a; sigdigits=4))"     # the bounds in force, shown in the empty boxes
+        hi.placeholder[] = "max $(round(b; sigdigits=4))"
         rangelabel.text[] = "$(round(a; sigdigits=4)) … $(round(b; sigdigits=4)) $(get_quantities()[v].unit)" *
                             (ranges[v] == auto(v) ? " (all frames)" : "") * (v ∈ logs ? ", log scale" : "") *
                             (drawn(v) == 1 ? "" : ", " * drawings[drawn(v)])
@@ -279,7 +281,12 @@ function PFEMlasm.video_window(file::AbstractString; what=[:p, :ϵp], framerate:
     end
     function set_range!(r)
         v = menu.selection[]
-        if v ∈ logs && !(0 < r[1] < r[2])
+        if !(r[1] < r[2])                                    # an inverted range: the bar refuses it, nothing redrew
+            rangelabel.text[] = "min must be below max (now $(round(r[1]; sigdigits=4)) … $(round(r[2]; sigdigits=4))): " *
+                                "change the other bound first."
+            return
+        end
+        if v ∈ logs && !(0 < r[1])
             rangelabel.text[] = "A log scale needs 0 < min < max."
             return
         end

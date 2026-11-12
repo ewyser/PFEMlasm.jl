@@ -75,6 +75,16 @@ a PFEM mesh fits the body (no small cuts).
 - Appendix B's Jacobian computed column by column as the exact directional derivative of the residuals (the chain rule
   B.3–B.16 write out), not index by index; checked against central finite differences (6e-10 relative).
 
+## Elastic check: the Cosserat shear layer in closed form (derived here)
+
+From the paper's own equations, linearised (small strain, `Q ≈ I + θ̂`): a layer 0 < z < H, `u_x(z)`, θ(z), z held.
+`Eᵉ = ∇u − θ̂` gives `E₁₂ = u′ + θ`, `E₂₁ = −θ`; Eq 56: `B₁₂ = (μ + κ)u′ + 2κθ`, `B₂₁ = (μ − κ)u′ − 2κθ`; Eq 57 with
+bounded stiffness: `µ₃₂ = γθ′`. Eq 13: `B₁₂ = t` constant; Eq 14: `γθ″ − (σ₁₂ − σ₂₁) = 0`, `σ₁₂ − σ₂₁ = 2κu′ + 4κθ`.
+Eliminating `u′ = (t − 2κθ)/(μ + κ)`: `γθ″ − 4κμ/(μ + κ) θ = 2κt/(μ + κ)`. With θ held at z = 0 and H:
+**θ = −t/(2μ) [1 − cosh λ(z − H/2)/cosh(λH/2)]**, `λ² = 4κμ/(γ(μ + κ)) = n²/ℓ²` (bounded stiffness), and the shear from
+the top displacement U: `t = U(μ + κ)/[H + κ/μ (H − 2 tanh(λH/2)/λ)]`. Reproduced (`test/testset/mechanics.jl`): θ within
+1.6e-4 (20 T6) and 3.5e-5 (40) of the maximum, t to 3e-5; 3 % stiffer than a classical layer (μU/H) at ℓ = H/20.
+
 ## Their code (github.com/TedOHare/Micropolar-MPM @ 2a85e28, 2025-10-28, MIT; read, not run)
 
 The authors' MATLAB implementation, read to settle what the text leaves open:

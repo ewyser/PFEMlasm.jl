@@ -314,6 +314,50 @@
         @test rv.Δγ > 0 && det(rv.Fᵉ) ≈ det(F)
     end
 
+    @testset "micropolar body: patch test, elastic Cosserat shear layer against its closed form" begin
+        # a finite homogeneous deformation held on the boundary: inside, u = Hx, θ the polar rotation of F, the Biot
+        # law's stress, no couple stress
+        me  = MicropolarDruckerPrager{Float64}(; E=1.0e7, ν=0.25, κ=4.0e5, ℓ=0.05, c=1.0e9, φ=0.0, ψ=0.0)
+        bnd(x) = x[1] < 1e-9 || x[1] > 1 - 1e-9 || x[2] < 1e-9 || x[2] > 1 - 1e-9
+        B   = Body(TriMesh(rectangle_triangles((1.0, 1.0), (4, 4))...; element=T6Element()), me, 1000.0; fixed=x -> SVector(bnd(x), bnd(x)))
+        Hm  = SMatrix{2,2}(0.02, 0.05, -0.03, -0.01)
+        X0  = copy(B.mesh.x)
+        _, ok = relax!(B, SVector(0.0, 0.0); guess=[bnd(x) ? Hm * x : SVector(0.0, 0.0) for x ∈ X0])
+        Fh  = SMatrix{2,2}(I) + Hm
+        θR  = atan(Fh[2, 1] - Fh[1, 2], Fh[1, 1] + Fh[2, 2])
+        U3  = P.embed3(Fh); QR = microrotation(θR)
+        τex, _ = P.micropolar_stress(me, QR, QR' * U3, zero(SMatrix{3,3,Float64}), U3)
+        @test ok && maximum(norm(B.u[i] - Hm * X0[i]) for i ∈ eachindex(X0)) < 1e-8 && maximum(abs.(B.mp.θ .- θR)) < 1e-8
+        @test maximum(t -> norm(t - τex), B.mp.τ) < 1e-6 * norm(τex) && maximum(norm, B.mp.ν) < 1e-3
+        # an elastic shear layer (H = 1 m, top displaced U, θ held at both faces): from the paper's equations linearised,
+        # θ = −t/2μ (1 − cosh λ(z − H/2)/cosh λH/2), λ = n/ℓ, n² = κ/(μ + κ), and the shear t from U; measured 1.6e-4 (θ),
+        # t to 3e-5, 3 % stiffer than the classical μU/H
+        Hl, U, ℓ = 1.0, 1.0e-5, 0.05
+        μ, κ = 4.0e6, 4.0e5
+        ml  = MicropolarDruckerPrager{Float64}(; E=1.0e7, ν=0.25, κ, ℓ, c=1.0e12, φ=0.0, ψ=0.0)
+        Bl  = Body(TriMesh(rectangle_triangles((0.1, Hl), (2, 20))...; element=T6Element()), ml, 1000.0;
+                   fixed=x -> SVector(x[2] < 1e-9 || x[2] > Hl - 1e-9, true))
+        Bl.mp.held .= [x[2] < 1e-9 || x[2] > Hl - 1e-9 for x ∈ Bl.mesh.x]
+        z   = getindex.(Bl.mesh.x, 2)
+        _, ok = relax!(Bl, SVector(0.0, 0.0); guess=[x[2] > Hl - 1e-9 ? SVector(U, 0.0) : SVector(0.0, 0.0) for x ∈ Bl.mesh.x])
+        λ   = sqrt(κ / (μ + κ)) / ℓ
+        t   = U * (μ + κ) / (Hl + κ / μ * (Hl - 2tanh(λ * Hl / 2) / λ))
+        θex = -t / (2μ) .* (1 .- cosh.(λ .* (z .- Hl / 2)) ./ cosh(λ * Hl / 2))
+        @test ok && maximum(abs.(Bl.mp.θ .- θex)) < 3e-4 * maximum(abs, θex)
+        @test isapprox(sum(s -> s[1, 2], Bl.mp.τ) / length(Bl.mp.τ), t; rtol=1e-4) && t > 1.02μ * U / Hl
+        test_figure("micropolar_shear_layer", "An elastic Cosserat shear layer (H = 1 m, ℓ = 5 cm, κ = μ/10, rotations held at " *
+                                              "both faces): the microrotation against the closed form from O'Hare et al.'s " *
+                                              "equations linearised, a boundary layer of thickness ~ℓ/n at each face.") do
+            fig = Figure(size=(560, 420))
+            ax  = Axis(fig[1, 1]; xlabel="θ [10⁻⁶ rad]", ylabel="z [m]")
+            zz  = range(0, Hl, 300)
+            lines!(ax, 1e6 .* (-t / (2μ) .* (1 .- cosh.(λ .* (zz .- Hl / 2)) ./ cosh(λ * Hl / 2))), zz; color=:black, label="closed form")
+            scatter!(ax, 1e6 .* Bl.mp.θ, z; color=:orangered, markersize=5, label="PFEMlasm, 20 T6")
+            axislegend(ax; position=:rt)
+            fig
+        end
+    end
+
     @testset "load!: a load it cannot reach stops with a clear message" begin
         Bn = case_body(block_case(; h=2.0))
         err = nothing                                        # each capped attempt warns (three: the step, its two halves)

@@ -48,6 +48,41 @@ function MicropolarDruckerPrager{T2}(; E::Real, ν::Real, κ::Real, ℓ::Real, c
 end
 
 """
+    MicropolarState{T2}
+
+What a micropolar body (`Body.mp`) holds beside the classical fields: the microrotation at the nodes and, at each
+quadrature point, the deformation and plastic history of O'Hare et al.'s model (all 3×3; the plane is 1–2, e₃ out of
+it).
+
+# Fields
+- `θ  ::Vector{T2}`: the microrotation about e₃ at every displacement node [rad], counter-clockwise.
+- `held ::Vector{Bool}`: per node, whether its θ is held (none by default: both of the paper's 2D examples leave θ free).
+- `F  ::Matrix{SMatrix{3,3,T2,9}}`: the total deformation gradient (from the initial configuration), `NQ × elements`.
+- `Fe ::Matrix{SMatrix{3,3,T2,9}}`: the elastic deformation gradient Fᵉ (Eq 28).
+- `Γ  ::Matrix{SMatrix{3,3,T2,9}}`: the total wryness (Eq 19; plane strain: Γ₃J = ∂θ/∂X_J).
+- `Γp ::Matrix{SMatrix{3,3,T2,9}}`: the plastic wryness Γᵖ (Eq 32).
+- `τ  ::Matrix{SMatrix{3,3,T2,9}}`: the Kirchhoff stress, non-symmetric [Pa] (`Body.τ` holds its symmetric part).
+- `ν  ::Matrix{SMatrix{3,3,T2,9}}`: the Kirchhoff couple stress [Pa m].
+
+The hardening variable χ is `Body.ϵp`, the classical models' plastic strain's place, so that plots show it.
+"""
+mutable struct MicropolarState{T2}
+    θ    ::Vector{T2}
+    held ::Vector{Bool}
+    F    ::Matrix{SMatrix{3,3,T2,9}}
+    Fe   ::Matrix{SMatrix{3,3,T2,9}}
+    Γ    ::Matrix{SMatrix{3,3,T2,9}}
+    Γp   ::Matrix{SMatrix{3,3,T2,9}}
+    τ    ::Matrix{SMatrix{3,3,T2,9}}
+    ν    ::Matrix{SMatrix{3,3,T2,9}}
+end
+function MicropolarState{T2}(nn::Int, sz) where {T2}
+    I3, Z3 = SMatrix{3,3,T2,9}(I), zero(SMatrix{3,3,T2,9})
+    return MicropolarState{T2}(zeros(T2, nn), falses(nn), fill(I3, sz), fill(I3, sz), fill(Z3, sz), fill(Z3, sz),
+                               fill(Z3, sz), fill(Z3, sz))
+end
+
+"""
     microrotation(θ) -> SMatrix{3,3}
 
 The microrotation tensor about e₃ (Eqs 9–10 with `θ̂ = −ϵθ`): counter-clockwise positive in the plane.

@@ -112,6 +112,7 @@ constitutive model (the containing old element's). Vertices left in no triangle 
 and take no part until a later remesh includes them.
 """
 function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5, lmax::Real=1.5)
+    B.mp === nothing || throw(ArgumentError("remesh!: a micropolar body's state is not carried through a remesh yet"))
     T2   = eltype(eltype(B.mesh.x))
     old  = B.mesh
     nv   = old.nv

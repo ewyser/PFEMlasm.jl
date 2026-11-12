@@ -32,6 +32,21 @@ footing, Tang, Liu, the cantilever, Duretz) are still judged by hand.
 Kind: **exact** (an exact or series solution: verification), **code** (another code's published result: benchmark),
 **experiment** (measurements: validation).
 
+## Every case file, coarse (`cases/`)
+
+Every case file in `test/case/` run as it is through `run_case`, its elements twice as large as validated (time steps
+unchanged), its frames recorded, then drawn from the frames: the case's comparison (exact solution, digitized curve or
+measurement) and its fields on the mesh at three times, one figure per case (`cases/out/<name>/<name>.png`) and the
+numbers in `cases/out/summary.txt`. The table of what each case shows is `get_validation_cases()` in `cases/cases.jl`.
+
+```
+julia -t 4 --project=test/validation test/validation/cases/run.jl [names…]    # ~1 h for all 19 at 4 threads
+julia --project=test/validation test/validation/cases/plot.jl [names…]
+```
+
+The results and figures are the report's section "Every case file, coarse" (`docs/report/pfem/`, figures copied into
+`fig/cases/`).
+
 ## Mechanics (`mechanics/`)
 
 | Comparison | Kind | Case file | Scripts | Recorded result |

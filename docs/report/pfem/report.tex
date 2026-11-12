@@ -1390,6 +1390,121 @@ Fig.~10).}\label{fig:th2flow}
 \end{figure}
 
 \clearpage
+\section{Every case file, coarse}\label{sec:cases}
+
+Every validation case file in \code{test/case/} run as it is, through \code{run_case}, with its elements twice as
+large as validated (the cantilever's 1.5 times, to keep elements through its depth; the time steps unchanged), its
+frames recorded, then drawn from the frames alone: each case's comparison against its exact solution, the paper's
+digitized curves or its measurements, and its fields on the mesh (recovered at the element nodes) at three times
+(\code{test/validation/cases/}: \code{cases.jl} the table, \code{run.jl}, \code{plot.jl}; the whole set runs in about
+an hour at 4 threads). Table~\ref{tab:cases} lists the numbers, theirs in brackets; Figs.~\ref{fig:case-column}--\ref{fig:case-thaw_slump}
+the figures. The coarse meshes reproduce the validated numbers of Table~\ref{tab:validation}, except where a front lies
+within one element: Terzaghi's earliest isochrone, and TH2 with 3~\% flow (thaw 3~\% later than at the validated $h$).
+
+\begin{longtable}{p{4.4cm}lp{9cm}}
+\caption{Every case file at the coarse resolution.}\label{tab:cases}\\\toprule
+Case & Kind & Result\\\midrule\endfirsthead
+\toprule Case & Kind & Result\\\midrule\endhead
+Self-weight column, \citet[§4.1]{coombs2018} & exact & $\sigma_{zz}$ relative $L_2$ error $2.5\times10^{-5}$\\
+Same, held by groups of nodes & exact & $\sigma_{zz}$ relative $L_2$ error $2.5\times10^{-5}$\\
+Dry oedometer & exact & settlement$/(qH/M) = 0.9985$ (Hencky: 0.99850)\\
+Cantilever, \citet[§5.2]{coombs2020} & exact & tip $u/l = 0.555$, $v/l = 0.827$ (elastica 0.555, 0.811; beam shear)\\
+Hydrostatic column & exact & $\max|p_w - \rho_wg(H-z)|/\rho_wgH = 4.5\times10^{-7}$\\
+Terzaghi consolidation & exact & isochrones within 14, 4.6, 1.8, 0.84, 0.23~\% of $q_0$ at $T$ = 0.01, 0.03, 0.07, 0.15, 1\\
+\citet{tang2025} strip load & code & max $|u|$ 6.9~mm (theirs 6.737)\\
+\citet{tang2025} self-weight & code & $P_1$ 16.8~kPa (17.2), $P_2$ 6.1~kPa (7.0) at 0.5~s\\
+\citet{duretz2018} Test~1 & code & mean $\tau_{II}$ 26.9~MPa, mean $\epsilon_p$ $3.75\times10^{-4}$ (fine: 27.25, $3.76\times10^{-4}$)\\
+Plastic slump & --- & max $|u|$ 13.0~m at 5~s, still flowing; no reference\\
+\citet{yu2024} footing, heat & code & $T_A$ 6.28~°C (6.31), $T_B$ 0.13~°C (0.11) at 60 months\\
+\citet{yu2024} rock freezing & exp., code & $T_A$ $-9.71$~°C ($-9.73$), $T_B$ $-2.36$~°C ($-2.6$) at $5\times10^4$~s\\
+TH2, no flow & code & $T_{min}$ crosses 1~°C at $1.30\times10^5$~s ($1.31\times10^5$)\\
+TH2, $\nabla h = 3$~\% & code & $T_{min}$ crosses 1~°C at $7.0\times10^4$~s ($6.47\times10^4$; codes 6.4--7.5)\\
+TH2, $\nabla h = 9$~\% & code & $T_{min}$ crosses 1~°C at $4.18\times10^4$~s ($3.88\times10^4$; codes 3.8--4.6)\\
+TH3, no flow & --- & $T_A$ $-0.81$~°C at $3\times10^5$~s\\
+TH3, $\nabla h = 3$~\% & code & $T_A$ $-0.77$~°C ($-0.82$) at $3\times10^5$~s\\
+TH3, $\nabla h = 9$~\% & code & $T_A$ 4.74~°C (4.75) at $3\times10^5$~s\\
+\citet{yu2024} thaw slump & shape & max $|u|$ 4~mm: no failure without pore pressure (theirs fails)\\
+\bottomrule
+\end{longtable}
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{cases/column}
+\caption{Self-weight column, \citet[§4.1]{coombs2018}, from \code{test/case/.../column_case.toml}, coarse: the comparison (left) and the fields on the mesh at three times.}\label{fig:case-column}
+\end{figure}
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{cases/column_groups}
+\caption{Same, held by groups of nodes, from \code{test/case/.../column_groups_case.toml}, coarse: the comparison (left) and the fields on the mesh at three times.}\label{fig:case-column_groups}
+\end{figure}
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{cases/oedometer}
+\caption{Dry oedometer, from \code{test/case/.../oedometer_case.toml}, coarse: the comparison (left) and the fields on the mesh at three times.}\label{fig:case-oedometer}
+\end{figure}
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{cases/cantilever}
+\caption{Cantilever, \citet[§5.2]{coombs2020}, from \code{test/case/.../cantilever_case.toml}, coarse: the comparison (left) and the fields on the mesh at three times.}\label{fig:case-cantilever}
+\end{figure}
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{cases/darcy_hydrostatic}
+\caption{Hydrostatic column, from \code{test/case/.../darcy_hydrostatic_case.toml}, coarse: the comparison (left) and the fields on the mesh at three times.}\label{fig:case-darcy_hydrostatic}
+\end{figure}
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{cases/terzaghi}
+\caption{Terzaghi consolidation, from \code{test/case/.../terzaghi_case.toml}, coarse: the comparison (left) and the fields on the mesh at three times.}\label{fig:case-terzaghi}
+\end{figure}
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{cases/tang_strip}
+\caption{\citet{tang2025} strip load, from \code{test/case/.../tang_strip_case.toml}, coarse: the comparison (left) and the fields on the mesh at three times.}\label{fig:case-tang_strip}
+\end{figure}
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{cases/tang_selfweight}
+\caption{\citet{tang2025} self-weight, from \code{test/case/.../tang_selfweight_case.toml}, coarse: the comparison (left) and the fields on the mesh at three times.}\label{fig:case-tang_selfweight}
+\end{figure}
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{cases/duretz}
+\caption{\citet{duretz2018} Test~1, from \code{test/case/.../duretz_case.toml}, coarse: the comparison (left) and the fields on the mesh at three times.}\label{fig:case-duretz}
+\end{figure}
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{cases/slump}
+\caption{Plastic slump, from \code{test/case/.../slump_case.toml}, coarse: the comparison (left) and the fields on the mesh at three times.}\label{fig:case-slump}
+\end{figure}
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{cases/footing_heat}
+\caption{\citet{yu2024} footing, heat, from \code{test/case/.../footing_heat_case.toml}, coarse: the comparison (left) and the fields on the mesh at three times.}\label{fig:case-footing_heat}
+\end{figure}
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{cases/rock}
+\caption{\citet{yu2024} rock freezing, from \code{test/case/.../rock_case.toml}, coarse: the comparison (left) and the fields on the mesh at three times.}\label{fig:case-rock}
+\end{figure}
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{cases/th2_case1}
+\caption{TH2, no flow, from \code{test/case/.../th2_case1_case.toml}, coarse: the comparison (left) and the fields on the mesh at three times.}\label{fig:case-th2_case1}
+\end{figure}
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{cases/th2_case2}
+\caption{TH2, $\nabla h = 3$~\%, from \code{test/case/.../th2_case2_case.toml}, coarse: the comparison (left) and the fields on the mesh at three times.}\label{fig:case-th2_case2}
+\end{figure}
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{cases/th2_case3}
+\caption{TH2, $\nabla h = 9$~\%, from \code{test/case/.../th2_case3_case.toml}, coarse: the comparison (left) and the fields on the mesh at three times.}\label{fig:case-th2_case3}
+\end{figure}
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{cases/th3_case1}
+\caption{TH3, no flow, from \code{test/case/.../th3_case1_case.toml}, coarse: the comparison (left) and the fields on the mesh at three times.}\label{fig:case-th3_case1}
+\end{figure}
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{cases/th3_case2}
+\caption{TH3, $\nabla h = 3$~\%, from \code{test/case/.../th3_case2_case.toml}, coarse: the comparison (left) and the fields on the mesh at three times.}\label{fig:case-th3_case2}
+\end{figure}
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{cases/th3_case3}
+\caption{TH3, $\nabla h = 9$~\%, from \code{test/case/.../th3_case3_case.toml}, coarse: the comparison (left) and the fields on the mesh at three times.}\label{fig:case-th3_case3}
+\end{figure}
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{cases/thaw_slump}
+\caption{\citet{yu2024} thaw slump, from \code{test/case/.../thaw_slump_case.toml}, coarse: the comparison (left) and the fields on the mesh at three times.}\label{fig:case-thaw_slump}
+\end{figure}
+
+\clearpage
 \section{Limitations and open questions}
 
 \begin{itemize}

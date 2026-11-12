@@ -779,43 +779,6 @@ nothing fixed. No S1. Open, by severity:
   copied code; FX.2 plasticity thin in tests; FX.3 this file's length and stale plan pointer; FX.4 `case.jl` size,
   four Jacobi builders.
 
-## Micropolar elastoplasticity (O'Hare et al. 2026; `src/constitutive/micropolar.jl`, `src/solver/micropolar.jl`)
-
-O'Hare, Coombs, Gourgiotis & Augarde (2026, CMAME 449:118516), finite-strain micropolar Drucker–Prager, in plane strain
-(microrotation θ about e₃). Transcription, equation by equation, with what their MATLAB code settles:
-`docs/notes/micropolar_ohare2026.md`. Report: "Micropolar elastoplasticity" (Part I) and "A micropolar body" (DR).
-- **Model** (`MicropolarDruckerPrager`): Saint-Venant–Kirchhoff Biot law in `Eᵉ = QᵀFᵉ − I` and the wryness `Γᵉ`
-  (bounded stiffness β = 0, γ = 4ℓ²μ, α = −2γ/3; stored as every model's `Gc`, `Kc`, the paper's λ = `lame(m)`, so
-  generic code reading `cmp.Gc` works on it: `run_case` crashed on a micropolar case while the fields were `λ`, `μ`), DP on `q = √(3/2(s:s + ν:ν/ℓp²))`, local Newton on 20 unknowns
-  (`micropolar_return`, Appendix B's Jacobian, `𝔼` by Daleckii–Krein, checked against finite differences). Their `p`
-  is positive in tension inside the point routine; the stored `KirchhoffStress` is PFEMlasm's.
-- **Apex** (`micropolar_apex`, stated choice after de Souza Neto §8.3.1; the paper has none): a trial with
-  `p > (k + Hχ)/α_DP` made the Newton cycle (the fine T6 shear layer's first iterate); it returns to `sym τ = p_a I`,
-  `ν = 0`, the skew stress elastic, A symmetric solved by Newton (4–5 iterations), with a normal-cone admissibility check.
-- **Classical counterpart:** `ℓ = 0`, `Q` = polar rotation of `Fᵉ`, θ held on every node (`polar_rotation`; a Body
-  mixing ℓ = 0 and ℓ > 0 throws). Keeping θ with a small ℓ smeared the band.
-- **Solver:** θ a vertex field, relaxed with Δu by `dyrel2!` (`micropolar_relax!`); estimates from the small-strain
-  elastic Cosserat stiffness (`micropolar_estimate`); remeshing carries θ and the points' `Fᵉ`, `Γᵖ`, χ. Cases:
-  `material.model = "MDP"`, zone values `ell`, `kappa_ratio`, `psi`; static stages, mechanical, displacement form only
-  (`check_case`).
-- **Shear layer (§4.1), T6, h = 10 / 5 / 2.5 mm** (`test/validation/mechanics/micropolar/shear_layer.jl`, `_plot.jl`;
-  `out/shear_layer_compare.png`, `shear_layer_fields.png`; the traction is the average-stress theorem's mean τ₁₂/J):
-
-  | | peak τ | τ at 20 mm | χmax | run time |
-  |---|---|---|---|---|
-  | micropolar | 56.6 / 57.4 / 57.6 MPa | 52.3 / 54.6 / 55.4 | 0.40 / 0.33 / 0.21 | 102 s / 834 s / 2 h |
-  | classical | 52.7 / 52.1 / 51.9 | 45.6 / 33.0 / stops at 7.8 mm (37.9) | 1.0 / 2.4 / 2.2 | 41 / 52 / 147 s |
-
-  Their Fig 5: micropolar plateau ≈ 560 kN, χ ≈ 0.2 (Fig 6); classical softening more on finer meshes, their fine run
-  also ending near 8 mm. Fine T6 matches; coarse T6 over-localises and converges with h (T3 matched already at coarse
-  meshes, with noisy, locking stresses). Periodic sides were tried and removed (confined dilatancy hardened the layer to
-  66 MPa).
-- **Biaxial (§4.2), partial:** h = 5 mm, ψ = 10°: χmax 1.07 at 20 % strain (theirs → 1.1), 944 s; h = 2.5 mm runs were
-  stopped before the end, not rerun.
-- **Open:** run time (fine shear layer ~4,000 DR iterations, ~49 s per 1 % load step; profile one step before choosing:
-  the local Newton at every yielding point, or the θ estimate's fit); the biaxial at finer meshes and ψ = 0, 20°; heat,
-  pore water, time stages and the mixed form are refused.
-
 ## Tests (`test/`)
 
 - `test/runtests.jl` drives `test/testset/<area>.jl`, one file per area (`mesh`, `mechanics`, `dynamics`, `hydro`,

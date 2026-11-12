@@ -12,8 +12,7 @@ What PFEMlasm's drawing window offers, as plain data shaped like PFEMDraw's cata
   page shows it, the Physics page the others; used when `mesh.sizing` is `elements`), `E` [Pa], `nu`, `rho0` [kg/m³], and for plasticity `c0` [Pa] and, for
   Drucker–Prager, `phi` [rad], and for its capped form also `psi` [rad] (dilation) and `sigma_t` [Pa] (the tensile
   strength, positive: the cap's tip is at the pressure `−sigma_t`; its default, half the default `c0`, is the ratio of
-  Popov et al.'s 0D test); for the micropolar Drucker–Prager (`MDP`, O'Hare et al. 2026) `phi`, `psi`, the internal
-  length `ell` [m] (bending and plastic, ℓb = ℓp as their examples) and `kappa_ratio` (κ/μ, 0.1 as theirs);
+  Popov et al.'s 0D test);
 - boundary kinds: `free`, `roller` (the normal component fixed), `fixed` (both);
 - group kinds, for nodes picked on the Boundaries page (`get_group_kinds`): `free`, `roller`, `fixed` in the sides'
   colours, `displacement`, with its values `ux`, `uz` [m] (blank: that component free), and `force`, with `fx`, `fz`
@@ -60,13 +59,9 @@ function get_catalog()
                    Dict("key" => "rho0", "label" => "ρ₀ [kg/m³]", "default" => 1000.0),
                    Dict("key" => "c0", "section" => "mechanical", "label" => "c₀ [kPa]", "scale" => 1.0e-3, "default" => 2.0e4, "show_if" => plastic),
                    Dict("key" => "phi", "section" => "mechanical", "label" => "φ [°]", "scale" => 180 / π, "default" => 20π / 180,
-                        "show_if" => merge(plastic, Dict("material.model" => ["DP", "DPC", "MDP"]))),
+                        "show_if" => merge(plastic, Dict("material.model" => ["DP", "DPC"]))),
                    Dict("key" => "psi", "section" => "mechanical", "label" => "ψ [°]", "scale" => 180 / π, "default" => 0.0,
-                        "show_if" => merge(plastic, Dict("material.model" => ["DPC", "MDP"]))),
-                   Dict("key" => "ell", "section" => "mechanical", "label" => "ℓ [mm]", "scale" => 1.0e3, "default" => 5.0e-3, "min" => 0.0,
-                        "show_if" => merge(plastic, Dict("material.model" => ["MDP"]))),
-                   Dict("key" => "kappa_ratio", "section" => "mechanical", "label" => "κ/μ", "default" => 0.1, "min" => 0.0,
-                        "show_if" => merge(plastic, Dict("material.model" => ["MDP"]))),
+                        "show_if" => merge(plastic, Dict("material.model" => ["DPC"]))),
                    Dict("key" => "sigma_t", "section" => "mechanical", "label" => "σₜ [kPa]", "scale" => 1.0e-3, "default" => 1.0e4, "min" => 0.0,
                         "show_if" => merge(plastic, Dict("material.model" => ["DPC"]))),
                    Dict("key" => "T0", "section" => "thermal", "label" => "T₀ [K]", "default" => 273.15),
@@ -106,8 +101,8 @@ function get_catalog()
                            "page" => "physics"),
                       Dict("key" => "material.behaviour", "section" => "mechanical", "label" => "behaviour", "kind" => "menu", "values" => ["elastic", "plastic"], "default" => "elastic",
                            "page" => "physics"),
-                      Dict("key" => "material.model", "section" => "mechanical", "label" => "model", "kind" => "menu", "values" => ["VM", "DP", "DPC", "MDP"],
-                           "names" => ["von Mises", "Drucker–Prager", "Drucker–Prager, tensile cap", "micropolar Drucker–Prager"], "default" => "VM",
+                      Dict("key" => "material.model", "section" => "mechanical", "label" => "model", "kind" => "menu", "values" => ["VM", "DP", "DPC"],
+                           "names" => ["von Mises", "Drucker–Prager", "Drucker–Prager, tensile cap"], "default" => "VM",
                            "page" => "physics", "show_if" => plastic),
                       Dict("key" => "solver.formulation", "label" => "formulation", "kind" => "menu", "values" => ["displacement", "mixed"], "default" => "displacement",
                            "show_if" => Dict("hydraulic.status" => ["off"])),   # with pore water always mixed (consolidate!)
@@ -407,8 +402,7 @@ end
     case_body(case) -> Body
 
 The case's body: its zones meshed (`case_mesh`) with its element (`mesh.element`), each quadrature point's material
-from its zone (`E`, `nu`, `rho0`, `c0`, `phi`, `psi`, `sigma_t`, `ell`, `kappa_ratio`; `material.model`; `MDP` makes a micropolar
-body, `MicropolarDruckerPrager` on the Saint-Venant–Kirchhoff Biot law), the elastic law (`material.law`), and the nodes
+from its zone (`E`, `nu`, `rho0`, `c0`, `phi`, `psi`, `sigma_t`; `material.model`), the elastic law (`material.law`), and the nodes
 fixed by the sides they lie on (`roller`: the normal component, `fixed`: both) and the particles pinned by its groups of
 nodes (`case_groups`).
 """
@@ -430,9 +424,6 @@ function case_body(case::Case)
         kind == "VM" && return VonMises{Float64,2}(G, K, 0.0, c, c)
         φ = zone_value(case, k, "phi")
         kind == "DP" && return DruckerPrager{Float64,2}(G, K, 0.0, c, c, φ)
-        kind == "MDP" && return MicropolarDruckerPrager{Float64}(; E=zone_value(case, k, "E"), ν=zone_value(case, k, "nu"),
-                                                                  κ=zone_value(case, k, "kappa_ratio") * G, ℓ=zone_value(case, k, "ell"),
-                                                                  c, φ, ψ=zone_value(case, k, "psi"))
         return CappedDruckerPrager{Float64,2}(G, K, 0.0, c, c, φ, zone_value(case, k, "psi"), -zone_value(case, k, "sigma_t"))
     end
     hydro = case_option(case, "hydraulic.status") == "on"
@@ -784,12 +775,6 @@ function check_case(case::Case)
     'H' ∈ physics && 'M' ∈ physics && !has_pressure(el) &&
         push!(errors, "a saturated case needs a P2+ element (T7 or T7straight: displacement, total and pore pressure), not $(element_label(el))")
     isempty(physics) && push!(errors, "no physics: turn on the mechanical, thermal or hydraulic one (Physics page)")
-    if case_option(case, "material.model") == "MDP" && case_option(case, "material.behaviour") == "plastic"
-        physics == "M" || push!(errors, "the micropolar model is mechanical only (not yet with heat or pore water)")
-        case_option(case, "solver.formulation") == "mixed" && push!(errors, "the micropolar model runs in the displacement formulation, not mixed")
-        all(st -> stage_option(case, st, "analysis") == "static", case_stages(case)) ||
-            push!(errors, "the micropolar model runs in static stages only (load steps), not yet in time")
-    end
     for (was, now) ∈ (("hydro", "hydraulic"), ("mechanics", "mechanical"))
         haskey(case.settings.options, was) && push!(errors, "options.$was is now options.$now")
     end

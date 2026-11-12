@@ -18,7 +18,7 @@ import JLD2: jldopen
 import ProgressMeter
 
 # constitutive layer, in dependency order
-for f ∈ ["models.jl", "tensor.jl", "elasticity.jl", "laws.jl", "drucker_prager.jl", "capped_drucker_prager.jl", "von_mises.jl", "micropolar.jl", "steps.jl"]
+for f ∈ ["models.jl", "tensor.jl", "elasticity.jl", "laws.jl", "drucker_prager.jl", "capped_drucker_prager.jl", "von_mises.jl", "steps.jl"]
     include(joinpath(@__DIR__, "constitutive", f))
 end
 export drucker_prager, von_mises
@@ -30,7 +30,7 @@ end
 export LinearElement, QuadraticElement, ReferenceElement, ShapeFunctions, IntegrationPoints
 
 # solver
-for f ∈ ["progress.jl", "dyrel.jl", "retention.jl", "static.jl", "dynamic.jl", "hydro.jl", "thermal.jl", "thermohydro.jl", "micropolar.jl"]
+for f ∈ ["progress.jl", "dyrel.jl", "retention.jl", "static.jl", "dynamic.jl", "hydro.jl", "thermal.jl", "thermohydro.jl"]
     include(joinpath(@__DIR__, "solver", f))
 end
 

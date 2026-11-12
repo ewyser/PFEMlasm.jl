@@ -40,8 +40,6 @@ Kind: **exact** (an exact or series solution: verification), **code** (another c
 | Coombs et al. (2018) §4.1, self-weight column, convergence | exact | `column/` | `coombs_column.jl`, `coombs_column_plot.jl` | T3 at h¹, the quadratic elements at h² |
 | Duretz et al. (2018) Test 1, shear bands in pure shear | code | `duretz/` | `duretz.jl` (with `duretz_setup.jl`), `duretz_plot.jl`; `duretz_case.jl` from the file | σ̄ = 27.25 MPa, ϵ̄p = 3.76e-4 at the end (from the file 27.28 / 3.75e-4) |
 | Popov et al. (2025) §4.1, the capped cone's 0D test (Fig 5) | code | — | `popov_fig5.jl` | the extension stops at pT = −0.5 MPa at 12 yr; shear meets the cap at p = 0, τII = 0.85 MPa at 20 yr |
-| O'Hare et al. (2026) §4.1, micropolar shear layer (Figs 5–6) | code | `test/case/micropolar/` | `micropolar/shear_layer.jl` (`micropolar\|classical`, `coarse\|medium\|fine`), `shear_layer_plot.jl` | T6 fine: 55.4 MPa at 20 mm (their plateau ≈ 560 kN), χmax 0.21 (≈ 0.2); 2 h. Classical fine stops at 7.8 mm, as theirs |
-| O'Hare et al. (2026) §4.2, micropolar biaxial | code | `test/case/micropolar/` | `micropolar/biaxial.jl`, `biaxial_plot.jl` | partial: h = 5 mm, ψ = 10°: χmax 1.07 (theirs → 1.1) |
 
 ## Hydraulics (`hydro/`)
 

@@ -403,49 +403,6 @@ extension, the pressure stopping at $p_T = -0.5$~MPa at 12~yr; (b) shear, elasti
 stress paths in the meridional plane. From \code{test/testset/mechanics.jl}, which checks these values.}\label{fig:popov}
 \end{figure}
 
-\subsection{Micropolar elastoplasticity}\label{sec:micropolar}
-
-A classical continuum with strain softening localises into a band as thin as the mesh allows. A micropolar (Cosserat)
-continuum gives each point a microrotation $\vec Q$ independent of the displacement, with couple stresses that resist
-its gradient: an internal length $\ell$ then sets the band's width. PFEMlasm implements the finite-strain model of
-\citet{ohare2026} in plane strain, the microrotation $\theta$ about $\vec e_3$, transcribed equation by equation in
-\code{docs/notes/micropolar_ohare2026.md}.
-
-\paragraph{Kinematics.} $\vec F = \vec Q\vec U$ with $\vec Q = \vec Q(\theta)$, the non-symmetric stretch
-$\vec E = \vec Q^\T\vec F - \vec I$, and the wryness $\vec\Gamma$, whose only plane-strain components are
-$\Gamma_{3J} = \partial\theta/\partial X_J$ (their Eqs.~17--19). Plasticity splits $\vec F = \vec F^e\vec F^p$ and
-$\vec\Gamma = \vec\Gamma^e + \vec\Gamma^p$ (Eqs.~28--32). In a load step, $\vec F = \Delta\vec F\,\vec F_n$ and, about a fixed
-axis, $\Gamma_{3J} = \Gamma_{n,3J} + (\nabla_n\Delta\theta)_k F_{n,kJ}$ exactly (Eq.~91).
-
-\paragraph{Elasticity.} The Biot stress and couple stress follow a Saint-Venant--Kirchhoff law in $\vec E^e$ and
-$\vec\Gamma^e$ (Eqs.~56--57),
-\begin{equation}
-\vec B = \lambda\tr(\vec E^e)\vec I + (\mu + \kappa)\vec E^e + (\mu - \kappa)\vec E^{e\T},\qquad
-\vec S = \alpha\tr(\vec\Gamma^e)\vec I + (\gamma + \beta)\vec\Gamma^e + (\gamma - \beta)\vec\Gamma^{e\T},
-\end{equation}
-with the bounded stiffness $\beta = 0$, $\gamma = 4\ell^2\mu$, $\alpha = -2\gamma/3$ (Eqs.~62--63); then
-$\vec\tau = \vec Q\vec B\vec F^{e\T}$ and $\vec\nu = \vec Q\vec S\vec F^\T$ (Eqs.~50--51), whose skew part
-$\tau_{12} - \tau_{21}$ is balanced by the couples.
-
-\paragraph{Plasticity.} Drucker--Prager on an invariant that includes the couple stress (Eqs.~68--74; their $p$ is
-positive in tension),
-\begin{equation}
-q = \sqrt{\tfrac32\left(\vec s:\vec s + \vec\nu:\vec\nu/\ell_p^2\right)},\qquad f = q + \alpha_{DP}\,p - (k + H\chi),\qquad
-g = q + \beta_{DP}\,p - H\chi,
-\end{equation}
-$\vec s$ the deviator of $\sym\vec\tau$ and $\chi$ the hardening variable. The return solves for the 20 unknowns
-$\{\vec U^e, \vec\Gamma^e, \chi, \Delta\gamma\}$ by Newton's method (Eqs.~106--113), the flow through the exponential map
-$\vec U^e = \vec Q^\T\exp(-\Delta\gamma\,\partial g/\partial\vec\tau)\vec F^{e,tr}$; the Jacobian is Appendix~B's, its
-exponential's derivative by the Daleckii--Krein formula \stated\ (the paper refers to Miehe's code, which computes the
-same), checked against finite differences. A trial state beyond the apex, $p^{tr} > (k + H\chi)/\alpha_{DP}$, makes this
-Newton cycle; it is returned to the apex instead, $\sym\vec\tau = p_a\vec I$ with $\alpha_{DP}p_a = k + H\chi$, $\vec\nu = \vec 0$,
-the skew stress left elastic, as the classical apex return \citep[§8.3.1]{desouza2008} \stated: the paper has no apex
-case.
-
-\paragraph{The classical counterpart.} $\ell = 0$ removes the couple stresses; $\vec Q$ is then the polar rotation of
-$\vec F^e$ (so $\vec\tau$ is symmetric) and $\theta$ is not solved \stated: keeping $\theta$ with a vanishing $\ell$
-smeared the band over several elements. It is the classical model the paper compares with.
-
 %======================================================================================================================
 \section{Porous media}\label{sec:porous}
 
@@ -814,18 +771,6 @@ residual grows 10 times beyond its start, is split, up to 8 times \stated. A res
 calculation with an error, the body left at its last accepted step.
 
 %======================================================================================================================
-\subsection{A micropolar body}
-
-The microrotation is a vertex field like the displacement (equal order), and a load step relaxes both together with
-the two-field DR of the hydraulic solvers, each with its own pseudo-time step and damping. The residuals are the
-weak forms of the balances of momentum and of moment of momentum (\citealp[Eqs.~75--76]{ohare2026}): forces
-$\int\sigma_{ij}\partial N/\partial x_j\dd\Omega$ and couples $\int\left(\mu_{3j}\partial N/\partial x_j + N(\sigma_{12}
-- \sigma_{21})\right)\dd\Omega$. The fictitious masses are the diagonals of the small-strain elastic Cosserat stiffness
-\stated: the displacement block with the shear modulus $\mu + \kappa$, the microrotation block
-$\int\gamma\nabla N_a\cdot\nabla N_b + 4\kappa N_aN_b$. The couples converge against the force scale times the mean
-element size \stated. Remeshing carries $\theta$ with the vertices and the points' state ($\vec F^e$, $\vec\Gamma^p$,
-$\chi$) as for the other models.
-
 \section{Time integration}\label{sec:time}
 
 \subsection{Static loading}
@@ -1390,8 +1335,6 @@ Self-weight column, every element & exact & $\sigma_{zz}$ within $2\times10^{-5}
 \citet{duretz2018} Test~1 & code & $\bar\sigma = 27.25$~MPa, $\bar\epsilon_p = 3.76\times10^{-4}$; bands at $35.8°$ (Coulomb $35°$)\\
 \citet[§4.1]{popov2025} † 0D tests & code & Fig.~5 reproduced, Fig.~\ref{fig:popov}\\
 \citet[§4.3]{sutcliffe2026} † block, von~Mises & code & run-out 6.04~m against $\approx5.8$~m (DR-MPM 5.74--6.05~m)\\
-\citet[§4.1]{ohare2026} † shear layer, micropolar & code & T6, $h$ = 2.5~mm: 55.4~MPa at 20~mm (their plateau $\approx$560~kN), $\chi_{max}$ 0.21 ($\approx$0.2); converging with $h$ (0.40, 0.33, 0.21), Fig.~\ref{fig:micropolar}\\
-\citet[§4.2]{ohare2026} † biaxial & code & $h$ = 5~mm, $\psi = 10°$: $\chi_{max}$ 1.07 at 20~\% strain (theirs $\to$1.1); finer meshes not yet run\\
 \multicolumn{3}{l}{\textit{Hydraulics}}\\
 Darcy diffusion, hydrostatics & exact & 0.1--0.5~\%; hydrostatic to $4.5\times10^{-7}$\\
 Oedometer & exact & $0.99850\,qH/M$ (Hencky's $\varepsilon(1 - 1.5\varepsilon)$)\\
@@ -1408,16 +1351,6 @@ Rock freezing (Fig.~17) & exp., code & $T_A = 263.50$~K at $5\times10^4$~s (thei
 TH2 with flow, 9~\%, 3~\% & code & $T_{min}$ crosses 274.15~K at $4.19\times10^4$ / $6.79\times10^4$~s (theirs 3.88 / 6.47; other codes 3.8--4.6 / 6.4--7.5)\\
 TH3 with flow, 9~\%, 3~\% & code & 9~\%: $T_A$ and $k_{eq}$ within 1--3~\%; 3~\%: closes slightly early\\\bottomrule
 \end{longtable}
-
-\begin{figure}[!htbp]\centering
-\includegraphics[width=0.99\textwidth]{shear_layer_compare}\\[2mm]
-\includegraphics[width=0.99\textwidth]{shear_layer_fields}
-\caption{\citet[§4.1]{ohare2026}'s shear layer (T6, $h$ = 10, 5, 2.5~mm). Top: the shear stress against the top
-displacement, $\chi$ across the layer at the end, and our curves on their Fig.~5. Bottom: $\chi$ on the deformed
-points, classical (top row) and micropolar (bottom row), beside their Fig.~6. The micropolar band converges with the
-mesh to theirs; the classical one narrows to an element and the layer fails earlier on finer meshes, as
-theirs.}\label{fig:micropolar}
-\end{figure}
 
 \begin{figure}[!htbp]\centering
 \includegraphics[width=0.99\textwidth]{elements_column}\\[2mm]
@@ -1467,10 +1400,6 @@ Fig.~10).}\label{fig:th2flow}
   not implemented.
 \item Extreme compression (\citealp[§5.3]{juel2026}, 76~\%) fails: the coupled relaxation diverges under a large
   compression within a step. Tang et al.'s cyclic box stalls after 0.3~s.
-\item The micropolar model is slow: the shear layer at $h$ = 2.5~mm takes 2~h (about 4{,}000 DR iterations
-  per load step, each solving a 20-unknown Newton return at every yielding point); not yet profiled. Coarse T6 meshes
-  localise more than the paper's ($\chi_{max}$ 0.40 at $h$ = 10~mm), converging with $h$. It runs in static stages,
-  mechanical only, in the displacement formulation.
 \item The three plasticity models use three measures of plastic strain for the same softening modulus.
 \item At a thaw front the 273.15~K line zigzags at the element scale; suspected: the lumped latent heat, the front advancing
   vertex by vertex.

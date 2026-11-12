@@ -343,6 +343,11 @@
             c = load_case(f)
             @test isempty(check_case(c).errors)
         end
+        c = load_case(joinpath(@__DIR__, "..", "case", "micropolar", "shear_layer_micropolar_coarse_case.toml"))
+        c.settings.group_values["top"]["ux"] = 2.0e-3           # micropolar through run_case: 2 mm in two load steps
+        c.settings.run["stage"][1]["lstps"] = 2                  # (run_case read a classical model's Gc: a MethodError)
+        B, r = run_case(c)
+        @test length(only(r)) == 2 && maximum(B.ϵp) > 0 && any(!iszero, B.mp.θ)
         c = load_case(joinpath(@__DIR__, "..", "case", "th2", "th2_case3_case.toml"))      # TH: two steps on a coarse mesh
         @test case_physics(c) == "TH" && "pressure" ∈ values(c.settings.groups)
         c.settings.options["mesh"]["h"] = 0.04                # cell Péclet ≈ 0.9: plain Galerkin overshoots a little

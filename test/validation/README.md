@@ -93,3 +93,11 @@ The results and figures are the report's section "Every case file, coarse" (`doc
 Exploration and measurements behind the code's stated choices (`dump/perf/`, `dump/cost/`, `dump/limit/`,
 `dump/audit/`, …) stay in the ignored `dump/`: their numbers in `CLAUDE.md` are local measurements, not reproducible from
 the repository. Not reproduced: Tang et al.'s cyclic box (the solver stalls), Juel et al.'s Morris column.
+
+## Whole-run digests (`digest.jl`)
+
+Seven case files run coarse (every solver: static, dynamic with remeshing, consolidation, flow, heat, thermo-mechanics),
+every recorded frame hashed bit for bit and compared with `digest_reference.txt`: the check that a refactor leaves
+results unchanged, which the test suite cannot make (a round-off change passes every test). `julia -t 4
+--project=test/validation test/validation/digest.jl` compares (exit 1 on a difference), `… digest.jl save` writes the
+reference after a deliberate change, `… digest.jl terzaghi` runs some cases only. About 6 minutes for all seven.

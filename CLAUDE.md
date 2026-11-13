@@ -300,6 +300,11 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     - strip load (`strip.jl`, 10 × 10 m, 20 × 20 T7, dynamic): 6.85 mm against 6.737 mm (Δt 0.5 ms: 6.854).
     - self-weight block (`selfweight.jl`, 16 × 16 T7, drained top and right): P1 23.5 against 21 kPa at 0.1 s, peak
       26.7 against 25.6, 16.8 against 17.2 at 0.5 s; P2 5.9 against 7.0 at 0.5 s; fields as their Figs 17, 18, 20.
+      The top surface rises towards the free right side by 0.5 s (top 1.63 m at the axis, 1.79 m at the right, coarse
+      case file), as in their Figs 17c and 20 read at 220 dpi (a low-resolution render had suggested the opposite);
+      unchanged by the mesh (case or structured), the law (Hencky or hypoelastic) or θ = 0.5. Open: suction down to
+      −14 kPa just below the drained top after 0.3 s, possibly the drained layer (√(c_v t) ≈ 2.6 cm) thinner than an
+      element (12.5 cm); a finer mesh would tell.
       Their Fig 15 swaps P1 and P2 (P1 is the base).
     - **Not reproduced: the cyclic box** (`cyclic.jl`): matches their Fig 14 to t ≈ 0.3 s, then the DR stalls (45 min
       without a step, twice). The load is `40 sin(5π(t − 0.1))` kPa from 0.1 s, what Fig 14's phases imply (printed

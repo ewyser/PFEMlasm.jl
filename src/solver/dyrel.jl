@@ -36,65 +36,6 @@ function panic!(msg::AbstractString)
 end
 
 
-"""
-    dyrel!(x, residual!, r, dg, λmax, nf; tol, itmax, c_cfl, c_damp, ncheck, name) -> Int
-
-The pseudo-transient iteration of Duretz et al. (2026, GMD 19:5343, Eqs 16-22) on the unknowns `x` (one value or one
-static vector per particle), `residual!(r, x)` filling the residual `r` (positive where `x` should grow; `r = −∂E/∂x` for
-an energy): `p ← βp + M⁻¹r`, `x ← x + αp`, `M = diag(dg)` the Jacobi preconditioner, `α = 2Δt²/(2 + cΔt)`,
-`β = (2 − cΔt)/(2 + cΔt)`, `Δt = c_cfl·2/√λmax` (`λmax` the Gershgorin bound of `M⁻¹K`, Eq 20), `c = c_damp·2√λmin`
-with the Rayleigh quotient `λmin = |ΔxᵀΔr|/ΔxᵀMΔx` of the last update (Eq 21), every `ncheck` iterations (0 before
-the first); until `‖r‖/nf < tol`, or until `stop(x)` (checked at the same times, and at once on a residual that is not
-finite) is true; a residual not finite that `stop` does not take is a `panic!`. Returns the number of residual
-evaluations after the first.
-"""
-function dyrel!(x::AbstractVector, residual!, r::AbstractVector, dg::AbstractVector, λmax::T2, nf::T2; tol::T2, itmax::Int,
-                c_cfl::T2, c_damp::T2, ncheck::Int, name::String="dyrel!", stop=nothing, λmax_update=nothing,
-                nλ::Int=0) where {T2}
-    n    = length(x)
-    r₀   = similar(r)
-    Δt   = c_cfl * T2(2.0) / sqrt(λmax)
-    p    = zeros(eltype(x), n)
-    a, b = Δt^2, one(T2)                                        # c = 0 until the first λmin
-    c    = zero(T2)
-    it   = 0
-    while true
-        residual!(r, x)
-        e = field_norm(r) / nf
-        e < tol && break
-        if !isfinite(e)                                      # an inverted element the caller's stop recovers from
-            stop !== nothing && stop(x) && break             # (a refused step), else nothing can
-            panic!("$name: the residual is not finite after $it iterations")
-        end
-        it ≥ itmax && (@warn "$name: no convergence after $itmax iterations"; break)
-        if λmax_update !== nothing && nλ > 0 && it > 0 && it % nλ == 0
-            Δt   = c_cfl * T2(2.0) / sqrt(λmax_update(x))    # the step from the current stiffness (Duretz et al. §7.3)
-            a, b = T2(2.0) * Δt^2 / (T2(2.0) + c * Δt), (T2(2.0) - c * Δt) / (T2(2.0) + c * Δt)
-            residual!(r, x)                                   # restores the work arrays λmax_update's residuals overwrote
-        end
-        if it > 0 && it % ncheck == 0
-            stop !== nothing && stop(x) && break             # the caller changes the problem and calls again
-            num, den = zero(T2), zero(T2)                    # loops, not closures: a closure capturing the reassigned
-            for i ∈ 1:n                                       # `a` would box it and make the update below type-unstable
-                Δxᵢ  = a * p[i]                               # Δx = αp, the last update
-                num += dot(Δxᵢ, r[i] - r₀[i])
-                den += dot(Δxᵢ, dg[i] .* Δxᵢ)
-            end
-            num  = abs(num)
-            λmin = den > 0 ? num / den : zero(T2)
-            c    = c_damp * T2(2.0) * sqrt(λmin)
-            a, b = T2(2.0) * Δt^2 / (T2(2.0) + c * Δt), (T2(2.0) - c * Δt) / (T2(2.0) + c * Δt)
-        end
-        copyto!(r₀, r)
-        for i ∈ 1:n
-            p[i]  = b * p[i] + r[i] ./ dg[i]
-            x[i] += a * p[i]
-        end
-        it += 1
-    end
-    return it
-end
-
 # the Euclidean norm of a field, a vector of numbers or of small vectors (a residual, an iterate)
 function field_norm(x::AbstractVector{<:Number})
     return sqrt(sum(abs2, x))
@@ -162,15 +103,20 @@ function power_start(::Type{SVector{D,T2}}, n::Int) where {D,T2}
     return [SVector{D,T2}(ntuple(d -> sin(T2(1.3) * i + d), Val(D))) for i ∈ 1:n]
 end
 
-# one field's damping from the Rayleigh quotient of its last update (dyrel!'s, per field)
-function field_damping(a::T2, p, r, r₀, dg, Δτ::T2, c_damp::T2) where {T2}
+# one field's damping from the Rayleigh quotient of its last update `Δx = a p` (`a` the coefficient that update used):
+# `c = c_damp · 2√λmin`, `λmin = |Δx·Δr| / Δx·M Δx` (Duretz et al. 2026, Eq 21)
+function damping_rate(a::T2, p, r, r₀, dg, c_damp::T2) where {T2}
     num, den = zero(T2), zero(T2)
     for i ∈ eachindex(p)
         Δx   = a * p[i]
         num += dot(Δx, r[i] - r₀[i])
         den += dot(Δx, dg[i] .* Δx)
     end
-    c = den > 0 ? c_damp * T2(2) * sqrt(abs(num) / den) : zero(T2)
+    return den > 0 ? c_damp * T2(2) * sqrt(abs(num) / den) : zero(T2)
+end
+
+# the update's coefficients for the pseudo-time step `Δτ` and the damping `c`: `p ← b p + r/dg`, `x ← x + a p`
+function step_coefficients(Δτ::T2, c::T2) where {T2}
     return T2(2) * Δτ^2 / (T2(2) + c * Δτ), (T2(2) - c * Δτ) / (T2(2) + c * Δτ)
 end
 
@@ -209,14 +155,14 @@ function Relaxing(x, r, dg, λ::T2, nf::T2; c_cfl::T2=T2(0.98), refresh=nothing)
     return Relaxing(x, r, similar(r), zero(x), dg, nf, Δτ, Δτ^2, one(T2), refresh)
 end
 
-# λmax measured again from the iterate, `λ(x)`, every `every` iterations, the damping restarted (the displacement's
-# power iteration, `power_λmax`); the residuals are then evaluated again (the measure overwrote the work arrays)
+# λmax measured again from the iterate, `λ(x)`, every `every` iterations (a multiple of `ncheck`): the displacement's
+# power iteration (`power_λmax`); the residuals are then evaluated again (the measure overwrote the work arrays)
 struct Remeasure{F}
     λ     ::F
     every ::Int
 end
-# λmax bounded again at the iterate, `λ(x)`, every `every` iterations, the damping kept (the temperature's operator,
-# which also refreshes the diagonal in place)
+# λmax bounded again at the iterate, `λ(x)`, every `every` iterations (a multiple of `ncheck`): the temperature's
+# operator, which also refreshes the diagonal in place
 struct Rebound{F}
     λ     ::F
     every ::Int
@@ -235,7 +181,6 @@ end
 function refresh!(w::Relaxing{V,D,T2}, rule::Remeasure, it, c_cfl) where {V,D,T2}
     (it > 0 && it % rule.every == 0) || return false
     w.Δτ = c_cfl * T2(2) / sqrt(rule.λ(w.x))
-    w.a, w.b = w.Δτ^2, one(T2)
     return true
 end
 function refresh!(w::Relaxing{V,D,T2}, rule::Rebound, it, c_cfl) where {V,D,T2}
@@ -256,11 +201,7 @@ function refresh!(w::Relaxing{V,D,T2}, rule::Rebuild, it, c_cfl) where {V,D,T2}
     return false
 end
 
-# a field's damping from the Rayleigh quotient of its last update, and its update
-function damp!(w::Relaxing, c_damp)
-    w.a, w.b = field_damping(w.a, w.p, w.r, w.r₀, w.dg, w.Δτ, c_damp)
-    return w
-end
+# a field's update
 function update!(w::Relaxing)
     for i ∈ eachindex(w.x)
         w.p[i] = w.b * w.p[i] + w.r[i] ./ w.dg[i]
@@ -273,10 +214,17 @@ end
     dyrel!(fields, res!; tol, itmax, c_cfl=0.98, c_damp=0.9, ncheck=10, stop=nothing, nfloor=20000, floor=10,
            diverge=1e6, name="dyrel!") -> iterations
 
-Dynamic relaxation of several fields together (`fields`, a tuple of `Relaxing`; Duretz et al. 2026, §7.2: the fluid
-pressure inside the DR iterations, each field with its own pseudo-time step and damping): `res!(fields)` evaluates
-every field's residual `r` from every field's iterate `x`; converged when every `‖r‖/nf` is below `tol`. Each field's
-`refresh` measures its spectrum again during the iterations. `stop(fields)`, checked every `ncheck` iterations, ends the
+The pseudo-transient iteration of Duretz et al. (2026, GMD 19:5343, Eqs 16-22) on one field or several together
+(`fields`, a tuple of `Relaxing`; their §7.2: the fluid pressure inside the DR iterations, each field with its own
+pseudo-time step and damping). Per field: `p ← b p + M⁻¹r`, `x ← x + a p`, `M = diag(dg)` the Jacobi preconditioner,
+`a = 2Δτ²/(2 + cΔτ)`, `b = (2 − cΔτ)/(2 + cΔτ)`, `Δτ = c_cfl·2/√λmax` (Eq 20), `c = c_damp·2√λmin` with the
+Rayleigh quotient `λmin = |ΔxᵀΔr|/ΔxᵀMΔx` of the last update (Eq 21), every `ncheck` iterations (0 before the first).
+`res!(fields)` evaluates every field's residual `r` from every field's iterate `x` (positive where `x` should grow);
+converged when every `‖r‖/nf` is below `tol`. Each field's `refresh` measures its spectrum again during the
+iterations; at a check, in FEMTools.jl's order (`stokes/solvers/DR.jl`): the damping from the update just made (its
+`a`), then the spectrum, then `a`, `b` from the new `Δτ` and that damping (a stated choice: until 2026-11-13 the
+single-field relaxation kept the old damping with the new `Δτ`, the several-field one restarted it, and both took
+`λmin` with the new `a`, not the update's). Returns the number of residual evaluations after the first. `stop(fields)`, checked every `ncheck` iterations, ends the
 iteration when true (an iterate that inverted an element, a diverging residual). A residual that is not finite, or
 grown `diverge` times beyond its first (1e6, a stated choice), is a `panic!`, unless `stop` ends the iteration first.
 Also accepted at a round-off floor (a stated choice): when the largest relative residual has not improved by 10% over
@@ -311,11 +259,13 @@ function dyrel!(fields::Tuple, res!; tol::Real, itmax::Int, c_cfl::Real=0.98, c_
             break
         end
         it ≥ itmax && (@warn "$name: no convergence after $itmax iterations ($(join(es, ", ")))"; break)
-        again = map(w -> refresh!(w, w.refresh, it, c_cfl), fields)
+        check = it > 0 && it % ncheck == 0
+        check && stop !== nothing && stop(fields) && break
+        cs    = check ? map(w -> damping_rate(w.a, w.p, w.r, w.r₀, w.dg, c_damp), fields) : nothing   # of the update made
+        again = map(w -> refresh!(w, w.refresh, it, c_cfl), fields)                            # the spectrum, again
         any(again) && res!(fields)
-        if it > 0 && it % ncheck == 0
-            stop !== nothing && stop(fields) && break
-            foreach(w -> damp!(w, c_damp), fields)
+        if check                                         # the next updates: the new step, the measured damping
+            foreach((w, c) -> ((w.a, w.b) = step_coefficients(w.Δτ, c)), fields, cs)
         end
         foreach(w -> copyto!(w.r₀, w.r), fields)
         foreach(update!, fields)

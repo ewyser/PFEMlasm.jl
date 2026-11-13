@@ -162,7 +162,7 @@ Heat and water through the rigid porous body `mesh` (Yu et al. 2024, the thermo-
 the temperature `T` [K] and the pore pressure `pw` [Pa] at its vertices advanced to `t_end` in steps of `Δt` (the
 last shortened to land on it), each by backward Euler (`th_residual!`), its two balances relaxed in turn until both
 hold (block Gauss–Seidel, at most `outer_max` passes): the water with the temperature fixed (`dyrel!`, its operator
-then fixed, `th_flow_operator`), then the energy with the pore pressure fixed (`relax_heat!`, its preconditioner
+then fixed, `th_flow_operator`), then the energy with the pore pressure fixed (`dyrel!` on `operator_field`, its preconditioner
 evaluated again every `ncheck` iterations, `th_heat_operator`). Converged, this is the monolithic backward-Euler
 solution; relaxing both together (`dyrel!` on both, as the thermo-mechanical `solve!`) diverged within the first Interfrost step, a stated
 choice: in frozen soil the conductivity is 10⁶ times smaller, so the water's Jacobi diagonal is tiny there, while the
@@ -203,11 +203,11 @@ function thermo_flow!(T::Vector{T2}, pw::Vector{T2}, mesh::TriMesh{T2}, th::Ther
         it, done = 0, false
         for outer ∈ 1:outer_max                              # the water, then the energy, until both balance
             dgp, λp = th_flow_operator(mesh, geo, d, th, Ω, dt, T)   # T fixed: the water's operator is too
-            it += dyrel!(pw, (r, p) -> res!(r, rT, p, T), rp, dgp, λp, np; tol=T2(tol), itmax, ncheck, c_cfl=T2(0.98),
-                         c_damp=T2(0.9), name="thermo_flow! (water)")
+            it += dyrel!((Relaxing(pw, rp, dgp, λp, np),), F -> res!(rp, rT, pw, T); tol, itmax, ncheck,
+                         name="thermo_flow! (water)")
             res!(rp, rT, pw, T)
-            it += relax_heat!(T, (r, x) -> res!(rp, r, pw, x), rT, x -> th_heat_operator(mesh, geo, d, th, Ω, dt, pw, x, Tn, g);
-                              tol=T2(tol), itmax, ncheck, nf=nT)
+            fT  = operator_field(T, rT, x -> th_heat_operator(mesh, geo, d, th, Ω, dt, pw, x, Tn, g), nT; ncheck)
+            it += dyrel!((fT,), F -> res!(rp, rT, pw, T); tol, itmax, ncheck, name="thermo_flow! (energy)")
             res!(rp, rT, pw, T)
             done = field_norm(rp) / np < tol && field_norm(rT) / nT < tol
             done && break

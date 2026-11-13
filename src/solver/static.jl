@@ -642,8 +642,8 @@ function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, S::Step;
     r      = similar(Δu)
     res!   = (r, x) -> residual!(r, B, S, x)
     dg, nf, λnow, stop = displacement_setup(B, S, Δu, res!, r, external_norm(B, S); λstart, λmax_safety, diverge, diverged)
-    return dyrel!(Δu, res!, r, dg, λnow(Δu), nf; tol=T2(tol), itmax, c_cfl=T2(c_cfl), c_damp=T2(c_damp), ncheck,
-                  name="solve!", λmax_update=λnow, nλ, stop)
+    fu = Relaxing(Δu, r, dg, λnow(Δu), nf; c_cfl=T2(c_cfl), refresh=Remeasure(λnow, nλ))
+    return dyrel!((fu,), F -> res!(r, Δu); tol, itmax, c_cfl, c_damp, ncheck, stop=F -> stop(Δu), name="solve!")
 end
 
 # what a displacement solve (`solve!`, with or without other unknowns) relaxes with, given its residual `res!(r, x)` and the load's

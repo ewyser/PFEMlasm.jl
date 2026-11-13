@@ -1,7 +1,7 @@
 darcy_hydrostatic 6ec90ea0a4c34e02
 oedometer a6194714595fa62
-rock 8e4fe6619fae9698
-slump 83cc6356ade777ca
+rock 46121960b3233288
+slump f16ec98d65d683ce
 terzaghi 3fcc6bca1598b154
-th2_case1 61eba3f08372bd1e
-thaw_slump 4036c3b6fc9c2f9a
+th2_case1 f1afb871f9e42d5f
+thaw_slump 7523680897254fb3

@@ -413,7 +413,7 @@ end
 
 Heat transfer through the rigid body `mesh` with thermal properties `th` (`Thermal`), the temperature `T` [K] at its
 vertices advanced from its current values to `t_end` in steps of `Δt` (the last shortened to land on it), each by
-backward Euler (`heat_residual!`) solved by DR (`relax_heat!`), the held vertices at their values. The energy balance
+backward Euler (`heat_residual!`) solved by DR (`dyrel!`, `operator_field`), the held vertices at their values. The energy balance
 is nonlinear where water freezes (the latent heat, the ice-dependent conductivity): the Jacobi diagonal and Gershgorin
 bound (`heat_operator`: the capacity lumped, its latent part from the curve's steepest slope) are evaluated again
 every `ncheck` iterations, with the damping (a stated choice: with a steep freezing curve the apparent capacity changes
@@ -440,8 +440,8 @@ function heat!(T::Vector{T2}, mesh::TriMesh{T2}, th::Thermal{T2}; t_end::Real, �
         work = Vector{SVector{3,T2}}(undef, size(mesh.e2n, 2))
         res! = (r, x) -> heat_residual!(r, mesh, geo, th, x, Tn, dt; work)
         res!(r, T)
-        it   = relax_heat!(T, res!, r, x -> heat_operator(mesh, geo, th, x, dt; Tn); tol=T2(tol), itmax, ncheck,
-                           nf=heat_scale(r, mesh, geo, th, Tn))
+        fT   = operator_field(T, r, x -> heat_operator(mesh, geo, th, x, dt; Tn), heat_scale(r, mesh, geo, th, Tn); ncheck)
+        it   = dyrel!((fT,), F -> res!(r, T); tol, itmax, ncheck, name="heat!")
         t   += dt
         push!(its, it)
         progress!(bar, t / T2(t_end), ["iteration" => "relax $it", "step" => length(its), "t" => "$(round(t, sigdigits=4)) s"])
@@ -451,36 +451,16 @@ function heat!(T::Vector{T2}, mesh::TriMesh{T2}, th::Thermal{T2}; t_end::Real, �
     return its
 end
 
-# DR on the temperature alone (Duretz et al.'s, as `dyrel!`), its preconditioner `op(T) -> (dg, λmax)` evaluated again
-# with the damping every `ncheck` iterations, the iteration carried on (no restart); the residual's scale `nf`, by
-# default the residual at the start (a step from its start's temperature)
-function relax_heat!(T::Vector{T2}, res!, r, op; tol::T2, itmax::Int, ncheck::Int=10, nf=nothing, c_cfl::T2=T2(0.98),
-                     c_damp::T2=T2(0.9)) where {T2}
-    res!(r, T)
-    nf = something(nf, field_norm(r))
-    iszero(nf) && return 0
-    dg, λ = op(T)
-    Δτ = c_cfl * T2(2) / sqrt(λ)
-    a, b = Δτ^2, one(T2)
-    p, r₀ = zero(T), similar(r)
-    it = 0
-    while field_norm(r) / nf ≥ tol
-        it ≥ itmax && (@warn "heat!: no convergence after $itmax iterations (‖r‖/nf $(field_norm(r) / nf))"; break)
-        if it > 0 && it % ncheck == 0
-            d, λ = op(T)
-            copyto!(dg, d)
-            Δτ   = c_cfl * T2(2) / sqrt(λ)
-            a, b = field_damping(a, p, r, r₀, dg, Δτ, c_damp)
-        end
-        copyto!(r₀, r)
-        for i ∈ eachindex(T)
-            p[i] = b * p[i] + r[i] / dg[i]
-            T[i] += a * p[i]
-        end
-        res!(r, T)
-        it += 1
+# a scalar field for `dyrel!` whose preconditioner `op(x) -> (dg, λmax)` is evaluated again at the iterate every `ncheck`
+# iterations (the temperature: the latent heat makes its operator nonlinear, `heat_operator`)
+function operator_field(x, r, op, nf; ncheck::Int=10)
+    dg, λ = op(x)
+    function again(y)
+        d, λy = op(y)
+        copyto!(dg, d)
+        return λy
     end
-    return it
+    return Relaxing(x, r, dg, λ, nf; refresh=Rebound(again, ncheck))
 end
 
 # ---- thermo-mechanics: the temperature relaxed with the displacement in each step (monolithic DR, `solve!(Δu, B, S, T)`),
@@ -645,20 +625,14 @@ function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, S::Step, hs::Temperatur
     ru, rT = similar(Δu), similar(T)
     heat_residual!(rT, mesh, geo, th, T, Tn, Δt; work=hwork)                 # the temperature's scale
     nT = heat_scale(rT, mesh, geo, th, Tn)
-    relax_heat!(T, (r, x) -> heat_residual!(r, mesh, geo, th, x, Tn, Δt; work=hwork), rT,     # the predictor, to the
-                x -> heat_operator(mesh, geo, th, x, Δt; Tn); tol=T2(tol), itmax, ncheck, nf=nT)  # step's scale: a later
-                                                                  # Powell–Hestenes iteration starts converged
+    fT₀ = operator_field(T, rT, x -> heat_operator(mesh, geo, th, x, Δt; Tn), nT; ncheck)   # the predictor, to the step's
+    dyrel!((fT₀,), F -> heat_residual!(rT, mesh, geo, th, T, Tn, Δt; work=hwork); tol, itmax, ncheck,   # scale: a later
+           name="solve! (temperature predictor)")                                # Powell–Hestenes iteration starts converged
     momentum! = (r, x) -> resu!(r, x, T)                         # the momentum at the predicted temperature
     nf = max(external_norm(B, S), thermal_force(B, geo, th, T, Tn))
     dg, nf, λu, stop = displacement_setup(B, S, Δu, momentum!, ru, nf; λstart, λmax_safety, diverge, diverged)
-    dgT, λT = heat_operator(mesh, geo, th, T, Δt; Tn)
-    function λT_update(x)
-        d, λ = heat_operator(mesh, geo, th, x, Δt; Tn)
-        copyto!(dgT, d)
-        return λ
-    end
     fu = Relaxing(Δu, ru, dg, λu(Δu), nf; c_cfl=T2(c_cfl), refresh=Remeasure(λu, nλ))
-    fT = Relaxing(T, rT, dgT, λT, nT; c_cfl=T2(c_cfl), refresh=Rebound(λT_update, ncheck))
+    fT = operator_field(T, rT, x -> heat_operator(mesh, geo, th, x, Δt; Tn), nT; ncheck)
     res! = F -> (resu!(ru, Δu, T); resT!(rT, T))
     return dyrel!((fu, fT), res!; tol=T2(tol), itmax, c_cfl=T2(c_cfl), c_damp=T2(c_damp), ncheck,
                   stop=F -> stop(Δu), name="solve!")

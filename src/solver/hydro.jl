@@ -156,8 +156,7 @@ function darcy!(pw::Vector{T2}, mesh::TriMesh{T2}, d::Darcy{T2}; t_end::Real, Δ
         res!(r, pw)
         nf  = field_norm(r)
         iszero(nf) && (nf = one(T2))
-        it  = dyrel!(pw, res!, r, dg, λmax, nf; tol=T2(tol), itmax, c_cfl=T2(0.98), c_damp=T2(0.9), ncheck=10,
-                     name="darcy!")
+        it  = dyrel!((Relaxing(pw, r, dg, λmax, nf),), F -> res!(r, pw); tol, itmax, name="darcy!")
         t  += dt
         push!(its, it)
         progress!(bar, t / T2(t_end), ["iteration" => "relax $it", "step" => length(its), "t" => "$(round(t, sigdigits=4)) s"])

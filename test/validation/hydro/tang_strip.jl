@@ -6,7 +6,7 @@ mkpath(joinpath(@__DIR__, "out"))
 # ρs = 2700, E = 10 MPa, ν = 0.3, ρw = 1000, n = 0.3, Kw = 2.2 GPa, k = 1e-4 m/s; to 0.1 s (their Δt 2e-4 s, explicit).
 # Theirs: max displacement 6.737 mm at the top-left corner (Fig 11), as Yuan et al. (2023). Usage: julia strip.jl
 # <dynamic|static> [Δt]
-include(joinpath(@__DIR__, "out", "common.jl"))
+include(joinpath(@__DIR__, "common.jl"))
 mode = get(ARGS, 1, "dynamic")
 Δt   = parse(Float64, get(ARGS, 2, "0.001"))
 E, ν, n0, ρs, ρw, k, q, L = 1.0e7, 0.3, 0.3, 2700.0, 1000.0, 1.0e-4, 2.0e4, 10.0

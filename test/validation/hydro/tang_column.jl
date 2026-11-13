@@ -7,7 +7,7 @@ mkpath(joinpath(@__DIR__, "out"))
 #  large: E = 1 MPa, q = 0.2 MPa, k = 1e-4 m/s, to 300 s, against Xie & Leo (2004) as Tang's Eqs 35-37 (Figs 7-8),
 #         whose final settlement H(1 − e^{−q/E}) is Cauchy σ' = E ln λ: the hypoelastic law in uniaxial strain.
 # Quasi-static, as the theories. Usage: julia column.jl <small|large> [hypo|hencky] [ΔTv] [const|lambda2]
-include(joinpath(@__DIR__, "out", "common.jl"))
+include(joinpath(@__DIR__, "common.jl"))
 case = get(ARGS, 1, "small")
 lawn = get(ARGS, 2, case == "large" ? "hypo" : "hencky")
 ΔTv  = parse(Float64, get(ARGS, 3, "0.01"))

@@ -6,7 +6,7 @@ mkpath(joinpath(@__DIR__, "out"))
 # ν = 0.3, ρw = 1000, n = 0.4, Kw = 2.2 GPa, k = 1e-4 m/s. Monitored (Fig 19): P1 (1, 0) the base, P2 (1, 1) mid-height
 # (Fig 15 swaps the labels). Dynamic, no remeshing (the mesh follows the material, as their particles).
 # Usage: julia selfweight.jl [Δt] [dynamic|static]
-include(joinpath(@__DIR__, "out", "common.jl"))
+include(joinpath(@__DIR__, "common.jl"))
 Δt   = parse(Float64, get(ARGS, 1, "0.005"))
 mode = get(ARGS, 2, "dynamic")
 E, ν, n0, ρs, ρw, k = 1.0e5, 0.3, 0.4, 2650.0, 1000.0, 1.0e-4

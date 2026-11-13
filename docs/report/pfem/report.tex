@@ -1035,7 +1035,7 @@ re-synchronisation is a diff; nothing is shared at run time.
 \node[qt, text width=46mm] (qml) at (0,-4.2) {QML window (Qt), loaded\\ with the first window};
 \node[dat, text width=46mm] (toml) at (0,-5.6) {\code{<name>_case.toml}};
 \node[mod, text width=62mm] (case) at (9,-2.2) {\textbf{case layer} \code{src/case/}\\ \code{get_catalog}, \code{check_case}, \code{case_mesh},\\ \code{case_body}, \code{run_case}, \code{get_stage_solvers}};
-\node[mod, text width=62mm] (sol) at (9,-4.2) {\textbf{solvers} \code{src/solver/}\\ \code{load!} \code{run!} \code{heat!} \code{darcy!} \code{consolidate!}\\ \code{thermo_flow!}; \code{relax!}, \code{dyrel!}, \code{dyrel2!}};
+\node[mod, text width=62mm] (sol) at (9,-4.2) {\textbf{solvers} \code{src/solver/}\\ \code{load!} \code{run!} \code{heat!} \code{darcy!} \code{consolidate!}\\ \code{thermo_flow!}; \code{relax!}, \code{dyrel!}};
 \node[mod, text width=28mm] (pfem) at (7.3,-6.1) {\textbf{PFEM}\\ \code{remesh!}};
 \node[mod, text width=28mm] (post) at (10.7,-6.1) {\textbf{post}\\ fields, frames};
 \node[mod, text width=62mm] (fem) at (9,-7.7) {\textbf{finite elements} \code{src/fem/}\\ elements, \code{TriMesh}, \code{Geometry}};
@@ -1133,7 +1133,7 @@ assembled; the Jacobi diagonal and the spectral bounds come from element stiffne
 \begin{tikzpicture}
 \node[mod, text width=36mm] (relax) at (0,0) {\code{relax!}: one step\\ Jacobi diagonal, $\lambda_{max}$\\ (\code{stiffness_estimate})};
 \node[mod, text width=40mm] (ph) at (4.9,0) {outer loop: Powell--Hestenes\\ $\pi\leftarrow p^*$ (mixed, HM),\\ or water $\leftrightarrow$ heat (TH)};
-\node[mod, text width=36mm] (dr) at (9.8,0) {\code{dyrel!} / \code{dyrel2!}\\ $\vec p\leftarrow\beta\vec p + \vec M^{-1}\vec r$\\ $\vec x\leftarrow\vec x + \alpha\vec p$};
+\node[mod, text width=36mm] (dr) at (9.8,0) {\code{dyrel!}\\ $\vec p\leftarrow\beta\vec p + \vec M^{-1}\vec r$\\ $\vec x\leftarrow\vec x + \alpha\vec p$};
 \node[mod, text width=36mm] (res) at (9.8,-2.6) {\code{residual!}\\ for each element\\ and quadrature point};
 \node[mod, text width=40mm] (pt) at (4.9,-2.6) {$\Delta\vec F = \vec I + \nabla\Delta\vec u$\\ elastic step (Hencky)\\ return map (VM, DP, DPC)};
 \node[mod, text width=36mm] (fi) at (0,-2.6) {$\vec r = \vec f^{ext} - \vec f^{int}$\\ $-$ inertia; thermal strain,\\ pore pressure; water, heat};

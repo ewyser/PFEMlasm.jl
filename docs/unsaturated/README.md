@@ -67,7 +67,7 @@ Both are uncommitted until the test run finishes; then committed on this branch.
 
 1. **Wetting.** The pore pressure diverged within 3 iterations at the inflow. The conductivity grows about 1000× as
    the soil wets, so a bound taken at the step's start is too small. Fix: the pressure field's diagonal and spectral
-   bound are rebuilt at every iteration (`dyrel2!`'s `p_update`). Every 10 iterations was too late.
+   bound are rebuilt at every iteration (the `Rebuild` refresh of `dyrel!(fields)`). Every 10 iterations was too late.
 2. **Drying.** The rebuilt diagonal then shrank where the soil dried, because the moisture capacity and the
    conductivity vanish there. The pore pressure ran away to −1e9 Pa and inverted elements through Bishop's stress.
    Fix: the diagonal never falls below its value at the step's start (`flow_operator(…; floor)`). A larger Jacobi

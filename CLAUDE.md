@@ -82,10 +82,19 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     (`stiffness_estimate`), not ForwardDiff as the plan said: exact at rest, and the re-measure follows the nonlinear
     tangent.
   - `panic!(msg)` (`dyrel.jl`, asked for by the user) throws a `PanicError` when a relaxation's residual is not finite,
-    or (`dyrel2!`) grew `diverge` = 1e6 times its start: before, a NaN iterated to `itmax` (1e6 iterations per outer
+    or (several fields, `dyrel!(fields, res!)`) grew `diverge` = 1e6 times its start: before, a NaN iterated to `itmax` (1e6 iterations per outer
     iteration: the "45 min without a step" of Tang's cyclic box and Juel's §5.3). `dyrel!` first asks the caller's
     `stop` (an inverted element in `load!`/`run!` stays a refused, retried step). The body is updated only after a
     converged step, so it stays at the last accepted one (Juel §5.3: step 13 caught in 30 s, `J` finite).
+- **The step's structure** (branch `refactor-unknowns`, 2026-11-13; plan `~/.claude/plans/drifting-growing-simon.md`):
+  a `Step` holds one load or time step's data (start configuration, gravity, forces, inertia, mixed pressure, plastic
+  flag, the trial state `residual!` writes); `relax!(B, g; unknowns, heat, …)` solves the displacement increment with
+  the unknowns besides it, a tuple of `Temperature` (`thermal.jl`) and `PorePressure` (`hydro.jl`), each with
+  `coupling` (what the momentum's residual reads of it), `start_pressure!` (its part of the mixed formulation's
+  starting pressure) and `accept!`; `solve!(Δu, B, S, others...)` picks its method by the unknowns given; the
+  relaxation of several fields together is `dyrel!(fields, res!)`, each field a `Relaxing` (iterate, residual,
+  diagonal, scale, pseudo-time state) with its refresh rule (`Remeasure`, `Rebound`, `Rebuild`). `consolidate!` is a time
+  loop over `relax!` with a `PorePressure`. Every change so far digest-identical (`test/validation/digest.jl`).
 - **Robustness:**
   - `residual!` flags an iterate that inverts a quadrature point (`det ΔF ≤ 0`, where Hencky has no log);
   - `relax!` refuses such a step, or one not converged within `itmax`;
@@ -228,7 +237,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     displacement, the **total** pressure (the mixed formulation's element pressure `Mixed`, P1disc, a Powell–Hestenes
     variable: `residual!`'s mixed trial pressure is the skeleton's plus the pore pressure, `pore_law`, in the law's
     measure; the return map gets the effective part) and the pore pressure (vertices); inside each Powell–Hestenes
-    iteration the displacement and the pore pressure are relaxed together by `dyrel2!` (each its own pseudo-time step
+    iteration the displacement and the pore pressure are relaxed together by `dyrel!(fields, res!)` (each its own pseudo-time step
     and damping); the fluid mass balance writes the skeleton's volume change through its volumetric law,
     `Δεv = −[(P − Pₙ) − (pf − pfₙ)]/K` (`hydro_residual!`), so the pore pressure's block has the storage
     `n/Kw + 1/K` and stays conditioned for an incompressible fluid. Mixed elements only (T7, T7straight).
@@ -315,7 +324,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     - **Not reproduced: the cyclic box** (`cyclic.jl`): matches their Fig 14 to t ≈ 0.3 s, then the DR stalls (45 min
       without a step, twice). The load is `40 sin(5π(t − 0.1))` kPa from 0.1 s, what Fig 14's phases imply (printed
       `40 sin 5πt`, which gives an undrained −25 kPa jump); `consolidate!` ramps gravity while `load(t)` scales the
-      forces. Its first step sat at a round-off floor (`‖ru‖/nu ≈ 1.75e-9` for 140k iterations), hence `dyrel2!`'s
+      forces. Its first step sat at a round-off floor (`‖ru‖/nu ≈ 1.75e-9` for 140k iterations), hence the several-field `dyrel!`'s
       floor acceptance (`nfloor`, `floor`, a stated choice).
   - **Extreme compression, Juel et al. (2026, CMAME 461:119140, `refs/benchmarks/mpm-twopoint-twophase-gaume-2026.pdf`)
     §5.3: fails.** Only §5.3 applies (§5.4–5.5 need free water, §5.6 contact and phase separation in 3D). Adapted to
@@ -323,7 +332,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     `p0 = −E ln J∞/J∞ = 611.5 kPa` for their `J∞ = √5 − 2` (76% compression), `k = k0 J³/(1 − ln J)` so that Morris's
     solution still holds (`dump/gaume/morris.jl`). Load at once: no step in 8 min (the drained top element must
     compress 76% in one step); `Kw = ∞` likewise; load ramped over 1e-4 s with ΔT 1e-6: 10 steps (top element
-    `J = 0.65`, ~20 s each), then NaN in the displacement at step 11. **Open:** why `dyrel2!` diverges under a large
+    `J = 0.65`, ~20 s each), then NaN in the displacement at step 11. **Open:** why the two-field relaxation diverges under a large
     compression within a step (a stale stiffness estimate as Hencky stiffens, or the pressure coupling); possibly the
     same weakness as the cyclic box's stall and Terzaghi's NaN at `γ = 5M`. Found since (on a split-coupling branch,
     implicit displacement and a projection for the pressure, which the user discarded once it proved conditionally
@@ -345,7 +354,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     in 4.4 min, ~2,760 DR iterations per step (2 × 20 T7). `Darcy.held`: the pressure a drained vertex is held at
     (0 by default; an inflow's head). **The pore pressure's relaxation, unsaturated:** a van Genuchten soil with
     `n = 12.9` (Hidano's sand) wetted at an inflow diverged within 3 DR iterations from the step-start bound (the
-    conductivity grows ~1000× as the soil wets); rebuilt at the iterate (`dyrel2!`'s `p_update`, every iteration: every
+    conductivity grows ~1000× as the soil wets); rebuilt at the iterate (the `Rebuild` refresh, every iteration: every
     10 was too late), the pore pressure then ran away where the soil dried (to −1e9 Pa: the moisture capacity and
     conductivity vanish, so did the diagonal) and inverted elements through Bishop's stress; fixed by never letting the
     diagonal fall below its step-start value (`flow_operator(…; floor)`). Hidano's slope: ~4–6k DR iterations, ~20 s
@@ -365,7 +374,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   as thermal physics (the ice saturation from the temperature, latent heat, ice-weighted capacity and conductivity, ice
   cementation); the hydrate model out of scope. **Monolithic in DR** (the user's choice; both papers stagger, T first).
   Code: `src/solver/thermal.jl`; hooks in `residual!` (`heat`), `relax!` (`heat`), `run!` (`thermal`, `inertia`),
-  `dyrel2!` (`stop`, `λp_update`, `nλp`), `remesh!` (`B.T` follows the particles), `Frame.T`, quantity `T`, the case
+  `dyrel!(fields)` (`stop`, the `Rebound` refresh), `remesh!` (`B.T` follows the particles), `Frame.T`, quantity `T`, the case
   layer. Checks and reproductions in `test/validation/thermal/no_flow/` (one script each, figures in its `out/`).
   - **Equations.** Energy (NAG Eq 17 without convection; JMPS Eq 27 for `χ σ:ε̇ᵖ`), backward Euler in enthalpy form,
     `ΔH = C_m(Tₙ)(T − Tₙ) + ρ_c L_f n (S_l(T) − S_l(Tₙ))` (exact latent heat over a step, stated), `C_m`, `κ_m`
@@ -389,9 +398,9 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     step. `heat!`'s own DR loop (`relax_heat!`) refreshes the diagonal and damping every `ncheck` (10). **Its scale is
     `heat_scale`**: the step's start residual, at least the heat of 1 K over the free vertices (stated; with the start
     residual alone, one daily step of the footing stalled at 2e-9 against 1e-9 and ran to the 1e6 cap: 1,858 → 408 s,
-    results within 8e-5 K). `solve_thermo!` uses the same scale.
-  - **Monolithic step (`solve_thermo!`).** Its λmax follows `solve!`'s rule (`λmax_estimate`: the measure where it
-    exceeds the bound at rest; until 2026-11-13 it kept the bound). `dyrel2!` on `(Δu, T)`: the momentum with the thermal strain, cemented
+    results within 8e-5 K). The thermo-mechanical `solve!` uses the same scale.
+  - **Monolithic step (`solve!(Δu, B, S, T::Temperature)`).** Its λmax follows `solve!`'s rule (`λmax_estimate`: the measure where it
+    exceeds the bound at rest; until 2026-11-13 it kept the bound). `dyrel!` on `(Δu, T)`: the momentum with the thermal strain, cemented
     strength and plastic work; the energy balance with `χ wᵖ`. Start: a heat-only predictor to the step's scale.
     Scales (stated): mechanics `max(‖fᵉˣᵗ‖, ‖∫3KβΔT∇N‖ unassembled, inertia at Δu = 0 in a dynamic step)`, else the
     held values' force; temperature `max(‖r(start)‖, ‖Σ C N̂ dΩ‖·1 K)`. **Two traps found:** the residual at Δu = 0
@@ -455,7 +464,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     below about 1: 0.45 at 9 %, h = 0.02 m; at h = 0.1 m, 2.3, TH2 overshot to 278.40 K, at 0.04 m to 278.17).
   - **Solve (`thermo_flow!`), per backward-Euler step:** the water with the temperature fixed (`dyrel!`, its operator
     then fixed), then the energy with the pressure fixed (`relax_heat!`), repeated until both balance (block
-    Gauss–Seidel; converged, the monolithic solution). Relaxing both together (`dyrel2!`, as `solve_thermo!`) diverged
+    Gauss–Seidel; converged, the monolithic solution). Relaxing both together (`dyrel!` on both, as the thermo-mechanical `solve!`) diverged
     in the first TH2 step, twice: first a held inlet's unbalanced first pressures (a flux ~1e4× the true one) convected
     heat wildly (a water predictor fixed that), then the ice: frozen soil's conductivity is 1e-6 of the thawed one, so
     the water's Jacobi diagonal is tiny there, while the ice's volume change moves its balance by orders of magnitude

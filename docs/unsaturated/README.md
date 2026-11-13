@@ -70,7 +70,7 @@ Both are uncommitted until the test run finishes; then committed on this branch.
    bound are rebuilt at every iteration (`dyrel2!`'s `p_update`). Every 10 iterations was too late.
 2. **Drying.** The rebuilt diagonal then shrank where the soil dried, because the moisture capacity and the
    conductivity vanish there. The pore pressure ran away to −1e9 Pa and inverted elements through Bishop's stress.
-   Fix: the diagonal never falls below its value at the step's start (`hydro_operator(…; floor)`). A larger Jacobi
+   Fix: the diagonal never falls below its value at the step's start (`flow_operator(…; floor)`). A larger Jacobi
    diagonal is only slower.
 
 With both fixes, a wetting step converges in about 1,500–6,000 iterations, 7–25 s.

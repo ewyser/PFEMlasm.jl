@@ -602,13 +602,24 @@ function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2}, g::S
                 tol::Real=1.0e-9, itmax::Int=1_000_000, c_cfl::Real=0.98, c_damp::Real=0.9, ncheck::Int=10, nλ::Int=500,
                 λmax_safety::Real=1.2, plastic::Bool=false, inverted::Base.RefValue{Bool}=Ref(false), diverge::Real=Inf,
                 diverged::Base.RefValue{Bool}=Ref(false), mixed=nothing, dynamic=nothing, λstart=nothing, force=nothing) where {T2}
-    dg, rs = stiffness_estimate(B, geo; γ=mixed === nothing ? Inf : mixed.γ, dynamic)
-    nn     = length(Δu)
     r      = similar(Δu)
-    h      = sqrt(sum(geo.dΩ) / size(geo.dΩ, 2))             # a typical element size, for power_λmax's finite difference
     work   = residual_work(geo, size(B.mesh.e2n, 2))
     res!   = (r, x) -> residual!(r, B, geo, x, g, ϵ, τ, ϵp, J; plastic, inverted, mixed, dynamic, work, force)
-    nf     = external_norm(B, geo, g; force)
+    dg, nf, λnow, stop = displacement_setup(B, geo, Δu, res!, r, external_norm(B, geo, g; force); mixed, dynamic,
+                                            λstart, λmax_safety, diverge, diverged, inverted)
+    return dyrel!(Δu, res!, r, dg, λnow(Δu), nf; tol=T2(tol), itmax, c_cfl=T2(c_cfl), c_damp=T2(c_damp), ncheck,
+                  name="solve!", λmax_update=λnow, nλ, stop)
+end
+
+# what a displacement solve (`solve!`, `solve_thermo!`) relaxes with, given its residual `res!(r, x)` and the load's
+# scale `nf`: the Jacobi preconditioner `dg`, the residual's scale (`nf`, the inertia of vₙ at Δu = 0 in a dynamic
+# step, else the force the held displacements alone need, else 1), `λnow(x)` (`λmax_estimate` at the iterate) and the
+# `stop` test (an inverted element, or the residual `diverge` times its start)
+function displacement_setup(B::Body{T2}, geo::Geometry{T2}, Δu, res!, r, nf::T2; mixed, dynamic, λstart, λmax_safety,
+                            diverge, diverged, inverted) where {T2}
+    dg, rs = stiffness_estimate(B, geo; γ=mixed === nothing ? Inf : mixed.γ, dynamic)
+    nn     = length(Δu)
+    h      = sqrt(sum(geo.dΩ) / size(geo.dΩ, 2))             # a typical element size, for power_λmax's finite difference
     if dynamic !== nothing                                   # the step's own scale: also the inertia of vₙ (no gravity)
         res!(r, zero(Δu))                                    # at Δu = 0, whatever the starting iterate
         nf = max(nf, sqrt(sum(y -> sum(abs2, y), r)))
@@ -630,8 +641,7 @@ function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2}, g::S
     end
     v      = λstart !== nothing && length(λstart) == nn ? λstart : power_start(SVector{2,T2}, nn)
     λnow   = x -> λmax_estimate(λg, power_λmax(x, res!, dg, h; start=v), T2(λmax_safety))
-    return dyrel!(Δu, res!, r, dg, λnow(Δu), nf; tol=T2(tol), itmax, c_cfl=T2(c_cfl), c_damp=T2(c_damp), ncheck,
-                  name="solve!", λmax_update=λnow, nλ, stop)
+    return dg, nf, λnow, stop
 end
 
 # the pseudo-time step's λmax: the Gershgorin bound at rest `λg`, or `safety` times the power iteration's `λp` where that
@@ -729,20 +739,27 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, to
         outer ≥ outer_max && (@warn "relax!: max|r_c| = $rc after $outer_max outer iterations"; break)
     end
     admissible === nothing || admissible(Δu, geo) || return it, false, outer
-    copyto!(B.ϵ, ϵ); copyto!(B.τ, τ); copyto!(B.ϵp, ϵp); copyto!(B.J, J)
     hs === nothing || copyto!(B.T, hs.T)
-    if dynamic !== nothing                                   # vₙ₊₁ = (Δu/Δt − (1 − θ₂)vₙ)/θ₂ (Zhang et al. Eq 9)
+    accept_step!(B, Δu, ϵ, τ, ϵp, J, dynamic, Δt)
+    return it, true, outer
+end
+
+# a converged step taken: the body's state at the quadrature points, its velocity (with inertia `dynamic`, vₙ₊₁ =
+# (Δu/Δt − (1 − θ₂)vₙ)/θ₂, Zhang et al. Eq 9; without, the step's own rate Δu/Δt, or at rest) and the mesh moved by Δu
+function accept_step!(B::Body{T2}, Δu, ϵ, τ, ϵp, J, dynamic, Δt) where {T2}
+    copyto!(B.ϵ, ϵ); copyto!(B.τ, τ); copyto!(B.ϵp, ϵp); copyto!(B.J, J)
+    if dynamic !== nothing
         θ₂, dt = dynamic.θ₂, dynamic.Δt
         for n ∈ eachindex(B.v)
             B.v[n] = ((Δu[n] / dt - (one(T2) - θ₂) * dynamic.v[n]) / θ₂) .* .!B.fixed[n]
         end
-    else                                                     # no inertia: the step's own rate, Δu/Δt, or at rest
+    else
         quasistatic_velocity!(B, Δu, Δt)
     end
     B.mesh.x .+= Δu
     straighten!(B.mesh)
     B.u      .+= Δu
-    return it, true, outer
+    return B
 end
 
 """

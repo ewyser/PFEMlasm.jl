@@ -77,7 +77,7 @@ function th_residual!(rp::AbstractVector{T2}, rT::AbstractVector{T2}, mesh::TriM
     return rp, rT
 end
 
-# the water's Jacobi diagonal and Gershgorin bound (as `darcy_operator`) with the storage n S_l/K_w and the ice's
+# the water's Jacobi diagonal and Gershgorin bound (as `flow_operator`) with the storage n S_l/K_w and the ice's
 # conductivity, the larger of its values at the temperature `T` and at the step's start `Tn` (a stated choice: a
 # larger Jacobi diagonal is only slower, a smaller one diverges): the conductivity changes 10⁶-fold across the
 # freezing range, so the operator is evaluated again at every iterate (`thermo_flow!`)

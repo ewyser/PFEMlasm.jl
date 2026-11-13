@@ -345,7 +345,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     conductivity grows ~1000× as the soil wets); rebuilt at the iterate (`dyrel2!`'s `p_update`, every iteration: every
     10 was too late), the pore pressure then ran away where the soil dried (to −1e9 Pa: the moisture capacity and
     conductivity vanish, so did the diagonal) and inverted elements through Bishop's stress; fixed by never letting the
-    diagonal fall below its step-start value (`hydro_operator(…; floor)`). Hidano's slope: ~4–6k DR iterations, ~20 s
+    diagonal fall below its step-start value (`flow_operator(…; floor)`). Hidano's slope: ~4–6k DR iterations, ~20 s
     per 10 s step (h = 0.02 m, 593 T7). **Stopped (2026-11-11), status and options in `docs/unsaturated/README.md`:**
     Hidano's slope runs to 340 s, then one crest-surface element (c = 0) reaches the cone's apex as the wetted zone
     below swells, a vertex loses all stiffness and the relaxation drifts unconverged; options: a small cohesion as a

@@ -362,7 +362,7 @@ function heat_content(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, th::Thermal{T2}, T
 end
 
 # the Jacobi diagonal of the energy balance (the capacity, the conductivity, the convection) and a Gershgorin bound on
-# its largest eigenvalue once preconditioned, free vertices; as `darcy_operator`. The capacity is lumped, each vertex's
+# its largest eigenvalue once preconditioned, free vertices; as `flow_operator`. The capacity is lumped, each vertex's
 # C_m + ρ_c L_f n s, s the freezing curve's steepest slope anywhere (`peak_slope`), a stated choice: the latent heat's
 # secant is at most that whatever path the iterate takes. The slope at the iterate, or the steepest between the
 # step's start and the iterate (refreshed every 10 iterations), let DR overshoot and diverge when the iterate crossed
@@ -637,29 +637,10 @@ function solve_thermo!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2
     relax_heat!(T, (r, x) -> heat_residual!(r, mesh, geo, th, x, Tn, Δt; work=hwork), rT,     # the predictor, to the
                 x -> heat_operator(mesh, geo, th, x, Δt; Tn); tol=T2(tol), itmax, ncheck, nf=nT)  # step's scale: a later
                                                                   # Powell–Hestenes iteration starts converged
-    nn = length(Δu)
-    nf = external_norm(B, geo, g; force)
-    nf = max(nf, thermal_force(B, geo, th, T, Tn))
-    if dynamic !== nothing                                    # the inertia of vₙ: at Δu = 0 (as solve!; in a static step
-        resu!(ru, zero(Δu), T)                                # it is the last step's round-off, no scale)
-        nf = max(nf, sqrt(sum(y -> sum(abs2, y), ru)))
-    end
-    if iszero(nf)                                             # loaded only by held displacements (as solve!)
-        resu!(ru, [Δu[n] .* B.fixed[n] for n ∈ 1:nn], T)
-        nf = sqrt(sum(y -> sum(abs2, y), ru))
-    end
-    iszero(nf) && (nf = one(T2))
-    dg, rs = stiffness_estimate(B, geo; γ=mixed === nothing ? Inf : mixed.γ, dynamic)
-    λg     = maximum(n -> maximum(rs[n] ./ dg[n]), 1:nn)
-    h      = sqrt(sum(geo.dΩ) / size(geo.dΩ, 2))
-    rmax   = T2(Inf)
-    if isfinite(diverge)
-        resu!(ru, Δu, T)
-        rmax = T2(diverge) * sqrt(sum(y -> sum(abs2, y), ru))
-    end
-    stop   = x -> (diverged[] = sqrt(sum(y -> sum(abs2, y), ru)) > rmax; inverted[] || diverged[])
-    v      = λstart !== nothing && length(λstart) == nn ? λstart : power_start(SVector{2,T2}, nn)
-    λu     = x -> λmax_estimate(λg, power_λmax(x, (r, y) -> resu!(r, y, T), dg, h; start=v), T2(λmax_safety))
+    momentum! = (r, x) -> resu!(r, x, T)                         # the momentum at the predicted temperature
+    nf = max(external_norm(B, geo, g; force), thermal_force(B, geo, th, T, Tn))
+    dg, nf, λu, stop = displacement_setup(B, geo, Δu, momentum!, ru, nf; mixed, dynamic, λstart, λmax_safety, diverge,
+                                          diverged, inverted)
     dgT, λT = heat_operator(mesh, geo, th, T, Δt; Tn)
     function λT_update(x)
         d, λ = heat_operator(mesh, geo, th, x, Δt; Tn)

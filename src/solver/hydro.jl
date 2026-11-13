@@ -113,9 +113,12 @@ function darcy_residual!(r::AbstractVector{T2}, mesh::TriMesh, geo::Geometry{T2,
 end
 
 # the Jacobi diagonal of the (linear, symmetric) flow operator and a Gershgorin bound on its largest eigenvalue once
-# preconditioned: the sum of the element matrices' absolute values over the diagonal (an upper bound), free vertices;
-# unsaturated, linearised at the pore pressure `pw` (the step's start: the moisture capacity, the conductivity)
-function darcy_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, Δt::T2, pw) where {T2,NN,NQ}
+# preconditioned: the sum of the element matrices' absolute values over the diagonal (an upper bound), free vertices.
+# Storage n/Kw and the flow; unsaturated, n (Sw/Kw + dSw/dpw) and the flow's kr, linearised at the pore pressure `pw`
+# (the step's start). With the skeleton's moduli `cmp` (coupled, `consolidate!`) its storage Sw²/K is added, and with
+# `floor` the diagonal never falls below it
+function flow_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, Δt::T2, pw; cmp=nothing,
+                       floor=nothing) where {T2,NN,NQ}
     W  = p1_weights(Val(NN), T2)
     s  = isinf(d.Kw) ? zero(T2) : one(T2) / d.Kw
     dg = zeros(T2, mesh.nv)
@@ -127,7 +130,9 @@ function darcy_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, Δ
             Nh, Gh = W * geo.N[q], W * geo.∇N[q, e]
             Sw, C  = saturation(d.retention, dot(Nh, P)), moisture_capacity(d.retention, dot(Nh, P))
             λ = d.k[q, e] / (d.ρw * T2(G0)) * relative_conductivity(d.retention, Sw)
-            A += (d.n[q, e] * (Sw * s + C) * Nh * Nh' + Δt * λ * Gh * Gh') * geo.dΩ[q, e]
+            S  = d.n[q, e] * (Sw * s + C)
+            cmp === nothing || (S += Sw^2 / cmp[q, e].Kc)
+            A += (S * Nh * Nh' + Δt * λ * Gh * Gh') * geo.dΩ[q, e]
         end
         for a ∈ 1:3
             i = mesh.e2n[a, e]
@@ -135,6 +140,7 @@ function darcy_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, Δ
             rs[i] += sum(abs, A[a, :])
         end
     end
+    floor === nothing || (dg .= max.(dg, floor))
     return jacobi_bound!(dg, rs, d.drained)
 end
 
@@ -165,7 +171,7 @@ function darcy!(pw::Vector{T2}, mesh::TriMesh{T2}, d::Darcy{T2}; t_end::Real, Δ
         pwn = copy(pw)
         r   = similar(pw)
         res! = (r, x) -> darcy_residual!(r, mesh, geo, d, x, pwn, dt, g)
-        dg, λmax = darcy_operator(mesh, geo, d, dt, pw)
+        dg, λmax = flow_operator(mesh, geo, d, dt, pw)
         res!(r, pw)
         nf  = sqrt(sum(abs2, r))
         iszero(nf) && (nf = one(T2))
@@ -239,32 +245,6 @@ function hydro_residual!(r::AbstractVector{T2}, B, geo::Geometry{T2,NN,NQ}, d::D
     return r
 end
 
-# the pore pressure's Jacobi diagonal and Gershgorin bound: storage n/Kw plus the skeleton's 1/K, and the flow;
-# unsaturated, n (Sw/Kw + dSw/dpw) + Sw²/K and the flow's kr, linearised at `pw` (the step's start)
-function hydro_operator(B, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, Δt::T2, pw; floor=nothing) where {T2,NN,NQ}
-    mesh = B.mesh
-    W  = p1_weights(Val(NN), T2)
-    s  = isinf(d.Kw) ? zero(T2) : one(T2) / d.Kw
-    dg = zeros(T2, mesh.nv)
-    rs = zeros(T2, mesh.nv)
-    for e ∈ axes(mesh.e2n, 2)
-        A = zero(SMatrix{3,3,T2})
-        P = SVector{3,T2}(pw[mesh.e2n[1, e]], pw[mesh.e2n[2, e]], pw[mesh.e2n[3, e]])
-        for q ∈ 1:NQ
-            Nh, Gh = W * geo.N[q], W * geo.∇N[q, e]
-            Sw, C  = saturation(d.retention, dot(Nh, P)), moisture_capacity(d.retention, dot(Nh, P))
-            λ = d.k[q, e] / (d.ρw * T2(G0)) * relative_conductivity(d.retention, Sw)
-            A += ((d.n[q, e] * (Sw * s + C) + Sw^2 / B.cmp[q, e].Kc) * Nh * Nh' + Δt * λ * Gh * Gh') * geo.dΩ[q, e]
-        end
-        for a ∈ 1:3
-            i = mesh.e2n[a, e]
-            dg[i] += A[a, a]
-            rs[i] += sum(abs, A[a, :])
-        end
-    end
-    floor === nothing || (dg .= max.(dg, floor))
-    return jacobi_bound!(dg, rs, d.drained)
-end
 # one field's damping from the Rayleigh quotient of its last update (dyrel!'s, per field)
 function field_damping(a::T2, p, r, r₀, dg, Δτ::T2, c_damp::T2) where {T2}
     num, den = zero(T2), zero(T2)
@@ -488,7 +468,7 @@ function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, for
                                        retention=ret)
         res!  = (ru, rp, u, p) -> (resu!(ru, u, p); hydro_residual!(rp, B, geo, d, mx, J, p, pwn, B.J, dt, g))
         dgu, _  = stiffness_estimate(B, geo; γ=γm, dynamic=dyn)
-        dgp, λp = hydro_operator(B, geo, d, dt, pwn)
+        dgp, λp = flow_operator(B.mesh, geo, d, dt, pwn; B.cmp)
         h    = sqrt(sum(geo.dΩ) / size(geo.dΩ, 2))
         v    = power_start(SVector{2,T2}, length(Δu))
         λu   = u -> T2(1.2) * power_λmax(u, (r, y) -> resu!(r, y, x), dgu, h; start=v)
@@ -502,7 +482,7 @@ function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, for
                                                              # the load can cause, ‖f‖ h/M [m²] (a stated choice)
             dgp₀ = copy(dgp)                                 # unsaturated: the diagonal at the iterate, never below
             it += dyrel2!(Δu, x, res!, ru, rp, dgu, dgp, λu(Δu), λp, nu, np; tol=T2(tol), itmax, λu_update=λu,
-                          p_update=ret isa Saturated ? nothing : (p -> hydro_operator(B, geo, d, dt, p; floor=dgp₀)))
+                          p_update=ret isa Saturated ? nothing : (p -> flow_operator(B.mesh, geo, d, dt, p; B.cmp, floor=dgp₀)))
             res!(ru, rp, Δu, x)                              # the converged iterate's trial pressures
             outer += 1
             rc = continuity_error(B, geo, mx)
@@ -511,17 +491,7 @@ function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, for
             outer ≥ outer_max && (@warn "consolidate!: max|r_c| = $rc after $outer_max outer iterations"; break)
         end
         ret isa Saturated || gain_water!(B, geo, d, pwn, x, J)  # the mixture's density: the water the step gained
-        copyto!(B.ϵ, ϵ); copyto!(B.τ, τ); copyto!(B.ϵp, ϵp); copyto!(B.J, J)
-        if dyn !== nothing                                   # vₙ₊₁ = (Δu/Δt − (1 − θ₂)vₙ)/θ₂ (Zhang et al. Eq 9)
-            for n ∈ eachindex(B.v)
-                B.v[n] = ((Δu[n] / dt - (one(T2) - dyn.θ₂) * dyn.v[n]) / dyn.θ₂) .* .!B.fixed[n]
-            end
-        else                                                 # quasi-static: the step's rate (relax!'s rule)
-            quasistatic_velocity!(B, Δu, dt)
-        end
-        B.mesh.x .+= Δu
-        straighten!(B.mesh)
-        B.u .+= Δu
+        accept_step!(B, Δu, ϵ, τ, ϵp, J, dyn, dt)
         B.pw .= x
         t += dt
         push!(its, it)

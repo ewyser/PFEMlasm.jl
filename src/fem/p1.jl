@@ -34,3 +34,19 @@ end
 @inline function point_value(x, e2n, geo::Geometry{T2,NN}, e, q) where {T2,NN}
     return dot(p1_weights(Val(NN), T2) * geo.N[q], corners(x, e2n, e))
 end
+
+# a vertex field's held values (its Dirichlet condition): `x[i] = value[i]` where `held[i]`
+function hold!(x, held, value)
+    for i ∈ eachindex(x)
+        held[i] && (x[i] = value[i])
+    end
+    return x
+end
+
+# a vertex field's residual with nothing at the held vertices
+function release!(r, held)
+    for i ∈ eachindex(r)
+        held[i] && (r[i] = zero(eltype(r)))
+    end
+    return r
+end

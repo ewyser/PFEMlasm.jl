@@ -69,9 +69,7 @@ function th_residual!(rp::AbstractVector{T2}, rT::AbstractVector{T2}, mesh::TriM
         end
     end
     if !keep_held
-        for i ∈ eachindex(rp)
-            d.drained[i] && (rp[i] = zero(T2))
-        end
+        release!(rp, d.drained)
     end
     heat_residual!(rT, mesh, geo, th, T, Tn, Δt; source=src, work)
     return rp, rT
@@ -192,10 +190,8 @@ function thermo_flow!(T::Vector{T2}, pw::Vector{T2}, mesh::TriMesh{T2}, th::Ther
     while time_left(t, t_end, Δt)
         dt  = min(T2(Δt), T2(t_end) - t)
         Tn, pwn = copy(T), copy(pw)
-        for i ∈ 1:nv
-            th.held[i] && (T[i] = th.Tb[i])
-            d.drained[i] && (pw[i] = d.held[i])
-        end
+        hold!(T, th.held, th.Tb)
+        hold!(pw, d.drained, d.held)
         res! = (rp, rT, p, x) -> th_residual!(rp, rT, mesh, geo, d, th, Ω, p, x, pwn, Tn, dt, g; src, work)
         res!(rp, rT, pw, T)
         np = th_flow_scale(rp, mesh, geo, d, th, Ω, pw, T, dt, g)

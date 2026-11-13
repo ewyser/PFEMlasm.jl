@@ -87,9 +87,7 @@ function darcy_residual!(r::AbstractVector{T2}, mesh::TriMesh, geo::Geometry{T2,
             r[v[a]] -= re[a]
         end
     end
-    for i ∈ eachindex(r)
-        d.drained[i] && (r[i] = zero(T2))
-    end
+    release!(r, d.drained)
     return r
 end
 
@@ -143,9 +141,7 @@ function darcy!(pw::Vector{T2}, mesh::TriMesh{T2}, d::Darcy{T2}; t_end::Real, Δ
     g   = SVector{2,T2}(g)
     its = Int[]
     t   = zero(T2)
-    for i ∈ eachindex(pw)
-        d.drained[i] && (pw[i] = d.held[i])
-    end
+    hold!(pw, d.drained, d.held)
     bar = progress_bar("darcy!", progress)
     while time_left(t, t_end, Δt)
         dt  = min(T2(Δt), T2(t_end) - t)
@@ -218,9 +214,7 @@ function hydro_residual!(r::AbstractVector{T2}, B, geo::Geometry{T2,NN,NQ}, d::D
             r[mesh.e2n[a, e]] += re[a]
         end
     end
-    for i ∈ eachindex(r)
-        d.drained[i] && (r[i] = zero(T2))
-    end
+    release!(r, d.drained)
     return r
 end
 
@@ -287,7 +281,7 @@ struct PorePressure{T2,D}
     λ   ::T2
 end
 function PorePressure(B::Body{T2}, geo, d::Darcy{T2}, Δt::Real) where {T2}
-    pwn = [d.drained[i] ? d.held[i] : B.pw[i] for i ∈ eachindex(B.pw)]
+    pwn = hold!(copy(B.pw), d.drained, d.held)
     dg, λ = flow_operator(B.mesh, geo, d, T2(Δt), pwn; B.cmp)
     return PorePressure(d, pwn, copy(pwn), T2(Δt), dg, λ)
 end

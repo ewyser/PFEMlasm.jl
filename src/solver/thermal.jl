@@ -337,9 +337,7 @@ function heat_residual!(r::AbstractVector{T2}, mesh::TriMesh, geo::Geometry{T2,N
         r[a] += Δt * th.h[k] * L / 2 * (th.Ta[k] - T[a])
         r[b] += Δt * th.h[k] * L / 2 * (th.Ta[k] - T[b])
     end
-    for i ∈ eachindex(r)
-        th.held[i] && (r[i] = zero(T2))
-    end
+    release!(r, th.held)
     return r
 end
 
@@ -433,9 +431,7 @@ function heat!(T::Vector{T2}, mesh::TriMesh{T2}, th::Thermal{T2}; t_end::Real, �
     while time_left(t, t_end, Δt)
         dt   = min(T2(Δt), T2(t_end) - t)
         Tn   = copy(T)
-        for i ∈ eachindex(T)
-            th.held[i] && (T[i] = th.Tb[i])
-        end
+        hold!(T, th.held, th.Tb)
         r    = similar(T)
         work = Vector{SVector{3,T2}}(undef, size(mesh.e2n, 2))
         res! = (r, x) -> heat_residual!(r, mesh, geo, th, x, Tn, dt; work)
@@ -562,7 +558,7 @@ struct Temperature{T2,TH}
 end
 function Temperature(B, th::Thermal{T2}, Δt::Real) where {T2}
     length(th.held) == B.mesh.nv || throw(ArgumentError("the Thermal's mesh has $(length(th.held)) vertices, the body $(B.mesh.nv)"))
-    T = [th.held[i] ? th.Tb[i] : B.T[i] for i ∈ eachindex(B.T)]
+    T = hold!(copy(B.T), th.held, th.Tb)
     return Temperature(th, T, copy(B.T), T2(Δt), zeros(T2, size(B.J)))
 end
 

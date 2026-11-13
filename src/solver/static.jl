@@ -629,12 +629,16 @@ function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2}, g::S
         return inverted[] || diverged[]
     end
     v      = λstart !== nothing && length(λstart) == nn ? λstart : power_start(SVector{2,T2}, nn)
-    function λnow(x)                                         # the bound at rest unless the measure proves it wrong:
-        λp = power_λmax(x, res!, dg, h; start=v)             # a power iteration is a lower bound of λmax
-        return λp > λg ? T2(λmax_safety) * λp : min(λg, T2(λmax_safety) * λp)
-    end
+    λnow   = x -> λmax_estimate(λg, power_λmax(x, res!, dg, h; start=v), T2(λmax_safety))
     return dyrel!(Δu, res!, r, dg, λnow(Δu), nf; tol=T2(tol), itmax, c_cfl=T2(c_cfl), c_damp=T2(c_damp), ncheck,
                   name="solve!", λmax_update=λnow, nλ, stop)
+end
+
+# the pseudo-time step's λmax: the Gershgorin bound at rest `λg`, or `safety` times the power iteration's `λp` where that
+# is smaller; where the measure exceeds the bound (a power iteration is a lower bound of λmax), the bound is wrong
+# (Hencky's tangent under strong compression) and `safety · λp` is used
+function λmax_estimate(λg::T2, λp::T2, safety::T2) where {T2}
+    return λp > λg ? safety * λp : min(λg, safety * λp)
 end
 
 # ‖fᵉˣᵗ‖ over the free components, the residual's scale
@@ -650,6 +654,18 @@ function external_norm(B::Body{T2}, geo::Geometry{T2,NN,NQ}, g::SVector{2,T2}; f
     return sqrt(sum(n -> sum(abs2, f[n] .* .!B.fixed[n]), eachindex(f)))
 end
 
+# the Powell–Hestenes loop's continuity error `max|Π(pₜ − π)/K|`, at the pressure unknown `π` before its update (not
+# `(pₜ − p*)/K = (pₜ − π)/(K + γ)`, which a large `γ` hides)
+function continuity_error(B::Body{T2}, geo::Geometry, mx) where {T2}
+    rc = zero(T2)
+    NQ = size(mx.π, 1)
+    for e ∈ axes(mx.π, 2)
+        c  = project_p1(geo, e, ntuple(q -> (mx.pt[q, e] - mx.π[q, e]) / B.cmp[q, e].Kc, Val(NQ)))
+        rc = max(rc, maximum(abs, c))
+    end
+    return rc
+end
+
 """
     relax!(B, g; mixed=false, γ=nothing, tol_c=1e-9, outer_max=200, kwargs...) -> (iterations, accepted, outer)
 
@@ -663,7 +679,7 @@ pressure `π`, linear in each element, is an unknown, in Popov et al.'s trial-pr
 it, so Drucker–Prager as well as von Mises), starting from the step's start; Powell–Hestenes iterations around the DR
 solve (Duretz et al. 2026, Algorithm 1; Popov et al. use Newton iterations instead): `solve!` the displacement at `π`,
 then `π ← p*`,
-until the projected continuity residual `max|Π(pₜ − p*)/K| < tol_c` (Popov et al.'s Eq 34 in weak form, Eq 62).
+until the projected continuity residual `max|Π(pₜ − π)/K| < tol_c` (`continuity_error`) (Popov et al.'s Eq 34 in weak form, Eq 62).
 With `dynamic` (a `Dynamic`), one implicit time step (`residual!`), and `B.v` updated (Zhang et al. 2013, Eq 9).
 Without it, `B.v` is the step's own rate, `Δu/Δt` (`Δt`, a quasi-static step in time: backward Euler), or zero (no
 `Δt`, a load step: an equilibrium at rest); a stated choice, so that no velocity of an earlier dynamic step outlives
@@ -707,12 +723,7 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, to
                   heat=hs === nothing ? nothing : (; hs.th, hs.T, hs.Tn, hs.wp))   # the state of Δu
         outer += 1
         mixed || break
-        rc  = zero(T2)
-        NQ  = size(mx.π, 1)
-        for e ∈ axes(mx.π, 2)
-            c  = project_p1(geo, e, ntuple(q -> (mx.pt[q, e] - mx.ps[q, e]) / B.cmp[q, e].Kc, Val(NQ)))
-            rc = max(rc, maximum(abs, c))
-        end
+        rc  = continuity_error(B, geo, mx)
         copyto!(mx.π, mx.ps)
         rc < tol_c && break
         outer ≥ outer_max && (@warn "relax!: max|r_c| = $rc after $outer_max outer iterations"; break)

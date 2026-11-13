@@ -659,7 +659,7 @@ function solve_thermo!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2
     end
     stop   = x -> (diverged[] = sqrt(sum(y -> sum(abs2, y), ru)) > rmax; inverted[] || diverged[])
     v      = λstart !== nothing && length(λstart) == nn ? λstart : power_start(SVector{2,T2}, nn)
-    λu     = x -> min(λg, T2(λmax_safety) * power_λmax(x, (r, y) -> resu!(r, y, T), dg, h; start=v))
+    λu     = x -> λmax_estimate(λg, power_λmax(x, (r, y) -> resu!(r, y, T), dg, h; start=v), T2(λmax_safety))
     dgT, λT = heat_operator(mesh, geo, th, T, Δt; Tn)
     function λT_update(x)
         d, λ = heat_operator(mesh, geo, th, x, Δt; Tn)

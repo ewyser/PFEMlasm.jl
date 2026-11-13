@@ -505,12 +505,7 @@ function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, for
                           p_update=ret isa Saturated ? nothing : (p -> hydro_operator(B, geo, d, dt, p; floor=dgp₀)))
             res!(ru, rp, Δu, x)                              # the converged iterate's trial pressures
             outer += 1
-            rc = zero(T2)                                    # the continuity error Π(pₜ − π)/K, before the update: not
-            NQ = size(mx.π, 1)                               # (pₜ − p*)/K = (pₜ − π)/(K + γ), which a large γ hides
-            for e ∈ axes(mx.π, 2)
-                c  = project_p1(geo, e, ntuple(q -> (mx.pt[q, e] - mx.π[q, e]) / B.cmp[q, e].Kc, Val(NQ)))
-                rc = max(rc, maximum(abs, c))
-            end
+            rc = continuity_error(B, geo, mx)
             copyto!(mx.π, mx.ps)
             rc < tol_c && break
             outer ≥ outer_max && (@warn "consolidate!: max|r_c| = $rc after $outer_max outer iterations"; break)

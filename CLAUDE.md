@@ -99,7 +99,8 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   volume change cancels), so Drucker–Prager works as well as von Mises (they found it more robust than the "true
   pressure" scheme). Powell–Hestenes around the DR (Duretz et al. 2026, Algorithm 1; Popov et al. use Newton),
   `π ← p*`; the update is local (a 3 × 3 solve per element), no global pressure solve. Converges when
-  `max|Π(pₜ − p*)/K| < tol_c` (1e-9). `γ = 10 G_max` by default, a stated choice (Duretz: 15 × the mean viscosity). For von Mises it is the earlier scheme (pressure replaced
+  `max|Π(pₜ − π)/K| < tol_c` (1e-9; `continuity_error`, shared with `consolidate!`: `(pₜ − p*)/K = (pₜ − π)/(K + γ)`,
+  which `relax!` tested until 2026-11-13, hides the error for a large γ). `γ = 10 G_max` by default, a stated choice (Duretz: 15 × the mean viscosity). For von Mises it is the earlier scheme (pressure replaced
   after the return map) but for the strain a yielding point stores: the return map now rebuilds it from `p*` (changes of
   up to 6% in `ϵ.vol` at yielding points after one step; the stress and displacements to round-off).
   - **Reference: Popov, Berlie & Kaus (2025), GMD 18:7035** (`../refs/PFEM/gmd-18-7035-2025.pdf`), the Crouzeix–Raviart
@@ -384,7 +385,8 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     `heat_scale`**: the step's start residual, at least the heat of 1 K over the free vertices (stated; with the start
     residual alone, one daily step of the footing stalled at 2e-9 against 1e-9 and ran to the 1e6 cap: 1,858 → 408 s,
     results within 8e-5 K). `solve_thermo!` uses the same scale.
-  - **Monolithic step (`solve_thermo!`).** `dyrel2!` on `(Δu, T)`: the momentum with the thermal strain, cemented
+  - **Monolithic step (`solve_thermo!`).** Its λmax follows `solve!`'s rule (`λmax_estimate`: the measure where it
+    exceeds the bound at rest; until 2026-11-13 it kept the bound). `dyrel2!` on `(Δu, T)`: the momentum with the thermal strain, cemented
     strength and plastic work; the energy balance with `χ wᵖ`. Start: a heat-only predictor to the step's scale.
     Scales (stated): mechanics `max(‖fᵉˣᵗ‖, ‖∫3KβΔT∇N‖ unassembled, inertia at Δu = 0 in a dynamic step)`, else the
     held values' force; temperature `max(‖r(start)‖, ‖Σ C N̂ dΩ‖·1 K)`. **Two traps found:** the residual at Δu = 0

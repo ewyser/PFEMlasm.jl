@@ -851,12 +851,16 @@ nothing fixed. No S1. Open, by severity:
 **Report, the method:** `docs/report/pfem/report.tex` (`report.pdf` beside it; `latexmk -lualatex -outdir=build`), the
 numerical implementation: Part I the continuum theory, Part II the numerical methods (with §"The variables: solved,
 stored and derived": every variable's symbol, code name, location on the element, lifetime and role, the pressures, and
-what an M, TM and HM step reads and writes; asked for by the user, who found the pressure and the displacement missing
+what a step reads and writes with M, T and H; asked for by the user, who found the pressure and the displacement missing
 from the data description: keep it complete when a variable is added), Part III the implementation (the
 packages' layers, the data model, `run_case`'s pipeline, a step, the unknowns and the N-field kernel, the drawing window's view/glue/state, its pages and
 catalog, as TikZ diagrams in one notation; update them when the structure changes), each scheme traced to its paper, stated choices marked,
-and the verification and validation with figures (copied into `fig/`, from `test/validation/*/out/`, `test/figures/`
-and `dump/`). Update it when a method changes.
+and the validation: every case file, coarse, grouped by physics (M; H and M + H; T; T + H; M + T), each group a table
+with the literature's values and PFEMlasm's side by side and a figure per case (`fig/cases/`, from
+`test/validation/cases/`), then the comparisons without a case file, listed with their references (the user asked for
+the fine-resolution results of the old "Comparisons" section to be removed). Physics combinations are written M + T,
+M + H, T + H in the report (the user: "TM or HM are confusing"; THM stays); the code's `"TM"`/`"HM"`/`"TH"` are to be
+renamed with the Body/Problem restructure. Update it when a method changes.
 
 **Report:** `docs/report/elastic/report.tex` (LaTeX, `latexmk -pdf -outdir=build`; `build/` ignored), the elastic
 results with 7 figures. Its data and figures are reproducible: `dump/results/run.jl` (every case, one session, ~10 min

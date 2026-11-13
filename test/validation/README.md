@@ -44,7 +44,7 @@ julia -t 4 --project=test/validation test/validation/cases/run.jl [names…]    
 julia --project=test/validation test/validation/cases/plot.jl [names…]
 ```
 
-The results and figures are the report's section "Every case file, coarse" (`docs/report/pfem/`, figures copied into
+The results and figures are the report's section "Validation" (`docs/report/pfem/`, figures copied into
 `fig/cases/`).
 
 ## Mechanics (`mechanics/`)

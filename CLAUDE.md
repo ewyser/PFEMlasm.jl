@@ -303,9 +303,11 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
       26.7 against 25.6, 16.8 against 17.2 at 0.5 s; P2 5.9 against 7.0 at 0.5 s; fields as their Figs 17, 18, 20.
       The top surface rises towards the free right side by 0.5 s (top 1.63 m at the axis, 1.79 m at the right, coarse
       case file), as in their Figs 17c and 20 read at 220 dpi (a low-resolution render had suggested the opposite);
-      unchanged by the mesh (case or structured), the law (Hencky or hypoelastic) or θ = 0.5. Open: suction down to
-      −14 kPa just below the drained top after 0.3 s, possibly the drained layer (√(c_v t) ≈ 2.6 cm) thinner than an
-      element (12.5 cm); a finer mesh would tell.
+      unchanged by the mesh (case or structured), the law (Hencky or hypoelastic) or θ = 0.5. Suction one element below
+      the drained top near the axis from ~0.2 s, growing to −14.2 kPa (h = 25 cm) and −15.1 kPa (h = 12.5 cm) at 0.5 s:
+      not the drained layer being thinner than an element (halving h barely changes it); unexplained, possibly the
+      top spreading as the block slumps (their colour scale starts at 0, so their figures cannot show it). At
+      h = 6.25 cm the case's run stops at 0.19 s (an element inverts; Δt = 2.5 ms).
       Their Fig 15 swaps P1 and P2 (P1 is the base).
     - **Not reproduced: the cyclic box** (`cyclic.jl`): matches their Fig 14 to t ≈ 0.3 s, then the DR stalls (45 min
       without a step, twice). The load is `40 sin(5π(t − 0.1))` kPa from 0.1 s, what Fig 14's phases imply (printed

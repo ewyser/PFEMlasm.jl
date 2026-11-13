@@ -94,7 +94,11 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   starting pressure) and `accept!`; `solve!(Δu, B, S, others...)` picks its method by the unknowns given; the
   relaxation of several fields together is `dyrel!(fields, res!)`, each field a `Relaxing` (iterate, residual,
   diagonal, scale, pseudo-time state) with its refresh rule (`Remeasure`, `Rebound`, `Rebuild`). `consolidate!` is a time
-  loop over `relax!` with a `PorePressure`. Every change so far digest-identical (`test/validation/digest.jl`).
+  loop over `relax!` with a `PorePressure`. Every change digest-identical (`test/validation/digest.jl`) but one:
+  every relaxation is `dyrel!(fields)` (the single-field `dyrel!` and `relax_heat!` removed, `0ff2e28`), and at a check
+  the damping comes from the update just made, before the spectrum's refresh (FEMTools.jl's order); results moved
+  within the tolerance (≤1.7e-11 displacement, ≤9.4e-10 temperature change, on the digest cases). A NaN in a heat
+  solve is now a `panic!`.
 - **Robustness:**
   - `residual!` flags an iterate that inverts a quadrature point (`det ΔF ≤ 0`, where Hencky has no log);
   - `relax!` refuses such a step, or one not converged within `itmax`;
@@ -395,7 +399,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     The DR diagonal takes the freezing curve's **peak slope** (`peak_slope`) for the latent capacity at every vertex
     (stated): the slope at the iterate, or the steepest between the step's start and the iterate refreshed every 10
     iterations, both let DR overshoot and diverge (a frozen block, 177 … 304 K); with the peak, 120–160 iterations per
-    step. `heat!`'s own DR loop (`relax_heat!`) refreshes the diagonal and damping every `ncheck` (10). **Its scale is
+    step. `heat!`'s field (`operator_field`, relaxed by `dyrel!`) refreshes its diagonal every `ncheck` (10). **Its scale is
     `heat_scale`**: the step's start residual, at least the heat of 1 K over the free vertices (stated; with the start
     residual alone, one daily step of the footing stalled at 2e-9 against 1e-9 and ran to the 1e6 cap: 1,858 → 408 s,
     results within 8e-5 K). The thermo-mechanical `solve!` uses the same scale.
@@ -463,7 +467,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     source, `s = −Δt ρ_l c_l q·∇T`, plain Galerkin as theirs (the cell Péclet number `ρ_l c_l |q| h/(2κ_m)` must stay
     below about 1: 0.45 at 9 %, h = 0.02 m; at h = 0.1 m, 2.3, TH2 overshot to 278.40 K, at 0.04 m to 278.17).
   - **Solve (`thermo_flow!`), per backward-Euler step:** the water with the temperature fixed (`dyrel!`, its operator
-    then fixed), then the energy with the pressure fixed (`relax_heat!`), repeated until both balance (block
+    then fixed), then the energy with the pressure fixed (`dyrel!` on `operator_field`), repeated until both balance (block
     Gauss–Seidel; converged, the monolithic solution). Relaxing both together (`dyrel!` on both, as the thermo-mechanical `solve!`) diverged
     in the first TH2 step, twice: first a held inlet's unbalanced first pressures (a flux ~1e4× the true one) convected
     heat wildly (a water predictor fixed that), then the ice: frozen soil's conductivity is 1e-6 of the thawed one, so

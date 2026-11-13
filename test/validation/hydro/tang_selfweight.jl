@@ -12,7 +12,7 @@ mode = get(ARGS, 2, "dynamic")
 E, ν, n0, ρs, ρw, k = 1.0e5, 0.3, 0.4, 2650.0, 1000.0, 1.0e-4
 K, G = get_elastic_moduli(E, ν)
 mesh = TriMesh(rectangle_triangles((2.0, 2.0), (16, 16))...; element=T7Element())
-B    = Body(mesh, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), (1 - n0) * ρs + n0 * ρw;
+B    = Body(mesh, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), (1 - n0) * ρs + n0 * ρw; unknowns=(:u, :pw),
             fixed=x -> SVector(x[1] < 1e-9, x[2] < 1e-9))
 X    = copy(B.mesh.x)
 drained = [x[2] > 2 - 1e-9 || x[1] > 2 - 1e-9 for x ∈ X[1:B.mesh.nv]]

@@ -44,7 +44,7 @@
         cv = k / (1000 * 9.81) * M
         series(ζ, T) = sum(2q / m * sin(m * ζ / H) * exp(-m^2 * T) for m ∈ (π * (2j + 1) / 2 for j ∈ 0:400))
         mesh = TriMesh(rectangle_triangles((1.0, H), (1, 10))...; element=T7Element())
-        Bt = Body(mesh, VonMises{Float64,2}(Gt, Kt, 0.0, 1e12, 1e12), 2000.0; fixed=x -> SVector(x[1] < 1e-9 || x[1] > 1 - 1e-9, x[2] < 1e-9))
+        Bt = Body(mesh, VonMises{Float64,2}(Gt, Kt, 0.0, 1e12, 1e12), 2000.0; unknowns=(:u, :pw), fixed=x -> SVector(x[1] < 1e-9 || x[1] > 1 - 1e-9, x[2] < 1e-9))
         F  = [x[2] > H - 1e-9 ? SVector(0.0, -q * (i ≤ Bt.mesh.nv ? 1 / 6 : 4 / 6)) : SVector(0.0, 0.0)
               for (i, x) ∈ enumerate(Bt.mesh.x)]                     # q on the top edge, consistent nodal forces
         d  = Darcy(Bt.mesh; n, k, Kw=Inf, drained=x -> x[2] > H - 1e-9)
@@ -75,7 +75,7 @@
         E, ν, n, q = 1.0e7, 0.2, 0.35, 1.0e3                         # dump/hydro/liu_dynamic.jl, to 0.1 s
         Kl, Gl = get_elastic_moduli(E, ν)
         Bl = Body(TriMesh(rectangle_triangles((2.0, 10.0), (2, 10))...; element=T7Element()),
-                  VonMises{Float64,2}(Gl, Kl, 0.0, 1e12, 1e12), (1 - n) * 2540 + n * 1000;
+                  VonMises{Float64,2}(Gl, Kl, 0.0, 1e12, 1e12), (1 - n) * 2540 + n * 1000; unknowns=(:u, :pw),
                   fixed=x -> SVector(x[1] < 1e-9 || x[1] > 2 - 1e-9 || x[2] < 1e-9, x[2] < 1e-9))
         top = [x[2] > 10 - 1e-9 for x ∈ Bl.mesh.x]
         F  = [top[i] ? SVector(0.0, -q * (i ≤ Bl.mesh.nv ? (Bl.mesh.x[i][1] ∈ (0.0, 2.0) ? 1 / 6 : 2 / 6) : 4 / 6)) : SVector(0.0, 0.0)
@@ -175,7 +175,7 @@
         E, ν, ρs, ρw, n0, k = 1.3e6, 0.4, 2000.0, 1000.0, 0.2975, 4.5e-6
         Ku, Gu = get_elastic_moduli(E, ν)
         mesh = TriMesh(rectangle_triangles((0.1, 1.0), (2, 5))...; element=T7Element())
-        B = Body(mesh, VonMises{Float64,2}(Gu, Ku, 0.0, 1e12, 1e12), (1 - n0) * ρs + n0 * ρw;
+        B = Body(mesh, VonMises{Float64,2}(Gu, Ku, 0.0, 1e12, 1e12), (1 - n0) * ρs + n0 * ρw; unknowns=(:u, :pw),
                  fixed=x -> SVector(x[1] < 1e-9 || x[1] > 0.1 - 1e-9 || x[2] < 1e-9, x[2] < 1e-9))
         nv = B.mesh.nv
         fluid(dr) = B -> (d = Darcy(B.mesh; n=n0, k, retention=m); d.drained .= dr; d)

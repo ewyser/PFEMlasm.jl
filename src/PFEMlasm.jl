@@ -30,7 +30,7 @@ end
 export LinearElement, QuadraticElement, ReferenceElement, ShapeFunctions, IntegrationPoints
 
 # solver
-for f ∈ ["progress.jl", "dyrel.jl", "retention.jl", "static.jl", "dynamic.jl", "hydro.jl", "thermal.jl", "thermohydro.jl"]
+for f ∈ ["progress.jl", "dyrel.jl", "retention.jl", "unknowns.jl", "static.jl", "dynamic.jl", "hydro.jl", "thermal.jl", "thermohydro.jl"]
     include(joinpath(@__DIR__, "solver", f))
 end
 

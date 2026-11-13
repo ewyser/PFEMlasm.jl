@@ -690,7 +690,9 @@ end
     get_stage_solvers() -> Dict
 
 What solves a stage, by the problem's physics (`case_physics`) and the stage's analysis: a function `(case, B, stage,
-t, ctx; kwargs...) -> (result, t)` advancing the body from time `t`. A pair not listed cannot run yet (`check_case`
+t, ctx; kwargs...) -> (result, t)` advancing the body from time `t`. Each sets the fields the stage solves for
+(`B.unknowns`): `(:u,)` for load steps and the mechanics, `(:u, :T)` with the temperature, `(:u, :pw)` for a
+consolidation, `(:T,)`, `(:pw,)`, `(:T, :pw)` through the rigid body. A pair not listed cannot run yet (`check_case`
 says so): the thermo-hydro-mechanical coupling, load steps with pore water, a static stage of heat or flow alone (no
 time, nothing evolves).
 """
@@ -715,6 +717,7 @@ end
 
 # static: the self-weight in load steps (load!)
 function stage_load(case, B, st, t, ctx; kwargs...)
+    B.unknowns = (:u,)
     its = load!(B; G=Float64(case_option(case, "G")), lstps=Int(stage_option(case, st, "lstps")), plastic=stage_plastic(case, st),
                 mixed=ctx.mixed, ctx.γ, ctx.remesh..., ctx.after, kwargs...)
     return its, t
@@ -723,6 +726,7 @@ end
 function stage_time(case, B, st, t, ctx; kwargs...)
     te, dt  = stage_time_span(case, st)
     thermal = case_option(case, "thermal.status") == "on" ? case_thermal(case) : nothing
+    B.unknowns = thermal === nothing ? (:u,) : (:u, :T)
     out = run!(B; t, t_end=t + te, Δt=dt, Δt_max=dt, G=Float64(case_option(case, "G")), plastic=stage_plastic(case, st),
                mixed=ctx.mixed, ctx.γ, ctx.remesh..., limit=:strain, β=0.05, ctx.after, thermal,
                inertia=stage_option(case, st, "analysis") == "dynamic", kwargs...)
@@ -730,6 +734,7 @@ function stage_time(case, B, st, t, ctx; kwargs...)
 end
 # in time, heat through the rigid body (heat!)
 function stage_heat(case, B, st, t, ctx; kwargs...)
+    B.unknowns = (:T,)
     te, dt = stage_time_span(case, st)
     after  = shifted(ctx.after, t)
     isnothing(after) || after(B, (; step=0, t=0.0))
@@ -738,6 +743,7 @@ function stage_heat(case, B, st, t, ctx; kwargs...)
 end
 # in time, pore water through the rigid body (darcy!)
 function stage_flow(case, B, st, t, ctx; kwargs...)
+    B.unknowns = (:pw,)
     te, dt = stage_time_span(case, st)
     after  = shifted(ctx.after, t)
     isnothing(after) || after(B, (; step=0, t=0.0))
@@ -747,6 +753,7 @@ function stage_flow(case, B, st, t, ctx; kwargs...)
 end
 # in time, heat and water through the rigid body together (thermo_flow!)
 function stage_thermo_flow(case, B, st, t, ctx; kwargs...)
+    B.unknowns = (:T, :pw)
     te, dt = stage_time_span(case, st)
     after  = shifted(ctx.after, t)
     isnothing(after) || after(B, (; step=0, t=0.0))
@@ -762,6 +769,7 @@ end
 # soft self-weight block (E = 100 kPa, dynamic, Kw = 2.2 GPa) reached 108 kPa at its base at 0.1 s (21 kPa theirs), then
 # NaN; the default is 10⁵ times larger there
 function stage_consolidation(case, B, st, t, ctx; kwargs...)
+    B.unknowns = (:u, :pw)
     te, dt = stage_time_span(case, st)
     its = consolidate!(B, case_fluid(case); t_end=te, Δt=dt, G=Float64(case_option(case, "G")),
                        ramp=Float64(stage_option(case, st, "ramp")), plastic=stage_plastic(case, st),

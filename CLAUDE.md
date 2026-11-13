@@ -88,13 +88,20 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     converged step, so it stays at the last accepted one (Juel §5.3: step 13 caught in 30 s, `J` finite).
 - **The step's structure** (branch `refactor-unknowns`, 2026-11-13; plan `~/.claude/plans/drifting-growing-simon.md`):
   a `Step` holds one load or time step's data (start configuration, gravity, forces, inertia, mixed pressure, plastic
-  flag, the trial state `residual!` writes); `relax!(B, g; unknowns, heat, …)` solves the displacement increment with
-  the unknowns besides it, a tuple of `Temperature` (`thermal.jl`) and `PorePressure` (`hydro.jl`), each with
+  flag, the trial state `residual!` writes); what a step solves is the body's list `B.unknowns` (`Unknowns`,
+  `src/solver/unknowns.jl`: names of the body's fields only, `:u`, `:T`, `:pw`, each once, checked also on
+  `B.unknowns = (:u, :T)`; asked for by the user: "a stricter implementation, where you cannot have a list with unknowns
+  that do not exist"); each stage of a case sets it from its physics (`stage_*` in `case.jl`), scripts by hand.
+  `relax!(B, g; thermal, fluid, …)` matches the list and the physics given exactly (`step_unknowns`: a field without its
+  physics, physics for a field not solved, no `:u`, `:T` with `:pw`, or no duration are `ArgumentError`s) and solves the
+  displacement increment with the unknowns besides it, a tuple of `Temperature` (`thermal.jl`) and `PorePressure` (`hydro.jl`), each with
   `coupling` (what the momentum's residual reads of it), `start_pressure!` (its part of the mixed formulation's
   starting pressure) and `accept!`; `solve!(Δu, B, S, others...)` picks its method by the unknowns given; the
   relaxation of several fields together is `dyrel!(fields, res!)`, each field a `Relaxing` (iterate, residual,
   diagonal, scale, pseudo-time state) with its refresh rule (`Remeasure`, `Rebound`, `Rebuild`). `consolidate!` is a time
-  loop over `relax!` with a `PorePressure`. Every change digest-identical (`test/validation/digest.jl`) but one:
+  loop over `relax!(…; fluid)` and requires `B.unknowns == (:u, :pw)`. The list says what is solved; the physics
+  (constants, conditions, per-point properties, rebuilt from the body each step) stays the stage's. Future (the user,
+  not now): the user picks the unknowns freely and the selection defines the problem type. Every change digest-identical (`test/validation/digest.jl`) but one:
   every relaxation is `dyrel!(fields)` (the single-field `dyrel!` and `relax_heat!` removed, `0ff2e28`), and at a check
   the damping comes from the update just made, before the spectrum's refresh (FEMTools.jl's order); results moved
   within the tolerance (≤1.7e-11 displacement, ≤9.4e-10 temperature change, on the digest cases). A NaN in a heat

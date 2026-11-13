@@ -142,7 +142,7 @@ at first; 1e6 before the first step), as `load!` does. Both numbers are stated c
 capped plastic slump (`dump/popov/`) once spent over 20 min (300k+ iterations) on one step, where accepted steps took ~30.
 
 With `thermal` (a `Thermal`, or a function of the body returning one, called at each step: a remeshed body needs its
-own), each step is thermo-mechanical (`relax!`'s `heat`: the temperature `B.T` relaxed with the displacement, the step's
+own), each step is thermo-mechanical (`relax!`'s `thermal`, `B.unknowns` solving `:T`: the temperature `B.T` relaxed with the displacement, the step's
 `Δt` its time step). Without `inertia`, the steps are quasi-static in time (`relax!` without inertia: a body heated or
 cooled slowly, its velocity zero), with the same step control.
 
@@ -200,11 +200,11 @@ function run!(B::Body{T2}; t_end::Real, Δt::Real, θ₁::Real=0.5, θ₂::Real=
         wall   = time()
         cap    = something(itmax, isempty(out.iterations) ? 1_000_000 : max(20_000, ceil(Int, stall * maximum(out.iterations))))
         F      = node_force(B)                               # the groups' forces, at their full value
-        heat   = thermal === nothing ? nothing : (; th=thermal isa Thermal ? thermal : thermal(B), Δt=dt)
+        th     = thermal === nothing || thermal isa Thermal ? thermal : thermal(B)
         it, ok = inertia ? step!(B, g, dt; θ₁, θ₂, admissible=ok_size, λstart=λv, tol, itmax=cap,
-                                 force=any(!iszero, F) ? F : nothing, heat, kwargs...) :
+                                 force=any(!iszero, F) ? F : nothing, thermal=th, kwargs...) :
                            relax!(B, g; admissible=ok_size, λstart=λv, tol, itmax=cap,
-                                  force=any(!iszero, F) ? F : nothing, heat, Δt=dt, kwargs...)
+                                  force=any(!iszero, F) ? F : nothing, thermal=th, Δt=dt, kwargs...)
         wall   = time() - wall
         if !ok
             adaptive || error("run!: step at t = $tn not accepted with Δt = $dt (fixed)")

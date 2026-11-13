@@ -308,4 +308,26 @@
         grow = F -> (F[1].r[1] = SVector(1.0 + 1e7 * abs(F[1].x[1][1]), 0.0); F[2].r[1] = 0.0)   # runs away
         @test_throws PanicError PFEMlasm.dyrel!(two(grow), grow; tol=1e-9, itmax=100)
     end
+
+    @testset "the unknowns: only the body's fields, given exactly with their physics" begin
+        @test Unknowns(:T, :u) == Unknowns(:u, :T) && :T ∈ Unknowns(:u, :T) && :pw ∉ Unknowns(:u, :T)
+        @test_throws ArgumentError Unknowns(:u, :Temp)                # not a field
+        @test_throws ArgumentError Unknowns(:u, :u)                   # twice
+        @test_throws ArgumentError Unknowns()                         # none
+        B  = Body(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...), vm, 1000.0; fixed=roll(1.0))
+        @test B.unknowns == Unknowns(:u)
+        @test_throws ArgumentError (B.unknowns = (:u, :p))            # assigned: checked too
+        th = Thermal(B.mesh; Cs=2.0e6, κs=2.0)
+        @test_throws ArgumentError relax!(B, SVector(0.0, -10.0); thermal=th, Δt=1.0)    # physics for a field not solved
+        B.unknowns = (:u, :T)
+        @test_throws ArgumentError relax!(B, SVector(0.0, -10.0); Δt=1.0)                # T solved, no thermal
+        @test_throws ArgumentError relax!(B, SVector(0.0, -10.0); thermal=th)            # no duration
+        B.unknowns = (:T,)
+        @test_throws ArgumentError relax!(B, SVector(0.0, -10.0); thermal=th, Δt=1.0)    # a step moves the body
+        B.unknowns = (:u, :T, :pw)
+        @test_throws ArgumentError relax!(B, SVector(0.0, -10.0); thermal=th, Δt=1.0,
+                                          fluid=Darcy(B.mesh; n=0.3, k=1e-6))            # THM: not solved
+        B7 = Body(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...; element=T7Element()), vm, 1000.0; fixed=roll(1.0))
+        @test_throws ArgumentError consolidate!(B7, Darcy(B7.mesh; n=0.3, k=1e-6); t_end=1.0, Δt=1.0)   # (:u,) only
+    end
 end

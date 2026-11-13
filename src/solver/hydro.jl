@@ -260,7 +260,7 @@ end
 """
     PorePressure(B, geo, d, Δt)
 
-The pore pressure as an unknown of a consolidation step of the body `B` (`relax!`'s `unknowns`), relaxed with the
+The pore pressure as an unknown of a consolidation step of the body `B` (`B.unknowns` with `:pw`, built by `relax!` from its `fluid`), relaxed with the
 displacement increment (`solve!(Δu, B, S, p)`) and accepted into `B.pw` with it.
 
 # Fields
@@ -342,7 +342,8 @@ end
     consolidate!(B, fluid; t_end, Δt, G=0, force=nothing, ramp=0, load=nothing, dynamic=false, θ₁=0.6, θ₂=0.6,
                  plastic=false, γ=nothing, tol=1e-9, tol_c=1e-9, outer_max=200, itmax=1_000_000, after=nothing, progress=show_progress()) -> Vector{Int}
 
-Quasi-static consolidation of the saturated body `B` (a mixed element, `T7Element` or `T7StraightElement`) with its
+Quasi-static consolidation of the saturated body `B` (a mixed element, `T7Element` or `T7StraightElement`; `B.unknowns`
+solving `:u` and `:pw`) with its
 pore fluid `fluid` (a `Darcy`, or a function of the body returning one, called at each step: the porosity follows the
 volume change, a remeshed body needs its own), its pore pressure `B.pw` [Pa] on the vertices, from time 0 to `t_end`
 in steps of `Δt`, each by backward Euler. Three fields, as Duretz et al. (2026, §7.2): the displacement, the total pressure (the mixed
@@ -376,6 +377,8 @@ function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, for
                       itmax::Int=1_000_000, after=nothing, progress::Bool=show_progress()) where {T2}
     has_pressure(B.mesh.element) ||
         throw(ArgumentError("consolidate!: the total pressure needs a mixed element (T7Element, T7StraightElement), not $(B.mesh.element)"))
+    B.unknowns == Unknowns(:u, :pw) ||
+        throw(ArgumentError("consolidate!: B.unknowns = $(B.unknowns), a consolidation solves (:u, :pw)"))
     F   = something(force, node_force(B))
     its = Int[]
     t   = zero(T2)
@@ -389,17 +392,16 @@ function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, for
         fg   = ramp > 0 ? min((t + dt) / T2(ramp), one(T2)) : one(T2)
         f    = load !== nothing ? T2(load(t + dt)) : fg
         g    = SVector(zero(T2), -T2(G) * fg)
-        geo  = Geometry(B.mesh)
-        p    = PorePressure(B, geo, d, dt)
         dyn  = nothing
         if dynamic                                           # the step's start: velocities, the total internal force
-            fₙ = zeros(SVector{2,T2}, length(B.mesh.x))
-            T2(θ₁) < 1 && (residual!(fₙ, B, Step(B; geo), zero(fₙ); pore=p.pwn, retention=d.retention); fₙ .= .-fₙ)
+            fₙ  = zeros(SVector{2,T2}, length(B.mesh.x))
+            pwn = hold!(copy(B.pw), d.drained, d.held)
+            T2(θ₁) < 1 && (residual!(fₙ, B, Step(B), zero(fₙ); pore=pwn, retention=d.retention); fₙ .= .-fₙ)
             dyn = Dynamic{T2}(dt, T2(θ₁), T2(θ₂), copy(B.v), fₙ)
         end
         λv   = power_start(SVector{2,T2}, length(B.mesh.x))   # the power iteration's start, kept over the step
         it, ok, outer = relax!(B, g; mixed=true, γ=γm, tol_c, outer_max, dynamic=dyn, force=f .* F, plastic, Δt=dt,
-                               unknowns=(p,), tol, itmax, λstart=λv)
+                               fluid=d, tol, itmax, λstart=λv)
         ok || error("consolidate!: the step from t = $t s did not converge (an element inverted, or $itmax iterations)")
         t += dt
         push!(its, it)

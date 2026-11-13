@@ -1,6 +1,6 @@
 # Moved from dump/thermal/tm_check.jl (audit FX.1): references in ref/, outputs in out/ (git-ignored).
 mkpath(joinpath(@__DIR__, "out"))
-# Thermal step 2 checks, thermo-mechanics on one load step or a few time steps (relax!(…; heat)), against exact
+# Thermal step 2 checks, thermo-mechanics on one load step or a few time steps (relax!(…; thermal), B.unknowns = (:u, :T)), against exact
 # solutions (Hencky, plane strain, no gravity):
 # (1) free heating, rollers on the left and the base: τxx = τzz = 0, the in-plane stretch exp((1+ν)βΔT), τyy = −E βΔT
 #     (the plane's thermal stress; Hencky's log strains: in-plane νb elastic + b thermal, out of plane −b elastic);
@@ -20,10 +20,10 @@ g0 = SVector(0.0, 0.0)
 roll(x) = SVector(x[1] < 1e-9, x[2] < 1e-9)                       # left: x held, base: z held
 # (1)
 m  = TriMesh(rectangle_triangles((1.0, 1.0), (4, 4))...; element=T6Element())
-B  = Body(m, model, 1000.0; fixed=roll)
+B  = Body(m, model, 1000.0; unknowns=(:u, :T), fixed=roll)
 ΔT = 50.0
 th = Thermal(m; Cs=2.0e6, κs=2.0, β, held=x -> ΔT)
-it, ok, _ = relax!(B, g0; heat=(; th, Δt=1.0))
+it, ok, _ = relax!(B, g0; thermal=th, Δt=1.0)
 b  = β * ΔT
 ux = maximum(getindex.(B.u, 1))
 τ1 = maximum(t -> maximum(abs, get_tensor(t)[[1, 2], [1, 2]]), B.τ)
@@ -33,8 +33,8 @@ say("(1) free heating: accepted $ok in $it iterations; u_right ", ux, " exact ",
         " (rel. ", abs(τy / (-E * b) - 1), "); T ", extrema(B.T))
 record_result(@__DIR__, "tm_check"; free_heating=abs(ux / (exp((1 + ν) * b) - 1) - 1), plane_strain_tyy=abs(τy / (-E * b) - 1))
 # (2)
-B2 = Body(m, model, 1000.0; fixed=x -> SVector(x[1] < 1e-9 || x[1] > 1 - 1e-9, x[2] < 1e-9 || x[2] > 1 - 1e-9))
-it, ok, _ = relax!(B2, g0; heat=(; th, Δt=1.0))
+B2 = Body(m, model, 1000.0; unknowns=(:u, :T), fixed=x -> SVector(x[1] < 1e-9 || x[1] > 1 - 1e-9, x[2] < 1e-9 || x[2] > 1 - 1e-9))
+it, ok, _ = relax!(B2, g0; thermal=th, Δt=1.0)
 p2 = extrema(t -> t.p, B2.τ)
 say("(2) all rollers: max |u| ", maximum(norm, B2.u), " m; p in ", p2, " exact 3KβΔT = ", 3K * b, " (rel. ", maximum(abs.(p2 ./ (3K * b) .- 1)), ")")
 record_result(@__DIR__, "tm_check"; rollers=maximum(abs.(p2 ./ (3K * b) .- 1)))
@@ -51,13 +51,13 @@ ax3 = Axis(fig[1, 1]; xlabel="Dt/H²", ylabel="top displacement [mm]", title="(3
 lines!(ax3, τs, 1e3 .* utop.(τs); color=:black)
 for (el, mixed, mk) ∈ ((T6Element(), false, :circle), (T7Element(), true, :utriangle))
     mc = TriMesh(rectangle_triangles((0.1, H), (1, 20))...; element=el)
-    Bc = Body(mc, VonMises{Float64,2}(G, K, 0.0, 1.0e12, 1.0e12), 1000.0; fixed=x -> SVector(x[1] < 1e-9 || x[1] > 0.1 - 1e-9, x[2] < 1e-9))
+    Bc = Body(mc, VonMises{Float64,2}(G, K, 0.0, 1.0e12, 1.0e12), 1000.0; unknowns=(:u, :T), fixed=x -> SVector(x[1] < 1e-9 || x[1] > 0.1 - 1e-9, x[2] < 1e-9))
     thc = Thermal(mc; Cs=C, κs=κ, β, held=x -> x[2] > H - 1e-9 ? 100.0 : nothing)
     top = findfirst(i -> mc.x[i][2] > H - 1e-9, 1:mc.nv)
     ts, us, its = [0.0], [0.0], Int[]
     Δt = 0.005H^2 / D
     for k ∈ 1:60
-        it, ok, _ = relax!(Bc, g0; heat=(; th=thc, Δt), mixed)
+        it, ok, _ = relax!(Bc, g0; thermal=thc, Δt, mixed)
         ok || error("(3) step $k not accepted")
         push!(ts, k * Δt * D / H^2); push!(us, Bc.u[top][2]); push!(its, it)
     end
@@ -71,14 +71,14 @@ axislegend(ax3; position=:rb)
 c0 = 2.0e4
 mv = VonMises{Float64,2}(G, K, 0.0, c0, c0)
 m4 = TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...; element=T6Element())
-B4 = Body(m4, mv, 1000.0; fixed=x -> SVector(x[1] < 1e-9, x[2] < 1e-9 || x[2] > 1 - 1e-9))
+B4 = Body(m4, mv, 1000.0; unknowns=(:u, :T), fixed=x -> SVector(x[1] < 1e-9, x[2] < 1e-9 || x[2] > 1 - 1e-9))
 th4 = Thermal(m4; Cs=2.0e6, κs=0.0, χ=1.0)
 H4, rows = 1.0, []
 for k ∈ 1:30
     Hn = 1 - (k - 1) * 0.002
     guess = [SVector(0.0, x[2] > Hn - 1e-9 ? -0.002 : 0.0) for x ∈ B4.mesh.x]
     Tn, Jn = copy(B4.T), sum(B4.J) / length(B4.J)
-    it, ok, _ = relax!(B4, g0; heat=(; th=th4, Δt=1.0), plastic=true, guess)
+    it, ok, _ = relax!(B4, g0; thermal=th4, Δt=1.0, plastic=true, guess)
     ok || error("(4) step $k not accepted")
     ΔT = sum(B4.T .- Tn) / length(Tn)
     τz = sum(t -> get_tensor(t)[2, 2], B4.τ) / length(B4.τ)

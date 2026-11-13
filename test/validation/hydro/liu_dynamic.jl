@@ -15,7 +15,7 @@ E, ν, ρs, ρw, n, k, q = 1.0e7, 0.2, 2540.0, 1000.0, 0.35, 1.0e-2, 1.0e3
 K, G = get_elastic_moduli(E, ν)
 f1(t) = t ≤ 0.02 ? t / 0.02 : 1 + 0.25 * sin(20π * (t - 0.02))
 mesh = TriMesh(rectangle_triangles((2.0, 10.0), (2, 10))...; element=T7Element())
-B = Body(mesh, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), (1 - n) * ρs + n * ρw;
+B = Body(mesh, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), (1 - n) * ρs + n * ρw; unknowns=(:u, :pw),
          fixed=x -> SVector(x[1] < 1e-9 || x[1] > 2 - 1e-9 || x[2] < 1e-9, x[2] < 1e-9))
 nv = B.mesh.nv
 F = zeros(SVector{2,Float64}, length(B.mesh.x))                 # q on the top edge, consistent nodal forces

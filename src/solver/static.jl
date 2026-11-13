@@ -36,16 +36,19 @@ load steps (updated Lagrangian: each step's configuration is the reference of th
 - `pw ::Vector{T2}`: the pore pressure [Pa] at each vertex (particle), positive in compression, linear in each element
   (saturated hydro-mechanics, `consolidate!`); zero for a dry body. The particles keep it through a remesh.
 - `T ::Vector{T2}`: the temperature [K] at each vertex (particle), linear in each element (`thermal.jl`); it changes
-  only in a thermal solve (`relax!(…; heat)`, `run!(…; thermal)`, `heat!`). The particles keep it through a remesh.
+  only in a thermal solve (`relax!(…; thermal)`, `run!(…; thermal)`, `heat!`). The particles keep it through a remesh.
+- `unknowns ::Unknowns`: the fields a step solves for (`:u`, `:T`, `:pw`; `Unknowns`), the others read as they are;
+  `(:u,)` by default. Set per stage (`run_case`), or by hand: `B.unknowns = (:u, :T)`, checked.
 
 Mutable: a remesh (`remesh!`) replaces the mesh and the quadrature-point arrays. `T2` is the float type, `M` the mesh's
 type, `ST` the strain's, `CM` the constitutive model's, `EL` the elastic law's, `FX` the fixity function's.
 
 # Constructors
-- `Body(mesh, model, ρ₀; law=HenckySolid(), fixed=x -> SVector(false, false), spacing=nothing, groups=nothing)`:
+- `Body(mesh, model, ρ₀; law=HenckySolid(), fixed=x -> SVector(false, false), spacing=nothing, groups=nothing,
+  unknowns=(:u,))`:
   `model` and `ρ₀` are values, or functions of a quadrature point's position (zones); `fixed(x)` gives a node's fixed
   components; `spacing` the particles' (one per vertex); `groups` a `(; member, held)` (`case_groups`; none: no
-  group); the element is the mesh's (`TriMesh(…; element)`).
+  group); `unknowns` the fields solved for (`Unknowns`); the element is the mesh's (`TriMesh(…; element)`).
 """
 mutable struct Body{T2,M,ST,CM,EL,FX}
     mesh  ::M
@@ -68,10 +71,11 @@ mutable struct Body{T2,M,ST,CM,EL,FX}
     traction ::Vector{Bool}
     pw     ::Vector{T2}
     T      ::Vector{T2}
+    unknowns ::Unknowns
 end
 
 function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVector(false, false), spacing=nothing,
-              groups=nothing) where {T2}
+              groups=nothing, unknowns=(:u,)) where {T2}
     geo  = Geometry(mesh)
     function at(v, x)
         return v isa Function ? v(x) : v
@@ -95,7 +99,8 @@ function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVe
                                                                                  cmp, law, fx, zeros(SVector{2,T2}, length(mesh.x)),
                                                                                  zeros(SVector{2,T2}, length(mesh.x)), fixed,
                                                                                  isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing),
-                                                                                 mb, hd, sh, fg, tr, zeros(T2, mesh.nv), zeros(T2, mesh.nv))
+                                                                                 mb, hd, sh, fg, tr, zeros(T2, mesh.nv), zeros(T2, mesh.nv),
+                                                                                 convert(Unknowns, Tuple(unknowns)))
 end
 
 """
@@ -732,18 +737,21 @@ the steps without inertia that follow it (it did until the audit of 2026-11-11, 
 quasi-static one started from the velocities of the dynamic stage before).
 `guess`, if given, is the iteration's starting `Δu` (only the start: the solution is the same to the tolerance).
 `admissible(Δu, geo)`, if given, may refuse the converged increment (`B` unchanged; the dynamic time step's size control).
-`heat`, if given (`(; th, Δt)`: a `Thermal` and the step's duration), makes the step thermo-mechanical: the temperature
-`B.T` is relaxed with the displacement (a `Temperature` unknown, `solve!(Δu, B, S, T)`) and accepted with it.
+What is solved is `B.unknowns` (`Unknowns`): the displacement, with the temperature `B.T` (`:T`, thermo-mechanics,
+the physics `thermal`, a `Thermal`) or the pore pressure `B.pw` (`:pw`, hydro-mechanics, `fluid`, a `Darcy`), each
+relaxed with the displacement (`Temperature`, `PorePressure`; `solve!(Δu, B, S, x)`) and accepted with it, over the
+step's duration (`dynamic`'s, else `Δt`). The physics is given exactly for the unknowns: one missing, or given for a
+field not solved, is an `ArgumentError`.
 `γ` defaults to `10 G_max`, a stated choice (Duretz et al. take 15 times the mean viscosity, §6.1.1, whose elastic
 counterpart would be `15⟨G⟩`). `iterations` sums the inner DR iterations; `outer` counts the Powell–Hestenes
 iterations (1 without `mixed`).
 """
 function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, tol_c::Real=1.0e-9, outer_max::Int=200,
-                dynamic=nothing, admissible=nothing, guess=nothing, heat=nothing, Δt=nothing, plastic::Bool=false,
-                force=nothing, unknowns=(), kwargs...) where {T2}
+                dynamic=nothing, admissible=nothing, guess=nothing, thermal=nothing, fluid=nothing, Δt=nothing,
+                plastic::Bool=false, force=nothing, kwargs...) where {T2}
     geo     = Geometry(B.mesh)
     Δu      = guess === nothing ? zeros(SVector{2,T2}, length(B.mesh.x)) : copy(guess)
-    others  = heat === nothing ? unknowns : (unknowns..., Temperature(B, heat.th, heat.Δt))   # besides the displacement
+    others  = step_unknowns(B, geo, thermal, fluid, dynamic === nothing ? Δt : dynamic.Δt)   # besides the displacement
     dv      = get(kwargs, :diverged, Ref(false))
     itmax   = get(kwargs, :itmax, 1_000_000)
     r       = similar(Δu)
@@ -777,6 +785,20 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, to
     return it, true, outer
 end
 
+# the unknowns a step solves besides the displacement, from `B.unknowns` and the physics given for them, over `Δt`
+function step_unknowns(B::Body, geo, thermal, fluid, Δt)
+    U = B.unknowns
+    :u ∈ U || throw(ArgumentError("relax!: a step solves the displacement, $U does not (heat!, darcy!, thermo_flow!)"))
+    for (name, physics, what) ∈ ((:T, thermal, "thermal"), (:pw, fluid, "fluid"))
+        name ∈ U && physics === nothing && throw(ArgumentError("relax!: $U solves $name, but no $what was given"))
+        name ∉ U && physics !== nothing && throw(ArgumentError("relax!: a $what was given, but $U does not solve $name"))
+    end
+    :T ∈ U && :pw ∈ U && throw(ArgumentError("relax!: $U, the temperature and pore pressure together, is not solved"))
+    (:T ∈ U || :pw ∈ U) && Δt === nothing && throw(ArgumentError("relax!: solving $U needs the step's duration Δt"))
+    :T ∈ U && return (Temperature(B, thermal, Δt),)
+    :pw ∈ U && return (PorePressure(B, geo, fluid, Δt),)
+    return ()
+end
 # what the momentum's residual reads of the other unknowns (`coupling`, one per unknown), as keyword arguments
 function couplings(others::Tuple)
     return merge((;), map(coupling, others)...)

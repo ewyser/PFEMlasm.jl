@@ -34,6 +34,7 @@ settings = Settings(; zones=Dict("sand" => vals(area(sand) - 0.01, 0.0), "inflow
                       options=Dict("mesh" => Dict("element" => "T7straight"),
                                    "material" => Dict("behaviour" => "plastic", "model" => "DP")))
 B  = case_body(Case(layout, settings))
+B.unknowns = (:u, :pw)
 nv = B.mesh.nv
 println("mesh: $nv vertices, $(size(B.mesh.e2n, 2)) elements, Sw0 = $(round(Sw0, digits=4))")
 B.pw .= p0

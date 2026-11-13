@@ -73,8 +73,8 @@ matrix-free DR solver of \citet{duretz2026}, so that one solver handles static l
 multiphysics without assembling or factorising a matrix.
 
 \paragraph{Scope.} Plane strain, two dimensions; stresses and strains are full three-dimensional tensors. The physics a
-problem combines are mechanical (M), thermal (T) and hydraulic (H), solved together in the combinations M, T, H, TM,
-HM and TH (THM is not yet supported). A problem is solved in stages, each static (load steps), quasi-static (in time,
+problem combines are mechanical (M), thermal (T) and hydraulic (H), solved alone or together: M, T, H, M\,+\,T,
+M\,+\,H and T\,+\,H (THM is not yet supported). A problem is solved in stages, each static (load steps), quasi-static (in time,
 without inertia) or dynamic (with inertia), from the state the previous stage left.
 
 \paragraph{Notation and conventions.} SI units; temperatures in~K (the freezing point $T_f = 273.15$~K). Bold symbols are vectors and second-order tensors;
@@ -581,7 +581,7 @@ it is the same integral (equal to round-off in the code).
 
 \subsection{Elements}
 
-Five triangles are available (Table~\ref{tab:elements}, Figs.~\ref{fig:elementtypes} and~\ref{fig:elements}). The quadratic ones carry nodes on the
+Five triangles are available (Table~\ref{tab:elements}, Fig.~\ref{fig:elementtypes}). The quadratic ones carry nodes on the
 edges, and T7 a cubic bubble at the centroid (the P2+ space). Isoparametric elements move their edge and bubble nodes
 with the displacement, so their edges curve; the ``straight'' variants map from the corners only (subparametric) and
 put their extra nodes back on the straight edges after every step. The quadrature rule of each element integrates the
@@ -661,13 +661,6 @@ and bubble nodes move with the displacement, so the edges curve and the quadratu
 The straight variants keep their extra nodes at the edges' midpoints and the centroid, and use fewer points. The P2+
 elements also take the mixed formulation's pressure $\pi$, linear and discontinuous per element (P1\textsuperscript{disc}). In T7 the bubble node and one quadrature point coincide at the centroid.}
 \label{fig:elementtypes}
-\end{figure}
-
-\begin{figure}[!htbp]\centering
-\includegraphics[width=0.36\textwidth]{t7_mesh}\hfill
-\includegraphics[width=0.62\textwidth]{fig1_discretisation}
-\caption{Left: a T7 mesh, its vertices (the particles), edge nodes and bubbles. Right: the block of the elastic
-report, its mesh and particles.}\label{fig:elements}
 \end{figure}
 
 \paragraph{State.} (Every variable and where it lives: Section~\ref{sec:variables}.) Stress-related variables live at the quadrature points: the elastic logarithmic strain, the
@@ -866,9 +859,9 @@ evaluated at the iterates, and the acceptance, which writes the converged trial 
 \item \textbf{M} (\code{(:u,)}): the momentum residual reads $\Delta\vec u$, the body's state at the points and the
   step's loads; it writes the trial state ($\vec\varepsilon^e$, $\vec\tau$, $\bar\epsilon^p$, $J$) and, mixed, $p_t$ and
   $p^*$.
-\item \textbf{TM} (\code{(:u, :T)}): the momentum also reads $T$ and $T_n$ (thermal strain $3\beta(T - T_n)$, and the ice
+\item \textbf{M\,+\,T} (\code{(:u, :T)}): the momentum also reads $T$ and $T_n$ (thermal strain $3\beta(T - T_n)$, and the ice
   cementing the strength) and writes $w_p$; the energy residual reads $T$, $T_n$, $w_p$ and the thermal properties.
-\item \textbf{HM} (\code{(:u, :pw)}): the momentum also reads $p_w$ (the total stress; the pore part of $p_t$); the
+\item \textbf{M\,+\,H} (\code{(:u, :pw)}): the momentum also reads $p_w$ (the total stress; the pore part of $p_t$); the
   water's residual reads $p_w$, $p_{w,n}$, $J$, $J_n$, $p^*$, $p_n$ (the skeleton's volume change written through its
   law) and the water's properties.
 \end{itemize}
@@ -883,8 +876,8 @@ evaluated at the iterates, and the acceptance, which writes the converged trial 
 \node[dat, fill=blue!12, align=left, text width=28mm] (du) at (5.0,0.9) {iterate $\Delta\vec u$\\ (nodes)};
 \node[dat, fill=green!12, align=left, text width=28mm] (T) at (5.0,-5.4) {iterate $T$, start $T_n$\\ (vertices)};
 \node[dat, fill=orange!25, align=left, text width=28mm] (pw) at (5.0,-7.8) {iterate $p_w$, start $p_{w,n}$\\ (vertices)};
-\node[dat, align=left, text width=40mm] (th) at (0,-5.4) {\textbf{TM}: \code{Thermal} (q.p.)\\ $n$, $C_s$, $\kappa_s$, $\beta$, cementation};
-\node[dat, align=left, text width=40mm] (da) at (0,-7.8) {\textbf{HM}: \code{Darcy} (q.p.)\\ $n$, $k$, $K_w$, $\rho_w$, retention};
+\node[dat, align=left, text width=40mm] (th) at (0,-5.4) {\textbf{T}: \code{Thermal} (q.p.)\\ $n$, $C_s$, $\kappa_s$, $\beta$, cementation};
+\node[dat, align=left, text width=40mm] (da) at (0,-7.8) {\textbf{H}: \code{Darcy} (q.p.)\\ $n$, $k$, $K_w$, $\rho_w$, retention};
 % residuals
 \node[mod, text width=42mm] (mom) at (10.4,-1.5) {\textbf{momentum residual} (\code{residual!})\\ $\Delta\vec F$, elastic step, $p^*$ (mixed),\\ return map; $\vec r_u = \vec f^{ext} - \vec f^{int} -$ inertia};
 \node[mod, text width=42mm] (en) at (10.4,-5.4) {\textbf{energy residual}\\ $\Delta H$, conduction, convection,\\ source $\chi w_p$};
@@ -909,8 +902,8 @@ evaluated at the iterates, and the acceptance, which writes the converged trial 
 \draw[flow, orange!80!black] (tr.south) -- node[pos=0.9, left, font=\scriptsize]{$p^*$, $J$} (tr.south |- wa.east) -- (wa.east);
 \draw[call, orange!80!black] ([yshift=-3mm]wa.south east) -- ++(0,-0.5) -| node[pos=0.25, below, font=\scriptsize]{\code{B.pw} $\leftarrow p_w$; water gained (unsaturated)} ([xshift=4mm]acc.south);
 \end{tikzpicture}}
-\caption{What a step reads and writes. Black: every step (M); green: added with the temperature (TM); orange: added
-with the pore pressure (HM). Dashed: data read; solid: written on acceptance. The residuals are evaluated together at
+\caption{What a step reads and writes. Black: every step (M); green: added with the temperature (T); orange: added
+with the pore pressure (H). Dashed: data read; solid: written on acceptance. The residuals are evaluated together at
 each DR iteration (Fig.~\ref{fig:dyrel}); the momentum first, since the others read its trial state.}\label{fig:dataflow}
 \end{figure}
 
@@ -1277,11 +1270,11 @@ dynamic: with inertia.}\label{tab:stages}
 \begin{tabular}{llll}\toprule
 Physics & static & quasi-static & dynamic\\\midrule
 M & load steps (\code{load!}) & time steps, no inertia (\code{run!}) & $\theta$-scheme (\code{run!})\\
-TM & load steps, $T$ frozen & monolithic $(\Delta\vec u, T)$ & monolithic, with inertia\\
+M\,+\,T & load steps, $T$ frozen & monolithic $(\Delta\vec u, T)$ & monolithic, with inertia\\
 T & --- & heat (\code{heat!}) & ---\\
 H & --- & Darcy (\code{darcy!}) & ---\\
-HM & --- & consolidation (\code{consolidate!}) & dynamic consolidation\\
-TH & --- & \code{thermo_flow!} & ---\\\bottomrule
+M\,+\,H & --- & consolidation (\code{consolidate!}) & dynamic consolidation\\
+T\,+\,H & --- & \code{thermo_flow!} & ---\\\bottomrule
 \end{tabular}
 \end{table}
 
@@ -1399,8 +1392,8 @@ Each stage's solver is looked up by the problem's physics and the stage's analys
 \node[mod, text width=46mm] (body) at (10.6,0) {\code{case_body}\\ model, density by \code{zone_at};\\ sides, groups, $T_0$};
 \node[mod, text width=118mm] (loop) at (6.35,-2.0) {for each stage: $(\text{physics}, \text{analysis})\mapsto$ \code{get_stage_solvers()}};
 \node[mod, text width=20mm] (st) at (1.6,-3.6) {\code{load!}\\ static};
-\node[mod, text width=26mm] (rn) at (4.6,-3.6) {\code{run!}\\ in time; TM};
-\node[mod, text width=26mm] (cs) at (7.8,-3.6) {\code{consolidate!}\\ HM};
+\node[mod, text width=26mm] (rn) at (4.6,-3.6) {\code{run!}\\ in time; M\,+\,T};
+\node[mod, text width=26mm] (cs) at (7.8,-3.6) {\code{consolidate!}\\ M\,+\,H};
 \node[mod, text width=30mm] (ht) at (11.1,-3.6) {\code{heat!}, \code{darcy!},\\ \code{thermo_flow!}};
 \node[mod, text width=118mm] (step) at (6.35,-5.3) {each load or time step: remesh if the smallest angle $< 20°$, then\\ \code{relax!}: the step solved by DR (Fig.~\ref{fig:step})};
 \node[dat] (res) at (1.2,-6.9) {\code{(B, results)}};
@@ -1431,7 +1424,7 @@ assembled; the Jacobi diagonal and the spectral bounds come from element stiffne
 \begin{figure}[!htbp]\centering
 \begin{tikzpicture}
 \node[mod, text width=36mm] (relax) at (0,0) {\code{relax!}: one step\\ Jacobi diagonal, $\lambda_{max}$\\ (\code{stiffness_estimate})};
-\node[mod, text width=40mm] (ph) at (4.9,0) {outer loop: Powell--Hestenes\\ $\pi\leftarrow p^*$ (mixed, HM),\\ or water $\leftrightarrow$ heat (TH)};
+\node[mod, text width=40mm] (ph) at (4.9,0) {outer loop: Powell--Hestenes\\ $\pi\leftarrow p^*$ (mixed, M\,+\,H),\\ or water $\leftrightarrow$ heat (T\,+\,H)};
 \node[mod, text width=36mm] (dr) at (9.8,0) {\code{dyrel!}\\ $\vec p\leftarrow\beta\vec p + \vec M^{-1}\vec r$\\ $\vec x\leftarrow\vec x + \alpha\vec p$};
 \node[mod, text width=36mm] (res) at (9.8,-2.6) {\code{residual!}\\ for each element\\ and quadrature point};
 \node[mod, text width=40mm] (pt) at (4.9,-2.6) {$\Delta\vec F = \vec I + \nabla\Delta\vec u$\\ elastic step (Hencky)\\ return map (VM, DP, DPC)};
@@ -1461,11 +1454,11 @@ the displacement, alone or with one other field; the last three, through the rig
 \begin{tabular}{llll}\toprule
 Physics & \code{B.unknowns} & solver & physics given to \code{relax!}\\\midrule
 M  & \code{(:u,)}        & \code{load!}, \code{run!}            & ---\\
-TM & \code{(:u, :T)}     & \code{run!(B; thermal)}              & \code{thermal}: a \code{Thermal}\\
-HM & \code{(:u, :pw)}    & \code{consolidate!(B, fluid)}        & \code{fluid}: a \code{Darcy}\\
+M\,+\,T & \code{(:u, :T)}     & \code{run!(B; thermal)}              & \code{thermal}: a \code{Thermal}\\
+M\,+\,H & \code{(:u, :pw)}    & \code{consolidate!(B, fluid)}        & \code{fluid}: a \code{Darcy}\\
 T  & \code{(:T,)}        & \code{heat!}                         & (not \code{relax!})\\
 H  & \code{(:pw,)}       & \code{darcy!}                        & (not \code{relax!})\\
-TH & \code{(:T, :pw)}    & \code{thermo_flow!}                  & (not \code{relax!})\\\bottomrule
+T\,+\,H & \code{(:T, :pw)}    & \code{thermo_flow!}                  & (not \code{relax!})\\\bottomrule
 \end{tabular}
 \end{table}
 

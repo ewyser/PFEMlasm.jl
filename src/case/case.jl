@@ -376,16 +376,16 @@ function case_groups(case::Case, xv, tri)
         if kind ∈ load_group_kinds()                     # a dead load: nothing held, the sides' kept
             vals = group_values(case, g)
             a, b = kind == "force" ? ("fx", "fz") : ("tx", "tz")
+            msg = missing_group_values(g.name, kind, vals)
+            isnothing(msg) || throw(ArgumentError(msg))
             fx, fz = get(vals, a, nothing), get(vals, b, nothing)
-            (isnothing(fx) && isnothing(fz)) &&
-                throw(ArgumentError("group \"$(g.name)\": a $kind group needs a value for $a or $b (or both)"))
             f = SVector(Float64(something(fx, 0.0)), Float64(something(fz, 0.0)))
         end
         if kind == "displacement"
             vals = group_values(case, g)
+            msg = missing_group_values(g.name, kind, vals)
+            isnothing(msg) || throw(ArgumentError(msg))
             ux, uz = get(vals, "ux", nothing), get(vals, "uz", nothing)
-            (isnothing(ux) && isnothing(uz)) &&
-                throw(ArgumentError("group \"$(g.name)\": a displacement group needs a value for ux or uz (or both)"))
             h = SVector(!isnothing(ux), !isnothing(uz))
             s = SVector(Float64(something(ux, 0.0)), Float64(something(uz, 0.0)))
         end
@@ -442,6 +442,25 @@ function hydraulic_group_kinds()
 end
 function load_group_kinds()
     return ("force", "traction")
+end
+
+# the values each group kind needs: `any` of the keys (a component each, one at least) or `all` of them
+function get_group_values()
+    return (; displacement=(; keys=("ux", "uz"), need=:any), force=(; keys=("fx", "fz"), need=:any),
+            traction=(; keys=("tx", "tz"), need=:any), temperature=(; keys=("T",), need=:all),
+            pressure=(; keys=("p",), need=:all), convection=(; keys=("h", "Ta"), need=:all))
+end
+
+# what a group of `kind` with the values `vals` lacks, as a message, or nothing
+function missing_group_values(name, kind, vals)
+    table = get_group_values()
+    haskey(table, Symbol(kind)) || return nothing
+    t   = table[Symbol(kind)]
+    has = [haskey(vals, k) for k ∈ t.keys]
+    (t.need == :any ? any(has) : all(has)) && return nothing
+    what = t.need == :any ? "a value for $(join(t.keys, " or "))$(length(t.keys) > 1 ? " (or both)" : "")" :
+                            join(t.keys, " and ")
+    return "group \"$name\": a $kind group needs $what"
 end
 
 """
@@ -837,21 +856,8 @@ function check_case(case::Case)
     for g ∈ case.layout.groups                                # what case_groups refuses, as far as known without the mesh
         kind = group_kind(case, g)
         vals = group_values(case, g)
-        if kind == "displacement" && !haskey(vals, "ux") && !haskey(vals, "uz")
-            push!(errors, "group \"$(g.name)\": a displacement group needs a value for ux or uz (or both)")
-        end
-        if kind == "force" && !haskey(vals, "fx") && !haskey(vals, "fz")
-            push!(errors, "group \"$(g.name)\": a force group needs a value for fx or fz (or both)")
-        end
-        if kind == "temperature" && !haskey(vals, "T")
-            push!(errors, "group \"$(g.name)\": a temperature group needs its temperature T")
-        end
-        if kind == "pressure" && !haskey(vals, "p")
-            push!(errors, "group \"$(g.name)\": a pressure group needs its pore pressure p")
-        end
-        if kind == "convection" && !(haskey(vals, "h") && haskey(vals, "Ta"))
-            push!(errors, "group \"$(g.name)\": a convection group needs h and Ta")
-        end
+        msg  = missing_group_values(g.name, kind, vals)
+        isnothing(msg) || push!(errors, msg)
         if kind ∉ get_group_kinds()
             push!(errors, "group \"$(g.name)\": kind \"$kind\" is not one of $(join(get_group_kinds(), ", "))")
         elseif kind == "roller" && g.shape isa Spot

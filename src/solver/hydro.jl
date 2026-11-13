@@ -178,8 +178,8 @@ export consolidate!
 # the pore pressure at quadrature point q of element e as the skeleton feels it (Bishop's Sw pw), in the law's pressure
 # measure (Kirchhoff for Hencky: J·Sw pw)
 @inline function pore_law(law, pore, e2n, geo::Geometry{T2,NN}, e, q, J, ret::Retention=Saturated()) where {T2,NN}
-    Pw = corners(pore, e2n, e)                               # not point_value: written out, the products round as
-    pf = bishop(ret, dot(p1_weights(Val(NN), T2) * geo.N[q], Pw))   # before (muladd fusion: CLAUDE.md)
+    Pw = corners(pore, e2n, e)                               # written out, not point_value (muladd fusion)
+    pf = bishop(ret, dot(p1_weights(Val(NN), T2) * geo.N[q], Pw))
     return law_pressure(law, KirchhoffStress(J * pf, zero(SVector{6,T2})), J)
 end
 

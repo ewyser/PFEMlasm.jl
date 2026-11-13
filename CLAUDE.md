@@ -51,6 +51,9 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   `NN` (nodes) and `NQ` (quadrature points) from them. Generalising from T7 only reproduced the earlier results to
   round-off (≤5e-13 relative; `dump/elements/baseline.jl`, identical iteration counts): the new code is
   deterministic run to run, so the difference is StaticArrays' `muladd` compiled differently (ElastoPlasm's gotcha).
+  Seen again on 2026-11-13: the pore pressure interpolated through `point_value` (`src/fem/p1.jl`) instead of written
+  out in `pore_law` and `residual!` moved Terzaghi by 1e-11 relative, the same operations; those two sites keep it
+  written out (with `corners`). Check refactors against digests of whole runs (every frame's arrays), not the suite.
 
   The state is stored at the quadrature points:
   - the logarithmic elastic strain;
@@ -738,6 +741,11 @@ starts from a geometry that is not the one equilibrium was found on — a candid
 
 ## Remeshing (`src/pfem/remesh.jl`)
 
+`remesh!` is its steps' functions: `resample_particles` (1–3 below), `retriangulate!`, `new_mesh`, `map_state` (the
+UEM, with `containing_element`, shared with `remesh_velocity`); what follows the particles is listed once
+(`particle_fields`: positions, displacement, spacing, groups, temperature, pore pressure), so a new vertex field is
+one entry there.
+
 Before a load step, when the smallest element angle is below `remesh_angle` (20°, ESPFEM2D's criterion), `remesh!`:
 1. Laplacian-smooths vertices closer than 0.2h (ESPFEM2D);
 2. removes one of two vertices closer than `rmin·h` (0.5);
@@ -1006,7 +1014,9 @@ is, where needed.
   of one triangle; the window and `case_groups` alike, a click takes the nearest boundary node within the snap radius, else clears the pick), asked for by the user:
   a node held inside the material is no boundary condition. That test found the first rule wrong: with pins per particle, the diagonals' middle nodes,
   between the two walls' rollers, were held in x. The user chose that a group follows the material.
-  `check_case` refuses an unknown kind and a roller picked by a click (one node), without meshing; a box or lasso
+  `check_case` refuses an unknown kind, a group missing the values its kind needs (`get_group_values()`: one table, read
+  by `check_case` and `case_groups`; until 2026-11-13 a `traction` group without `tx`/`tz` passed the checks) and a
+  roller picked by a click (one node), without meshing; a box or lasso
   roller holding one node is found only by `case_groups`, when the body is built (the checks do not mesh). Tested
   through a remesh that adds particles (a strip stretched twice: midpoints between two members join the group, between
   two groups none) and drops one (the survivor keeps its group). Open: a held particle that a remesh leaves inside the

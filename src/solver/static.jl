@@ -376,7 +376,7 @@ function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2,NN,NQ
             ϵp[q, e] = ϵpq
             σ   = get_tensor(τ[q, e], Val(2)) / J[q, e]      # the Cauchy stress (effective, with a pore pressure)
             if pore !== nothing                              # the total stress: σ' − Sw pw I (Bishop), pw linear on
-                Pw = corners(pore, e2n, e)
+                Pw = corners(pore, e2n, e)                   # written out, not point_value (muladd fusion)
                 σ -= bishop(retention, dot(p1_weights(Val(NN), T2) * geo.N[q], Pw)) * I
             end
             ∇ₓN = geo.∇N[q, e] * inv(ΔFs[q])                 # ∂Nₐ/∂x on the current configuration

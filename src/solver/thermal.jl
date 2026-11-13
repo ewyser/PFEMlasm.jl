@@ -592,7 +592,7 @@ end
 """
     solve_thermo!(Δu, B, geo, g, ϵ, τ, ϵp, J, hs; kwargs...) -> iterations
 
-`solve!` with the temperature (`hs.T`, a `ThermalState`) relaxed together with the displacement increment by `dyrel2!`
+`solve!` with the temperature (`hs.T`, a `ThermalState`) relaxed together with the displacement increment by `dyrel!`
 (monolithic: each field its own pseudo-time step and damping, as the pore pressure in `consolidate!`): the momentum
 with the step's thermal strain, the ice's strength and the plastic work (`residual!`'s `heat`), the energy balance
 (`heat_residual!`) with the plastic work `χ wᵖ` as its source, its preconditioner refreshed every `ncheck` iterations. The temperature starts from a heat-only solve of the
@@ -633,7 +633,9 @@ function solve_thermo!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, S::Step, hs::The
         copyto!(dgT, d)
         return λ
     end
-    res! = (ru, rT, u, Tc) -> (resu!(ru, u, Tc); resT!(rT, Tc))
-    return dyrel2!(Δu, T, res!, ru, rT, dg, dgT, λu(Δu), λT, nf, nT; tol=T2(tol), itmax, c_cfl=T2(c_cfl),
-                   c_damp=T2(c_damp), ncheck, λu_update=λu, λp_update=λT_update, nλ, nλp=ncheck, stop)
+    fu = Relaxing(Δu, ru, dg, λu(Δu), nf; c_cfl=T2(c_cfl), refresh=Remeasure(λu, nλ))
+    fT = Relaxing(T, rT, dgT, λT, nT; c_cfl=T2(c_cfl), refresh=Rebound(λT_update, ncheck))
+    res! = F -> (resu!(ru, Δu, T); resT!(rT, T))
+    return dyrel!((fu, fT), res!; tol=T2(tol), itmax, c_cfl=T2(c_cfl), c_damp=T2(c_damp), ncheck,
+                  stop=F -> stop(Δu), name="solve_thermo!")
 end

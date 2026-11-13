@@ -225,111 +225,6 @@ function hydro_residual!(r::AbstractVector{T2}, B, geo::Geometry{T2,NN,NQ}, d::D
     return r
 end
 
-# one field's damping from the Rayleigh quotient of its last update (dyrel!'s, per field)
-function field_damping(a::T2, p, r, r₀, dg, Δτ::T2, c_damp::T2) where {T2}
-    num, den = zero(T2), zero(T2)
-    for i ∈ eachindex(p)
-        Δx   = a * p[i]
-        num += dot(Δx, r[i] - r₀[i])
-        den += dot(Δx, dg[i] .* Δx)
-    end
-    c = den > 0 ? c_damp * T2(2) * sqrt(abs(num) / den) : zero(T2)
-    return T2(2) * Δτ^2 / (T2(2) + c * Δτ), (T2(2) - c * Δτ) / (T2(2) + c * Δτ)
-end
-
-"""
-    dyrel2!(u, p, res!, ru, rp, dgu, dgp, λu, λp, nu, np; tol, itmax, c_cfl=0.98, c_damp=0.9, ncheck=10,
-            λu_update=nothing, λp_update=nothing, nλ=500, nλp=nλ, stop=nothing, nfloor=20000, floor=10, diverge=1e6,
-            p_update=nothing, np_update=1) -> iterations
-
-`dyrel!` for two fields relaxed together (Duretz et al. 2026, §7.2: the fluid pressure inside the DR iterations, each
-field with its own pseudo-time step and damping): `res!(ru, rp, u, p)` evaluates both residuals at once, each field
-moves with its own step `c_cfl·2/√λ` and its own damping from its own Rayleigh quotient; converged when both
-`‖ru‖/nu` and `‖rp‖/np` are below `tol`. `λu_update(u)` re-measures the first field's spectrum every `nλ` iterations;
-`λp_update(p)` likewise the second's, every `nλp` (it may also refresh `dgp` in place: the heat equation's preconditioner where the
-latent heat makes it nonlinear, `solve_thermo!`). `stop(u)`, checked every `ncheck` iterations, ends the iteration when
-true (as `dyrel!`'s: an iterate that inverted an element, a diverging residual).
-A residual that is not finite, or grown `diverge` times beyond its first (1e6, a stated choice), is a `panic!`, unless
-`stop(u)` ends the iteration first.
-`p_update(p) -> (dgp, λp)`, if given, rebuilds the second field's diagonal and spectral bound at the iterate every
-`np_update` (1) iterations (every 10 was too late: an unsaturated fluid: the conductivity grows ~1000-fold as the soil wets, and a bound from the
-step's start let the pore pressure diverge within 3 iterations at an inflow; `consolidate!` keeps the diagonal at
-least its value at the step's start, since a diagonal rebuilt where the soil dries shrinks with the vanishing moisture
-capacity and conductivity, and the pore pressure then ran away to −1e9 Pa, felt by the skeleton through Bishop's
-stress; a larger Jacobi diagonal is only slower, a stated choice). Also
-accepted at a round-off floor (a stated choice): when the larger of the two relative residuals has not improved by
-10% over `nfloor` iterations and is below `floor·tol`. Tang et al.'s cyclic box (2025, §4.3: E = 600 MPa, real water,
-0.05 m cells) sat at `‖ru‖/nu` ≈ 1.75e-9 for 140k iterations in its first step, where the gravity just ramped on is a
-small external force against internal forces made of large cancelling terms (effective stress, pore pressure, γ).
-"""
-function dyrel2!(u::AbstractVector, p::AbstractVector, res!, ru, rp, dgu, dgp, λu::T2, λp::T2, nu::T2, np::T2; tol::T2,
-                 itmax::Int, c_cfl::T2=T2(0.98), c_damp::T2=T2(0.9), ncheck::Int=10, λu_update=nothing,
-                 λp_update=nothing, nλ::Int=500, nλp::Int=nλ, stop=nothing, nfloor::Int=20000, floor::T2=T2(10),
-                 diverge::T2=T2(1.0e6), p_update=nothing, np_update::Int=1) where {T2}
-    Δτu, Δτp = c_cfl * T2(2) / sqrt(λu), c_cfl * T2(2) / sqrt(λp)
-    pu, pp   = zero(u), zero(p)
-    ru₀, rp₀ = similar(ru), similar(rp)
-    au, bu, ap, bp = Δτu^2, one(T2), Δτp^2, one(T2)
-    it = 0
-    best, since = T2(Inf), 0                         # the round-off floor's watch
-    e₀ = T2(NaN)                                     # the first residual, the divergence's scale
-    while true
-        res!(ru, rp, u, p)
-        eu = field_norm(ru) / nu
-        ep = field_norm(rp) / np
-        (eu < tol && ep < tol) && break
-        e = max(eu, ep)
-        isnan(e₀) && isfinite(e) && (e₀ = e)
-        if !isfinite(e) || e > diverge * e₀                  # the caller's stop first (a refused, retried step)
-            stop !== nothing && stop(u) && break
-        end
-        isfinite(e) || panic!("dyrel2!: the residual is not finite after $it iterations (‖ru‖ $eu, ‖rp‖ $ep): an " *
-                              "element inverted or the iterations diverged")
-        e > diverge * e₀ && panic!("dyrel2!: the residual grew $(round(e / e₀, sigdigits=3)) times its start after " *
-                                   "$it iterations (‖ru‖ $eu, ‖rp‖ $ep): the iterations diverge")
-        if e < T2(0.9) * best
-            best, since = e, it
-        elseif it - since ≥ nfloor && best < floor * tol
-            @debug "dyrel2!: accepted at a round-off floor after $it iterations (‖ru‖ $eu, ‖rp‖ $ep)"
-            break
-        end
-        it ≥ itmax && (@warn "dyrel2!: no convergence after $itmax iterations (‖ru‖ $eu, ‖rp‖ $ep)"; break)
-        if λu_update !== nothing && it > 0 && it % nλ == 0
-            Δτu = c_cfl * T2(2) / sqrt(λu_update(u))
-            au, bu = Δτu^2, one(T2)
-            res!(ru, rp, u, p)
-        end
-        if λp_update !== nothing && it > 0 && it % nλp == 0
-            Δτp = c_cfl * T2(2) / sqrt(λp_update(p))
-        end
-        if p_update !== nothing && it > 0 && it % np_update == 0   # the second field's operator at the iterate
-            dgn, λp = p_update(p)
-            for i ∈ eachindex(pp)                          # the momentum kept in the new scaling
-                pp[i] *= dgp[i] / dgn[i]
-            end
-            copyto!(dgp, dgn)
-            Δτn = c_cfl * T2(2) / sqrt(λp)
-            ap, Δτp = ap * (Δτn / Δτp)^2, Δτn
-        end
-        if it > 0 && it % ncheck == 0
-            stop !== nothing && stop(u) && break
-            au, bu = field_damping(au, pu, ru, ru₀, dgu, Δτu, c_damp)
-            ap, bp = field_damping(ap, pp, rp, rp₀, dgp, Δτp, c_damp)
-        end
-        copyto!(ru₀, ru); copyto!(rp₀, rp)
-        for i ∈ eachindex(u)
-            pu[i] = bu * pu[i] + ru[i] ./ dgu[i]
-            u[i] += au * pu[i]
-        end
-        for i ∈ eachindex(p)
-            pp[i] = bp * pp[i] + rp[i] / dgp[i]
-            p[i] += ap * pp[i]
-        end
-        it += 1
-    end
-    return it
-end
-
 """
     hydro_penalty(B, d, dynamic) -> γ
 
@@ -379,7 +274,7 @@ volume change, a remeshed body needs its own), its pore pressure `B.pw` [Pa] on 
 in steps of `Δt`, each by backward Euler. Three fields, as Duretz et al. (2026, §7.2): the displacement, the total pressure (the mixed
 formulation's element pressure, P1disc, a Powell–Hestenes variable with penalty `γ`, default `hydro_penalty`)
 and the pore pressure; within each Powell–Hestenes iteration the displacement and the pore pressure are relaxed
-together by `dyrel2!` (the momentum with the total stress, `residual!`'s `mixed` and `pore`; the fluid mass balance with
+together by `dyrel!` (the momentum with the total stress, `residual!`'s `mixed` and `pore`; the fluid mass balance with
 the skeleton's volume change written through its volumetric law at the augmented pressure `p*`, `hydro_residual!`, so
 that both see the same pressure), then the total pressure updated, until the element continuity residual
 `max|Π(pₜ − π)/K| < tol_c`. The load: gravity `G` and the nodal forces `force`
@@ -457,8 +352,10 @@ function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, for
             np = max(field_norm(rp), nu * h / M̄)        # the pore pressure's scale: its start, or the volume change
                                                              # the load can cause, ‖f‖ h/M [m²] (a stated choice)
             dgp₀ = copy(dgp)                                 # unsaturated: the diagonal at the iterate, never below
-            it += dyrel2!(Δu, x, res!, ru, rp, dgu, dgp, λu(Δu), λp, nu, np; tol=T2(tol), itmax, λu_update=λu,
-                          p_update=ret isa Saturated ? nothing : (p -> flow_operator(B.mesh, geo, d, dt, p; B.cmp, floor=dgp₀)))
+            rebuild = ret isa Saturated ? nothing : Rebuild(p -> flow_operator(B.mesh, geo, d, dt, p; B.cmp, floor=dgp₀), 1)
+            fu = Relaxing(Δu, ru, dgu, λu(Δu), nu; refresh=Remeasure(λu, 500))
+            fp = Relaxing(x, rp, dgp, λp, np; refresh=rebuild)
+            it += dyrel!((fu, fp), F -> res!(ru, rp, Δu, x); tol=T2(tol), itmax, name="consolidate!")
             res!(ru, rp, Δu, x)                              # the converged iterate's trial pressures
             outer += 1
             rc = continuity_error(B, geo, mx)

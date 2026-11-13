@@ -849,8 +849,11 @@ nothing fixed. No S1. Open, by severity:
 ## Results
 
 **Report, the method:** `docs/report/pfem/report.tex` (`report.pdf` beside it; `latexmk -lualatex -outdir=build`), the
-numerical implementation: Part I the continuum theory, Part II the numerical methods, Part III the implementation (the
-packages' layers, the data model, `run_case`'s pipeline, a step, the drawing window's view/glue/state, its pages and
+numerical implementation: Part I the continuum theory, Part II the numerical methods (with §"The variables: solved,
+stored and derived": every variable's symbol, code name, location on the element, lifetime and role, the pressures, and
+what an M, TM and HM step reads and writes; asked for by the user, who found the pressure and the displacement missing
+from the data description: keep it complete when a variable is added), Part III the implementation (the
+packages' layers, the data model, `run_case`'s pipeline, a step, the unknowns and the N-field kernel, the drawing window's view/glue/state, its pages and
 catalog, as TikZ diagrams in one notation; update them when the structure changes), each scheme traced to its paper, stated choices marked,
 and the verification and validation with figures (copied into `fig/`, from `test/validation/*/out/`, `test/figures/`
 and `dump/`). Update it when a method changes.

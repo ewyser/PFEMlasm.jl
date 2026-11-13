@@ -164,7 +164,7 @@ last shortened to land on it), each by backward Euler (`th_residual!`), its two 
 hold (block Gauss–Seidel, at most `outer_max` passes): the water with the temperature fixed (`dyrel!`, its operator
 then fixed, `th_flow_operator`), then the energy with the pore pressure fixed (`relax_heat!`, its preconditioner
 evaluated again every `ncheck` iterations, `th_heat_operator`). Converged, this is the monolithic backward-Euler
-solution; relaxing both together (`dyrel!` on both, as `solve_thermo!`) diverged within the first Interfrost step, a stated
+solution; relaxing both together (`dyrel!` on both, as the thermo-mechanical `solve!`) diverged within the first Interfrost step, a stated
 choice: in frozen soil the conductivity is 10⁶ times smaller, so the water's Jacobi diagonal is tiny there, while the
 ice's volume change (Eq 7's ζ term) moves its balance by orders of magnitude more per kelvin; each temperature update
 then threw the pressure by megapascals. Yu et al. stagger too (the temperature, then the pressure). `th`'s held

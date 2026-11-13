@@ -646,7 +646,7 @@ function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, S::Step;
                   name="solve!", λmax_update=λnow, nλ, stop)
 end
 
-# what a displacement solve (`solve!`, `solve_thermo!`) relaxes with, given its residual `res!(r, x)` and the load's
+# what a displacement solve (`solve!`, with or without other unknowns) relaxes with, given its residual `res!(r, x)` and the load's
 # scale `nf`: the Jacobi preconditioner `dg`, the residual's scale (`nf`, the inertia of vₙ at Δu = 0 in a dynamic
 # step, else the force the held displacements alone need, else 1), `λnow(x)` (`λmax_estimate` at the iterate) and the
 # `stop` test (an inverted element, or the residual `diverge` times its start)
@@ -733,7 +733,7 @@ quasi-static one started from the velocities of the dynamic stage before).
 `guess`, if given, is the iteration's starting `Δu` (only the start: the solution is the same to the tolerance).
 `admissible(Δu, geo)`, if given, may refuse the converged increment (`B` unchanged; the dynamic time step's size control).
 `heat`, if given (`(; th, Δt)`: a `Thermal` and the step's duration), makes the step thermo-mechanical: the temperature
-`B.T` is relaxed with the displacement (`solve_thermo!`) and accepted with it.
+`B.T` is relaxed with the displacement (a `Temperature` unknown, `solve!(Δu, B, S, T)`) and accepted with it.
 `γ` defaults to `10 G_max`, a stated choice (Duretz et al. take 15 times the mean viscosity, §6.1.1, whose elastic
 counterpart would be `15⟨G⟩`). `iterations` sums the inner DR iterations; `outer` counts the Powell–Hestenes
 iterations (1 without `mixed`).
@@ -755,13 +755,13 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, to
         mx = Mixed(π0, γm, similar(π0), similar(π0), copy(π0))
     end
     S  = Step(B; g, force, dynamic, mixed=mx, plastic)
-    hs = heat === nothing ? nothing : thermal_state(B, heat.th, heat.Δt)   # the temperature iterate and the step's start
+    others = heat === nothing ? () : (Temperature(B, heat.th, heat.Δt),)   # the unknowns besides the displacement
     it, outer = 0, 0
     while true
-        n   = hs === nothing ? solve!(Δu, B, S; kwargs...) : solve_thermo!(Δu, B, S, hs; kwargs...)
+        n   = solve!(Δu, B, S, others...; kwargs...)
         it += n
         (S.inverted[] || dv[] || n ≥ itmax) && return it, false, outer
-        residual!(r, B, S, Δu; heat=hs === nothing ? nothing : (; hs.th, hs.T, hs.Tn, hs.wp))   # the state of Δu
+        residual!(r, B, S, Δu; couplings(others)...)        # the state of Δu
         outer += 1
         mixed || break
         rc  = continuity_error(B, S.geo, mx)
@@ -770,9 +770,14 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, to
         outer ≥ outer_max && (@warn "relax!: max|r_c| = $rc after $outer_max outer iterations"; break)
     end
     admissible === nothing || admissible(Δu, S.geo) || return it, false, outer
-    hs === nothing || copyto!(B.T, hs.T)
+    foreach(o -> accept!(o, B), others)
     accept_step!(B, Δu, S, Δt)
     return it, true, outer
+end
+
+# what the momentum's residual reads of the other unknowns (`coupling`, one per unknown), as keyword arguments
+function couplings(others::Tuple)
+    return merge((;), map(coupling, others)...)
 end
 
 # a converged step taken: the body's state at the quadrature points, its velocity (with inertia `dynamic`, vₙ₊₁ =

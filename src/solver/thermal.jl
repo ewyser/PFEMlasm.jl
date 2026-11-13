@@ -590,7 +590,10 @@ end
 function coupling(t::Temperature)
     return (; heat=t)
 end
-function accept!(t::Temperature, B)
+function start_pressure!(π0, t::Temperature, B, geo)
+    return π0
+end
+function accept!(t::Temperature, B, S)
     copyto!(B.T, t.T)
     return B
 end

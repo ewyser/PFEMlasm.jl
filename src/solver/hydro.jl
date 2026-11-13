@@ -265,6 +265,87 @@ function gain_water!(B::Body{T2}, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, pwn, pw
 end
 
 """
+    PorePressure(B, geo, d, Δt)
+
+The pore pressure as an unknown of a consolidation step of the body `B` (`relax!`'s `unknowns`), relaxed with the
+displacement increment (`solve!(Δu, B, S, p)`) and accepted into `B.pw` with it.
+
+# Fields
+- `d ::D`: the pore fluid (`Darcy`).
+- `x ::Vector{T2}`: the iterate per vertex [Pa], the drained vertices at their values.
+- `pwn ::Vector{T2}`: the pore pressure at the step's start [Pa], the drained vertices at their values.
+- `Δt ::T2`: the step's duration [s].
+- `dg ::Vector{T2}`: the flow's Jacobi diagonal (`flow_operator`) at the step's start; unsaturated, rebuilt during the
+  iterations and kept from one Powell–Hestenes iteration to the next.
+- `λ ::T2`: its Gershgorin bound at the step's start.
+"""
+struct PorePressure{T2,D}
+    d   ::D
+    x   ::Vector{T2}
+    pwn ::Vector{T2}
+    Δt  ::T2
+    dg  ::Vector{T2}
+    λ   ::T2
+end
+function PorePressure(B::Body{T2}, geo, d::Darcy{T2}, Δt::Real) where {T2}
+    pwn = [d.drained[i] ? d.held[i] : B.pw[i] for i ∈ eachindex(B.pw)]
+    dg, λ = flow_operator(B.mesh, geo, d, T2(Δt), pwn; B.cmp)
+    return PorePressure(d, pwn, copy(pwn), T2(Δt), dg, λ)
+end
+
+# what the momentum's residual reads of the pore pressure (the total stress, `residual!`'s `pore`); the pore pressure
+# accepted with the step (unsaturated: the water the step gained, `gain_water!`); its part of the mixed formulation's
+# total pressure at the step's start
+function coupling(p::PorePressure)
+    return (; pore=p.x, retention=p.d.retention)
+end
+function accept!(p::PorePressure, B, S)
+    p.d.retention isa Saturated || gain_water!(B, S.geo, p.d, p.pwn, p.x, S.J)
+    B.pw .= p.x
+    return B
+end
+function start_pressure!(π0, p::PorePressure, B, geo)
+    for e ∈ axes(π0, 2), q ∈ axes(π0, 1)
+        π0[q, e] += pore_law(B.law, p.pwn, B.mesh.e2n, geo, e, q, B.J[q, e], p.d.retention)
+    end
+    return π0
+end
+
+"""
+    solve!(Δu, B, S, p::PorePressure; tol=1e-9, itmax=1_000_000, λstart) -> iterations
+
+`solve!` with the pore pressure (`p.x`) relaxed together with the displacement increment by `dyrel!` (Duretz et al.
+2026, §7.2: each field its own pseudo-time step and damping): the momentum with the total stress (`residual!`'s
+`pore`), the fluid's mass balance (`hydro_residual!`). The displacement's λmax is 1.2 times a power iteration from
+`λstart` (kept over the step), measured again every 500 iterations; its scale the larger of `‖fᵉˣᵗ‖` and the residual
+at the starting iterate; the pore pressure's, the larger of its residual there and the volume change the load can
+cause, `‖f‖ h/M` [m²] (a stated choice). Unsaturated, the fluid's diagonal is rebuilt at every iterate, never below
+its value at the start of this solve.
+"""
+function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, S::Step, p::PorePressure{T2}; tol::Real=1.0e-9,
+                itmax::Int=1_000_000, λstart) where {T2}
+    geo, d, dt = S.geo, p.d, p.Δt
+    ret   = d.retention
+    ru    = similar(Δu)
+    rp    = similar(p.x)
+    resu! = (r, u, pw) -> residual!(r, B, S, u; pore=pw, retention=ret)
+    res!  = (ru, rp, u, pw) -> (resu!(ru, u, pw); hydro_residual!(rp, B, geo, d, S.mixed, S.J, pw, p.pwn, B.J, dt, S.g))
+    dgu, _ = stiffness_estimate(B, geo; γ=S.mixed.γ, S.dynamic)
+    h     = element_size(geo)
+    λu    = u -> T2(1.2) * power_λmax(u, (r, y) -> resu!(r, y, p.x), dgu, h; start=λstart)
+    res!(ru, rp, Δu, p.x)
+    nu    = max(external_norm(B, S), field_norm(ru))
+    iszero(nu) && (nu = one(T2))
+    M̄     = sum(c -> c.Kc + T2(4 / 3) * c.Gc, B.cmp) / length(B.cmp)
+    np    = max(field_norm(rp), nu * h / M̄)
+    dg₀   = copy(p.dg)                                   # unsaturated: the diagonal at the iterate, never below
+    rebuild = ret isa Saturated ? nothing : Rebuild(x -> flow_operator(B.mesh, geo, d, dt, x; B.cmp, floor=dg₀), 1)
+    fu    = Relaxing(Δu, ru, dgu, λu(Δu), nu; refresh=Remeasure(λu, 500))
+    fp    = Relaxing(p.x, rp, p.dg, p.λ, np; refresh=rebuild)
+    return dyrel!((fu, fp), F -> res!(ru, rp, Δu, p.x); tol=T2(tol), itmax, name="solve!")
+end
+
+"""
     consolidate!(B, fluid; t_end, Δt, G=0, force=nothing, ramp=0, load=nothing, dynamic=false, θ₁=0.6, θ₂=0.6,
                  plastic=false, γ=nothing, tol=1e-9, tol_c=1e-9, outer_max=200, itmax=1_000_000, after=nothing, progress=show_progress()) -> Vector{Int}
 
@@ -273,8 +354,8 @@ pore fluid `fluid` (a `Darcy`, or a function of the body returning one, called a
 volume change, a remeshed body needs its own), its pore pressure `B.pw` [Pa] on the vertices, from time 0 to `t_end`
 in steps of `Δt`, each by backward Euler. Three fields, as Duretz et al. (2026, §7.2): the displacement, the total pressure (the mixed
 formulation's element pressure, P1disc, a Powell–Hestenes variable with penalty `γ`, default `hydro_penalty`)
-and the pore pressure; within each Powell–Hestenes iteration the displacement and the pore pressure are relaxed
-together by `dyrel!` (the momentum with the total stress, `residual!`'s `mixed` and `pore`; the fluid mass balance with
+and the pore pressure. Each step is one `relax!` with the pore pressure as an unknown (`PorePressure`, `solve!(Δu, B,
+S, p)`): within each Powell–Hestenes iteration the displacement and the pore pressure are relaxed together by `dyrel!` (the momentum with the total stress, `residual!`'s `mixed` and `pore`; the fluid mass balance with
 the skeleton's volume change written through its volumetric law at the augmented pressure `p*`, `hydro_residual!`, so
 that both see the same pressure), then the total pressure updated, until the element continuity residual
 `max|Π(pₜ − π)/K| < tol_c`. The load: gravity `G` and the nodal forces `force`
@@ -292,8 +373,9 @@ momentum and the backward-Euler fluid balance grew a step-to-step oscillation (L
 (Liu et al. 2024, Eq 11; Yamaguchi et al. 2023, Eq 4); the mixture's density follows the water gained (`gain_water!`).
 With `plastic`, the return map on
 the effective stress (`residual!`): Popov et al.'s trial-pressure scheme makes the total pressure `mixed.π` the trial
-one, so the fluid's volume change `−[(P − Pₙ) − (pf − pfₙ)]/K` includes the plastic part (their Eq 31). `after(B,
-(; step, t))` after each step (`record_frames` is one). Returns the DR iterations of each step (summed over its
+one, so the fluid's volume change `−[(P − Pₙ) − (pf − pfₙ)]/K` includes the plastic part (their Eq 31). A step that does not converge (an element inverted,
+`itmax` iterations) is an error (until 2026-11-13 it was accepted after a warning). `after(B, (; step, t))` after each
+step (`record_frames` is one). Returns the DR iterations of each step (summed over its
 Powell–Hestenes iterations).
 """
 function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, force=nothing, ramp::Real=0,
@@ -310,62 +392,22 @@ function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, for
                                                              # system has neither flow nor projection: singular)
         d    = fluid isa Darcy ? fluid : fluid(B)
         γm   = γ === nothing ? hydro_penalty(B, d, dynamic) : T2(γ)
-        pw   = B.pw
-        for i ∈ eachindex(pw)
-            d.drained[i] && (pw[i] = d.held[i])
-        end
         dt   = min(T2(Δt), T2(t_end) - t)
         fg   = ramp > 0 ? min((t + dt) / T2(ramp), one(T2)) : one(T2)
         f    = load !== nothing ? T2(load(t + dt)) : fg
         g    = SVector(zero(T2), -T2(G) * fg)
         geo  = Geometry(B.mesh)
-        e2n  = B.mesh.e2n
-        Δu   = zeros(SVector{2,T2}, length(B.mesh.x))
-        pwn  = copy(pw)
-        x    = copy(pw)
-        ret  = d.retention
-        π0   = [law_pressure(B.law, B.τ[q, e], B.J[q, e]) + pore_law(B.law, pwn, e2n, geo, e, q, B.J[q, e], ret)
-                for q ∈ axes(B.τ, 1), e ∈ axes(B.τ, 2)]       # the total pressure at the step's start
-        mx   = Mixed(π0, γm, similar(π0), similar(π0), copy(π0))
-        Fs   = f .* F
-        ru, rp = similar(Δu), similar(x)
+        p    = PorePressure(B, geo, d, dt)
         dyn  = nothing
         if dynamic                                           # the step's start: velocities, the total internal force
-            fₙ = zeros(SVector{2,T2}, length(Δu))
-            T2(θ₁) < 1 && (residual!(fₙ, B, Step(B; geo), zero(Δu); pore=pwn, retention=ret); fₙ .= .-fₙ)
+            fₙ = zeros(SVector{2,T2}, length(B.mesh.x))
+            T2(θ₁) < 1 && (residual!(fₙ, B, Step(B; geo), zero(fₙ); pore=p.pwn, retention=d.retention); fₙ .= .-fₙ)
             dyn = Dynamic{T2}(dt, T2(θ₁), T2(θ₂), copy(B.v), fₙ)
         end
-        S     = Step(B; g, force=Fs, dynamic=dyn, mixed=mx, plastic, geo)
-        resu! = (r, u, p) -> residual!(r, B, S, u; pore=p, retention=ret)
-        res!  = (ru, rp, u, p) -> (resu!(ru, u, p); hydro_residual!(rp, B, geo, d, mx, S.J, p, pwn, B.J, dt, g))
-        dgu, _  = stiffness_estimate(B, geo; γ=γm, dynamic=dyn)
-        dgp, λp = flow_operator(B.mesh, geo, d, dt, pwn; B.cmp)
-        h    = element_size(geo)
-        v    = power_start(SVector{2,T2}, length(Δu))
-        λu   = u -> T2(1.2) * power_λmax(u, (r, y) -> resu!(r, y, x), dgu, h; start=v)
-        it, outer = 0, 0
-        while true
-            res!(ru, rp, Δu, x)
-            nu = max(external_norm(B, S), field_norm(ru))
-            iszero(nu) && (nu = one(T2))
-            M̄  = sum(c -> c.Kc + T2(4 / 3) * c.Gc, B.cmp) / length(B.cmp)
-            np = max(field_norm(rp), nu * h / M̄)        # the pore pressure's scale: its start, or the volume change
-                                                             # the load can cause, ‖f‖ h/M [m²] (a stated choice)
-            dgp₀ = copy(dgp)                                 # unsaturated: the diagonal at the iterate, never below
-            rebuild = ret isa Saturated ? nothing : Rebuild(p -> flow_operator(B.mesh, geo, d, dt, p; B.cmp, floor=dgp₀), 1)
-            fu = Relaxing(Δu, ru, dgu, λu(Δu), nu; refresh=Remeasure(λu, 500))
-            fp = Relaxing(x, rp, dgp, λp, np; refresh=rebuild)
-            it += dyrel!((fu, fp), F -> res!(ru, rp, Δu, x); tol=T2(tol), itmax, name="consolidate!")
-            res!(ru, rp, Δu, x)                              # the converged iterate's trial pressures
-            outer += 1
-            rc = continuity_error(B, geo, mx)
-            copyto!(mx.π, mx.ps)
-            rc < tol_c && break
-            outer ≥ outer_max && (@warn "consolidate!: max|r_c| = $rc after $outer_max outer iterations"; break)
-        end
-        ret isa Saturated || gain_water!(B, geo, d, pwn, x, S.J)  # the mixture's density: the water the step gained
-        accept_step!(B, Δu, S, dt)
-        B.pw .= x
+        λv   = power_start(SVector{2,T2}, length(B.mesh.x))   # the power iteration's start, kept over the step
+        it, ok, outer = relax!(B, g; mixed=true, γ=γm, tol_c, outer_max, dynamic=dyn, force=f .* F, plastic, Δt=dt,
+                               unknowns=(p,), tol, itmax, λstart=λv)
+        ok || error("consolidate!: the step from t = $t s did not converge (an element inverted, or $itmax iterations)")
         t += dt
         push!(its, it)
         progress!(bar, t / T2(t_end), ["iteration" => "relax $it, PH $outer", "step" => length(its),

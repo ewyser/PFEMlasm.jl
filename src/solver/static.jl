@@ -740,8 +740,10 @@ iterations (1 without `mixed`).
 """
 function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, tol_c::Real=1.0e-9, outer_max::Int=200,
                 dynamic=nothing, admissible=nothing, guess=nothing, heat=nothing, Δt=nothing, plastic::Bool=false,
-                force=nothing, kwargs...) where {T2}
+                force=nothing, unknowns=(), kwargs...) where {T2}
+    geo     = Geometry(B.mesh)
     Δu      = guess === nothing ? zeros(SVector{2,T2}, length(B.mesh.x)) : copy(guess)
+    others  = heat === nothing ? unknowns : (unknowns..., Temperature(B, heat.th, heat.Δt))   # besides the displacement
     dv      = get(kwargs, :diverged, Ref(false))
     itmax   = get(kwargs, :itmax, 1_000_000)
     r       = similar(Δu)
@@ -752,10 +754,10 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, to
     if mixed
         γm = γ === nothing ? T2(10.0) * maximum(c -> c.Gc, B.cmp) : T2(γ)
         π0 = [law_pressure(B.law, B.τ[i], B.J[i]) for i ∈ CartesianIndices(B.τ)]
+        foreach(o -> start_pressure!(π0, o, B, geo), others)   # the total pressure: with a pore pressure, its part
         mx = Mixed(π0, γm, similar(π0), similar(π0), copy(π0))
     end
-    S  = Step(B; g, force, dynamic, mixed=mx, plastic)
-    others = heat === nothing ? () : (Temperature(B, heat.th, heat.Δt),)   # the unknowns besides the displacement
+    S  = Step(B; g, force, dynamic, mixed=mx, plastic, geo)
     it, outer = 0, 0
     while true
         n   = solve!(Δu, B, S, others...; kwargs...)
@@ -770,7 +772,7 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, to
         outer ≥ outer_max && (@warn "relax!: max|r_c| = $rc after $outer_max outer iterations"; break)
     end
     admissible === nothing || admissible(Δu, S.geo) || return it, false, outer
-    foreach(o -> accept!(o, B), others)
+    foreach(o -> accept!(o, B, S), others)
     accept_step!(B, Δu, S, Δt)
     return it, true, outer
 end

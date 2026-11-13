@@ -397,15 +397,7 @@ function heat_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, th::Thermal{T2}, 
         dg[a] += c; dg[b] += c
         rs[a] += c; rs[b] += c
     end
-    λmax = zero(T2)
-    for i ∈ eachindex(dg)
-        if th.held[i] || !(dg[i] > 0)
-            dg[i] = one(T2)
-        else
-            λmax = max(λmax, rs[i] / dg[i])
-        end
-    end
-    return dg, max(λmax, eps(T2))
+    return jacobi_bound!(dg, rs, th.held)
 end
 
 # the energy balance's scale for a step from `Tn` whose residual at its start is `r`: that residual's norm, at least

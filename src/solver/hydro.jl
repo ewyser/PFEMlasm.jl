@@ -135,15 +135,7 @@ function darcy_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, Δ
             rs[i] += sum(abs, A[a, :])
         end
     end
-    λmax = zero(T2)
-    for i ∈ eachindex(dg)
-        if d.drained[i] || !(dg[i] > 0)
-            dg[i] = one(T2)
-        else
-            λmax = max(λmax, rs[i] / dg[i])
-        end
-    end
-    return dg, max(λmax, eps(T2))
+    return jacobi_bound!(dg, rs, d.drained)
 end
 
 """
@@ -271,15 +263,7 @@ function hydro_operator(B, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, Δt::T2, pw; f
         end
     end
     floor === nothing || (dg .= max.(dg, floor))
-    λmax = zero(T2)
-    for i ∈ eachindex(dg)
-        if d.drained[i] || !(dg[i] > 0)
-            dg[i] = one(T2)
-        else
-            λmax = max(λmax, rs[i] / dg[i])
-        end
-    end
-    return dg, max(λmax, eps(T2))
+    return jacobi_bound!(dg, rs, d.drained)
 end
 # one field's damping from the Rayleigh quotient of its last update (dyrel!'s, per field)
 function field_damping(a::T2, p, r, r₀, dg, Δτ::T2, c_damp::T2) where {T2}

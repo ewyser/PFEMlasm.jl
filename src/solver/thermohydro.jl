@@ -103,15 +103,7 @@ function th_flow_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, 
             rs[i] += sum(abs, A[a, :])
         end
     end
-    λmax = zero(T2)
-    for i ∈ eachindex(dg)
-        if d.drained[i] || !(dg[i] > 0)
-            dg[i] = one(T2)
-        else
-            λmax = max(λmax, rs[i] / dg[i])
-        end
-    end
-    return dg, max(λmax, eps(T2))
+    return jacobi_bound!(dg, rs, d.drained)
 end
 
 # the energy's operator (`heat_operator`) with the heat carried by the water: its matrix `Δt ρ_l c_l ∫ N̂ q·∇N̂ᵀ` is not

@@ -95,6 +95,20 @@ function dyrel!(x::AbstractVector, residual!, r::AbstractVector, dg::AbstractVec
     return it
 end
 
+# a scalar field's Jacobi diagonal `dg` made usable (1 at held vertices and where it is not positive) and the Gershgorin
+# bound `max(rs/dg)` over the other vertices, `rs` the rows' absolute sums: what the flow and heat operators return
+function jacobi_bound!(dg::Vector{T2}, rs::Vector{T2}, held) where {T2}
+    λmax = zero(T2)
+    for i ∈ eachindex(dg)
+        if held[i] || !(dg[i] > 0)
+            dg[i] = one(T2)
+        else
+            λmax = max(λmax, rs[i] / dg[i])
+        end
+    end
+    return dg, max(λmax, eps(T2))
+end
+
 """
     power_λmax(x, residual!, dg, h; iterations=30, rtol=1e-3, start=nothing) -> T2
 

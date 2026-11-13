@@ -398,6 +398,11 @@ function case_fixity(case::Case)
     return fixed
 end
 
+# the group kinds that are thermal boundary conditions only (`case_thermal`), not mechanical (`case_groups`)
+function thermal_group_kinds()
+    return ("temperature", "convection")
+end
+
 """
     case_body(case) -> Body
 
@@ -406,11 +411,6 @@ from its zone (`E`, `nu`, `rho0`, `c0`, `phi`, `psi`, `sigma_t`; `material.model
 fixed by the sides they lie on (`roller`: the normal component, `fixed`: both) and the particles pinned by its groups of
 nodes (`case_groups`).
 """
-# the group kinds that are thermal boundary conditions only (`case_thermal`), not mechanical (`case_groups`)
-function thermal_group_kinds()
-    return ("temperature", "convection")
-end
-
 function case_body(case::Case)
     xv, tri, _, sp = case_mesh(case)
     mesh  = TriMesh(xv, tri; element=case_element(case))

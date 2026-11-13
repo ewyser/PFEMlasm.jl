@@ -425,7 +425,6 @@ function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, for
         g    = SVector(zero(T2), -T2(G) * fg)
         geo  = Geometry(B.mesh)
         e2n  = B.mesh.e2n
-        ϵ, τ, ϵp, J = copy(B.ϵ), copy(B.τ), copy(B.ϵp), copy(B.J)
         Δu   = zeros(SVector{2,T2}, length(B.mesh.x))
         pwn  = copy(pw)
         x    = copy(pw)
@@ -435,17 +434,15 @@ function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, for
         mx   = Mixed(π0, γm, similar(π0), similar(π0), copy(π0))
         Fs   = f .* F
         ru, rp = similar(Δu), similar(x)
-        work = residual_work(geo, size(e2n, 2))
         dyn  = nothing
         if dynamic                                           # the step's start: velocities, the total internal force
             fₙ = zeros(SVector{2,T2}, length(Δu))
-            T2(θ₁) < 1 && (residual!(fₙ, B, geo, zero(Δu), zero(SVector{2,T2}), copy(B.ϵ), copy(B.τ), copy(B.ϵp),
-                                     copy(B.J); pore=pwn, retention=ret); fₙ .= .-fₙ)
+            T2(θ₁) < 1 && (residual!(fₙ, B, Step(B; geo), zero(Δu); pore=pwn, retention=ret); fₙ .= .-fₙ)
             dyn = Dynamic{T2}(dt, T2(θ₁), T2(θ₂), copy(B.v), fₙ)
         end
-        resu! = (r, u, p) -> residual!(r, B, geo, u, g, ϵ, τ, ϵp, J; plastic, work, force=Fs, pore=p, mixed=mx, dynamic=dyn,
-                                       retention=ret)
-        res!  = (ru, rp, u, p) -> (resu!(ru, u, p); hydro_residual!(rp, B, geo, d, mx, J, p, pwn, B.J, dt, g))
+        S     = Step(B; g, force=Fs, dynamic=dyn, mixed=mx, plastic, geo)
+        resu! = (r, u, p) -> residual!(r, B, S, u; pore=p, retention=ret)
+        res!  = (ru, rp, u, p) -> (resu!(ru, u, p); hydro_residual!(rp, B, geo, d, mx, S.J, p, pwn, B.J, dt, g))
         dgu, _  = stiffness_estimate(B, geo; γ=γm, dynamic=dyn)
         dgp, λp = flow_operator(B.mesh, geo, d, dt, pwn; B.cmp)
         h    = element_size(geo)
@@ -454,7 +451,7 @@ function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, for
         it, outer = 0, 0
         while true
             res!(ru, rp, Δu, x)
-            nu = max(external_norm(B, geo, g; force=Fs), field_norm(ru))
+            nu = max(external_norm(B, S), field_norm(ru))
             iszero(nu) && (nu = one(T2))
             M̄  = sum(c -> c.Kc + T2(4 / 3) * c.Gc, B.cmp) / length(B.cmp)
             np = max(field_norm(rp), nu * h / M̄)        # the pore pressure's scale: its start, or the volume change
@@ -469,8 +466,8 @@ function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, for
             rc < tol_c && break
             outer ≥ outer_max && (@warn "consolidate!: max|r_c| = $rc after $outer_max outer iterations"; break)
         end
-        ret isa Saturated || gain_water!(B, geo, d, pwn, x, J)  # the mixture's density: the water the step gained
-        accept_step!(B, Δu, ϵ, τ, ϵp, J, dyn, dt)
+        ret isa Saturated || gain_water!(B, geo, d, pwn, x, S.J)  # the mixture's density: the water the step gained
+        accept_step!(B, Δu, S, dt)
         B.pw .= x
         t += dt
         push!(its, it)

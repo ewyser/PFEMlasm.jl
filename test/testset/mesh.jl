@@ -34,7 +34,7 @@
             H   = SMatrix{2,2}(1e-3, 2e-4, -1e-4, -5e-4)
             Δu  = [H * x for x ∈ B.mesh.x]
             r   = zeros(SVector{2,Float64}, length(Δu))
-            P.residual!(r, B, Geometry(B.mesh), Δu, SVector(0.0, 0.0), copy(B.ϵ), copy(B.τ), copy(B.ϵp), copy(B.J))
+            P.residual!(r, B, P.Step(B), Δu)
             inner = [all(0.01 .< x .< 0.99) for x ∈ B.mesh.x]
             @test maximum(norm, r[inner]) < 1e-6 * K * 1e-3
             @test sum(Geometry(B.mesh).dΩ) ≈ 1.0

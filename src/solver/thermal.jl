@@ -603,19 +603,17 @@ thermal load can be self-equilibrated, a body held on all sides, its assembled o
 (`Σ C N̂ dΩ`), whichever is larger (stated). The energy balance's preconditioner is evaluated again at the iterate every
 `ncheck` iterations (the latent heat makes it nonlinear, `heat_operator`). `kwargs` as `solve!`'s.
 """
-function solve_thermo!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2}, g::SVector{2,T2}, ϵ, τ, ϵp, J,
-                       hs::ThermalState{T2}; tol::Real=1.0e-9, itmax::Int=1_000_000, c_cfl::Real=0.98, c_damp::Real=0.9,
-                       ncheck::Int=10, nλ::Int=500, λmax_safety::Real=1.2, plastic::Bool=false,
-                       inverted::Base.RefValue{Bool}=Ref(false), diverge::Real=Inf, diverged::Base.RefValue{Bool}=Ref(false),
-                       mixed=nothing, dynamic=nothing, λstart=nothing, force=nothing) where {T2}
+function solve_thermo!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, S::Step, hs::ThermalState{T2}; tol::Real=1.0e-9,
+                       itmax::Int=1_000_000, c_cfl::Real=0.98, c_damp::Real=0.9, ncheck::Int=10, nλ::Int=500,
+                       λmax_safety::Real=1.2, diverge::Real=Inf, diverged::Base.RefValue{Bool}=Ref(false),
+                       λstart=nothing) where {T2}
     th, T, Tn, Δt = hs.th, hs.T, hs.Tn, hs.Δt
     mesh  = B.mesh
+    geo   = S.geo
     ne    = size(mesh.e2n, 2)
     hwork = Vector{SVector{3,T2}}(undef, ne)
-    work  = residual_work(geo, ne)
     src   = th.χ > 0 ? similar(hs.wp) : nothing
-    resu! = (r, x, Tc) -> residual!(r, B, geo, x, g, ϵ, τ, ϵp, J; plastic, inverted, mixed, dynamic, work, force,
-                                    heat=(; th, T=Tc, Tn, hs.wp))
+    resu! = (r, x, Tc) -> residual!(r, B, S, x; heat=(; th, T=Tc, Tn, hs.wp))
     function resT!(r, Tc)
         src === nothing || (src .= th.χ .* hs.wp)
         return heat_residual!(r, mesh, geo, th, Tc, Tn, Δt; source=src, work=hwork)
@@ -627,9 +625,8 @@ function solve_thermo!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2
                 x -> heat_operator(mesh, geo, th, x, Δt; Tn); tol=T2(tol), itmax, ncheck, nf=nT)  # step's scale: a later
                                                                   # Powell–Hestenes iteration starts converged
     momentum! = (r, x) -> resu!(r, x, T)                         # the momentum at the predicted temperature
-    nf = max(external_norm(B, geo, g; force), thermal_force(B, geo, th, T, Tn))
-    dg, nf, λu, stop = displacement_setup(B, geo, Δu, momentum!, ru, nf; mixed, dynamic, λstart, λmax_safety, diverge,
-                                          diverged, inverted)
+    nf = max(external_norm(B, S), thermal_force(B, geo, th, T, Tn))
+    dg, nf, λu, stop = displacement_setup(B, S, Δu, momentum!, ru, nf; λstart, λmax_safety, diverge, diverged)
     dgT, λT = heat_operator(mesh, geo, th, T, Δt; Tn)
     function λT_update(x)
         d, λ = heat_operator(mesh, geo, th, x, Δt; Tn)

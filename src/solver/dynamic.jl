@@ -34,9 +34,8 @@ Each node's internal force `fⁱⁿᵗ = ∫ σ ∇ₓN dΩ` in the body's curre
 zero on fixed components: the residual at `Δu = 0` without gravity, with the sign changed.
 """
 function internal_force(B::Body{T2}) where {T2}
-    geo = Geometry(B.mesh)
     r   = zeros(SVector{2,T2}, length(B.mesh.x))
-    residual!(r, B, geo, zero(r), zero(SVector{2,T2}), copy(B.ϵ), copy(B.τ), copy(B.ϵp), copy(B.J))
+    residual!(r, B, Step(B), zero(r))
     return -r
 end
 

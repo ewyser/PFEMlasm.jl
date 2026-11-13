@@ -293,11 +293,49 @@ struct Mixed{T2}
 end
 
 """
-    residual!(r, B, geo, Δu, g, ϵ, τ, ϵp, J; plastic=false, inverted=Ref(false), mixed=nothing, force=nothing, pore=nothing,
-              retention=Saturated(), heat=nothing) -> r
+    Step(B; g=0, force=nothing, dynamic=nothing, mixed=nothing, plastic=false, geo=Geometry(B.mesh))
 
-The out-of-balance force `r = fᵉˣᵗ − fⁱⁿᵗ` of each node for the displacement increment `Δu` over the load step, on the
-step's start configuration `geo`. At each quadrature point: `ΔF = I + Σₐ Δuₐ ⊗ ∇Nₐ`, the elastic step from the step's
+One load or time step of the body `B`: what its residual reads besides the iterate, and the trial state it writes.
+
+# Fields
+- `geo ::G`: the step's start configuration (`Geometry`), fixed during the iterations.
+- `g ::SVector{2,T2}`: gravity [m/s²].
+- `force ::F`: nodal forces [N/m] (`node_force`), or `nothing`.
+- `dynamic ::DY`: a `Dynamic` (inertia), or `nothing`.
+- `mixed ::MX`: a `Mixed` (the mixed formulation's pressure), or `nothing`.
+- `plastic ::Bool`: whether the return map runs.
+- `ϵ`, `τ`, `ϵp`, `J`: the trial state at the quadrature points, written by `residual!`, copied into `B` when the step
+  is accepted (`accept_step!`).
+- `inverted ::Base.RefValue{Bool}`: set by `residual!` when an iterate inverts a quadrature point.
+- `work ::W`: `residual!`'s buffers (`residual_work`).
+"""
+struct Step{T2,G,F,DY,MX,ST,W}
+    geo      ::G
+    g        ::SVector{2,T2}
+    force    ::F
+    dynamic  ::DY
+    mixed    ::MX
+    plastic  ::Bool
+    ϵ        ::Matrix{ST}
+    τ        ::Matrix{KirchhoffStress{T2}}
+    ϵp       ::Matrix{T2}
+    J        ::Matrix{T2}
+    inverted ::Base.RefValue{Bool}
+    work     ::W
+end
+function Step(B::Body{T2}; g=zero(SVector{2,T2}), force=nothing, dynamic=nothing, mixed=nothing, plastic::Bool=false,
+              geo=Geometry(B.mesh)) where {T2}
+    work = residual_work(geo, size(B.mesh.e2n, 2))
+    return Step(geo, SVector{2,T2}(g), force, dynamic, mixed, plastic, copy(B.ϵ), copy(B.τ), copy(B.ϵp), copy(B.J),
+                Ref(false), work)
+end
+
+"""
+    residual!(r, B, S, Δu; pore=nothing, retention=Saturated(), heat=nothing) -> r
+
+The out-of-balance force `r = fᵉˣᵗ − fⁱⁿᵗ` of each node for the displacement increment `Δu` over the step `S` (a
+`Step`: its start configuration `geo`, gravity `g`, `force`, `plastic`, `mixed`, `dynamic`; the trial state `ϵ`, `τ`,
+`ϵp`, `J` it writes), on the step's start configuration `geo`. At each quadrature point: `ΔF = I + Σₐ Δuₐ ⊗ ∇Nₐ`, the elastic step from the step's
 start (`elastic_step`: the Hencky push-forward of the stored strain, or the hypoelastic Jaumann update) and, if
 `plastic`, the return map from the step's plastic strain (`plastic_step`), written into `ϵ`, `τ`, `ϵp` and `J`
 (`det F`); `fⁱⁿᵗₐ = ∫ σ ∇ₓNₐ dΩ` on the current configuration, with the Cauchy stress `σ = τ/J`, the current
@@ -325,13 +363,13 @@ With `dynamic` (a `Dynamic`), one implicit time step of Zhang et al.'s θ-scheme
 (`element_mass`) and `fⁱⁿᵗₙ` the internal force at the step's start (`dynamic.fₙ`, used only if `θ₁ < 1`). `work`, if
 given, holds the buffers (`residual_work`), so that repeated calls allocate nothing.
 """
-function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2,NN,NQ,L}, Δu, g::SVector{2,T2}, ϵ, τ, ϵp, J;
-                   plastic::Bool=false, inverted::Base.RefValue{Bool}=Ref(false), mixed=nothing,
-                   dynamic=nothing, work=nothing, force=nothing, pore=nothing,
+function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, S::Step{T2,<:Geometry{T2,NN,NQ,L}}, Δu; pore=nothing,
                    retention::Retention=Saturated(), heat=nothing) where {T2,NN,NQ,L}
+    geo, g, force, dynamic, mixed, plastic = S.geo, S.g, S.force, S.dynamic, S.mixed, S.plastic
+    ϵ, τ, ϵp, J = S.ϵ, S.τ, S.ϵp, S.J
     e2n = B.mesh.e2n
     ne  = size(e2n, 2)
-    fe, bad = work === nothing ? residual_work(geo, ne) : work
+    fe, bad = S.work
     fill!(bad, false)
     gθ  = dynamic === nothing ? g : g / dynamic.θ₁             # the dynamic step's body force, b/θ₁
     Threads.@threads for e ∈ 1:ne
@@ -392,8 +430,8 @@ function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2,NN,NQ
             fe[a, e] = SVector(f[a, 1], f[a, 2])
         end
     end
-    inverted[] = any(bad)
-    if inverted[]
+    S.inverted[] = any(bad)
+    if S.inverted[]
         fill!(r, SVector{2,T2}(NaN, NaN))
         return r
     end
@@ -598,15 +636,12 @@ a step with no gravity (a body moving at `vₙ`) has one. Neither gravity nor in
 components given non-zero values in `Δu`, which DR leaves as they start): the scale is the residual of those values
 alone, the rest of `Δu` at zero, a stated choice.
 """
-function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2}, g::SVector{2,T2}, ϵ, τ, ϵp, J;
+function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, S::Step;
                 tol::Real=1.0e-9, itmax::Int=1_000_000, c_cfl::Real=0.98, c_damp::Real=0.9, ncheck::Int=10, nλ::Int=500,
-                λmax_safety::Real=1.2, plastic::Bool=false, inverted::Base.RefValue{Bool}=Ref(false), diverge::Real=Inf,
-                diverged::Base.RefValue{Bool}=Ref(false), mixed=nothing, dynamic=nothing, λstart=nothing, force=nothing) where {T2}
+                λmax_safety::Real=1.2, diverge::Real=Inf, diverged::Base.RefValue{Bool}=Ref(false), λstart=nothing) where {T2}
     r      = similar(Δu)
-    work   = residual_work(geo, size(B.mesh.e2n, 2))
-    res!   = (r, x) -> residual!(r, B, geo, x, g, ϵ, τ, ϵp, J; plastic, inverted, mixed, dynamic, work, force)
-    dg, nf, λnow, stop = displacement_setup(B, geo, Δu, res!, r, external_norm(B, geo, g; force); mixed, dynamic,
-                                            λstart, λmax_safety, diverge, diverged, inverted)
+    res!   = (r, x) -> residual!(r, B, S, x)
+    dg, nf, λnow, stop = displacement_setup(B, S, Δu, res!, r, external_norm(B, S); λstart, λmax_safety, diverge, diverged)
     return dyrel!(Δu, res!, r, dg, λnow(Δu), nf; tol=T2(tol), itmax, c_cfl=T2(c_cfl), c_damp=T2(c_damp), ncheck,
                   name="solve!", λmax_update=λnow, nλ, stop)
 end
@@ -615,12 +650,11 @@ end
 # scale `nf`: the Jacobi preconditioner `dg`, the residual's scale (`nf`, the inertia of vₙ at Δu = 0 in a dynamic
 # step, else the force the held displacements alone need, else 1), `λnow(x)` (`λmax_estimate` at the iterate) and the
 # `stop` test (an inverted element, or the residual `diverge` times its start)
-function displacement_setup(B::Body{T2}, geo::Geometry{T2}, Δu, res!, r, nf::T2; mixed, dynamic, λstart, λmax_safety,
-                            diverge, diverged, inverted) where {T2}
-    dg, rs = stiffness_estimate(B, geo; γ=mixed === nothing ? Inf : mixed.γ, dynamic)
+function displacement_setup(B::Body{T2}, S::Step, Δu, res!, r, nf::T2; λstart, λmax_safety, diverge, diverged) where {T2}
+    dg, rs = stiffness_estimate(B, S.geo; γ=S.mixed === nothing ? Inf : S.mixed.γ, S.dynamic)
     nn     = length(Δu)
-    h      = element_size(geo)             # a typical element size, for power_λmax's finite difference
-    if dynamic !== nothing                                   # the step's own scale: also the inertia of vₙ (no gravity)
+    h      = element_size(S.geo)           # a typical element size, for power_λmax's finite difference
+    if S.dynamic !== nothing                                   # the step's own scale: also the inertia of vₙ (no gravity)
         res!(r, zero(Δu))                                    # at Δu = 0, whatever the starting iterate
         nf = max(nf, field_norm(r))
     end
@@ -637,7 +671,7 @@ function displacement_setup(B::Body{T2}, geo::Geometry{T2}, Δu, res!, r, nf::T2
     end
     stop   = function (x)
         diverged[] = field_norm(r) > rmax
-        return inverted[] || diverged[]
+        return S.inverted[] || diverged[]
     end
     v      = λstart !== nothing && length(λstart) == nn ? λstart : power_start(SVector{2,T2}, nn)
     λnow   = x -> λmax_estimate(λg, power_λmax(x, res!, dg, h; start=v), T2(λmax_safety))
@@ -652,7 +686,8 @@ function λmax_estimate(λg::T2, λp::T2, safety::T2) where {T2}
 end
 
 # ‖fᵉˣᵗ‖ over the free components, the residual's scale
-function external_norm(B::Body{T2}, geo::Geometry{T2,NN,NQ}, g::SVector{2,T2}; force=nothing) where {T2,NN,NQ}
+function external_norm(B::Body{T2}, S::Step{T2,<:Geometry{T2,NN,NQ}}) where {T2,NN,NQ}
+    geo, g, force = S.geo, S.g, S.force
     f = force === nothing ? zeros(SVector{2,T2}, length(B.mesh.x)) : copy(force)
     for e ∈ axes(B.mesh.e2n, 2), q ∈ 1:NQ
         ρ = B.ρ₀[q, e] / B.J[q, e]
@@ -704,14 +739,11 @@ counterpart would be `15⟨G⟩`). `iterations` sums the inner DR iterations; `o
 iterations (1 without `mixed`).
 """
 function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, tol_c::Real=1.0e-9, outer_max::Int=200,
-                dynamic=nothing, admissible=nothing, guess=nothing, heat=nothing, Δt=nothing, kwargs...) where {T2}
-    geo     = Geometry(B.mesh)
+                dynamic=nothing, admissible=nothing, guess=nothing, heat=nothing, Δt=nothing, plastic::Bool=false,
+                force=nothing, kwargs...) where {T2}
     Δu      = guess === nothing ? zeros(SVector{2,T2}, length(B.mesh.x)) : copy(guess)
-    ϵ, τ, ϵp, J = copy(B.ϵ), copy(B.τ), copy(B.ϵp), copy(B.J)
-    inv     = Ref(false)
     dv      = get(kwargs, :diverged, Ref(false))
     itmax   = get(kwargs, :itmax, 1_000_000)
-    plastic = get(kwargs, :plastic, false)
     r       = similar(Δu)
     if mixed && !has_pressure(B.mesh.element)
         throw(ArgumentError("relax!: the mixed formulation needs a P2+ element (T7Element, T7StraightElement), not $(B.mesh.element)"))
@@ -722,32 +754,32 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, to
         π0 = [law_pressure(B.law, B.τ[i], B.J[i]) for i ∈ CartesianIndices(B.τ)]
         mx = Mixed(π0, γm, similar(π0), similar(π0), copy(π0))
     end
+    S  = Step(B; g, force, dynamic, mixed=mx, plastic)
     hs = heat === nothing ? nothing : thermal_state(B, heat.th, heat.Δt)   # the temperature iterate and the step's start
     it, outer = 0, 0
     while true
-        n   = hs === nothing ? solve!(Δu, B, geo, g, ϵ, τ, ϵp, J; inverted=inv, mixed=mx, dynamic, kwargs...) :
-                               solve_thermo!(Δu, B, geo, g, ϵ, τ, ϵp, J, hs; inverted=inv, mixed=mx, dynamic, kwargs...)
+        n   = hs === nothing ? solve!(Δu, B, S; kwargs...) : solve_thermo!(Δu, B, S, hs; kwargs...)
         it += n
-        (inv[] || dv[] || n ≥ itmax) && return it, false, outer
-        residual!(r, B, geo, Δu, g, ϵ, τ, ϵp, J; plastic, mixed=mx, dynamic, force=get(kwargs, :force, nothing),
-                  heat=hs === nothing ? nothing : (; hs.th, hs.T, hs.Tn, hs.wp))   # the state of Δu
+        (S.inverted[] || dv[] || n ≥ itmax) && return it, false, outer
+        residual!(r, B, S, Δu; heat=hs === nothing ? nothing : (; hs.th, hs.T, hs.Tn, hs.wp))   # the state of Δu
         outer += 1
         mixed || break
-        rc  = continuity_error(B, geo, mx)
+        rc  = continuity_error(B, S.geo, mx)
         copyto!(mx.π, mx.ps)
         rc < tol_c && break
         outer ≥ outer_max && (@warn "relax!: max|r_c| = $rc after $outer_max outer iterations"; break)
     end
-    admissible === nothing || admissible(Δu, geo) || return it, false, outer
+    admissible === nothing || admissible(Δu, S.geo) || return it, false, outer
     hs === nothing || copyto!(B.T, hs.T)
-    accept_step!(B, Δu, ϵ, τ, ϵp, J, dynamic, Δt)
+    accept_step!(B, Δu, S, Δt)
     return it, true, outer
 end
 
 # a converged step taken: the body's state at the quadrature points, its velocity (with inertia `dynamic`, vₙ₊₁ =
 # (Δu/Δt − (1 − θ₂)vₙ)/θ₂, Zhang et al. Eq 9; without, the step's own rate Δu/Δt, or at rest) and the mesh moved by Δu
-function accept_step!(B::Body{T2}, Δu, ϵ, τ, ϵp, J, dynamic, Δt) where {T2}
-    copyto!(B.ϵ, ϵ); copyto!(B.τ, τ); copyto!(B.ϵp, ϵp); copyto!(B.J, J)
+function accept_step!(B::Body{T2}, Δu, S::Step, Δt) where {T2}
+    copyto!(B.ϵ, S.ϵ); copyto!(B.τ, S.τ); copyto!(B.ϵp, S.ϵp); copyto!(B.J, S.J)
+    dynamic = S.dynamic
     if dynamic !== nothing
         θ₂, dt = dynamic.θ₂, dynamic.Δt
         for n ∈ eachindex(B.v)

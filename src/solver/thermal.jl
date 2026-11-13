@@ -314,9 +314,8 @@ function heat_residual!(r::AbstractVector{T2}, mesh::TriMesh, geo::Geometry{T2,N
     ne = size(mesh.e2n, 2)
     fe = work === nothing ? Vector{SVector{3,T2}}(undef, ne) : work      # each element's share, then gathered
     Threads.@threads for e ∈ 1:ne
-        v  = (mesh.e2n[1, e], mesh.e2n[2, e], mesh.e2n[3, e])
-        P  = SVector{3,T2}(T[v[1]], T[v[2]], T[v[3]])
-        Pn = SVector{3,T2}(Tₙ[v[1]], Tₙ[v[2]], Tₙ[v[3]])
+        P  = corners(T, mesh.e2n, e)
+        Pn = corners(Tₙ, mesh.e2n, e)
         re = zero(SVector{3,T2})
         for q ∈ 1:NQ
             Nh = W * geo.N[q]
@@ -375,8 +374,8 @@ function heat_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, th::Thermal{T2}, 
     smax = T2(peak_slope(th.sfcc))
     for e ∈ axes(mesh.e2n, 2)
         v = (mesh.e2n[1, e], mesh.e2n[2, e], mesh.e2n[3, e])
-        P = SVector{3,T2}(T[v[1]], T[v[2]], T[v[3]])
-        Q = SVector{3,T2}(Tn[v[1]], Tn[v[2]], Tn[v[3]])
+        P = corners(T, mesh.e2n, e)
+        Q = corners(Tn, mesh.e2n, e)
         A = zero(SMatrix{3,3,T2})
         for q ∈ 1:NQ
             Nh, Gh = W * geo.N[q], W * geo.∇N[q, e]
@@ -404,7 +403,7 @@ end
 # the heat of 1 K over the free vertices (their lumped capacity); 1 when every vertex is held (nothing to relax)
 function heat_scale(r::Vector{T2}, mesh::TriMesh{T2}, geo, th::Thermal{T2}, Tn::Vector{T2}) where {T2}
     cap, _ = heat_operator(mesh, geo, th, Tn, zero(T2))
-    nT = max(sqrt(sum(abs2, r)), sqrt(sum(abs2, cap[i] for i ∈ eachindex(cap) if !th.held[i]; init=zero(T2))))
+    nT = max(field_norm(r), sqrt(sum(abs2, cap[i] for i ∈ eachindex(cap) if !th.held[i]; init=zero(T2))))
     iszero(nT) && (nT = one(T2))
     return nT
 end
@@ -458,15 +457,15 @@ end
 function relax_heat!(T::Vector{T2}, res!, r, op; tol::T2, itmax::Int, ncheck::Int=10, nf=nothing, c_cfl::T2=T2(0.98),
                      c_damp::T2=T2(0.9)) where {T2}
     res!(r, T)
-    nf = something(nf, sqrt(sum(abs2, r)))
+    nf = something(nf, field_norm(r))
     iszero(nf) && return 0
     dg, λ = op(T)
     Δτ = c_cfl * T2(2) / sqrt(λ)
     a, b = Δτ^2, one(T2)
     p, r₀ = zero(T), similar(r)
     it = 0
-    while sqrt(sum(abs2, r)) / nf ≥ tol
-        it ≥ itmax && (@warn "heat!: no convergence after $itmax iterations (‖r‖/nf $(sqrt(sum(abs2, r)) / nf))"; break)
+    while field_norm(r) / nf ≥ tol
+        it ≥ itmax && (@warn "heat!: no convergence after $itmax iterations (‖r‖/nf $(field_norm(r) / nf))"; break)
         if it > 0 && it % ncheck == 0
             d, λ = op(T)
             copyto!(dg, d)
@@ -488,16 +487,6 @@ end
 # the step's thermal strain in the elastic step, the ice cementing the strength, the plastic work heating the body.
 
 export thermal_step, cemented, plastic_work, ice_measure, solve_thermo!
-
-# the temperature (`Tₙ` given: its change over the step) at quadrature point q of element e, linear from its corners
-@inline function point_value(T, Tₙ, e2n, geo::Geometry{T2,NN}, e, q) where {T2,NN}
-    v = (e2n[1, e], e2n[2, e], e2n[3, e])
-    return dot(p1_weights(Val(NN), T2) * geo.N[q], SVector{3,T2}(T[v[1]] - Tₙ[v[1]], T[v[2]] - Tₙ[v[2]], T[v[3]] - Tₙ[v[3]]))
-end
-@inline function point_value(T, e2n, geo::Geometry{T2,NN}, e, q) where {T2,NN}
-    v = (e2n[1, e], e2n[2, e], e2n[3, e])
-    return dot(p1_weights(Val(NN), T2) * geo.N[q], SVector{3,T2}(T[v[1]], T[v[2]], T[v[3]]))
-end
 
 """
     thermal_step(law, ϵ, τ, cmp, θv, J) -> (ϵ, τ)

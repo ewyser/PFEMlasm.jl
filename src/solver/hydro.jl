@@ -3,7 +3,7 @@
 # step 2); each step solved by DR, as the coupled problem will be (Duretz et al. 2026, GMD 19:5343, §7.2: the fluid
 # pressure relaxed with its own pseudo-time step and damping).
 
-export Darcy, darcy!, darcy_residual!, p1_weights
+export Darcy, darcy!, darcy_residual!
 
 """
     Darcy{T2}
@@ -51,25 +51,6 @@ function Darcy(mesh::TriMesh{T2}; n, k, Kw::Real=2.2e9, ρw::Real=1000.0, draine
                      Bool[drained(mesh.x[i]) for i ∈ 1:mesh.nv], retention; held=T2[held(mesh.x[i]) for i ∈ 1:mesh.nv])
 end
 
-"""
-    p1_weights(Val(NN), T2) -> SMatrix{3,NN,T2}
-
-The values of the three corner linear functions `Lᵢ` at an element's `NN` nodes (corners 1–3, then the edge nodes
-4 = (1,2), 5 = (2,3), 6 = (3,1), then the bubble 7): `N̂ = W * N` interpolates `Lᵢ` by the element's own nodal basis,
-which reproduces it exactly (it lies in the element's space), on straight and curved elements alike, and `∇N̂ = W * ∇N`.
-"""
-function p1_weights(::Val{3}, ::Type{T2}) where {T2}
-    return SMatrix{3,3,T2}(I)
-end
-function p1_weights(::Val{6}, ::Type{T2}) where {T2}
-    h, z, o = T2(0.5), zero(T2), one(T2)
-    return SMatrix{3,6,T2}(o, z, z, z, o, z, z, z, o, h, h, z, z, h, h, h, z, h)
-end
-function p1_weights(::Val{7}, ::Type{T2}) where {T2}
-    t = T2(1 / 3)
-    return hcat(p1_weights(Val(6), T2), SVector{3,T2}(t, t, t))
-end
-
 const G0 = 9.81                                              # the standard gravity of a hydraulic conductivity [m/s²]
 
 """
@@ -91,8 +72,8 @@ function darcy_residual!(r::AbstractVector{T2}, mesh::TriMesh, geo::Geometry{T2,
     s = isinf(d.Kw) ? zero(T2) : one(T2) / d.Kw
     for e ∈ axes(mesh.e2n, 2)
         v  = (mesh.e2n[1, e], mesh.e2n[2, e], mesh.e2n[3, e])
-        P  = SVector{3,T2}(pw[v[1]], pw[v[2]], pw[v[3]])
-        Pn = SVector{3,T2}(pwn[v[1]], pwn[v[2]], pwn[v[3]])
+        P  = corners(pw, mesh.e2n, e)
+        Pn = corners(pwn, mesh.e2n, e)
         re = zero(SVector{3,T2})
         for q ∈ 1:NQ
             Nh = W * geo.N[q]                                # the three P1 functions at the point
@@ -125,7 +106,7 @@ function flow_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, Δt
     rs = zeros(T2, mesh.nv)
     for e ∈ axes(mesh.e2n, 2)
         A = zero(SMatrix{3,3,T2})
-        P = SVector{3,T2}(pw[mesh.e2n[1, e]], pw[mesh.e2n[2, e]], pw[mesh.e2n[3, e]])
+        P = corners(pw, mesh.e2n, e)
         for q ∈ 1:NQ
             Nh, Gh = W * geo.N[q], W * geo.∇N[q, e]
             Sw, C  = saturation(d.retention, dot(Nh, P)), moisture_capacity(d.retention, dot(Nh, P))
@@ -173,7 +154,7 @@ function darcy!(pw::Vector{T2}, mesh::TriMesh{T2}, d::Darcy{T2}; t_end::Real, Δ
         res! = (r, x) -> darcy_residual!(r, mesh, geo, d, x, pwn, dt, g)
         dg, λmax = flow_operator(mesh, geo, d, dt, pw)
         res!(r, pw)
-        nf  = sqrt(sum(abs2, r))
+        nf  = field_norm(r)
         iszero(nf) && (nf = one(T2))
         it  = dyrel!(pw, res!, r, dg, λmax, nf; tol=T2(tol), itmax, c_cfl=T2(0.98), c_damp=T2(0.9), ncheck=10,
                      name="darcy!")
@@ -197,8 +178,8 @@ export consolidate!
 # the pore pressure at quadrature point q of element e as the skeleton feels it (Bishop's Sw pw), in the law's pressure
 # measure (Kirchhoff for Hencky: J·Sw pw)
 @inline function pore_law(law, pore, e2n, geo::Geometry{T2,NN}, e, q, J, ret::Retention=Saturated()) where {T2,NN}
-    Pw = SVector{3,T2}(pore[e2n[1, e]], pore[e2n[2, e]], pore[e2n[3, e]])
-    pf = bishop(ret, dot(p1_weights(Val(NN), T2) * geo.N[q], Pw))
+    Pw = corners(pore, e2n, e)                               # not point_value: written out, the products round as
+    pf = bishop(ret, dot(p1_weights(Val(NN), T2) * geo.N[q], Pw))   # before (muladd fusion: CLAUDE.md)
     return law_pressure(law, KirchhoffStress(J * pf, zero(SVector{6,T2})), J)
 end
 
@@ -231,8 +212,7 @@ function hydro_residual!(r::AbstractVector{T2}, B, geo::Geometry{T2,NN,NQ}, d::D
             ret = d.retention
             pf  = pore_law(B.law, pw, mesh.e2n, geo, e, q, J[q, e], ret)
             pfn = pore_law(B.law, pwn, mesh.e2n, geo, e, q, Jn[q, e], ret)
-            Sw  = saturation(ret, dot(W * geo.N[q], SVector{3,T2}(pw[mesh.e2n[1, e]], pw[mesh.e2n[2, e]],
-                                                                 pw[mesh.e2n[3, e]])))
+            Sw  = saturation(ret, dot(W * geo.N[q], corners(pw, mesh.e2n, e)))
             re += W * geo.N[q] * (Sw * (((mx.ps[q, e] - mx.pn[q, e]) - (pf - pfn)) / B.cmp[q, e].Kc)) * geo.dΩ[q, e]
         end
         for a ∈ 1:3
@@ -295,8 +275,8 @@ function dyrel2!(u::AbstractVector, p::AbstractVector, res!, ru, rp, dgu, dgp, �
     e₀ = T2(NaN)                                     # the first residual, the divergence's scale
     while true
         res!(ru, rp, u, p)
-        eu = sqrt(sum(y -> sum(abs2, y), ru)) / nu
-        ep = sqrt(sum(abs2, rp)) / np
+        eu = field_norm(ru) / nu
+        ep = field_norm(rp) / np
         (eu < tol && ep < tol) && break
         e = max(eu, ep)
         isnan(e₀) && isfinite(e) && (e₀ = e)
@@ -382,9 +362,8 @@ function gain_water!(B::Body{T2}, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, pwn, pw
     W = p1_weights(Val(NN), T2)
     for e ∈ axes(B.ρ₀, 2), q ∈ 1:NQ
         Nh = W * geo.N[q]
-        v  = (B.mesh.e2n[1, e], B.mesh.e2n[2, e], B.mesh.e2n[3, e])
-        p  = dot(Nh, SVector{3,T2}(pw[v[1]], pw[v[2]], pw[v[3]]))
-        pn = dot(Nh, SVector{3,T2}(pwn[v[1]], pwn[v[2]], pwn[v[3]]))
+        p  = dot(Nh, corners(pw, B.mesh.e2n, e))
+        pn = dot(Nh, corners(pwn, B.mesh.e2n, e))
         B.ρ₀[q, e] += d.ρw * d.n[q, e] * J[q, e] * (saturation(d.retention, p) - saturation(d.retention, pn))
     end
     return B
@@ -469,16 +448,16 @@ function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, for
         res!  = (ru, rp, u, p) -> (resu!(ru, u, p); hydro_residual!(rp, B, geo, d, mx, J, p, pwn, B.J, dt, g))
         dgu, _  = stiffness_estimate(B, geo; γ=γm, dynamic=dyn)
         dgp, λp = flow_operator(B.mesh, geo, d, dt, pwn; B.cmp)
-        h    = sqrt(sum(geo.dΩ) / size(geo.dΩ, 2))
+        h    = element_size(geo)
         v    = power_start(SVector{2,T2}, length(Δu))
         λu   = u -> T2(1.2) * power_λmax(u, (r, y) -> resu!(r, y, x), dgu, h; start=v)
         it, outer = 0, 0
         while true
             res!(ru, rp, Δu, x)
-            nu = max(external_norm(B, geo, g; force=Fs), sqrt(sum(y -> sum(abs2, y), ru)))
+            nu = max(external_norm(B, geo, g; force=Fs), field_norm(ru))
             iszero(nu) && (nu = one(T2))
             M̄  = sum(c -> c.Kc + T2(4 / 3) * c.Gc, B.cmp) / length(B.cmp)
-            np = max(sqrt(sum(abs2, rp)), nu * h / M̄)        # the pore pressure's scale: its start, or the volume change
+            np = max(field_norm(rp), nu * h / M̄)        # the pore pressure's scale: its start, or the volume change
                                                              # the load can cause, ‖f‖ h/M [m²] (a stated choice)
             dgp₀ = copy(dgp)                                 # unsaturated: the diagonal at the iterate, never below
             it += dyrel2!(Δu, x, res!, ru, rp, dgu, dgp, λu(Δu), λp, nu, np; tol=T2(tol), itmax, λu_update=λu,

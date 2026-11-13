@@ -156,13 +156,47 @@ function get_catalog()
         "combinations" => physics_combinations())
 end
 
+# the case's catalog (`get_catalog`), as PFEMDraw reads it
+function case_catalog()
+    return PFEMDraw.Catalog(get_catalog())
+end
+
+# a group of nodes' kind (`""` when none is set) and its values
+function group_kind(case::Case, g)
+    return get(case.settings.groups, g.name, "")
+end
+function group_values(case::Case, g)
+    return get(case.settings.group_values, g.name, Dict{String,Any}())
+end
+
+# the zone at the point `x` (its index; the first zone where none contains it)
+function case_zone(case::Case, x)
+    return max(PFEMDraw.zone_at(case, (x[1], x[2])), 1)
+end
+
+# the geometric tolerance: 1e-9 of the domain's size
+function case_tol(case::Case)
+    return 1.0e-9 * maximum(case.layout.L)
+end
+
+# whether the point `x` lies on one of the domain's `sides` (names, "left", "right", "bottom", "top"), within `tol`
+function on_sides(x, sides, L, tol)
+    return ("left" ∈ sides && x[1] < tol) || ("right" ∈ sides && x[1] > L[1] - tol) ||
+           ("bottom" ∈ sides && x[2] < tol) || ("top" ∈ sides && x[2] > L[2] - tol)
+end
+
+# the porosity at the quadrature points, from each point's zone (`zq`) and volume ratio `J`: 1 − (1 − n₀)/J, clamped
+function case_porosity(case::Case, zq, J)
+    return [clamp(1 - (1 - zone_value(case, zq[i], "n0")) / J[i], 0.0, 1 - 1e-12) for i ∈ CartesianIndices(J)]
+end
+
 """
     case_option(case, key) -> value
 
 An option (`"mesh.element"`, …) or a run setting (`"G"`, `"lstps"`) of the case: its value, else the catalog's default.
 """
 function case_option(case::Case, key::AbstractString)
-    cat = PFEMDraw.Catalog(get_catalog())
+    cat = case_catalog()
     i   = findfirst(f -> f.key == key, cat.options)
     if isnothing(i)
         f = PFEMDraw.field(cat.run, key)
@@ -177,7 +211,7 @@ function zone_value(case::Case, k::Int, key::String)
     v = get(get(s.zones, case.layout.zones[k].name, Dict{String,Any}()), key, nothing)
     isnothing(v) || return Float64(v)
     haskey(s.defaults, key) && return Float64(s.defaults[key])
-    return Float64(PFEMDraw.field(PFEMDraw.Catalog(get_catalog()).zone, key).default)
+    return Float64(PFEMDraw.field(case_catalog().zone, key).default)
 end
 
 # the case's element
@@ -226,7 +260,7 @@ function case_mesh(case::Case)
     zs  = zone_sizes(case, p)
     hz  = zs.h
     L   = case.layout.L
-    tol = 1.0e-9 * maximum(L)
+    tol = case_tol(case)
     side(x, l) = abs(x) < tol ? 0.0 : abs(x - l) < tol ? Float64(l) : Float64(x)
     # a vertex within round-off of a side put on it: a circle's point at sin(π) = 1.2e-16 r left a sliver between the
     # side and the zone's edge, which the refinement split without end
@@ -326,12 +360,12 @@ function case_groups(case::Case, xv, tri)
     shift  = SVector{2,Float64}[]
     force  = SVector{2,Float64}[]
     traction = Bool[]
-    tol    = 1.0e-9 * maximum(case.layout.L)
+    tol    = case_tol(case)
     bnd    = PFEMDraw.boundary_vertices(tri, length(xv))
     length(case.layout.groups) ≤ 64 || throw(ArgumentError("at most 64 groups of nodes, got $(length(case.layout.groups))"))
     j      = 0                                                # the mechanical groups' bits
     for g ∈ case.layout.groups
-        kind = get(case.settings.groups, g.name, "")
+        kind = group_kind(case, g)
         kind ∈ get_group_kinds() || throw(ArgumentError("group \"$(g.name)\": kind \"$kind\" is not one of $(get_group_kinds())"))
         kind ∈ thermal_group_kinds() && continue              # thermal only: case_thermal's
         j += 1
@@ -339,8 +373,8 @@ function case_groups(case::Case, xv, tri)
         h = kind ∈ ("free", "force", "traction", "drained", "pressure") ? SVector(false, false) : SVector(true, true)
         s = SVector(0.0, 0.0)
         f = SVector(0.0, 0.0)
-        if kind ∈ ("force", "traction")                     # a dead load: nothing held, the sides' kept
-            vals = get(case.settings.group_values, g.name, Dict{String,Any}())
+        if kind ∈ load_group_kinds()                     # a dead load: nothing held, the sides' kept
+            vals = group_values(case, g)
             a, b = kind == "force" ? ("fx", "fz") : ("tx", "tz")
             fx, fz = get(vals, a, nothing), get(vals, b, nothing)
             (isnothing(fx) && isnothing(fz)) &&
@@ -348,7 +382,7 @@ function case_groups(case::Case, xv, tri)
             f = SVector(Float64(something(fx, 0.0)), Float64(something(fz, 0.0)))
         end
         if kind == "displacement"
-            vals = get(case.settings.group_values, g.name, Dict{String,Any}())
+            vals = group_values(case, g)
             ux, uz = get(vals, "ux", nothing), get(vals, "uz", nothing)
             (isnothing(ux) && isnothing(uz)) &&
                 throw(ArgumentError("group \"$(g.name)\": a displacement group needs a value for ux or uz (or both)"))
@@ -366,7 +400,7 @@ function case_groups(case::Case, xv, tri)
         push!(shift, s)
         push!(force, f)
         push!(traction, kind == "traction")
-        kind ∈ ("drained", "pressure") && continue           # a hydraulic condition only: no member, the sides kept
+        kind ∈ hydraulic_group_kinds() && continue           # a hydraulic condition only: no member, the sides kept
         for k ∈ ks
             member[k] |= one(UInt64) << (j - 1)
         end
@@ -378,8 +412,8 @@ end
 # both, a free one none
 function case_fixity(case::Case)
     L   = case.layout.L
-    tol = 1.0e-9 * maximum(L)
-    kind(side) = get(case.settings.sides, side, PFEMDraw.Catalog(get_catalog()).side)
+    tol = case_tol(case)
+    kind(side) = get(case.settings.sides, side, case_catalog().side)
     k   = Dict(s => kind(s) for s ∈ ("left", "right", "bottom", "top"))
     function fixed(x)
         fx, fz = false, false
@@ -402,6 +436,13 @@ end
 function thermal_group_kinds()
     return ("temperature", "convection")
 end
+# the group kinds that are hydraulic boundary conditions (`case_fluid`) and dead loads (`case_groups`)
+function hydraulic_group_kinds()
+    return ("drained", "pressure")
+end
+function load_group_kinds()
+    return ("force", "traction")
+end
 
 """
     case_body(case) -> Body
@@ -418,7 +459,7 @@ function case_body(case::Case)
     kind  = case_option(case, "material.model")
     zones = case.layout.zones
     function model(x)
-        k = max(PFEMDraw.zone_at(case, (x[1], x[2])), 1)
+        k = case_zone(case, x)
         K, G = get_elastic_moduli(zone_value(case, k, "E"), zone_value(case, k, "nu"))
         c = zone_value(case, k, "c0")
         kind == "VM" && return VonMises{Float64,2}(G, K, 0.0, c, c)
@@ -429,7 +470,7 @@ function case_body(case::Case)
     hydro = case_option(case, "hydraulic.status") == "on"
     ρw    = Float64(case_option(case, "hydraulic.rho_w"))
     function density(x)                                     # saturated: rho0 is the grains', the body's the mixture's
-        k = max(PFEMDraw.zone_at(case, (x[1], x[2])), 1)
+        k = case_zone(case, x)
         hydro || return zone_value(case, k, "rho0")
         n0 = zone_value(case, k, "n0")
         return (1 - n0) * zone_value(case, k, "rho0") + n0 * ρw
@@ -452,17 +493,16 @@ groups. Zones and groups found at the initial positions `x − u` (a deformed bo
 function case_thermal(case::Case)
     opt(k) = Float64(case_option(case, "thermal.$k"))
     sfcc   = case_sfcc(case)
-    tol    = 1.0e-9 * maximum(case.layout.L)
-    zone(x) = max(PFEMDraw.zone_at(case, (x[1], x[2])), 1)
-    groups = [(g, kind, get(case.settings.group_values, g.name, Dict{String,Any}())) for g ∈ case.layout.groups
-              for kind ∈ (get(case.settings.groups, g.name, ""),) if kind ∈ thermal_group_kinds()]
+    tol    = case_tol(case)
+    groups = [(g, kind, group_values(case, g)) for g ∈ case.layout.groups
+              for kind ∈ (group_kind(case, g),) if kind ∈ thermal_group_kinds()]
     function thermal(B)
         geo = Geometry(B.mesh)
         nv  = B.mesh.nv
         X   = [B.mesh.x[i] - B.u[i] for i ∈ eachindex(B.mesh.x)]
-        zq  = zone.(initial_points(B, geo, X))
+        zq  = case_zone.(Ref(case), initial_points(B, geo, X))
         at(key) = [zone_value(case, zq[i], key) for i ∈ CartesianIndices(B.J)]
-        n   = [clamp(1 - (1 - zone_value(case, zq[i], "n0")) / B.J[i], 0.0, 1 - 1e-12) for i ∈ CartesianIndices(B.J)]
+        n   = case_porosity(case, zq, B.J)
         held, Tb = falses(nv), zeros(nv)
         conv = Dict{Int,NTuple{2,Float64}}()
         bnd  = PFEMDraw.boundary_vertices(B.mesh.e2n[1:3, :], nv)
@@ -504,7 +544,7 @@ function case_temperature(case::Case, B)
     for e ∈ axes(B.mesh.e2n, 2)
         v = B.mesh.e2n[1:3, e]
         c = sum(B.mesh.x[v] .- B.u[v]) / 3
-        z = max(PFEMDraw.zone_at(case, (c[1], c[2])), 1)
+        z = case_zone(case, c)
         foreach(i -> push!(zs[i], z), v)
     end
     th = case_thermal(case)(B)
@@ -624,7 +664,7 @@ end
 "A stage's setting `key`: the stage's value, else the catalog's stage default."
 function stage_option(case::Case, st::AbstractDict, key::AbstractString)
     haskey(st, key) && return st[key]
-    return PFEMDraw.field(PFEMDraw.Catalog(get_catalog()).stage, key).default
+    return PFEMDraw.field(case_catalog().stage, key).default
 end
 
 """
@@ -726,20 +766,18 @@ function case_fluid(case::Case)
     Kw, ρw = Float64(case_option(case, "hydraulic.Kw")), Float64(case_option(case, "hydraulic.rho_w"))
     sides  = String.(case_option(case, "hydraulic.drained"))
     L      = case.layout.L
-    tol    = 1.0e-9 * maximum(L)
-    shapes = [(g.shape, kind == "drained" ? 0.0 : Float64(get(get(case.settings.group_values, g.name, Dict{String,Any}()), "p", 0.0)))
-              for g ∈ case.layout.groups for kind ∈ (get(case.settings.groups, g.name, ""),) if kind ∈ ("drained", "pressure")]
-    on_side(x) = ("left" ∈ sides && x[1] < tol) || ("right" ∈ sides && x[1] > L[1] - tol) ||
-                 ("bottom" ∈ sides && x[2] < tol) || ("top" ∈ sides && x[2] > L[2] - tol)
-    zone(x) = max(PFEMDraw.zone_at(case, (x[1], x[2])), 1)
+    tol    = case_tol(case)
+    shapes = [(g.shape, kind == "drained" ? 0.0 : Float64(get(group_values(case, g), "p", 0.0)))
+              for g ∈ case.layout.groups for kind ∈ (group_kind(case, g),) if kind ∈ hydraulic_group_kinds()]
     function fluid(B)
         geo = Geometry(B.mesh)
         nv  = B.mesh.nv
         X   = [B.mesh.x[i] - B.u[i] for i ∈ eachindex(B.mesh.x)]   # the nodes' initial positions
         Xq  = initial_points(B, geo, X)
-        n   = [clamp(1 - (1 - zone_value(case, zone(Xq[i]), "n0")) / B.J[i], 0.0, 1 - 1e-12) for i ∈ CartesianIndices(B.J)]
-        k   = [zone_value(case, zone(Xq[i]), "kw") for i ∈ CartesianIndices(B.J)]
-        dr  = [on_side(X[i]) for i ∈ 1:nv]
+        zq  = case_zone.(Ref(case), Xq)
+        n   = case_porosity(case, zq, B.J)
+        k   = [zone_value(case, zq[i], "kw") for i ∈ CartesianIndices(B.J)]
+        dr  = [on_sides(X[i], sides, L, tol) for i ∈ 1:nv]
         hp  = zeros(nv)
         if !isempty(shapes)
             xv  = X[1:nv]
@@ -793,12 +831,12 @@ function check_case(case::Case)
         elseif solvers[(physics, analysis)] === stage_consolidation && k > 1
             push!(errors, "stage $k: a consolidation applies its load from rest, so it is the first stage (not yet after another)")
         end
-        unknown = setdiff(keys(st), [f.key for f ∈ PFEMDraw.Catalog(get_catalog()).stage])
+        unknown = setdiff(keys(st), [f.key for f ∈ case_catalog().stage])
         isempty(unknown) || push!(warnings, "stage $k: $(join(sort(collect(unknown)), ", ")) not read")
     end
     for g ∈ case.layout.groups                                # what case_groups refuses, as far as known without the mesh
-        kind = get(case.settings.groups, g.name, "")
-        vals = get(case.settings.group_values, g.name, Dict{String,Any}())
+        kind = group_kind(case, g)
+        vals = group_values(case, g)
         if kind == "displacement" && !haskey(vals, "ux") && !haskey(vals, "uz")
             push!(errors, "group \"$(g.name)\": a displacement group needs a value for ux or uz (or both)")
         end
@@ -821,7 +859,7 @@ function check_case(case::Case)
         end
     end
     hot = case_option(case, "thermal.status") == "on"
-    if !hot && any(g -> get(case.settings.groups, g.name, "") ∈ thermal_group_kinds(), case.layout.groups)
+    if !hot && any(g -> group_kind(case, g) ∈ thermal_group_kinds(), case.layout.groups)
         push!(warnings, "thermal groups (temperature, convection) are ignored with thermal.status off")
     end
     try
@@ -938,19 +976,17 @@ end
 function node_kinds(case::Case, xv, tri)
     kinds = [String[] for _ ∈ xv]
     bnd   = PFEMDraw.boundary_vertices(tri, length(xv))
-    tol   = 1.0e-9 * maximum(case.layout.L)
+    tol   = case_tol(case)
     hot, wet = case_option(case, "thermal.status") == "on", case_option(case, "hydraulic.status") == "on"
-    shown(kind) = kind ∈ ("force", "traction") || (hot && kind ∈ thermal_group_kinds()) || (wet && kind ∈ ("drained", "pressure"))
+    shown(kind) = kind ∈ load_group_kinds() || (hot && kind ∈ thermal_group_kinds()) || (wet && kind ∈ hydraulic_group_kinds())
     for g ∈ case.layout.groups
-        kind = get(case.settings.groups, g.name, "")
+        kind = group_kind(case, g)
         shown(kind) || continue
         foreach(k -> kind ∈ kinds[k] || push!(kinds[k], kind), PFEMDraw.group_members(g.shape, xv, bnd; tol))
     end
     if wet
         sides, L = String.(case_option(case, "hydraulic.drained")), case.layout.L
-        on_side(x) = ("left" ∈ sides && x[1] < tol) || ("right" ∈ sides && x[1] > L[1] - tol) ||
-                     ("bottom" ∈ sides && x[2] < tol) || ("top" ∈ sides && x[2] > L[2] - tol)
-        foreach(k -> bnd[k] && on_side(xv[k]) && !("drained" ∈ kinds[k]) && push!(kinds[k], "drained"), eachindex(xv))
+        foreach(k -> bnd[k] && on_sides(xv[k], sides, L, tol) && !("drained" ∈ kinds[k]) && push!(kinds[k], "drained"), eachindex(xv))
     end
     return kinds
 end

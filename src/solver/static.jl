@@ -376,7 +376,7 @@ function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, geo::Geometry{T2,NN,NQ
             ϵp[q, e] = ϵpq
             σ   = get_tensor(τ[q, e], Val(2)) / J[q, e]      # the Cauchy stress (effective, with a pore pressure)
             if pore !== nothing                              # the total stress: σ' − Sw pw I (Bishop), pw linear on
-                Pw = SVector{3,T2}(pore[e2n[1, e]], pore[e2n[2, e]], pore[e2n[3, e]])   # the corners
+                Pw = corners(pore, e2n, e)
                 σ -= bishop(retention, dot(p1_weights(Val(NN), T2) * geo.N[q], Pw)) * I
             end
             ∇ₓN = geo.∇N[q, e] * inv(ΔFs[q])                 # ∂Nₐ/∂x on the current configuration
@@ -619,24 +619,24 @@ function displacement_setup(B::Body{T2}, geo::Geometry{T2}, Δu, res!, r, nf::T2
                             diverge, diverged, inverted) where {T2}
     dg, rs = stiffness_estimate(B, geo; γ=mixed === nothing ? Inf : mixed.γ, dynamic)
     nn     = length(Δu)
-    h      = sqrt(sum(geo.dΩ) / size(geo.dΩ, 2))             # a typical element size, for power_λmax's finite difference
+    h      = element_size(geo)             # a typical element size, for power_λmax's finite difference
     if dynamic !== nothing                                   # the step's own scale: also the inertia of vₙ (no gravity)
         res!(r, zero(Δu))                                    # at Δu = 0, whatever the starting iterate
-        nf = max(nf, sqrt(sum(y -> sum(abs2, y), r)))
+        nf = max(nf, field_norm(r))
     end
     if iszero(nf)                                            # loaded only by held displacements (the start's values on
         res!(r, [Δu[n] .* B.fixed[n] for n ∈ 1:nn])          # the held components): the scale is the force they need,
-        nf = sqrt(sum(y -> sum(abs2, y), r))                 # their values alone against a body otherwise at rest
+        nf = field_norm(r)                 # their values alone against a body otherwise at rest
     end
     iszero(nf) && (nf = one(T2))                             # no load at all: an absolute tolerance (0/0 never passes)
     λg     = maximum(n -> maximum(rs[n] ./ dg[n]), 1:nn)
     rmax   = T2(Inf)
     if isfinite(diverge)
         res!(r, Δu)
-        rmax = T2(diverge) * sqrt(sum(y -> sum(abs2, y), r))
+        rmax = T2(diverge) * field_norm(r)
     end
     stop   = function (x)
-        diverged[] = sqrt(sum(y -> sum(abs2, y), r)) > rmax
+        diverged[] = field_norm(r) > rmax
         return inverted[] || diverged[]
     end
     v      = λstart !== nothing && length(λstart) == nn ? λstart : power_start(SVector{2,T2}, nn)

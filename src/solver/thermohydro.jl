@@ -51,10 +51,10 @@ function th_residual!(rp::AbstractVector{T2}, rT::AbstractVector{T2}, mesh::TriM
     fill!(rp, zero(T2))
     for e ∈ axes(mesh.e2n, 2)
         v   = (mesh.e2n[1, e], mesh.e2n[2, e], mesh.e2n[3, e])
-        P   = SVector{3,T2}(pw[v[1]], pw[v[2]], pw[v[3]])
-        Pn  = SVector{3,T2}(pwn[v[1]], pwn[v[2]], pwn[v[3]])
-        PT  = SVector{3,T2}(T[v[1]], T[v[2]], T[v[3]])
-        PTn = SVector{3,T2}(Tn[v[1]], Tn[v[2]], Tn[v[3]])
+        P   = corners(pw, mesh.e2n, e)
+        Pn  = corners(pwn, mesh.e2n, e)
+        PT  = corners(T, mesh.e2n, e)
+        PTn = corners(Tn, mesh.e2n, e)
         ice = SVector{3,T2}(ntuple(a -> liquid_saturation(th.sfcc, PT[a]) - liquid_saturation(th.sfcc, PTn[a]), Val(3)))
         re  = zero(SVector{3,T2})
         for q ∈ 1:NQ
@@ -88,8 +88,8 @@ function th_flow_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, 
     dg = zeros(T2, mesh.nv)
     rs = zeros(T2, mesh.nv)
     for e ∈ axes(mesh.e2n, 2)
-        PT = SVector{3,T2}(T[mesh.e2n[1, e]], T[mesh.e2n[2, e]], T[mesh.e2n[3, e]])
-        QT = SVector{3,T2}(Tn[mesh.e2n[1, e]], Tn[mesh.e2n[2, e]], Tn[mesh.e2n[3, e]])
+        PT = corners(T, mesh.e2n, e)
+        QT = corners(Tn, mesh.e2n, e)
         A  = zero(SMatrix{3,3,T2})
         for q ∈ 1:NQ
             Nh, Gh = W * geo.N[q], W * geo.∇N[q, e]
@@ -116,8 +116,8 @@ function th_heat_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, 
     rs = zeros(T2, mesh.nv)
     for e ∈ axes(mesh.e2n, 2)
         v  = (mesh.e2n[1, e], mesh.e2n[2, e], mesh.e2n[3, e])
-        P  = SVector{3,T2}(pw[v[1]], pw[v[2]], pw[v[3]])
-        PT = SVector{3,T2}(T[v[1]], T[v[2]], T[v[3]])
+        P  = corners(pw, mesh.e2n, e)
+        PT = corners(T, mesh.e2n, e)
         A  = zero(SMatrix{3,3,T2})
         for q ∈ 1:NQ
             Nh, Gh = W * geo.N[q], W * geo.∇N[q, e]
@@ -140,9 +140,8 @@ function th_flow_scale(r, mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, 
     W = p1_weights(Val(NN), T2)
     f = zero(T2)
     for e ∈ axes(mesh.e2n, 2)
-        v  = (mesh.e2n[1, e], mesh.e2n[2, e], mesh.e2n[3, e])
-        P  = SVector{3,T2}(pw[v[1]], pw[v[2]], pw[v[3]])
-        PT = SVector{3,T2}(T[v[1]], T[v[2]], T[v[3]])
+        P  = corners(pw, mesh.e2n, e)
+        PT = corners(T, mesh.e2n, e)
         fe = zero(SVector{3,T2})
         for q ∈ 1:NQ
             Nh, Gh = W * geo.N[q], W * geo.∇N[q, e]
@@ -151,7 +150,7 @@ function th_flow_scale(r, mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, 
         end
         f += sum(abs2, fe)
     end
-    np = max(sqrt(sum(abs2, r)), sqrt(f))
+    np = max(field_norm(r), sqrt(f))
     return iszero(np) ? one(T2) : np
 end
 
@@ -210,7 +209,7 @@ function thermo_flow!(T::Vector{T2}, pw::Vector{T2}, mesh::TriMesh{T2}, th::Ther
             it += relax_heat!(T, (r, x) -> res!(rp, r, pw, x), rT, x -> th_heat_operator(mesh, geo, d, th, Ω, dt, pw, x, Tn, g);
                               tol=T2(tol), itmax, ncheck, nf=nT)
             res!(rp, rT, pw, T)
-            done = sqrt(sum(abs2, rp)) / np < tol && sqrt(sum(abs2, rT)) / nT < tol
+            done = field_norm(rp) / np < tol && field_norm(rT) / nT < tol
             done && break
         end
         done || @warn "thermo_flow!: step to t = $(t + dt) s not converged after $outer_max outer iterations"

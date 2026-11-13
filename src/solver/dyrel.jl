@@ -60,7 +60,7 @@ function dyrel!(x::AbstractVector, residual!, r::AbstractVector, dg::AbstractVec
     it   = 0
     while true
         residual!(r, x)
-        e = sqrt(sum(y -> sum(abs2, y), r)) / nf
+        e = field_norm(r) / nf
         e < tol && break
         if !isfinite(e)                                      # an inverted element the caller's stop recovers from
             stop !== nothing && stop(x) && break             # (a refused step), else nothing can
@@ -93,6 +93,19 @@ function dyrel!(x::AbstractVector, residual!, r::AbstractVector, dg::AbstractVec
         it += 1
     end
     return it
+end
+
+# the Euclidean norm of a field, a vector of numbers or of small vectors (a residual, an iterate)
+function field_norm(x::AbstractVector{<:Number})
+    return sqrt(sum(abs2, x))
+end
+function field_norm(x::AbstractVector)
+    return sqrt(sum(y -> sum(abs2, y), x))
+end
+
+# a typical element size: the square root of the mean element area
+function element_size(geo)
+    return sqrt(sum(geo.dΩ) / size(geo.dΩ, 2))
 end
 
 # a scalar field's Jacobi diagonal `dg` made usable (1 at held vertices and where it is not positive) and the Gershgorin
@@ -129,12 +142,12 @@ function power_λmax(x::AbstractVector{SVector{D,T2}}, residual!, dg, h::T2; ite
     v  = start === nothing ? power_start(SVector{D,T2}, n) : copy(start)   # a fixed, rough start, or the last vector
     λ  = zero(T2)
     for _ ∈ 1:iterations
-        nv = sqrt(sum(y -> sum(abs2, y), v))
+        nv = field_norm(v)
         v  = v ./ nv
         ε  = T2(1.0e-7) * h / maximum(norm, v)
         residual!(r1, x .+ ε .* v)
         w  = [((r0[i] - r1[i]) / ε) ./ dg[i] for i ∈ 1:n]
-        λ₁ = sqrt(sum(y -> sum(abs2, y), w))
+        λ₁ = field_norm(w)
         done = abs(λ₁ - λ) < rtol * λ₁
         λ  = λ₁
         v  = w

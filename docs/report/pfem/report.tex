@@ -1159,64 +1159,434 @@ $10^{-6}$).}\label{fig:mixed}
 %======================================================================================================================
 \section{Dynamic relaxation}\label{sec:dr}
 
-\subsection{A damped dynamical system in pseudo-time}
+Every nonlinear system the code solves --- a load step, an implicit time step, a step of heat or water flow, alone or
+coupled --- is solved by one routine, \code{dyrel!} (\code{src/solver/dyrel.jl}): the dynamic relaxation (DR) of
+\citet{duretz2026}, a damped pseudo-transient iteration preconditioned by the Jacobi diagonal, whose pseudo-time step
+and damping follow from estimates of the spectrum of the preconditioned operator. No matrix is assembled or factorised.
+This section derives the method from its origin (§\ref{sec:dr-system}), shows the iterations it is equivalent to and
+what each explains (§\ref{sec:dr-views}), analyses it on a linear problem: stability, optimal damping, convergence rate
+(§\ref{sec:dr-linear}), then treats the preconditioner (§\ref{sec:dr-precond}), nonlinear operators
+(§\ref{sec:dr-nonlinear}), several fields relaxed together (§\ref{sec:dr-fields}), the outer loop of the mixed
+formulation (§\ref{sec:dr-ph}) and the cost (§\ref{sec:dr-cost}); a one-dimensional example run by the package's own
+\code{dyrel!} checks the analysis (§\ref{sec:dr-example}). Where no source states a step, it is derived here and said
+so.
 
-Dynamic relaxation finds the root of $\vec r(\vec x) = \vec 0$ as the rest state of a fictitious damped dynamical
-system \citep{underwood1983,duretz2026},
-\begin{equation}
-\vec M\ddot{\vec x} + c\,\vec M\dot{\vec x} = \vec r(\vec x),
+\subsection{A damped dynamical system in pseudo-time}\label{sec:dr-system}
+
+\paragraph{Origin.} DR was introduced by \citet{day1965} for structural analysis and developed by
+\citet{otter1966}: a static problem is turned into a dynamic one by adding a fictitious inertia and a fictitious
+damping force, and the static solution is the rest state the damped motion reaches (\citealp[§1]{rezaiee2019}; \citealp[§1]{rass2022}). The same
+iteration had appeared in numerical analysis as Frankel's second-order extension of the Richardson method
+\citep{frankel1950}, as recounted by \citet[§1]{rass2022}, and in geosciences as the explicit inertial scheme of FLAC
+\citep[§1]{rass2022}. \citet{underwood1983} gave the form most structural codes use: a diagonal mass from Gershgorin's
+theorem and a damping from a Rayleigh quotient \citep[§2.3]{rezaiee2019}; \citet{duretz2026} give the automatically
+tuned form the code implements.
+
+\paragraph{The system.} To find the root of $\vec r(\vec x) = \vec 0$ --- the residual is the out-of-balance force,
+$\vec r = \vec f^{ext} - \vec f^{int}$, positive where $\vec x$ should grow --- DR introduces a pseudo-time $\tilde t$
+and integrates \citep[Eq.~11]{duretz2026}
+\begin{equation}\label{eq:dr-ode}
+\vec M\frac{\dd^2\vec x}{\dd\tilde t^2} + c\,\vec M\frac{\dd\vec x}{\dd\tilde t} = \vec r(\vec x),
 \end{equation}
-in a pseudo-time, with a fictitious mass $\vec M = \operatorname{diag}(\vec d)$ that acts as a preconditioner and a
-damping $c$. Central differences with the velocity at half steps, $\vec v^{k+\frac12}$, give
+with $\vec M$ a diagonal fictitious mass, which acts as a preconditioner, and $c$ a damping rate [1/pseudo-time];
+the damping matrix is $c\vec M$, mass-proportional, so that the update stays a vector operation
+\citep[§3.2]{sutcliffe2026}. Where the motion stops, $\ddot{\vec x} = \dot{\vec x} = \vec 0$ and
+$\vec r(\vec x) = \vec 0$: the rest state is the solution, whatever $\vec M$ and $c$ are. They only decide how fast,
+and whether, the motion gets there.
+
+\paragraph{Discretisation.} Following \citet[Eqs.~12--13]{duretz2026}, the second derivative is the central difference
+of the velocity at half steps and the first derivative the mean of the two half-step velocities,
 \begin{equation}
-\vec v^{k+\frac12} = \frac{2 - c\Delta\tilde t}{2 + c\Delta\tilde t}\vec v^{k-\frac12}
-+ \frac{2\Delta\tilde t}{2 + c\Delta\tilde t}\vec M^{-1}\vec r(\vec x^k),\qquad
+\frac{\dd^2\vec x}{\dd\tilde t^2}\approx\frac{\vec v^{k+\frac12} - \vec v^{k-\frac12}}{\Delta\tilde t},\qquad
+\frac{\dd\vec x}{\dd\tilde t}\approx\frac{\vec v^{k+\frac12} + \vec v^{k-\frac12}}{2},\qquad
+\vec v^{k+\frac12} = \frac{\vec x^{k+1} - \vec x^k}{\Delta\tilde t}.
+\end{equation}
+Inserted in \eqref{eq:dr-ode} at $\vec x^k$,
+\begin{equation}
+\vec v^{k+\frac12} - \vec v^{k-\frac12} + \frac{c\Delta\tilde t}{2}\left(\vec v^{k+\frac12} + \vec v^{k-\frac12}\right)
+= \Delta\tilde t\,\vec M^{-1}\vec r(\vec x^k),
+\end{equation}
+and, solved for the new velocity,
+\begin{equation}\label{eq:dr-v}
+\vec v^{k+\frac12} = \frac{2 - c\Delta\tilde t}{2 + c\Delta\tilde t}\,\vec v^{k-\frac12}
++ \frac{2\Delta\tilde t}{2 + c\Delta\tilde t}\,\vec M^{-1}\vec r(\vec x^k),\qquad
 \vec x^{k+1} = \vec x^k + \Delta\tilde t\,\vec v^{k+\frac12},
 \end{equation}
-which, with $\vec p = \vec v(2 + c\Delta\tilde t)/(2\Delta\tilde t)$, is the update the code implements
-\citep[Eqs.~16--22]{duretz2026}:
+which is \citet[Eqs.~14--15]{duretz2026} and the midpoint scheme of \citet[Eqs.~32--33]{sutcliffe2026} and
+\citet[Eqs.~1--2]{rezaiee2019}. Because $\vec M$ is diagonal, each component is updated from its own residual: no
+system is solved. With $\vec p = \vec v\,(2 + c\Delta\tilde t)/(2\Delta\tilde t)$ the update becomes the two-line
+form the code implements \citep[Eqs.~16--17]{duretz2026}:
+\begin{equation}\label{eq:dr-update}
+\vec p^{k+1} = \beta\,\vec p^k + \vec M^{-1}\vec r(\vec x^k),\qquad \vec x^{k+1} = \vec x^k + \alpha\,\vec p^{k+1},\qquad
+\alpha = \frac{2\Delta\tilde t^2}{2 + c\Delta\tilde t},\quad \beta = \frac{2 - c\Delta\tilde t}{2 + c\Delta\tilde t}
+\end{equation}
+(\code{update!}, \code{step_coefficients}). The two parameters are set from the spectrum \citep[Eqs.~18--19]{duretz2026},
+\begin{equation}\label{eq:dr-params}
+\Delta\tilde t = c_{cfl}\frac{2}{\sqrt{\lambda_{max}}},\qquad c = c_{damp}\,2\sqrt{\lambda_{min}},\qquad
+c_{cfl} = 0.98,\quad c_{damp} = 0.9,
+\end{equation}
+with $\lambda_{min}$, $\lambda_{max}$ the extreme eigenvalues of $\vec M^{-1}\vec K$, $\vec K = -\partial\vec r/\partial\vec x$
+the tangent stiffness; §\ref{sec:dr-linear} derives both. Duretz et~al.\ recommend $c_{cfl}$ as large as possible below 1
+and observe that $c_{damp}$ slightly below its theoretical value of 1 can converge faster; the code's defaults
+(\code{get_solver_defaults}) follow. The momentum starts at $\vec p = \vec 0$ and the first \code{ncheck} = 10 updates
+are undamped ($c = 0$, $\beta = 1$, $\alpha = \Delta\tilde t^2$): $\lambda_{min}$ is estimated from the updates made
+(§\ref{sec:dr-nonlinear}), so there is none before the first.
+
+\subsection{Three readings of the same iteration}\label{sec:dr-views}
+
+\paragraph{Second-order Richardson (Frankel).} Eliminating $\vec p$ from \eqref{eq:dr-update}: $\alpha\vec p^{k} =
+\vec x^k - \vec x^{k-1}$, so
+\begin{equation}\label{eq:dr-richardson}
+\vec x^{k+1} = \vec x^k + \alpha\,\vec M^{-1}\vec r(\vec x^k) + \beta\left(\vec x^k - \vec x^{k-1}\right),
+\end{equation}
+a stationary two-step iteration: the new iterate depends on the two before it. \citet[Eq.~B8]{rass2022} derive the
+same form from their pseudo-transient diffusion, $H^k_i = H^{k-1}_i + (\Delta\tau^2/\theta_r)f^k +
+(1 - \Delta\tau/\theta_r)(H^{k-1}_i - H^{k-2}_i)$, and identify it as the second-order Richardson method of
+\citet{frankel1950}. The first-order Richardson iteration, $\vec x^{k+1} = \vec x^k + \omega\vec r(\vec x^k)$, convergent
+when $|1 - \omega\lambda_i| < 1$ for every eigenvalue \citep[Eqs.~27--28]{sutcliffe2026}, is the case $\beta = 0$, the
+limit of a damping so strong that no inertia survives. It is related to Chebyshev's semi-iterative method, which needs, like it, estimates of the extreme eigenvalues
+\citep[§1]{rass2022}; its
+optimal parameters for $\vec M$ the stiffness diagonal are \citep[§2.2, Eqs.~5--6]{rezaiee2019}, in this report's
+notation,
+\begin{equation}\label{eq:dr-chebyshev}
+\Delta\tilde t^2 = \frac{4}{\lambda_{max} + \lambda_{min}},\qquad
+c\,\Delta\tilde t = \frac{4\sqrt{\lambda_{max}\lambda_{min}}}{\lambda_{max} + \lambda_{min}}.
+\end{equation}
+For $\kappa = \lambda_{max}/\lambda_{min}\gg1$ they are $\Delta\tilde t\approx2/\sqrt{\lambda_{max}}$ and
+$c\approx2\sqrt{\lambda_{min}}$: \eqref{eq:dr-params} with $c_{cfl} = c_{damp} = 1$. This reading explains why two
+eigenvalue estimates are all the method needs, and that DR is a linear-algebra iteration of known optimal rate, the one
+analysed in §\ref{sec:dr-linear}.
+
+\paragraph{Heavy ball (Polyak).} If the residual is the negative gradient of an energy, $\vec r = -\partial\Pi/\partial\vec x$
+--- the potential energy of a hyperelastic body under conservative loads --- \eqref{eq:dr-richardson} is a gradient step on
+$\Pi$ in the metric $\vec M$ plus a momentum term $\beta(\vec x^k - \vec x^{k-1})$: the ``heavy-ball'' method that
+\citet{polyak1964} introduced to accelerate iterative minimisation, cited as the same method by
+\citet[§1]{alkhimenkov2025}. This reading explains why DR reaches a solution from far away (the momentum carries the
+iterate through flat regions of $\Pi$, and with damping the total energy $\Pi + \frac12\vec v^\T\vec M\vec v$ of the
+continuous system \eqref{eq:dr-ode} can only decrease) and why it needs a positive tangent: where $\Pi$ is not convex
+(softening, a buckling or sliding mechanism) the motion does not stop, which the linear analysis below shows as an
+eigenvalue $\lambda < 0$. The energy argument is the report's (Polyak's paper is not in \code{refs/}); plasticity makes
+$\vec r$ path-dependent, but within one step, from fixed start values, the return map gives an incremental potential.
+
+\paragraph{Pseudo-transient: the damped wave equation.} \citet[§2.1]{rass2022} start from the physics: the steady
+diffusion $\nabla\cdot(D\nabla H) = 0$ is the limit of a transient process; replacing the time by a pseudo-time and
+adding a relaxation time $\theta_r$ to the flux, $\theta_r\,\partial q_i/\partial\tau + q_i = -D\nabla_iH$ (their
+Eq.~6), gives the damped wave equation
 \begin{equation}
-\vec p\leftarrow\beta\vec p + \vec M^{-1}\vec r(\vec x),\qquad \vec x\leftarrow\vec x + \alpha\vec p,\qquad
-\alpha = \frac{2\Delta\tilde t^2}{2 + c\Delta\tilde t},\quad \beta = \frac{2 - c\Delta\tilde t}{2 + c\Delta\tilde t}.
+\tilde\rho\,\theta_r\frac{\partial^2H}{\partial\tau^2} + \tilde\rho\frac{\partial H}{\partial\tau} = \nabla_k(D\nabla_kH)
+\end{equation}
+\citep[Eq.~7]{rass2022}, the continuous form of \eqref{eq:dr-ode}; for elasticity, \citet[§2.3]{alkhimenkov2025}
+write the elastic wave equation with a damping term. Information then travels at a finite speed
+$V_p = \sqrt{D/\tilde\rho/\theta_r}$, and the explicit scheme's pseudo-time step is bounded by
+$\Delta\tau\le C\Delta x/V_p$ (their Eq.~8). Their dispersion analysis (Appendix~A) makes one non-dimensional number,
+$\mathrm{Re} = L V_p/\nu$, control the decay; it is optimal when the longest wave is critically damped,
+$\mathrm{Re}_{opt} = 2\pi$ (their Eqs.~A8--A10; $\mathrm{St}_{opt} = 2\pi$ for elasticity, \citealp[Eq.~16]{alkhimenkov2025}), and
+the number of iterations is
+\begin{equation}\label{eq:dr-rass}
+n_{it} = \frac{n_x}{\pi}\ln\frac{E_1}{\epsilon_{tol}}
+\end{equation}
+\citep[Eq.~A12]{rass2022}, proportional to the number of cells $n_x$ along the domain, against $n_x^2$ for the
+first-order (diffusion) iteration (their Eq.~A6). This reading explains the iteration count physically: the
+converged state is reached once the damped waves have crossed the domain several times \citep[§2.3]{alkhimenkov2025},
+each crossing taking $n_x$ steps at the stability limit. It also explains preconditioning locally: where $D$ varies, $\tilde\rho$ and
+$\theta_r$ are set per grid point from the local $D$ (their §2.1.2: the local maximum of $D$ ``effectively acts as a
+preconditioning technique''), which is what a Jacobi mass does (§\ref{sec:dr-precond}).
+
+\subsection{Linear analysis: stability, optimal damping, convergence}\label{sec:dr-linear}
+
+This subsection applies the modal decomposition and the stability test of \citet[§6.6.5--6.6.6]{belytschko2014}, which
+they derive for the explicit central difference with a velocity lagged by half a step, to the scheme \eqref{eq:dr-v},
+whose damping term is centred; the characteristic equation, the damping-independent stability limit, the optimal damping
+and the convergence factor below are the report's derivation.
+
+\paragraph{Modes.} Near the solution $\vec x^*$, $\vec r(\vec x^* + \vec e)\approx-\vec K\vec e$ with $\vec K$ symmetric
+(a hyperelastic tangent; §\ref{sec:dr-views}). $\vec M^{-1}\vec K$ is similar to the symmetric
+$\vec M^{-\frac12}\vec K\vec M^{-\frac12}$, so its eigenvalues $\lambda_j$ are real, and its eigenvectors $\vec y_j$ are
+$\vec M$-orthogonal; writing $\vec e = \sum_j a_j\vec y_j$ and premultiplying by $\vec y_i^\T$ decouples the error into
+modes \citep[Eqs.~6.6.31--6.6.34]{belytschko2014}, each with $\omega_j^2 = \lambda_j$. The scheme \eqref{eq:dr-v} applied
+to one mode, with $v^{k+\frac12} = (a^{k+1} - a^k)/\Delta\tilde t$, is
+\begin{equation}
+\frac{a^{k+1} - 2a^k + a^{k-1}}{\Delta\tilde t^2} + c\,\frac{a^{k+1} - a^{k-1}}{2\Delta\tilde t} + \lambda\,a^k = 0 .
+\end{equation}
+With $a^k = \mu^k$, $g = c\Delta\tilde t/2$ and $h = \lambda\Delta\tilde t^2$, the characteristic equation is
+\begin{equation}\label{eq:dr-char}
+(1 + g)\,\mu^2 - (2 - h)\,\mu + (1 - g) = 0 .
 \end{equation}
 
-\subsection{Stability, optimal damping and convergence}
-
-Linearised about the solution, $\vec r\approx-\vec K\delta\vec x$, the system decouples into the modes of
-$\vec M^{-1}\vec K$, with eigenvalues $\lambda_{min}\le\dots\le\lambda_{max}$ (frequencies $\omega = \sqrt\lambda$). The
-explicit scheme is stable for $\Delta\tilde t\le2/\omega_{max}$, so
+\paragraph{Stability.} The mode decays when both roots satisfy $|\mu|\le1$. For $a\mu^2 + b\mu + c' = 0$ this holds iff
+$a - b + c'\ge0$, $a - c'\ge0$ and $a + b + c'\ge0$ \citep[Eq.~E6.6.6]{belytschko2014}. Here
 \begin{equation}
-\Delta\tilde t = c_{cfl}\frac{2}{\sqrt{\lambda_{max}}},\qquad c_{cfl} = 0.98.
+a - b + c' = 4 - h\ge0,\qquad a - c' = 2g\ge0,\qquad a + b + c' = h\ge0 .
 \end{equation}
-The slowest mode is damped fastest at critical damping, $c = 2\omega_{min}$; the code takes
-$c = c_{damp}\,2\sqrt{\lambda_{min}}$ with $c_{damp} = 0.9$. Then the error decays per iteration by about
-$1 - \omega_{min}\Delta\tilde t\approx1 - 2\sqrt{\lambda_{min}/\lambda_{max}}$, and the number of iterations grows as
+The first condition is the stability limit, $\lambda\Delta\tilde t^2\le4$ for every mode:
 \begin{equation}
-n_{it}\sim\frac12\sqrt{\kappa}\,\ln\frac1{\mathrm{tol}},\qquad \kappa = \frac{\lambda_{max}}{\lambda_{min}},
+\Delta\tilde t\le\frac{2}{\omega_{max}} = \frac{2}{\sqrt{\lambda_{max}}},
 \end{equation}
-the square root of the condition number of the preconditioned operator --- as for the conjugate gradient method, and
-the reason why the displacement form slows as $\sqrt{K/G}$ near incompressibility while the mixed form does not, and why
-refining the mesh by two doubles the iterations ($\kappa\propto h^{-2}$).
+independent of the damping, unlike the lagged scheme, whose limit $\frac{2}{\omega}(\sqrt{\xi^2 + 1} - \xi)$ falls with the
+damping ratio $\xi$ \citep[Eq.~6.6.43]{belytschko2014}. At $h = 4$ one root is $\mu = -1$, a mode that never decays,
+hence $c_{cfl} < 1$. The second condition requires $c\ge0$; the third requires $\lambda\ge0$, a positive semi-definite
+tangent: a negative eigenvalue (softening) gives a root $\mu > 1$, a growing mode.
 
-\paragraph{The spectrum, estimated.} $\lambda_{min}$ is estimated every 10 iterations by the Rayleigh quotient of the
-last update, $\lambda_{min}\approx|\Delta\vec x^\T\Delta\vec r|/\Delta\vec x^\T\vec M\Delta\vec x$ (Eq.~21).
-$\lambda_{max}$ is bounded by Gershgorin's theorem, $\lambda_{max}\le\max_i\sum_j|K_{ij}|/d_i$ (Eq.~20), with $\vec K$
-the small-strain elastic stiffness of the elements, evaluated once; the diagonal $\vec d$ is that stiffness's diagonal
-(Jacobi). As the material stiffens or yields, $\lambda_{max}$ is re-measured every 500 iterations by a power iteration
-on $\vec M^{-1}\vec K$, applied matrix-free by a difference of residuals,
-$\vec K\vec v\approx(\vec r(\vec x) - \vec r(\vec x + \epsilon\vec v))/\epsilon$ \stated\ (Duretz et al.\ re-evaluate the
-Gershgorin bound every 100 iterations, §7.3). The measure is capped by the bound at rest, unless it exceeds it, which
-happens under strong compression where Hencky's tangent is stiffer than at rest.
+\paragraph{The two regimes.} The product of the roots of \eqref{eq:dr-char} is $(1 - g)/(1 + g) = \beta$, and the roots are
+complex when $(2 - h)^2 < 4(1 - g^2)$. A mode in that regime is \emph{underdamped}: its two roots are conjugate, so
+$|\mu| = \sqrt\beta$, the same for every such mode, whatever its $\lambda$. A mode with real roots is
+\emph{overdamped}; for small $h$ (a slow mode, $h\ll1$) and $g^2 > h$ the larger root is
+\begin{equation}
+\mu\approx\frac{1 - h/2 + \sqrt{g^2 - h}}{1 + g}\approx1 - g + \sqrt{g^2 - h},
+\end{equation}
+which tends to 1 as $h\to0$: an overdamped mode creeps, like the first-order iteration. The boundary, a double root, is
+\begin{equation}
+g^2 = h\left(1 - \frac h4\right),\qquad\text{i.e.}\qquad c = 2\omega\sqrt{1 - \lambda\Delta\tilde t^2/4}\approx2\omega,
+\end{equation}
+critical damping of that mode, as in the continuous oscillator.
 
-\paragraph{Convergence and coupling.} The iteration stops when $\|\vec r\|/s < 10^{-9}$, $s$ the step's scale: the
-external force, or, for a body loaded by held displacements only, the residual of the held values. Two coupled fields
-(displacement and pore pressure; displacement and temperature) are relaxed together, each with its own pseudo-time step
-and damping from its own block of the operator.
+\paragraph{Optimal damping.} The error decays as the slowest mode, $\rho = \max_j|\mu_j|$. While every mode is
+underdamped, $\rho = \sqrt\beta$, which decreases as $c$ grows; once $c$ exceeds critical damping of the slowest mode
+$\lambda_{min}$, that mode becomes overdamped and its root climbs back towards 1. The minimum of $\rho$ is therefore at
+critical damping of the slowest mode, $c = 2\sqrt{\lambda_{min}}$ --- the mode the damping must kill is the one that
+decays least; the fast modes are underdamped and decay at $\sqrt\beta$ anyway. With \eqref{eq:dr-params}, writing
+$s = c_{damp}$ and $\omega_{min}\Delta\tilde t = 2c_{cfl}/\sqrt\kappa$, $\kappa = \lambda_{max}/\lambda_{min}$ (the bound
+used for $\lambda_{max}$),
+\begin{equation}\label{eq:dr-rho}
+\rho\approx1 - \frac{2c_{cfl}}{\sqrt\kappa}\,q(s),\qquad
+q(s) = \begin{cases} s, & s\le1\ \text{(underdamped: } \rho = \sqrt\beta\approx1 - g),\\
+s - \sqrt{s^2 - 1}, & s\ge1\ \text{(overdamped slowest mode)}.\end{cases}
+\end{equation}
+$q$ is continuous with its maximum 1 at $s = 1$, but asymmetric: below 1 the rate falls linearly ($s = 0.9$ costs 11\,\%),
+above 1 with an infinite slope ($s = 1.1$ costs 56\,\%; $q\approx1/(2s)$ for large $s$). Since the Rayleigh quotient that
+estimates $\lambda_{min}$ is never below it (§\ref{sec:dr-nonlinear}), an estimate errs towards overdamping, the costly
+side; $c_{damp} = 0.9$ is a margin against it, consistent with the observation of \citet[§4.1]{duretz2026} that values
+slightly below 1 can converge faster (Fig.~\ref{fig:dr}, left).
 
-\paragraph{Robustness.} An iterate that inverts a quadrature point ($\det\Delta\vec F\le0$) is refused; a load step that
-inverts an element, does not converge within a cap (5 times the most iterations an accepted step took), or whose
-residual grows 10 times beyond its start, is split, up to 8 times \stated. A residual that is not finite stops the
-calculation with an error, the body left at its last accepted step.
+\paragraph{Iterations.} To reduce the error by a factor $\epsilon_{tol}$, $\rho^{n}\le\epsilon_{tol}$:
+\begin{equation}\label{eq:dr-nit}
+n_{it}\approx\frac{\ln(1/\epsilon_{tol})}{-\ln\rho}\approx\frac{\sqrt\kappa}{2c_{cfl}\,q(c_{damp})}\ln\frac1{\epsilon_{tol}},
+\end{equation}
+$\frac12\sqrt\kappa\ln(1/\epsilon_{tol})$ at the optimum: the square root of the condition number, the rate of the
+conjugate gradient method, against $\kappa$ for the first-order iteration ($|1 - \omega\lambda|$ with
+$\omega = 2/(\lambda_{max} + \lambda_{min})$ gives $1 - 2/\kappa$).
+
+\paragraph{Mesh refinement.} With the Jacobi mass, $\lambda_{max}$ is bounded by a number of order one, independent of the
+element size (Gershgorin, §\ref{sec:dr-precond}: 2 for linear elements in 1D), while $\lambda_{min}$ is the Rayleigh
+quotient of the smoothest mode, a displacement varying over the body's size $L$: its strain energy scales as $(1/L)^2$ and
+its mass, the diagonal stiffness, as $(1/h)^2$, so $\lambda_{min}\propto(h/L)^2$. Hence $\kappa\propto(L/h)^2$ and
+$n_{it}\propto L/h = n_x$: refining the mesh by two doubles the iterations and the total work grows as $n_x^{d+1}$ in
+$d$ dimensions. This is \eqref{eq:dr-rass}, $n_x/\pi$ per e-fold, and the linear scaling \citet[Fig.~2d, Fig.~4b]{duretz2026}
+measure.
+
+\paragraph{Near-incompressibility.} In the displacement form the Jacobi diagonal scales with the P-wave modulus
+$K + \frac43G$, while the slowest modes are isochoric (shear), whose stiffness scales with $G$:
+$\lambda_{min}\propto\frac{G}{K + 4G/3}(h/L)^2$, so $\sqrt\kappa$ grows as $\sqrt{K/G}$, unbounded as $\nu\to\frac12$
+(66,820 iterations at $\nu = 0.4999$, §\ref{sec:mixed}). The mixed formulation removes it: the inner problem's
+volumetric stiffness is $K\gamma/(K + \gamma)\le\gamma = 10G$ (§\ref{sec:dr-ph}), so $\kappa$ grows at most by
+$(\gamma + \frac43G)/G\approx11$, whatever $K$ (5,874 iterations). The scaling argument is the report's.
+
+\paragraph{Round-off.} The residual $\vec f^{ext} - \vec K\vec x$ is a difference of large terms: in 1D the internal
+forces are made of terms $\sim|x|/h$ against loads $\sim h$, so its relative round-off grows as $\varepsilon_{mach}(L/h)^2
+\sim\varepsilon_{mach}\kappa$. A tolerance below that floor cannot be met; it is reached at $\kappa\approx10^6$ for
+$\epsilon_{tol} = 10^{-9}$ in the example below (§\ref{sec:dr-example}). The code accepts such a floor
+(\code{nfloor}, \code{floor}; §\ref{sec:dr-cost}) \stated.
+
+\subsection{The preconditioner: a fictitious mass}\label{sec:dr-precond}
+
+\paragraph{What the mass does.} The parameters \eqref{eq:dr-params} depend only on the spectrum of $\vec M^{-1}\vec K$,
+and a uniform scaling of $\vec M$ is undone by $\Delta\tilde t$: only the relative masses matter; \citet[§3.2.1]{sutcliffe2026}
+note that with Underwood's mass the time step ``has no impact on the convergence behaviour''. $\vec M$ is a
+preconditioner, chosen to make $\kappa(\vec M^{-1}\vec K)$ small while staying diagonal. Its natural choice is the Jacobi
+preconditioner, the diagonal of the tangent, $\vec M = \operatorname{diag}(\partial\vec r/\partial\vec u)$
+\citep[Eq.~22]{duretz2026}; structural DR uses the Gershgorin row sum instead,
+$M_{ii} = \frac{\Delta\tilde t^2}{4}\sum_j|K_{ij}|$ \citep[Eq.~3]{rezaiee2019}, \citep[Eq.~34]{sutcliffe2026}, or a P-wave
+modulus over the element size \citep[Eq.~35]{sutcliffe2026}.
+
+\paragraph{The Gershgorin bound.} With $\vec M = \operatorname{diag}(\vec K)$, row $i$ of $\vec M^{-1}\vec K$ has the
+diagonal entry 1 and off-diagonal entries $K_{ij}/K_{ii}$. Gershgorin's theorem puts every eigenvalue in the union of the
+discs centred at the diagonal entries with radii the off-diagonal absolute row sums, so
+\begin{equation}\label{eq:dr-gershgorin}
+\lambda_{max}\le\max_i\left(1 + \sum_{j\ne i}\frac{|K_{ij}|}{K_{ii}}\right) = \max_i\frac{\sum_j|K_{ij}|}{K_{ii}}
+\end{equation}
+\citep[Eq.~20]{duretz2026}. For the 1D bar of linear elements the bound is 2 (rows $(-1, 2, -1)/h$), and the exact
+$\lambda_{max}$ lies just below it. A local bound holds too: the largest eigenvalue of an assembly
+is bounded by the largest element eigenvalue (the element eigenvalue inequality, \citealp[Eq.~6.6.56]{belytschko2014}).
+
+\paragraph{Why the diagonal of the element stiffness.} The Jacobi mass equalises the local stiffness: a node in a
+stiff zone, a small element or a node with many neighbours gets a large mass, so that no part of the mesh dictates a
+small global step --- the local choice of \citet[§2.1.2]{rass2022} in matrix form. \code{stiffness_estimate}
+(\code{static.jl}) computes, element by element and in parallel, the small-strain plane-strain elastic stiffness
+$\vec K^e = \sum_q\vec B_q^\T\vec C\vec B_q\dd\Omega_q$ at the step's start configuration and assembles its diagonal and
+its absolute row sums. Assembling the row sums element by element gives an upper bound of the assembled row sums
+($\sum_e\sum_j|K^e_{ij}|\ge\sum_j|\sum_eK^e_{ij}|$), so \eqref{eq:dr-gershgorin} stays a bound. With the mixed
+formulation the bulk modulus is $K\gamma/(K + \gamma)$ pointwise, the inner problem's (§\ref{sec:dr-ph}); in an implicit
+dynamic step the mass term $\tilde{\vec M}/(\theta_1\theta_2\Delta t^2)$ is added, which raises the diagonal and lowers
+$\kappa$. Held components get $M = 1$ and are not updated. This is a stated choice against Duretz et~al.'s diagonal of
+the current Jacobian (by automatic differentiation): the elastic tangent at rest is exact for an elastic step, costs one
+element loop per solve, and is not updated as the tangent changes; only $\lambda_{max}$ is (§\ref{sec:dr-nonlinear}).
+For heat and water flow the operators' diagonals and row sums are assembled likewise (\code{heat_operator},
+\code{flow_operator}, \code{jacobi_bound!}).
+
+\subsection{Nonlinear operators: refreshing the spectrum}\label{sec:dr-nonlinear}
+
+The tangent $\vec K = -\partial\vec r/\partial\vec x$ changes during the iterations: plastic flow softens it, Hencky's
+law under strong compression stiffens it, the latent heat makes the heat capacity jump across the freezing range, an
+unsaturated soil's conductivity varies by orders of magnitude with its pressure. Two consequences
+\citep[§7.3]{duretz2026}: $\Delta\tilde t$ must follow $\lambda_{max}$, or the iteration becomes unstable; $c$ should
+follow $\lambda_{min}$, or it converges slowly.
+
+\paragraph{$\lambda_{min}$: a Rayleigh quotient of the last update.} Every \code{ncheck} = 10 iterations the damping is
+set from the update just made, $\Delta\vec x = \alpha\vec p$, and the change of residual it caused
+\citep[Eq.~21]{duretz2026}:
+\begin{equation}
+\lambda_{min}\approx\frac{|\Delta\vec x^\T\Delta\vec r|}{\Delta\vec x^\T\vec M\Delta\vec x},\qquad
+\Delta\vec r = \vec r(\vec x + \Delta\vec x) - \vec r(\vec x)
+\end{equation}
+(\code{damping_rate}), Underwood's estimate of the lowest frequency \citep[Eq.~40]{sutcliffe2026}, \citep[Eq.~13]{rezaiee2019}.
+Since $\Delta\vec r\approx-\vec K\Delta\vec x$, it is the Rayleigh quotient
+\begin{equation}
+\frac{\Delta\vec x^\T\vec K\Delta\vec x}{\Delta\vec x^\T\vec M\Delta\vec x}
+\end{equation}
+of the secant tangent, which lies in $[\lambda_{min},\lambda_{max}]$, weighted by the
+modal content of the update. It approaches $\lambda_{min}$ because the slow modes dominate the update once the fast ones
+have decayed, and because a smooth load puts most of the initial error into them ($a_j\propto f_j/\lambda_j$); in the
+example below the damping it gives ends within 1.3\,\% of $c_{damp}\,2\sqrt{\lambda_{min}}$ (§\ref{sec:dr-example}). A negative quotient (softening) is taken in absolute value; \citet[§3.2.2]{sutcliffe2026} set the
+damping to zero instead. The estimate costs two reductions, done with the convergence check.
+
+\paragraph{$\lambda_{max}$: a matrix-free power iteration.} The Gershgorin bound is evaluated once, at rest. During
+the iterations $\lambda_{max}$ is measured by a power iteration on $\vec M^{-1}\vec K$ (\code{power_λmax}, after
+FEMTools.jl's \code{measure_λmax}),
+\begin{equation}
+\vec w = \vec M^{-1}\vec K\vec v/\|\vec v\|,\qquad \lambda\leftarrow\|\vec w\|,\qquad \vec v\leftarrow\vec w,
+\end{equation}
+with $\vec K$ applied without a matrix, by a difference of residuals (a directional derivative),
+$\vec K\vec v\approx(\vec r(\vec x) - \vec r(\vec x + \epsilon\vec v))/\epsilon$, $\epsilon = 10^{-7}h/\max|\vec v|$:
+one residual evaluation per power step, at most 30, until $\lambda$ changes by less than $10^{-3}$; the last vector is
+kept as the next measure's start. A power iteration converges to $\lambda_{max}$ from below, so its value is multiplied by
+$1.2$ and capped by the Gershgorin bound at rest, unless the measure exceeds the bound (Hencky's tangent stiffer than
+at rest under strong compression): then the bound is wrong and $1.2\lambda$ is used \stated\ (\code{λmax_estimate};
+Duretz et~al.\ re-evaluate the Gershgorin bound every 100 iterations, §7.3).
+
+\paragraph{Three refresh rules.} Each relaxed field carries its rule (\code{Relaxing.refresh}):
+\begin{center}\small
+\begin{tabular}{@{}llp{0.38\textwidth}l@{}}
+\toprule
+rule & field & what is refreshed & how often\\
+\midrule
+\code{Remeasure} & displacement & $\lambda_{max}$ by the power iteration; the residuals evaluated again & every 500 (\code{nλ})\\
+\code{Rebound} & temperature & diagonal and Gershgorin bound at the iterate & every 10 (\code{ncheck})\\
+\code{Rebuild} & unsaturated water & diagonal and bound rebuilt, momentum rescaled & every iteration\\
+none & saturated water, linear flow & --- & ---\\
+\bottomrule
+\end{tabular}
+\end{center}
+A displacement's diagonal is kept and only its step is refreshed: its tangent changes moderately and the power
+iteration, which costs up to 30 residuals, is worth its accuracy. The temperature's operator is cheap to assemble and
+changes sharply at a thaw front, so it is bounded again with its diagonal. The unsaturated fluid's conductivity and
+capacity change by orders of magnitude within a solve, so its diagonal is rebuilt at every iterate, never below its value
+at the start (a smaller Jacobi diagonal diverges, a larger one is only slower). When \code{Rebuild} changes the mass, the
+momentum is rescaled so that $M_ip_i$, the accumulated force, is kept, and $\alpha$ is scaled by $(\Delta\tilde t_{new}/
+\Delta\tilde t)^2$ \stated. At a check the order is FEMTools.jl's: the damping from the update just made, then the
+spectrum, then $\alpha$, $\beta$ from the new step and that damping \stated.
+
+\subsection{Several fields relaxed together}\label{sec:dr-fields}
+
+\paragraph{The rule.} \code{dyrel!(fields, res!)} relaxes a tuple of fields --- displacement with pore pressure
+(consolidation), displacement with temperature (thermo-mechanics) --- in one loop: one residual evaluation gives every
+field's residual from every field's iterate, then each field is updated by \eqref{eq:dr-update} with its own
+$\Delta\tilde t_i$, $c_i$ and Jacobi mass, from its own block of the operator \citep[§7.2: ``each variable assigned its
+own value'']{duretz2026}. Convergence requires every $\|\vec r_i\|/s_i$ below the tolerance.
+
+\paragraph{Why it works.} The update of field $i$ depends on its parameters only through $\Delta\tilde t_i^2\vec M_i^{-1}$
+and $c_i\Delta\tilde t_i$. So the several-field iteration is one DR on the coupled system with a unit pseudo-time step,
+the block-diagonal mass $\hat{\vec M} = \operatorname{diag}(\vec M_i/\Delta\tilde t_i^2)$ and the block damping
+$\hat c_i = c_i\Delta\tilde t_i$: a block-Jacobi preconditioner whose blocks are each field's Jacobi diagonal, scaled so
+that each diagonal block of $\hat{\vec M}^{-1}\vec K$ has its spectrum below $4c_{cfl}^2$. Units disappear with it:
+a displacement in metres and a pressure in pascals each move on their own scale. The derivation is the report's.
+
+\paragraph{When it fails.} The analysis of §\ref{sec:dr-linear} applies to the coupled $\hat{\vec M}^{-1}\vec K$, whose
+largest eigenvalue is bounded, by Gershgorin over all rows, by each block's own bound \emph{plus} the off-diagonal
+coupling's row sums divided by the field's mass. The per-field steps account for the first only. The scheme is stable
+while the coupling is weak against each field's own stiffness (block diagonal dominance) and loses stability when a
+coupling term dominates a field's diagonal. That is the thermo-hydraulic case on a rigid skeleton
+(\code{thermohydro.jl}): in frozen soil the conductivity is $10^6$ times smaller, so the water's Jacobi diagonal is tiny,
+while the ice's volume change moves the water balance by orders of magnitude per kelvin; relaxing both together diverged
+within the first Interfrost step. The code relaxes them in turn instead, block Gauss--Seidel: the water with the
+temperature fixed, then the energy with the pressure fixed, repeated until both balance (\code{thermo_flow_step!}, at
+most 200 passes); converged, it is the monolithic backward-Euler solution. \citet{yu2024} stagger too.
+Thermo-mechanics and consolidation, whose couplings are moderate, are relaxed together.
+
+\subsection{The outer loop of the mixed formulation}\label{sec:dr-ph}
+
+DR needs a symmetric positive (semi-)definite tangent (§\ref{sec:dr-linear}); the mixed displacement--pressure problem is
+a saddle point, indefinite. Following \citet[§5, Algorithm~1]{duretz2026}, the pressure is moved to an outer
+Powell--Hestenes loop on the augmented Lagrangian \citep[Eq.~25]{duretz2026}: the inner problem at fixed pressure, with the
+penalty $\gamma$ on the constraint, is positive definite \citep[Eq.~26]{duretz2026} and solved by DR; the pressure is then
+updated, $P^{new} = P^{old} + \gamma r_{cont}(\vec v^{new})$ \citep[Eq.~27]{duretz2026}. The code's form, Popov et
+al.'s trial pressure, is in §\ref{sec:mixed}: \code{relax!} calls \code{solve!} at the pressure $\pi$, then sets
+$\pi\leftarrow p^*$, until $\max|\Pi(p_t - \pi)/K| < 10^{-9}$ (\code{continuity_error}), at most 200 outer iterations. The
+displacement increment is kept from one outer iteration to the next, so each inner solve starts from the last. The penalty
+bounds the inner volumetric stiffness by $\gamma$ (§\ref{sec:dr-precond}), so the inner $\kappa$ no longer grows with $K$;
+a larger $\gamma$ needs fewer outer iterations but raises $\kappa$ of each inner solve, the trade-off \citet[Fig.~5]{duretz2026}
+measure. The inner tolerance is the outer one, $10^{-9}$; \citet[§6.1.4, Fig.~7]{duretz2026} find the total work smallest
+for an inexact inner solve ($10^{-3}$--$10^{-2}$), not tried here.
+
+\subsection{Why matrix-free}\label{sec:dr-cost}
+
+\paragraph{Memory.} A field relaxed by \code{dyrel!} stores its iterate, residual, previous residual, momentum and
+diagonal: five vectors of its length, $O(n)$, besides the quadrature-point state the residual needs anyway. No matrix is
+stored: \citet[§1]{rass2022} note that for large problems ``even storing the sparse matrix structure and nonzero elements
+in a compressed form is often not possible'', and a direct factorisation adds fill-in beyond that.
+
+\paragraph{Work.} An iteration is one residual evaluation --- an element loop computing the internal forces, the same
+routine an explicit dynamic code has \citep[§3.3]{sutcliffe2026} --- and a few vector updates; no system is solved and
+no tangent is assembled or derived, so a constitutive law needs no consistent tangent. The total work is the
+iterations, $\propto n_x$, times the cost of a residual, $\propto n$.
+
+\paragraph{Parallelism.} Every update is local to a component; global reductions (norms, the Rayleigh quotient) are
+needed only at the checks every \code{ncheck} iterations \citep[§4.1]{duretz2026}, against several per iteration for a
+Krylov method. This locality is what makes the method suited to GPUs and distributed memory \citep{rass2022,duretz2026},
+\citep[§3.2]{sutcliffe2026}. The code runs on CPU threads; its element loops are where a GPU version would parallelise.
+
+\paragraph{Termination and robustness.} The iteration stops when $\|\vec r\|/s < 10^{-9}$, $s$ the step's scale: the
+external force, or, for a body loaded by held displacements only, the residual of the held values. It is also accepted at
+a round-off floor, when the largest relative residual has not improved by 10\,\% over 20,000 iterations and is below
+10 times the tolerance \stated. An iterate that inverts a quadrature point ($\det\Delta\vec F\le0$) is refused; a load step
+that inverts an element, does not converge within a cap (5 times the most iterations an accepted step took), or whose
+residual grows 10 times beyond its start, is split, up to 8 times \stated. A residual that is not finite, or grown $10^6$
+times beyond its start, stops the calculation with an error (\code{panic!}), the body left at its last accepted step.
+
+\subsection{A worked example: the bar under its own weight}\label{sec:dr-example}
+
+A 1D elastic bar of length 1, $EA = 1$, $\rho gA = 1$, fixed at the base and free at the top, discretised by $n$ linear
+elements, is relaxed by the package's \code{dyrel!} with \code{Relaxing} fields exactly as the solvers build them
+(\code{test/validation/solver/dr_convergence.jl}): the residual $\vec f - \vec K\vec x$, the Jacobi mass, $\lambda_{max}$
+from the Gershgorin bound (= 2), the Rayleigh-quotient damping, from $\vec x = \vec 0$ to $\|\vec r\|/\|\vec f\| <
+\epsilon_{tol}$. The converged nodal displacements match the exact $u = z - z^2/2$ to $10^{-9}$ (linear elements are
+nodally exact here). The prediction is \eqref{eq:dr-nit} with the exact $\rho$: the largest root of \eqref{eq:dr-char}
+over the exact spectrum of $\vec M^{-1}\vec K$; the ``asymptotic'' curve is the closed form \eqref{eq:dr-rho}.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{dr_convergence}
+\caption{Dynamic relaxation of a 1D bar under its own weight (\code{dyrel!}, dots or solid lines) against the linear
+analysis (lines). Left: iterations to $\|\vec r\|/\|\vec f\| < 10^{-9}$ against $c_{damp}$, $n = 200$
+($\kappa = 6.5\times10^4$); the exact and asymptotic predictions coincide. Middle: iterations against the number of
+elements at the default $c_{damp} = 0.9$, tolerance $10^{-7}$ (below the round-off floor otherwise); the slope is 1.
+Right: residual histories at $n = 200$ for $c_{damp} = 0.5$, $0.9$, $1.5$, with the predicted decay $\rho^k$ dashed.}
+\label{fig:dr}
+\end{figure}
+
+\paragraph{Damping (Fig.~\ref{fig:dr}, left).} At $n = 200$, $\kappa = 64{,}840$ ($\sqrt\kappa = 255$). Overdamped,
+$c_{damp}\ge1.05$, the measured iterations are within 0.7--4\,\% of the prediction (3,835 against 3,689 at 1.05; 7,095
+against 7,049 at 1.5). Underdamped, the measured counts lie 2--17\,\% below it (2,732 against 2,992 at 0.9; 7,977 against
+8,975 at 0.3): the prediction bounds the slowest mode's amplitude, while the residual of an underdamped iteration
+oscillates (Fig.~\ref{fig:dr}, right) and the stop catches it in a trough. The minimum is at $c_{damp} = 0.95$ (2,556);
+at exactly 1 the count jumps to 3,133 against 2,703 predicted: the damping the Rayleigh quotient gave ended 0.2\,\%
+above critical, on the steep side of $q$. Over the whole range the damping \code{dyrel!} ended with was
+$c_{damp}\,2\sqrt{\lambda_{min}}$ within 1.3\,\%.
+
+\paragraph{Elements (Fig.~\ref{fig:dr}, middle).} With $\epsilon_{tol} = 10^{-7}$ the iterations grow linearly with
+$n$: 12.1 iterations per element from $n = 50$ to 3,200 (610 to 39,407), 4--6\,\% above the prediction
+($\approx11.6\,n$, from $\sqrt\kappa\approx4n/\pi$); at $n = 25$, 251 against 291. With $\epsilon_{tol} = 10^{-9}$ the
+count follows the prediction to $n = 400$ (5,458 against 5,983), then leaves it: 16,458 against 11,966 at $n = 800$,
+99,502 against 23,933 at 1,600, accepted at the round-off floor, as expected once $\varepsilon_{mach}\kappa$
+($\kappa = 1.0\times10^6$ at 800) reaches the tolerance (§\ref{sec:dr-linear}).
 
 %======================================================================================================================
 \section{Time integration}\label{sec:time}
@@ -2272,6 +2642,7 @@ against \code{expected.toml}), or by the test suite:
 %======================================================================================================================
 \begin{thebibliography}{99}\small
 \item[] \hspace{-\labelsep}A dagger (†) marks the works whose PDF is in the repository's \code{refs/} or the author's reference library.
+\bibitem[Alkhimenkov \& Podladchikov(2025)]{alkhimenkov2025} † Alkhimenkov, Y., Podladchikov, Y.~Y. (2025). Accelerated pseudo-transient method for elastic, viscoelastic, and coupled hydromechanical problems with applications. \textit{Geoscientific Model Development} 18, 563--583.
 \bibitem[Belytschko et~al.(2014)]{belytschko2014} † Belytschko, T., Liu, W.~K., Moran, B., Elkhodary, K.~I. (2014). \textit{Nonlinear Finite Elements for Continua and Structures}, 2nd ed. Wiley.
 \bibitem[Biot(1941)]{biot1941} † Biot, M.~A. (1941). General theory of three-dimensional consolidation. \textit{Journal of Applied Physics} 12, 155--164.
 \bibitem[Borja(2013)]{borja2013} † Borja, R.~I. (2013). \textit{Plasticity: Modeling \& Computation}. Springer.
@@ -2288,8 +2659,10 @@ against \code{expected.toml}), or by the test suite:
 \bibitem[del Castillo et~al.(2026)]{sph2026} † del Castillo, E.~M., et~al. (2026). A coupled $u$--$p_w$ SPH formulation for hydromechanical modeling of retrogressive landslides and comparison with a penalty-based approach. \textit{International Journal for Numerical and Analytical Methods in Geomechanics}.
 \bibitem[Donea \& Huerta(2003)]{donea2003} Donea, J., Huerta, A. (2003). \textit{Finite Element Methods for Flow Problems}. Wiley.
 \bibitem[Dunavant(1985)]{dunavant1985} Dunavant, D.~A. (1985). High degree efficient symmetrical Gaussian quadrature rules for the triangle. \textit{International Journal for Numerical Methods in Engineering} 21, 1129--1148.
+\bibitem[Day(1965)]{day1965} Day, A.~S. (1965). An introduction to dynamic relaxation. \textit{The Engineer} 219, 218--221.
 \bibitem[Duretz et~al.(2018)]{duretz2018} † Duretz, T., Souche, A., de~Borst, R., Le~Pourhiet, L. (2018). The benefits of using a consistent tangent operator for viscoelastoplastic computations in geodynamics. \textit{Geochemistry, Geophysics, Geosystems} 19, 4904--4924.
 \bibitem[Duretz et~al.(2026)]{duretz2026} † Duretz, T., de~Montserrat, A., Sevilla, R., Räss, L., Utkin, I., Spang, A. (2026). Automatic tuning of iterative pseudo-transient solvers for modeling the deformation of heterogeneous media. \textit{Geoscientific Model Development} 19, 5343.
+\bibitem[Frankel(1950)]{frankel1950} Frankel, S.~P. (1950). Convergence rates of iterative treatments of partial differential equations. \textit{Mathematical Tables and Other Aids to Computation} 4, 65--75.
 \bibitem[Fortin \& Glowinski(1983)]{fortin1983} Fortin, M., Glowinski, R. (1983). \textit{Augmented Lagrangian Methods: Applications to the Numerical Solution of Boundary-Value Problems}. North-Holland.
 \bibitem[Grenier et~al.(2018)]{grenier2018} Grenier, C., et~al. (2018). Groundwater flow and heat transport for systems undergoing freeze-thaw: intercomparison of numerical simulators for 2D test cases. \textit{Advances in Water Resources} 114, 196--218.
 \bibitem[Hashiguchi \& Yamakawa(2012)]{hashiguchi2012} † Hashiguchi, K., Yamakawa, Y. (2012). \textit{Introduction to Finite Strain Theory for Continuum Elasto-Plasticity}. Wiley.
@@ -2304,7 +2677,11 @@ against \code{expected.toml}), or by the test suite:
 \bibitem[Newmark(1959)]{newmark1959} Newmark, N.~M. (1959). A method of computation for structural dynamics. \textit{Journal of the Engineering Mechanics Division, ASCE} 85, 67--94.
 \bibitem[Ogata \& Banks(1961)]{ogata1961} Ogata, A., Banks, R.~B. (1961). A solution of the differential equation of longitudinal dispersion in porous media. \textit{U.S. Geological Survey Professional Paper} 411-A.
 \bibitem[O'Hare et~al.(2026)]{ohare2026} † O'Hare, T.~J., Coombs, W.~M., Gourgiotis, P.~A., Augarde, C.~E. (2026). An implicit hyperelastoplastic micropolar material point method for shear bands and size effects at finite strains. \textit{Computer Methods in Applied Mechanics and Engineering} 449, 118516.
+\bibitem[Otter et~al.(1966)]{otter1966} Otter, J.~R.~H., Cassell, A.~C., Hobbs, R.~E. (1966). Dynamic relaxation. \textit{Proceedings of the Institution of Civil Engineers} 35, 633--656.
+\bibitem[Polyak(1964)]{polyak1964} Polyak, B.~T. (1964). Some methods of speeding up the convergence of iteration methods. \textit{USSR Computational Mathematics and Mathematical Physics} 4, 1--17.
 \bibitem[Popov et~al.(2025)]{popov2025} Popov, A.~A., Berlie, N., Kaus, B.~J.~P. (2025). A dilatant visco-elasto-viscoplasticity model with globally continuous tensile cap: stable two-field mixed formulation. \textit{Geoscientific Model Development} 18, 7035--7058.
+\bibitem[Räss et~al.(2022)]{rass2022} † Räss, L., Utkin, I., Duretz, T., Omlin, S., Podladchikov, Y.~Y. (2022). Assessing the robustness and scalability of the accelerated pseudo-transient method. \textit{Geoscientific Model Development} 15, 5757--5786.
+\bibitem[Rezaiee-Pajand et~al.(2019)]{rezaiee2019} † Rezaiee-Pajand, M., Estiri, H., Mohammadi-Khatami, M. (2019). Creating better dynamic relaxation methods. \textit{Engineering Computations} 36(5), 1483--1521.
 \bibitem[Simo(1992)]{simo1992} Simo, J.~C. (1992). Algorithms for static and dynamic multiplicative plasticity that preserve the classical return mapping schemes of the infinitesimal theory. \textit{Computer Methods in Applied Mechanics and Engineering} 99, 61--112.
 \bibitem[Simo \& Meschke(1993)]{simo1993} † Simo, J.~C., Meschke, G. (1993). A new class of algorithms for classical plasticity extended to finite strains. Application to geomaterials. \textit{Computational Mechanics} 11, 253--278.
 \bibitem[Simo \& Hughes(1998)]{simo1998} † Simo, J.~C., Hughes, T.~J.~R. (1998). \textit{Computational Inelasticity}. Springer.

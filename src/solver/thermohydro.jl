@@ -198,20 +198,50 @@ function thermo_flow_step!(T::Vector{T2}, pw::Vector{T2}, mesh::TriMesh{T2}, geo
     done || @warn "thermo_flow!: a step of $dt s not converged after $outer_max outer iterations"
     return it
 end
+"""
+    ThermoFlowStep
+
+A time step of a stage solving the temperature and the pore pressure, through the rigid body (`thermo_flow_step!`):
+the physics evaluated once, the hydraulic part again at each step when its held values change in time
+(`water_varies`).
+
+# Fields
+- `body ::BD`, `stage ::ST`: the body and its stage.
+- `th ::TH`, `d ::D`: the thermal and hydraulic parts evaluated on the body (`d` replaced when it varies).
+- `geo ::G`: the rigid mesh's geometry.
+- `Ω ::T2`: the ice's impedance (`ThermoHydraulic`, 0 without).
+- `g ::SVector{2,T2}`: the body force, the physics' gravity.
+- `src`, `work`: `th_residual!`'s buffers.
+- `tol`, `ncheck`, `outer_max`: the DR tolerance, the refresh interval, the passes' cap.
+"""
+mutable struct ThermoFlowStep{BD,ST,TH,D,G,T2,SR,W}
+    body      ::BD
+    stage     ::ST
+    th        ::TH
+    d         ::D
+    geo       ::G
+    Ω         ::T2
+    g         ::SVector{2,T2}
+    src       ::SR
+    work      ::W
+    tol       ::T2
+    ncheck    ::Int
+    outer_max ::Int
+end
 function time_step(::Val{:thermo_flow}, B::Body{T2}, st::Stage, o) where {T2}
-    P    = B.physics
-    th   = thermal_points(P, B)
-    d    = hydraulic_points(P, B)
-    geo  = Geometry(B.mesh)
-    Ω    = T2(something(P.thermohydraulic, ThermoHydraulic()).impedance)
-    g    = SVector{2,T2}(0, -P.G)
-    src  = similar(geo.dΩ)
-    work = Vector{SVector{3,T2}}(undef, size(B.mesh.e2n, 2))
-    return function (t, dt, cap, admissible, λv)
-        water_varies(P, st) && (d = hydraulic_points(P, B; f=water_factor(st, t + dt)))   # its held values at the step's end
-        it = thermo_flow_step!(B.T, B.pw, B.mesh, geo, th, d, Ω, dt, g; tol=o.tol, itmax=cap, o.ncheck, o.outer_max, src, work)
-        return it, true, "relax $it"
-    end
+    P   = B.physics
+    geo = Geometry(B.mesh)
+    Ω   = T2(something(P.thermohydraulic, ThermoHydraulic()).impedance)
+    return ThermoFlowStep(B, st, thermal_points(P, B), hydraulic_points(P, B), geo, Ω, SVector{2,T2}(0, -P.G),
+                          similar(geo.dΩ), Vector{SVector{3,T2}}(undef, size(B.mesh.e2n, 2)), T2(o.tol), Int(o.ncheck),
+                          Int(o.outer_max))
+end
+function advance!(k::ThermoFlowStep, t, dt, cap, admissible, λv)
+    B, st = k.body, k.stage
+    water_varies(B.physics, st) && (k.d = hydraulic_points(B.physics, B; f=water_factor(st, t + dt)))   # at the step's end
+    it = thermo_flow_step!(B.T, B.pw, B.mesh, k.geo, k.th, k.d, k.Ω, dt, k.g; tol=k.tol, itmax=cap, k.ncheck, k.outer_max,
+                           k.src, k.work)
+    return it, true, "relax $it"
 end
 
 """

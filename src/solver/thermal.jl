@@ -403,13 +403,32 @@ function heat_step!(T::Vector{T2}, mesh::TriMesh{T2}, geo, th::ThermalPoints{T2}
     fT   = operator_field(T, r, x -> heat_operator(mesh, geo, th, x, dt; Tn), heat_scale(r, mesh, geo, th, Tn); ncheck)
     return dyrel!((fT,), F -> res!(r, T); tol, itmax, ncheck, name="heat!")
 end
+"""
+    HeatStep
+
+A time step of a stage solving the temperature alone, through the rigid body (`heat_step!`): its physics evaluated
+once (`thermal_points`).
+
+# Fields
+- `body ::BD`: the body.
+- `th ::TH`: the thermal part evaluated on it.
+- `geo ::G`: the rigid mesh's geometry.
+- `tol`, `ncheck`: the DR tolerance and the iterations between two refreshes of the operator.
+"""
+struct HeatStep{BD,TH,G,T2}
+    body   ::BD
+    th     ::TH
+    geo    ::G
+    tol    ::T2
+    ncheck ::Int
+end
 function time_step(::Val{:heat}, B::Body{T2}, st::Stage, o) where {T2}
-    th  = thermal_points(B.physics, B)
-    geo = Geometry(B.mesh)
-    return function (t, dt, cap, admissible, λv)
-        it = heat_step!(B.T, B.mesh, geo, th, dt; tol=o.tol, itmax=cap, o.ncheck)
-        return it, true, "relax $it"
-    end
+    return HeatStep(B, thermal_points(B.physics, B), Geometry(B.mesh), T2(o.tol), Int(o.ncheck))
+end
+function advance!(k::HeatStep, t, dt, cap, admissible, λv)
+    B  = k.body
+    it = heat_step!(B.T, B.mesh, k.geo, k.th, dt; tol=k.tol, itmax=cap, k.ncheck)
+    return it, true, "relax $it"
 end
 
 # a scalar field for `dyrel!` whose preconditioner `op(x) -> (dg, λmax)` is evaluated again at the iterate every `ncheck`

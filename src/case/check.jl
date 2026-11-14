@@ -1,0 +1,79 @@
+# What the drawing window's Create page lists (`check_case`).
+
+"""
+    check_case(case) -> (; errors, warnings, info)
+
+What the drawing window's Create page lists, without meshing (the Mesh page meshes on request): an error for the
+mixed formulation on an element without a pressure (T3, T6), for a 3D layout, for nothing to mesh, for a group of nodes
+of an unknown kind and for a roller group picked by a click (one node: no direction; a box or lasso holding one node is
+found only once meshed, by `case_groups`); for no physics, for a stage whose analysis the problem's physics cannot
+run yet (`get_stage_solvers`; a static stage of heat or flow alone: nothing evolves), a consolidation after another
+stage, no stage, and the old keys `run.analysis` (the run is its stages), `options.hydro` and `options.mechanics`
+(now `hydraulic`, `mechanical`); a warning for a stage's settings no stage
+reads; each zone's number of elements asked and its element size.
+"""
+function check_case(case::Case)
+    errors, warnings, info = String[], String[], String[]
+    el = case_element(case)
+    if case_option(case, "solver.formulation") == "mixed" && !has_pressure(el)
+        push!(errors, "the mixed formulation needs a P2+ element (T7 or T7straight), not $(element_label(el))")
+    end
+    physics = case_unknowns(case)
+    :pw ∈ physics && :u ∈ physics && !has_pressure(el) &&
+        push!(errors, "a saturated case needs a P2+ element (T7 or T7straight: displacement, total and pore pressure), not $(element_label(el))")
+    isempty(physics) && push!(errors, "no physics: turn on the mechanical, thermal or hydraulic one (Physics page)")
+    for (was, now) ∈ (("hydro", "hydraulic"), ("mechanics", "mechanical"))
+        haskey(case.settings.options, was) && push!(errors, "options.$was is now options.$now")
+    end
+    haskey(case.settings.run, "analysis") &&
+        push!(errors, "run.analysis is no longer read: the run is its stages, [[settings.run.stage]] (analysis = static, quasi-static or dynamic)")
+    stages = case_stages(case)
+    isempty(stages) && push!(errors, "no stage: add one (Workflow page)")
+    solvers = get_stage_solvers()
+    for (k, st) ∈ enumerate(stages)
+        analysis = stage_option(case, st, "analysis")
+        if analysis ∉ ("static", "quasi-static", "dynamic")
+            push!(errors, "stage $k: analysis \"$analysis\" is not static, quasi-static or dynamic")
+        elseif !haskey(solvers, (physics, analysis))
+            why = analysis == "static" && :u ∉ physics ? ": no time elapses in a static stage, so nothing evolves" : ""
+            isempty(physics) || push!(errors, "stage $k: a $analysis analysis of a $(physics_name(physics)) problem: not yet$why")
+        elseif physics == (:u, :pw) && k > 1
+            push!(errors, "stage $k: a consolidation applies its load from rest, so it is the first stage (not yet after another)")
+        end
+        unknown = setdiff(keys(st), [f.key for f ∈ case_catalog().stage])
+        isempty(unknown) || push!(warnings, "stage $k: $(join(sort(collect(unknown)), ", ")) not read")
+    end
+    for g ∈ case.layout.groups                                # what case_groups refuses, as far as known without the mesh
+        kind = group_kind(case, g)
+        vals = group_values(case, g)
+        msg  = missing_group_values(g.name, kind, vals)
+        isnothing(msg) || push!(errors, msg)
+        if kind ∉ get_group_kinds()
+            push!(errors, "group \"$(g.name)\": kind \"$kind\" is not one of $(join(get_group_kinds(), ", "))")
+        elseif kind == "roller" && g.shape isa Spot
+            push!(errors, "group \"$(g.name)\": a roller on one node has no direction to slide along (use fixed, or pick several nodes)")
+        end
+    end
+    hot = case_option(case, "thermal.status") == "on"
+    if !hot && any(g -> group_kind(case, g) ∈ thermal_group_kinds(), case.layout.groups)
+        push!(warnings, "thermal groups (temperature, convection) are ignored with thermal.status off")
+    end
+    try
+        length(case.layout.L) == 2 || throw(ArgumentError("PFEMlasm is 2D (x–z): this layout is $(length(case.layout.L))D"))
+        p = PFEMDraw.partition(case; background=false)
+        isempty(p.regions) && throw(ArgumentError("no zone to mesh: draw a zone"))
+        zs = zone_sizes(case, p)
+        N  = sum(zs.N)                                     # nodes of a large mesh: V ≈ N/2, edges ≈ 3N/2, one bubble each
+        NN = nodes_per_element(el)
+        nn = round(Int, N / 2 + (NN ≥ 6 ? 3N / 2 : 0) + (NN == 7 ? N : 0))
+        np = case_option(case, "solver.formulation") == "mixed" && has_pressure(el) ? round(Int, 3N) : 0
+        push!(info, "$(round(Int, N)) elements of $(element_label(el)) asked: ≈ $nn nodes, ≈ $(2nn + np) degrees of freedom" *
+                    (np > 0 ? " ($np pressure)" : ""))
+        for (k, z) ∈ enumerate(case.layout.zones)
+            push!(info, "$(z.name): $(round(Int, zs.N[k])) elements, h ≈ $(round(zs.h[k]; sigdigits=3)) m")
+        end
+    catch err
+        push!(errors, sprint(showerror, err))
+    end
+    return (; errors, warnings, info)
+end

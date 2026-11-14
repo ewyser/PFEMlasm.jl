@@ -269,7 +269,7 @@ end
     Mechanics(; model, ρ, law=HenckySolid(), sides=Sides(), groups=Group[])
 
 The skeleton's physics, as a description (plain data): the constitutive model and the density by zone, the elastic
-law, the domain's sides and the groups of nodes holding or loading it. A body is built from it (`Body(mesh, P)`).
+law, the domain's sides and the groups of nodes holding or loading it. A body is built from it (`Body(D, P)`, `Body(mesh, P)`).
 
 # Fields
 - `model ::Any`: the constitutive model (`VonMises`, `DruckerPrager`, `CappedDruckerPrager`), one for every zone, or

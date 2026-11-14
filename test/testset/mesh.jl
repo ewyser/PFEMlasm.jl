@@ -147,4 +147,18 @@
         solve_stage!(Bs, (:u,), "static"; lstps=2, after=(B, s) -> push!(steps, s.step))
         @test steps == [0, 1, 2]
     end
+    @testset "a discretization, as data: Body(D, P) as a case builds it" begin
+        lay = Layout(; L=[4.0, 2.0], nel=[4, 2], zones=[Zone("soil", Block([0, 0], [4, 2])), Zone("core", Block([1, 0.5], [2, 1.5]))])
+        @test_throws ArgumentError Discretization(lay)                              # neither elements nor h
+        @test_throws ArgumentError Discretization(lay; elements=10, h=0.5)          # both
+        @test_throws ArgumentError Discretization(lay; elements=Dict("soil" => 10)) # a zone without
+        Dh = Discretization(lay; h=0.5, element=T6Element())
+        @test Dh.elements ≈ [2 * 7.0 / 0.25, 2 * 1.0 / 0.25]                        # 2A/h², the core taken out of the soil
+        De = Discretization(lay; elements=Dict("soil" => 40, "core" => 12))
+        m  = discretize(De)
+        @test m.mesh.element === T7Element() && length(m.spacing) == m.mesh.nv && sort(unique(m.zone)) == [1, 2]
+        Pm = Physics(; zones=lay.zones, L=lay.L, mechanics=Mechanics(; model=vm, ρ=Dict("soil" => 1800.0, "core" => 2400.0)))
+        B  = Body(De, Pm)
+        @test B.mesh.x == m.mesh.x && B.spacing == m.spacing && extrema(B.ρ₀) == (1800.0, 2400.0)
+    end
 end

@@ -1,9 +1,9 @@
 # Moved from dump/duretz/run.jl (audit FX.1): references in ref/, outputs in out/ (git-ignored).
 mkpath(joinpath(@__DIR__, "out"))
-# Test 1 of Duretz et al. (2018): 35 increments Δε = 5e-5 of pure shear, each solved by DR (relax!, plastic), started from
+# Test 1 of Duretz et al. (2018): 35 increments Δε = 5e-5 of pure shear, each one step solved by DR (`relax!`, plastic), started from
 # the homogeneous field Δu = (−Δε (x − L/2), Δε (y − H/2)), its normal components held on the sides (free slip).
 # Usage: julia -t 8 --project=.. run.jl <h> <h_inc> [element]
-include(joinpath(@__DIR__, "out", "duretz_setup.jl"))
+include(joinpath(@__DIR__, "duretz_setup.jl"))
 using JLD2, StaticArrays, LinearAlgebra
 h, hi = parse(Float64, get(ARGS, 1, "40")), parse(Float64, get(ARGS, 2, "10"))
 element = get(ARGS, 3, "T6straight")
@@ -15,7 +15,7 @@ series = (; ε=[0.0], σ=[0.0], ϵp=[0.0], P=[0.0], it=[0], wall=[0.0])
 snaps  = Dict{Int,Any}()
 for k ∈ 1:35
     guess = [SVector(-Δε * (x[1] - L / 2), Δε * (x[2] - H / 2)) for x ∈ B.mesh.x]
-    wall  = @elapsed it, ok = relax!(B, SVector(0.0, 0.0); plastic=true, guess, itmax=2_000_000)
+    wall  = @elapsed it, ok = P.relax!(B, SVector(0.0, 0.0); plastic=true, guess, solver=Solver(; itmax=2_000_000))
     ok || error("increment $k not accepted after $it iterations")
     geo = P.Geometry(B.mesh)
     V   = sum(geo.dΩ)

@@ -13,13 +13,12 @@ end
 """
     Unknowns(names::Symbol...)
 
-Which of the body's fields a step solves for (`B.unknowns`); the others are read as they are. Only fields of
+Which of the body's fields a stage solves for (a `Stage`'s `unknowns`); the others are read as they are. Only fields of
 `get_unknown_fields()`, each once, at least one; kept in that order whatever the order given, so `Unknowns(:T, :u) ==
-Unknowns(:u, :T)`. A tuple of names assigned to `B.unknowns` is converted, so checked too (`B.unknowns = (:u, :T)`).
+Unknowns(:u, :T)`. A tuple of names given to a `Stage` is converted, so checked too.
 
-Which combinations a solver takes is the solver's to check: `relax!` solves the displacement, alone, with the
-temperature (thermo-mechanics) or with the pore pressure (hydro-mechanics), and needs the physics of each other
-unknown (`thermal`, `fluid`).
+Which combinations can be solved is the `Problem`'s to check (`get_stage_solvers`); the kind of step each takes,
+`time_kind`'s.
 
 # Fields
 - `names ::Tuple{Vararg{Symbol}}`: the fields solved for, in `get_unknown_fields()`'s order.
@@ -29,9 +28,9 @@ unknown (`thermal`, `fluid`).
 
 # Examples
 ```julia
-B.unknowns = (:u, :T)              # thermo-mechanics
-:T ∈ B.unknowns                    # true
-B.unknowns = (:u, :Temp)           # ArgumentError: Temp is not a field to solve for (u, T, pw)
+U = Unknowns(:u, :T)               # thermo-mechanics
+:T ∈ U                             # true
+Stage((:u, :Temp), Solver(; analysis="static"))   # ArgumentError: Temp is not a field to solve for (u, T, pw)
 ```
 """
 struct Unknowns

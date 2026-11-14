@@ -503,7 +503,7 @@ end
 """
     Temperature(B, th, Δt)
 
-The temperature as an unknown of a thermo-mechanical step of the body `B` (`B.unknowns` with `:T`, built by `relax!` from its `thermal`), relaxed with the
+The temperature as an unknown of a thermo-mechanical step of the body `B` (a stage solving `(:u, :T)`, built by `relax!` from its `thermal`), relaxed with the
 displacement increment (`solve!(Δu, B, S, T)`) and accepted into `B.T` with it.
 
 # Fields

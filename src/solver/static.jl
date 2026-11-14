@@ -23,7 +23,7 @@ load steps (updated Lagrangian: each step's configuration is the reference of th
 - `fixity ::FX`: the domain's sides (`Sides`, data): a node's fixed components from its position; applied again after
   a remesh.
 - `spacing ::Vector{T2}`: each particle's (vertex's) spacing [m], what the remesh keeps (`remesh!`); NaN until set
-  (`case_body` sets each zone's element size, `load!(B; h)` one value).
+  (`Body(D, P)` sets each zone's element size, a `Solver`'s `h` one value in `load!`).
 - `member ::Vector{UInt64}`: the groups of nodes each particle (vertex) belongs to, bit `g` for group `g` (a case's
   groups, `case_groups`), kept through every remesh, whatever its position.
 - `held ::Vector{SVector{2,Bool}}`: the components each group holds (`member`'s bit `g`: `held[g]`); at most 64 groups.
@@ -35,10 +35,10 @@ load steps (updated Lagrangian: each step's configuration is the reference of th
 - `traction ::Vector{Bool}`: per group, whether its `force` is a traction [Pa] on its boundary edges (consistent nodal
   forces, `node_force`) rather than a force shared equally by its nodes.
 - `pw ::Vector{T2}`: the pore pressure [Pa] at each vertex (particle), positive in compression, linear in each element
-  (saturated hydro-mechanics, `consolidate!`); zero for a dry body. The particles keep it through a remesh.
+  (saturated hydro-mechanics, a consolidation); zero for a dry body. The particles keep it through a remesh.
 - `T ::Vector{T2}`: the temperature [K] at each vertex (particle), linear in each element (`thermal.jl`); it changes
   only in a stage solving it (`Stage((:u, :T), …)`, `Stage((:T,), …)`). The particles keep it through a remesh.
-- `physics`: the description the body was built from (`Physics`, `Body(mesh, P)`), which the stages read (the thermal
+- `physics`: the description the body was built from (`Physics`, `Body(D, P)` or `Body(mesh, P)`), which the stages read (the thermal
   and hydraulic parts, the gravity); `nothing` for a body built from its model and density alone, which a `Problem`
   refuses.
 

@@ -9,7 +9,7 @@ from one stage in time to the next; `after(B, (; step, t, …))` is called on th
 (`record_frames`).
 
 # Fields
-- `body ::Body`: the body, built from its physics (`Body(mesh, P)`).
+- `body ::Body`: the body, built from its descriptions (`Body(D, P)`, or `Body(mesh, P)` on a given mesh).
 - `stages ::Vector{Stage}`: the stages, in order.
 - `after`: what is called after each step, or `nothing`.
 

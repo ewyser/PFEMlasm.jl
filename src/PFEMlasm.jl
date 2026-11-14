@@ -39,6 +39,7 @@ end
 
 # the physics, described as data (parts by field, couplings), evaluated on a body's mesh
 include(joinpath(@__DIR__, "physics", "physics.jl"))
+include(joinpath(@__DIR__, "physics", "discretization.jl"))   # how a body is meshed, as data
 include(joinpath(@__DIR__, "solver", "problem.jl"))           # a body and its stages, solved
 
 # PFEM: the particles remeshed

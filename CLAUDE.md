@@ -88,54 +88,77 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     converged step, so it stays at the last accepted one (Juel §5.3: step 13 caught in 30 s, `J` finite).
 - **The step's structure** (branch `refactor-unknowns`, 2026-11-13; plan `~/.claude/plans/drifting-growing-simon.md`):
   a `Step` holds one load or time step's data (start configuration, gravity, forces, inertia, mixed pressure, plastic
-  flag, the trial state `residual!` writes); what a step solves is the body's list `B.unknowns` (`Unknowns`,
-  `src/solver/unknowns.jl`: names of the body's fields only, `:u`, `:T`, `:pw`, each once, checked also on
-  `B.unknowns = (:u, :T)`; asked for by the user: "a stricter implementation, where you cannot have a list with unknowns
-  that do not exist"); each stage of a case sets it from its physics (`stage_*` in `case.jl`), scripts by hand.
-  `relax!(B, g; thermal, fluid, …)` matches the list and the physics given exactly (`step_unknowns`: a field without its
-  physics, physics for a field not solved, no `:u`, `:T` with `:pw`, or no duration are `ArgumentError`s) and solves the
+  flag, the trial state `residual!` writes); what a step solves is a stage's `unknowns` (`Unknowns`,
+  `src/solver/unknowns.jl`: names of the body's fields only, `:u`, `:T`, `:pw`, each once; asked for by the user: "a
+  stricter implementation, where you cannot have a list with unknowns that do not exist"; until `00d80ef` the body's
+  `B.unknowns`). `relax!(B, g; thermal, fluid, …)` solves the displacement with the field whose physics it is given
+  (`step_unknowns`: both, or one without a duration, are `ArgumentError`s) and solves the
   displacement increment with the unknowns besides it, a tuple of `Temperature` (`thermal.jl`) and `PorePressure` (`hydro.jl`), each with
   `coupling` (what the momentum's residual reads of it), `start_pressure!` (its part of the mixed formulation's
   starting pressure) and `accept!`; `solve!(Δu, B, S, others...)` picks its method by the unknowns given; the
   relaxation of several fields together is `dyrel!(fields, res!)`, each field a `Relaxing` (iterate, residual,
-  diagonal, scale, pseudo-time state) with its refresh rule (`Remeasure`, `Rebound`, `Rebuild`). `consolidate!` is a time
-  loop over `relax!(…; fluid)` and requires `B.unknowns == (:u, :pw)`. The list says what is solved; the physics
-  (constants, conditions, per-point properties, rebuilt from the body each step) stays the stage's. Future (the user,
+  diagonal, scale, pseudo-time state) with its refresh rule (`Remeasure`, `Rebound`, `Rebuild`). A consolidation step
+  is `relax!(…; fluid)` with the mixed formulation (`time_step(Val(:consolidate), …)`). The list says what is solved;
+  the physics (constants, conditions, per-point properties, evaluated on the body each step) is the body's. Future (the user,
   not now): the user picks the unknowns freely and the selection defines the problem type. Every change digest-identical (`test/validation/digest.jl`) but one:
   every relaxation is `dyrel!(fields)` (the single-field `dyrel!` and `relax_heat!` removed, `0ff2e28`), and at a check
   the damping comes from the update just made, before the spectrum's refresh (FEMTools.jl's order); results moved
   within the tolerance (≤1.7e-11 displacement, ≤9.4e-10 temperature change, on the digest cases). A NaN in a heat
   solve is now a `panic!`.
-- **What and how: Physics → Body, Body + stages → Problem** (branch `refactor-problem` from `refactor-unknowns`,
-  2026-11-14; the user: "Discretization + Physic -> Body, Body + Solver -> Problem", "a problem dictates what needs to
-  be solved, and the solver specifies how"; plan `~/.claude/plans/drifting-growing-simon.md`; report §"The data
-  model", Fig. and Table "Before and after the restructure"). Every commit digest-identical, suite green.
-  - `Physics` (`src/physics/physics.jl`) is a **description, plain data** (the user chose data only over allowing
-    functions: no `x -> …` anywhere): zones (values by zone: a number, a `Dict` by zone name or a vector), the domain's
-    size `L`, `tol`, gravity `G`, one **part per field** (`Mechanics`: models and density by zone, law, `Sides`,
-    mechanical groups; `Thermal`; `Hydraulic`) and the **couplings** (`ThermoMechanics`: β, cementation, χ;
-    `ThermoHydraulic`: Ω). Boundary conditions are `Sides` (`src/physics/sides.jl`, callable, a body's fixity) and
-    `Group`s (a shape, a kind, values; `boundary=false` picks inside nodes too, e.g. a temperature imposed everywhere).
-  - `Body(mesh, P)` builds a body from it (`body_groups`; `B.physics` keeps P); `Body(mesh, model, ρ; fixed::Sides, …)`
-    is the low-level form (a model and a density, or one per quadrature point). `thermal_points`/`hydraulic_points`
-    evaluate the T and H parts on a mesh at the initial positions `x − u` (the tables `ThermalPoints`,
-    `HydraulicPoints`, formerly `Thermal`/`Darcy`), at each step (the porosity follows `J`; a remesh changes the
-    points). `case_physics(case)` is the case's whole `Physics` (`case_thermal`/`case_fluid` gone).
-  - `Solver` (`src/solver/solver.jl`): every numerical option and the run's span and step, its `analysis`; a field not
-    given is the driver's default, one table (`get_solver_defaults`: `run!` tol 1e-6, `load!` diverge 10,
-    `consolidate!` θ 0.6…). The drivers still accept the options as keywords beside `solver=` (to go: see below).
-  - `Stage(unknowns, solver; plastic, ramp)`, `Problem(body, stages; after)`, `solve!(problem)`
-    (`src/solver/problem.jl`): the stages in order on one body, each driver from `get_stage_solvers()` keyed by
-    (unknowns, analysis); `Problem` refuses a stage solving a field the physics has no part for. A static stage of
-    M + T solves `(:u,)` (the temperature read). `run_case` = `solve!(Problem(case_body(case), case_stage.(…)))`.
+- **What and how: Discretization + Physics → Body, Body + stages → Problem** (branch `refactor-problem` from
+  `refactor-unknowns`, 2026-11-14; the user: "Discretization + Physic -> Body, Body + Solver -> Problem", "a problem
+  dictates what needs to be solved, and the solver specifies how"; plan `~/.claude/plans/drifting-growing-simon.md`;
+  report Part III: Fig. "The implementation at a glance", "The data model, field by field", Table "Before and after").
+  Every commit digest-identical, suite green.
+  - **One way to solve** (the user's "one way"): `solve!(Problem(body, stages; after))`, nothing else. A stage's
+    options are its `Solver`'s; `load!`, `run!`, `relax!`, `step!` are not exported and take no option keywords
+    (`relax!`/`step!` take `solver=`, the tests call them as step units through `P.relax!`). Tests and scripts use
+    `test/stage.jl`'s `body(mesh, model, ρ; G, sides, groups, thermal, hydraulic…)` and `solve_stage!(B, U, analysis;
+    plastic, ramp, load, after, options…)`, a one-stage `solve!(Problem(…))`.
+  - The descriptions, **plain data** (the user chose data only: no `x -> …` anywhere): `Physics`
+    (`src/physics/physics.jl`): zones (values by zone: a number, a `Dict` by zone name or a vector), `L`, `tol`, `G`, one
+    **part per field** (`Mechanics`: models and density by zone, law, `Sides`, mechanical groups; `Thermal`;
+    `Hydraulic`) and the **couplings** (`ThermoMechanics`, `ThermoHydraulic`); no `Mechanics` = a rigid body (model
+    `nothing`). `Group(shape, kind; values…, boundary, name)` checks its values (`get_group_values`). `Discretization`
+    (`src/physics/discretization.jl`): a PFEMDraw `Layout` (zones, domain), the element, elements per zone (or one
+    `h`), `min_angle`; `discretize(D)` meshes it (`triangulate_zones`, `case_mesh`'s former body), `Body(D, P)`.
+    Things over time are tables: `LoadHistory(t, f)` (`src/solver/stage.jl`).
+  - **Hydraulic groups** (2026-11-14): `drained`, `pressure` (`p`), `head` (free water at the level `hw`: held at
+    `ρw G (hw − z)` below it, at the current z, free above), `seepage` (held at zero where `pw ≥ 0` at the step's start,
+    impermeable where not; Hidano et al. 2024 §5.3). A stage's `load` scales the held `p` and `hw` (and the forces);
+    `hydraulic_points(P, B; f)`; the points of a rigid body's stage are evaluated each step only when they vary
+    (`water_varies`). `hidano_slope.jl` is now data (a `head` and a `seepage` group, `load=LoadHistory([0,120]…)`).
+  - `Body(mesh, P)` builds a body on a given mesh (`body_groups`; `B.physics` keeps P); `Body(mesh, model, ρ; fixed,
+    …)` is the low-level form (no physics: a `Problem` refuses it). `thermal_points`/`hydraulic_points` evaluate the T
+    and H parts on a mesh at the initial positions `x − u` (`ThermalPoints`, `HydraulicPoints`, formerly `Thermal`/
+    `Darcy`).
+  - `Solver` (`src/solver/solver.jl`): every numerical option, the stage's `t_end`/`Δt`, `analysis`; an option not
+    given is the default of the kind of step (`get_solver_defaults` keys `relax`, `step`, `load`, `run`,
+    `consolidate`, `heat`, `darcy`, `thermo_flow`). No `t`, `after`, `inertia` (the analysis decides).
+  - `Stage(unknowns, solver; plastic, ramp, load)`, `Problem`, `solve!` (`src/solver/problem.jl`): static stages →
+    `load!` (load steps), others → `run!(B, stage; t0, after)`, **one time loop for every physics**: each step's kind
+    from the unknowns (`time_kind`: `:run` = `(:u,)`/`(:u,:T)` by `relax!`/`step!`; `:consolidate`; `:heat`,
+    `:darcy`, `:thermo_flow` through the rigid body by `heat_step!`, `darcy_step!`, `thermo_flow_step!`), each built by
+    `time_step(Val(kind), B, stage, o)` returning `(t, dt, cap, admissible, λv) -> (it, ok, text)`. `consolidate!`,
+    `heat!`, `darcy!`, `thermo_flow!` are gone (`00d80ef`). A stage's times run from 0 (its steps, ramp, load);
+    `run!`'s results and `after` get the problem's time (`t0 + t`). Every stage in time returns `run!`'s time series
+    (`.iterations`, `.t`, …); a static one the iterations per load step. `ramp` ramps gravity and forces in every
+    stage in time (until then `run!` had its own `tg`, unused).
   - The physics' names come from the unknowns (`case_unknowns`, `physics_name`: "M + T (mechanical, thermal)", …,
     "THM"); `"TM"`, `"HM"`, `"TH"` are gone from the code (the user: "TM or HM are confusing").
-  - **Left:** the tests and scripts still call the drivers directly with keyword options (~100 calls); moving them onto
-    `solve!(Problem(…))` and removing the keyword layer (the user's "one way") is the next step; `B.unknowns` stays,
-    set by `solve!` per stage (relax! reads it); a `Discretization` beyond the mesh (meshing rules as data) is not
-    made: the case's meshing (`case_mesh`) is it; `hidano_slope.jl`'s time- and state-dependent seepage face still
-    builds its points per step in a function (a seepage group kind and load tables would make it data); then fold
-    `consolidate!`, `heat!`, `darcy!`, `thermo_flow!` into `run!` (each now a choice of `Solver`).
+  - Checks of the migration (`00d80ef`): the 7 digests identical; `tm_check`, `heat_check`, `th_check`,
+    `darcy_check` print the same numbers as before (compared with a worktree of the commit before). Explicit nodal
+    forces in tests/scripts became `traction` groups (the same consistent forces); `liu_dynamic`'s `f1(t)` a
+    `LoadHistory` sampled every 1e-4 s (to round-off of the interpolation).
+  - **Reading older notes** (the sections below keep the names of their time): `consolidate!(B, fluid; …)` is now a
+    stage `(:u, :pw)`, `heat!(T, mesh, th; …)` a stage `(:T,)` on a rigid body, `darcy!` `(:pw,)`, `thermo_flow!`
+    `(:T, :pw)`, `run!(B; thermal)` a stage `(:u, :T)`, `B.unknowns = …` a stage's `unknowns`; their keywords are
+    `Solver` options (`t_end`, `Δt`, `tol`, `θ₁`…; `dynamic=true` is `analysis = "dynamic"`) or `Stage` fields
+    (`plastic`, `ramp`, `load`: a `LoadHistory` for the old `load(t)`); `G` is the physics', `force=F` a `traction` or
+    `force` group.
+  - **Left:** a stage's physics changes (a group switched on or off, a zone's values) are done by replacing
+    `B.physics` (the unsaturated tests, Liakopoulos, Hidano); `Stage(…; changes)` would make them data. The
+    thermo-hydro-mechanical step does not exist. Remeshing a consolidation stage is refused (`run!`).
 - **Robustness:**
   - `residual!` flags an iterate that inverts a quadrature point (`det ΔF ≤ 0`, where Hencky has no log);
   - `relax!` refuses such a step, or one not converged within `itmax`;

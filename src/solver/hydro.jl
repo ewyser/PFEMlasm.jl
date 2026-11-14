@@ -246,7 +246,7 @@ end
 """
     PorePressure(B, geo, d, Δt)
 
-The pore pressure as an unknown of a consolidation step of the body `B` (`B.unknowns` with `:pw`, built by `relax!` from its `fluid`), relaxed with the
+The pore pressure as an unknown of a consolidation step of the body `B` (a stage solving `(:u, :pw)`, built by `relax!` from its `fluid`), relaxed with the
 displacement increment (`solve!(Δu, B, S, p)`) and accepted into `B.pw` with it.
 
 # Fields

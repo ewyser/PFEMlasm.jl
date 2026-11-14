@@ -2,7 +2,7 @@
 # in code. PFEMlasm gives the settings their meaning (the catalog, `get_catalog`), meshes the zones, and builds the body
 # and the run from them.
 export Layout, Settings, Case, Zone, Polygon, Block, Ball, Spot, save_case, load_case
-export get_catalog, get_stage_solvers, case_option, case_physics, case_stages, stage_option, case_mesh, case_groups, case_body, case_unknowns, case_temperature, run_case, check_case, mesh_preview, element_preview, boundary_preview, draw_case, block_case, slump_case
+export get_catalog, get_stage_solvers, case_option, case_physics, case_discretization, case_stages, stage_option, case_mesh, case_groups, case_body, case_unknowns, case_temperature, run_case, check_case, mesh_preview, element_preview, boundary_preview, draw_case, block_case, slump_case
 
 """
     get_catalog() -> Dict
@@ -25,7 +25,7 @@ What PFEMlasm's drawing window offers, as plain data shaped like PFEMDraw's cata
   `mesh.elements`; `h`: one element size `mesh.h` [m], each zone's count following from its area, `zone_sizes`),
   `mesh.alpha` (the alpha shape's `α`), `mesh.remesh` (remesh below this smallest angle [°], 0 never),
   `solver.formulation` (`displacement`, `mixed`), `solver.gamma` (the mixed penalty `γ/G`; both hidden with pore water,
-  whose `consolidate!` is always the mixed three-field form with its own penalty), `plot.status` (`on`,
+  whose consolidation is always the mixed three-field form with its own penalty), `plot.status` (`on`,
   `off`: record the run's frames, `run_case`), `plot.every` (the steps in time's frame interval [s]). Only what must
   be decided before the run: the frames hold the whole state, so what is shown (quantities, colour scales, extent,
   video format) is picked after it, in `video_window` (or `animate_frames`);
@@ -107,7 +107,7 @@ function get_catalog()
                            "names" => ["von Mises", "Drucker–Prager", "Drucker–Prager, tensile cap"], "default" => "VM",
                            "page" => "physics", "show_if" => plastic),
                       Dict("key" => "solver.formulation", "label" => "formulation", "kind" => "menu", "values" => ["displacement", "mixed"], "default" => "displacement",
-                           "show_if" => Dict("hydraulic.status" => ["off"])),   # with pore water always mixed (consolidate!)
+                           "show_if" => Dict("hydraulic.status" => ["off"])),   # with pore water always mixed (the consolidation)
                       Dict("key" => "solver.gamma", "label" => "γ / G (mixed)", "values" => [3.0, 10.0, 30.0], "default" => 10.0, "min" => 0.0,
                            "show_if" => Dict("hydraulic.status" => ["off"])),
                       Dict("key" => "thermal.status", "section" => "thermal", "label" => "thermal", "kind" => "menu", "values" => ["off", "on"], "default" => "off",
@@ -222,93 +222,34 @@ function case_element(case::Case)
 end
 
 """
-    zone_sizes(case, p=partition(case)) -> (; h, area, N)
+    case_discretization(case) -> Discretization
 
-Each zone's element size `h` [m] and number of elements `N`, from its area `A` where it applies (`zone_areas`: the
-partition's regions, holes taken out), a right triangle of legs `h` having area `h²/2`. By the option `mesh.sizing`:
-`elements`, `N` is the zone value `mesh.elements` and `h = √(2A/N)`; `h`, every zone has the option `mesh.h` and
-`N = 2A/h²` (at least 1).
+How the case is meshed (`Discretization`): its layout's zones, its element (`mesh.element`), and each zone's number of
+elements by the option `mesh.sizing`: `elements`, the zone value `mesh.elements`; `h`, from one element size `mesh.h`
+(each zone's count from its area).
 """
-function zone_sizes(case::Case, p=PFEMDraw.partition(case; background=false))
-    nz   = length(case.layout.zones)
-    area = PFEMDraw.zone_areas(p, nz)
+function case_discretization(case::Case)
+    el = case_element(case)
     if case_option(case, "mesh.sizing") == "h"
-        H = Float64(case_option(case, "mesh.h"))
-        N = max.(1.0, 2 .* area ./ H^2)
-    else
-        N = [max(1.0, zone_value(case, k, "mesh.elements")) for k ∈ 1:nz]
+        return Discretization(case.layout; element=el, h=Float64(case_option(case, "mesh.h")))
     end
-    return (; h=sqrt.(2 .* area ./ N), area, N)
+    N = [zone_value(case, k, "mesh.elements") for k ∈ eachindex(case.layout.zones)]
+    return Discretization(case.layout; element=el, elements=N)
+end
+
+# each zone's element size, area and number of elements (`zone_sizes`), the case's
+function zone_sizes(case::Case, p=PFEMDraw.partition(case; background=false))
+    return zone_sizes(case_discretization(case), p)
 end
 
 """
     case_mesh(case) -> (xv, tri, zone, spacing)
 
-The zones meshed: the partition of the layout into disjoint regions (`PFEMDraw.partition`, without the background), its
-edges as constraints of a Delaunay triangulation (DelaunayTriangulation.jl), refined (Ruppert's refinement, its
-`refine!`) until each zone's triangles have an area of at most `a`, and angles of at least 25°; the triangles outside
-every zone dropped. `a` starts at the zone's `h²/2` (`zone_sizes`: its area over its `mesh.elements`), but the refinement
-stops below that bound (1.5 times the elements asked on the §4.3 block), so the zone is meshed again with `a` scaled by
-the count it got over the count asked: then within about 10% of `mesh.elements`. `xv` the
-vertices (the particles), `tri` 3 × elements, `zone` each element's zone (its centroid's, `zone_at`), `spacing` each
-particle's: the smallest `h` of the zones around it (what the remesh keeps, `remesh!`). Interfaces between zones and the
-zones' outlines are edges of the mesh. The area rule and the angle are a stated choice; the insertion order is seeded,
-so the mesh is reproducible.
+The case's zones meshed (`triangulate_zones` of `case_discretization`): `xv` the vertices (the particles), `tri`
+3 × elements, `zone` each element's zone, `spacing` each particle's.
 """
 function case_mesh(case::Case)
-    length(case.layout.L) == 2 || throw(ArgumentError("PFEMlasm is 2D (x–z): this layout is $(length(case.layout.L))D"))
-    p   = PFEMDraw.partition(case; background=false)
-    isempty(p.regions) && throw(ArgumentError("no zone to mesh: draw a zone"))
-    zs  = zone_sizes(case, p)
-    hz  = zs.h
-    L   = case.layout.L
-    tol = case_tol(case)
-    side(x, l) = abs(x) < tol ? 0.0 : abs(x - l) < tol ? Float64(l) : Float64(x)
-    # a vertex within round-off of a side put on it: a circle's point at sin(π) = 1.2e-16 r left a sliver between the
-    # side and the zone's edge, which the refinement split without end
-    pts = [(side(v[1], L[1]), side(v[2], L[2])) for v ∈ p.vertices]
-    seg = Set{NTuple{2,Int}}(minmax(a, b) for (a, b) ∈ p.edges)
-    function centroid(P, T)
-        i, j, k = triangle_vertices(T)
-        return ((P[i][1] + P[j][1] + P[k][1]) / 3, (P[i][2] + P[j][2] + P[k][2]) / 3)
-    end
-    function mesh(amax)                                      # the triangulation refined to each zone's area bound
-        tri = triangulate(copy(pts); segments=copy(seg), rng=Random.Xoshiro(0))   # refine! adds to both
-        function coarse(tri, T)
-            P = get_points(tri)
-            z = PFEMDraw.zone_at(case, centroid(P, T))
-            z == 0 && return false
-            i, j, k = triangle_vertices(T)
-            return abs((P[j][1] - P[i][1]) * (P[k][2] - P[i][2]) - (P[k][1] - P[i][1]) * (P[j][2] - P[i][2])) / 2 > amax[z]
-        end
-        cap = 10 * round(Int, sum(zs.N)) + 1000   # vertices: ~5 times what the counts asked need
-        refine!(tri; min_angle=25.0, custom_constraint=coarse, max_points=cap, rng=Random.Xoshiro(0))
-        num_solid_vertices(tri) ≥ cap && throw(ArgumentError("the mesh did not converge ($cap vertices): " *
-                                                               "zones' edges nearly touch or meet at a very small angle"))
-        P = get_points(tri)
-        keep, zone = NTuple{3,Int}[], Int[]
-        for T ∈ each_solid_triangle(tri)
-            z = PFEMDraw.zone_at(case, centroid(P, T))
-            z == 0 && continue
-            push!(keep, triangle_vertices(T)); push!(zone, z)
-        end
-        return P, keep, zone
-    end
-    amax = hz .^ 2 ./ 2
-    PFEMDraw.progress!("triangulating to the element sizes asked (1 of 2)", 0, 3)   # the window's progress bar
-    _, _, zone = mesh(amax)                                  # once, then scaled to the count asked
-    amax = [amax[k] * max(1, count(==(k), zone)) / zs.N[k] for k ∈ eachindex(amax)]
-    PFEMDraw.progress!("triangulating to the number of elements asked (2 of 2)", 1, 3)
-    P, keep, zone = mesh(amax)
-    used = sort(unique(Iterators.flatten(keep)))
-    id   = Dict(v => n for (n, v) ∈ enumerate(used))
-    xv   = [SVector{2,Float64}(P[i][1], P[i][2]) for i ∈ used]
-    t    = [id[keep[e][r]] for r ∈ 1:3, e ∈ eachindex(keep)]
-    sp   = fill(Inf, length(xv))
-    for e ∈ eachindex(keep), r ∈ 1:3
-        sp[t[r, e]] = min(sp[t[r, e]], hz[zone[e]])
-    end
-    return xv, t, zone, sp
+    return triangulate_zones(case_discretization(case))
 end
 
 """
@@ -415,15 +356,13 @@ end
 """
     case_body(case) -> Body
 
-The case's body: its zones meshed (`case_mesh`) with its element (`mesh.element`), built from the case's physics
-(`case_physics`, `Body(mesh, P)`): each quadrature point's material from its zone, the elastic law, the nodes fixed by
-the sides they lie on and the particles pinned by its groups of nodes; with the thermal physics, each vertex's initial
-temperature (`case_temperature`).
+The case's body, from its two descriptions, `Body(case_discretization(case), case_physics(case))`: its zones meshed with
+its element, each quadrature point's material from its zone, the elastic law, the nodes fixed by the sides they lie on
+and the particles pinned by its groups of nodes; with the thermal physics, each vertex's initial temperature
+(`case_temperature`).
 """
 function case_body(case::Case)
-    xv, tri, _, sp = case_mesh(case)
-    mesh = TriMesh(xv, tri; element=case_element(case))
-    B    = Body(mesh, case_physics(case); spacing=sp)
+    B    = Body(case_discretization(case), case_physics(case))
     case_option(case, "thermal.status") == "on" && (B.T .= case_temperature(case, B))
     return B
 end

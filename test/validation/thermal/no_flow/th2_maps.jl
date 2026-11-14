@@ -20,8 +20,8 @@ file  = joinpath(d, "out", "th2_maps_h$(h).csv")
 if isfile(file)
     F = readdlm(file, ',')
 else
-    th = Thermal(m; n=0.37, Cs=2650 * 835.0, κs=9.0, ρl=1000.0, cl=4182.0, κl=0.6, ρc=920.0, cc=2060.0, κc=2.14,
-                 sfcc=ExponentialSFCC(; Sres=0.05, Tf=273.15, M=0.5), held=x -> x[1] < 1e-9 ? 278.15 : nothing)
+    th = thermal_points(Physics(; thermal=Thermal(; n=0.37, Cs=2650 * 835.0, κs=9.0, ρl=1000.0, cl=4182.0, κl=0.6, ρc=920.0, cc=2060.0, κc=2.14,
+                 sfcc=ExponentialSFCC(; Sres=0.05, Tf=273.15, M=0.5), groups=[Group(Block([0.0, -1e3], [0.0, 1e3]), "temperature"; T=278.15)])), m)
     inside(x) = all(lo .- 1e-9 .≤ x .≤ hi .+ 1e-9)
     onedge(x) = inside(x) && !all(lo .+ 1e-9 .< x .< hi .- 1e-9)
     Te = mean_enthalpy_temperature(th, 0.37, 2650 * 835.0, [268.15, 278.15])

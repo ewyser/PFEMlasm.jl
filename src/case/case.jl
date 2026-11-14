@@ -501,44 +501,26 @@ function case_body(case::Case)
 end
 
 """
-    case_thermal(case) -> Function
+    case_thermal(case) -> Physics
 
-The case's thermal properties as `run!`'s `thermal` takes them, a function of the body returning its `Thermal`, built
-at each step: each point's zone's `n0` (the porosity `n = 1 − (1 − n₀)/J`, incompressible grains, clamped to [0, 1)),
-`rho_s`·`cs`, `kappa_s`, `beta_s`, `dc_max`, `dphi_max`, `eta_c`; the freezing curve `thermal.sfcc`; the water's and ice's
-constants `thermal.*`; `thermal.chi`; held temperatures and convective edges from the `temperature` and `convection`
-groups. Zones and groups found at the initial positions `x − u` (a deformed boundary stays the group's).
+The case's thermal physics, a description (`Physics` with its `Thermal` part and its `ThermoMechanics` coupling) by
+the case's zones: each zone's `n0` (the porosity following the volume change, `deforming`), `rho_s`·`cs`, `kappa_s`,
+`beta_s`, `dc_max`, `dphi_max`, `eta_c`; the freezing curve `thermal.sfcc`; the water's and ice's constants
+`thermal.*`; `thermal.chi`; held temperatures and convective edges from the `temperature` and `convection` groups.
+Evaluated on the body at each step (`thermal_points`), zones and groups at the initial positions `x − u` (a deformed
+boundary stays the group's).
 """
 function case_thermal(case::Case)
     opt(k) = Float64(case_option(case, "thermal.$k"))
-    sfcc   = case_sfcc(case)
-    tol    = case_tol(case)
-    groups = [(g, kind, group_values(case, g)) for g ∈ case.layout.groups
-              for kind ∈ (group_kind(case, g),) if kind ∈ thermal_group_kinds()]
-    function thermal(B)
-        geo = Geometry(B.mesh)
-        nv  = B.mesh.nv
-        X   = [B.mesh.x[i] - B.u[i] for i ∈ eachindex(B.mesh.x)]
-        zq  = case_zone.(Ref(case), initial_points(B, geo, X))
-        at(key) = [zone_value(case, zq[i], key) for i ∈ CartesianIndices(B.J)]
-        n   = case_porosity(case, zq, B.J)
-        held, Tb = falses(nv), zeros(nv)
-        conv = Dict{Int,NTuple{2,Float64}}()
-        bnd  = PFEMDraw.boundary_vertices(B.mesh.e2n[1:3, :], nv)
-        for (g, kind, vals) ∈ groups, k ∈ PFEMDraw.group_members(g.shape, X[1:nv], bnd; tol)
-            if kind == "temperature"
-                held[k], Tb[k] = true, Float64(vals["T"])
-            else
-                conv[k] = (Float64(vals["h"]), Float64(vals["Ta"]))
-            end
-        end
-        edges = [(a, b) for (a, b) ∈ boundary_edges(B.mesh) if haskey(conv, a) && haskey(conv, b)]
-        return Thermal(n, at("rho_s") .* at("cs"), at("kappa_s"), opt("rho_l"), opt("cl"), opt("kappa_l"), opt("rho_c"),
-                       opt("cc"), opt("kappa_c"), opt("Lf"), sfcc, collect(held), Tb, edges,
-                       [conv[a][1] for (a, _) ∈ edges], [conv[a][2] for (a, _) ∈ edges],
-                       at("beta_s"), at("dc_max"), at("dphi_max"), at("eta_c"), opt("chi"))
-    end
-    return thermal
+    zones  = case.layout.zones
+    byzone(key) = [zone_value(case, k, key) for k ∈ eachindex(zones)]
+    groups = [Group(g.shape, kind; (Symbol(k) => v for (k, v) ∈ group_values(case, g))...)
+              for g ∈ case.layout.groups for kind ∈ (group_kind(case, g),) if kind ∈ thermal_group_kinds()]
+    th = Thermal(; n=byzone("n0"), deforming=true, Cs=byzone("rho_s") .* byzone("cs"), κs=byzone("kappa_s"),
+                 ρl=opt("rho_l"), cl=opt("cl"), κl=opt("kappa_l"), ρc=opt("rho_c"), cc=opt("cc"), κc=opt("kappa_c"),
+                 Lf=opt("Lf"), sfcc=case_sfcc(case), groups)
+    tm = ThermoMechanics(; β=byzone("beta_s"), dc=byzone("dc_max"), dφ=byzone("dphi_max"), ηc=byzone("eta_c"), χ=opt("chi"))
+    return Physics(; zones, tol=case_tol(case), thermal=th, thermomechanics=tm)
 end
 
 # the case's freezing curve (`thermal.sfcc`)
@@ -566,7 +548,7 @@ function case_temperature(case::Case, B)
         z = case_zone(case, c)
         foreach(i -> push!(zs[i], z), v)
     end
-    th = case_thermal(case)(B)
+    th = thermal_points(case_thermal(case), B)
     function initial(z)
         isempty(z) && return 0.0
         length(z) == 1 && return zone_value(case, first(z), "T0")
@@ -747,7 +729,7 @@ function stage_heat(case, B, st, t, ctx)
     te, dt = stage_time_span(case, st)
     after  = shifted(ctx.after, t)
     isnothing(after) || after(B, (; step=0, t=0.0))
-    its = heat!(B.T, B.mesh, case_thermal(case)(B);
+    its = heat!(B.T, B.mesh, thermal_points(case_thermal(case), B);
                 solver=stage_solver(ctx; t_end=te, Δt=dt, after=isnothing(after) ? nothing : (T, s) -> after(B, s)))
     return its, t + te
 end
@@ -767,7 +749,7 @@ function stage_thermo_flow(case, B, st, t, ctx)
     te, dt = stage_time_span(case, st)
     after  = shifted(ctx.after, t)
     isnothing(after) || after(B, (; step=0, t=0.0))
-    its = thermo_flow!(B.T, B.pw, B.mesh, case_thermal(case)(B), case_fluid(case)(B);
+    its = thermo_flow!(B.T, B.pw, B.mesh, thermal_points(case_thermal(case), B), case_fluid(case)(B);
                        impedance=Float64(case_option(case, "hydraulic.impedance")), g=SVector(0.0, -Float64(case_option(case, "G"))),
                        solver=stage_solver(ctx; t_end=te, Δt=dt, after=isnothing(after) ? nothing : (T, pw, s) -> after(B, s)))
     return its, t + te

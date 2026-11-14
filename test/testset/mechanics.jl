@@ -317,7 +317,7 @@
         B  = Body(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...), vm, 1000.0; fixed=roll(1.0))
         @test B.unknowns == Unknowns(:u)
         @test_throws ArgumentError (B.unknowns = (:u, :p))            # assigned: checked too
-        th = Thermal(B.mesh; Cs=2.0e6, κs=2.0)
+        th = Physics(; thermal=Thermal(; Cs=2.0e6, κs=2.0))
         @test_throws ArgumentError relax!(B, SVector(0.0, -10.0); thermal=th, Δt=1.0)    # physics for a field not solved
         B.unknowns = (:u, :T)
         @test_throws ArgumentError relax!(B, SVector(0.0, -10.0); Δt=1.0)                # T solved, no thermal

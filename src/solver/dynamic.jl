@@ -146,8 +146,8 @@ iterations an accepted step has taken so far, at least 20,000 (a body starting a
 at first; 1e6 before the first step), as `load!` does. Both numbers are stated choices. Before, the cap was 1e6: the
 capped plastic slump (`dump/popov/`) once spent over 20 min (300k+ iterations) on one step, where accepted steps took ~30.
 
-With `thermal` (a `Thermal`, or a function of the body returning one, called at each step: a remeshed body needs its
-own), each step is thermo-mechanical (`relax!`'s `thermal`, `B.unknowns` solving `:T`: the temperature `B.T` relaxed with the displacement, the step's
+With `thermal` (a `ThermalPoints`, or a `Physics` with a thermal part, evaluated on the body at each step,
+`thermal_points`: the porosity follows the volume change, and a remeshed body needs its own), each step is thermo-mechanical (`relax!`'s `thermal`, `B.unknowns` solving `:T`: the temperature `B.T` relaxed with the displacement, the step's
 `Δt` its time step). Without `inertia`, the steps are quasi-static in time (`relax!` without inertia: a body heated or
 cooled slowly, its velocity zero), with the same step control.
 
@@ -209,7 +209,7 @@ function run!(B::Body{T2}; G::Real=9.81, tg::Real=0, thermal=nothing, solver::So
         wall   = time()
         cap    = something(itmax, isempty(out.iterations) ? 1_000_000 : max(20_000, ceil(Int, stall * maximum(out.iterations))))
         F      = node_force(B)                               # the groups' forces, at their full value
-        th     = thermal === nothing || thermal isa Thermal ? thermal : thermal(B)
+        th     = thermal isa Physics ? thermal_points(thermal, B) : thermal
         sk     = with(s; tol, itmax=cap)
         it, ok = inertia ? step!(B, g, dt; solver=sk, admissible=ok_size, λstart=λv,
                                  force=any(!iszero, F) ? F : nothing, thermal=th, rest...) :

@@ -34,6 +34,9 @@ for f ∈ ["progress.jl", "solver.jl", "dyrel.jl", "retention.jl", "unknowns.jl"
     include(joinpath(@__DIR__, "solver", f))
 end
 
+# the physics, described as data (parts by field, couplings), evaluated on a body's mesh
+include(joinpath(@__DIR__, "physics", "physics.jl"))
+
 # PFEM: the particles remeshed
 include(joinpath(@__DIR__, "pfem", "remesh.jl"))
 include(joinpath(@__DIR__, "post", "record.jl"))                # a run's frames, before the plots that read them

@@ -7,11 +7,12 @@
         series(ζ, τ) = sum(2 / M * sin(M * ζ / H) * exp(-M^2 * τ) for M ∈ (π * (2j + 1) / 2 for j ∈ 0:400))
         m  = TriMesh(rectangle_triangles((0.1, H), (1, 10))...; element=T6Element())
         T  = zeros(m.nv)
-        heat!(T, m, Thermal(m; Cs=C, κs=κ, held=x -> x[2] > H - 1e-9 ? 1.0 : nothing); t_end=0.1H^2 / D, Δt=0.002H^2 / D)
+        heat!(T, m, Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[Group(at_z(H), "temperature"; T=1.0)])); t_end=0.1H^2 / D, Δt=0.002H^2 / D)
         z  = getindex.(m.x[1:m.nv], 2)
         @test maximum(abs.(T .- (1 .- series.(H .- z, 0.1)))) < 6.0e-3              # measured 3.5e-3 (Δt's: first order)
         Tc = copy(T)
-        th = Thermal(m; Cs=C, κs=κ, held=x -> x[2] < 1e-9 ? 0.0 : nothing, convection=x -> x[2] > H - 1e-9 ? (10.0, 1.0) : nothing)
+        th = Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[Group(at_z(0.0), "temperature"; T=0.0),
+                                                    Group(at_z(H), "convection"; h=10.0, Ta=1.0)]))
         T  = zeros(m.nv)                                             # steady state, a convective top: linear, exact
         heat!(T, m, th; t_end=1.0e12, Δt=1.0e12)
         @test maximum(abs.(T .- 10 .* z ./ 12)) < 1.0e-6
@@ -30,7 +31,8 @@
             fig
         end
         mb  = TriMesh(rectangle_triangles((1.0, 1.0), (4, 4))...; element=T6Element())   # energy, with latent heat
-        th  = Thermal(mb; n=0.37, Cs=2650 * 835.0, κs=9.0, sfcc=ExponentialSFCC(), convection=x -> (50.0, 278.15))
+        th  = thermal_points(Physics(; thermal=Thermal(; n=0.37, Cs=2650 * 835.0, κs=9.0, sfcc=ExponentialSFCC(),
+                                                       groups=[Group(everywhere(), "convection"; h=50.0, Ta=278.15)])), mb)
         geo = Geometry(mb)
         T   = fill(268.15, mb.nv); Tn = copy(T)
         heat!(T, mb, th; t_end=2.0e4, Δt=2.0e4)
@@ -47,7 +49,8 @@
         mesh() = TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...; element=T6Element())   # one per body: relax! moves it
         m  = mesh()
         B  = Body(m, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; unknowns=(:u, :T), fixed=x -> SVector(x[1] < 1e-9, x[2] < 1e-9))
-        th = Thermal(m; Cs=2.0e6, κs=2.0, β, held=x -> 50.0)
+        th = Physics(; thermal=Thermal(; Cs=2.0e6, κs=2.0, groups=[Group(everywhere(), "temperature"; T=50.0, boundary=false)]),
+                     thermomechanics=ThermoMechanics(; β))
         _, ok, _ = relax!(B, SVector(0.0, 0.0); thermal=th, Δt=1.0)
         ν  = (3K - 2G) / (2(3K + G))
         @test ok && isapprox(maximum(n -> n[1], B.u), exp((1 + ν) * b) - 1; rtol=1e-7) && all(==(50.0), B.T)
@@ -58,7 +61,7 @@
         @test ok && all(t -> isapprox(t.p, 3K * b; rtol=1e-10), B2.τ)
         m4 = mesh()
         B4 = Body(m4, vm, 1000.0; unknowns=(:u, :T), fixed=x -> SVector(x[1] < 1e-9, x[2] < 1e-9 || x[2] > 1 - 1e-9))   # adiabatic shear heating
-        th4 = Thermal(m4; Cs=2.0e6, κs=0.0, χ=1.0)
+        th4 = Physics(; thermal=Thermal(; Cs=2.0e6, κs=0.0), thermomechanics=ThermoMechanics(; χ=1.0))
         heating = Tuple{Float64,Float64}[]                            # (measured, expected) ΔT of each step
         for k ∈ 1:15
             Hn, Tn, Jn = 1 - (k - 1) * 0.002, copy(B4.T), sum(B4.J) / length(B4.J)
@@ -123,7 +126,8 @@
     @testset "thermo-hydraulic: heat carried by the water through freezing soil (thermo_flow!)" begin
         L, n, Cs, κs, Kh = 1.0, 0.37, 2650 * 835.0, 9.0, 7.11e-4
         m  = TriMesh(rectangle_triangles((L, 0.05), (40, 1))...; element=T3Element())
-        th = Thermal(m; n, Cs, κs, cl=4200.0, held=x -> x[1] < 1e-9 ? 1.0 : x[1] > L - 1e-9 ? 0.0 : nothing)
+        th = thermal_points(Physics(; thermal=Thermal(; n, Cs, κs, cl=4200.0, groups=[Group(at_x(0.0), "temperature"; T=1.0),
+                                                                          Group(at_x(L), "temperature"; T=0.0)])), m)
         Ta, Tb = zeros(m.nv), zeros(m.nv)                      # no flow: the conduction alone, as heat!
         heat!(Ta, m, th; t_end=2e4, Δt=1e3)
         thermo_flow!(Tb, zeros(m.nv), m, th, Darcy(m; n, k=Kh, Kw=1e8); t_end=2e4, Δt=1e3)

@@ -6,7 +6,7 @@
 # linear in each element, as the pore pressure (`p1_weights`).
 
 export AbstractSFCC, NoFreezing, ExponentialSFCC, VanGenuchtenSFCC, liquid_saturation, saturation_slope
-export Thermal, heat_residual!, heat!, boundary_edges, enthalpy, heat_content, mean_enthalpy_temperature
+export ThermalPoints, heat_residual!, heat!, boundary_edges, enthalpy, heat_content, mean_enthalpy_temperature
 
 """
     AbstractSFCC
@@ -141,7 +141,7 @@ function peak_slope(c::VanGenuchtenSFCC)
 end
 
 """
-    Thermal{T2,S}
+    ThermalPoints{T2,S}
 
 A dry porous body's thermal properties at the quadrature points, its pore water's and ice's, its freezing curve and its
 thermal boundary conditions, what the energy balance needs (`heat_residual!`, `heat!`). The heat capacity and the
@@ -171,15 +171,9 @@ conductivity of the mixture are Yu et al.'s (2024, §2.4, an algebraic average):
 
 `T2` is the float type, `S` the freezing curve's.
 
-# Constructors
-    Thermal(mesh; n=0.0, Cs, κs, ρl=1000.0, cl=4200.0, κl=0.6, ρc=917.0, cc=2060.0, κc=2.2, Lf=3.34e5,
-            sfcc=NoFreezing(), held=x -> nothing, convection=x -> nothing, β=0.0, dc=0.0, dφ=0.0, ηc=0.0, χ=0.0)
-
-`n`, `Cs`, `κs`, `β`, `dc`, `dφ` and `ηc` are values, or functions of a quadrature point's position; `held(x)` gives a vertex's held
-temperature or `nothing`; `convection(x)` a boundary edge's `(h, Ta)` (at its midpoint) or `nothing`. The water and ice
-defaults are Yu et al.'s Table 1 (examples 3–6).
+Built by `thermal_points` from a `Physics` (its `Thermal` part and `ThermoMechanics` coupling), evaluated on a mesh.
 """
-struct Thermal{T2,S<:AbstractSFCC}
+struct ThermalPoints{T2,S<:AbstractSFCC}
     n     ::Matrix{T2}
     Cs    ::Matrix{T2}
     κs    ::Matrix{T2}
@@ -202,28 +196,6 @@ struct Thermal{T2,S<:AbstractSFCC}
     ηc    ::Matrix{T2}
     χ     ::T2
 end
-function Thermal(mesh::TriMesh{T2}; n=0.0, Cs, κs, ρl::Real=1000.0, cl::Real=4200.0, κl::Real=0.6, ρc::Real=917.0,
-                 cc::Real=2060.0, κc::Real=2.2, Lf::Real=3.34e5, sfcc::AbstractSFCC=NoFreezing(), held=x -> nothing,
-                 convection=x -> nothing, β=0.0, dc=0.0, dφ=0.0, ηc=0.0, χ::Real=0.0) where {T2}
-    geo = Geometry(mesh)
-    function at(v, x)
-        return v isa Function ? T2(v(x)) : T2(v)
-    end
-    hv    = [held(mesh.x[i]) for i ∈ 1:mesh.nv]
-    edges = NTuple{2,Int}[]
-    h, Ta = T2[], T2[]
-    for (a, b) ∈ boundary_edges(mesh)
-        c = convection((mesh.x[a] + mesh.x[b]) / 2)
-        c === nothing && continue
-        push!(edges, (a, b)); push!(h, T2(c[1])); push!(Ta, T2(c[2]))
-    end
-    return Thermal(T2[at(n, x) for x ∈ geo.xq], T2[at(Cs, x) for x ∈ geo.xq], T2[at(κs, x) for x ∈ geo.xq],
-                   T2(ρl), T2(cl), T2(κl), T2(ρc), T2(cc), T2(κc), T2(Lf), sfcc,
-                   Bool[v !== nothing for v ∈ hv], T2[v === nothing ? zero(T2) : T2(v) for v ∈ hv], edges, h, Ta,
-                   T2[at(β, x) for x ∈ geo.xq], T2[at(dc, x) for x ∈ geo.xq], T2[at(dφ, x) for x ∈ geo.xq],
-                   T2[at(ηc, x) for x ∈ geo.xq], T2(χ))
-end
-
 """
     boundary_edges(mesh) -> Vector{NTuple{2,Int}}
 
@@ -245,10 +217,10 @@ function boundary_edges(mesh::TriMesh)
 end
 
 # the mixture's heat capacity [J/(m³ K)] and conductivity [W/(m K)] at a point of porosity n and liquid saturation Sl
-@inline function mixture_capacity(th::Thermal{T2}, n::T2, Cs::T2, Sl::T2) where {T2}
+@inline function mixture_capacity(th::ThermalPoints{T2}, n::T2, Cs::T2, Sl::T2) where {T2}
     return (one(T2) - n) * Cs + n * (Sl * th.ρl * th.cl + (one(T2) - Sl) * th.ρc * th.cc)
 end
-@inline function mixture_conductivity(th::Thermal{T2}, n::T2, κs::T2, Sl::T2) where {T2}
+@inline function mixture_conductivity(th::ThermalPoints{T2}, n::T2, κs::T2, Sl::T2) where {T2}
     return (one(T2) - n) * κs + n * (Sl * th.κl + (one(T2) - Sl) * th.κc)
 end
 
@@ -262,7 +234,7 @@ latent heat over a step is exact whatever the curve's steepness (an enthalpy for
 uses the capacity at the step's start, `C_m(Tₙ)`, also stated (it changes with the ice content, which the paper's
 explicit scheme also takes from the step's start, Eq 38).
 """
-@inline function enthalpy(th::Thermal{T2}, n::T2, Cs::T2, T::T2, Tₙ::T2) where {T2}
+@inline function enthalpy(th::ThermalPoints{T2}, n::T2, Cs::T2, T::T2, Tₙ::T2) where {T2}
     Sn = liquid_saturation(th.sfcc, Tₙ)
     return mixture_capacity(th, n, Cs, Sn) * (T - Tₙ) + th.ρc * th.Lf * n * (liquid_saturation(th.sfcc, T) - Sn)
 end
@@ -278,7 +250,7 @@ for 268.15 and 278.15 K) left the vertices on a frozen inclusion's edge without 
 h = 0.02 m, 25% at 0.04 m, and its thaw that much early (TH2, `dump/thermal/th2.jl`); at 268.15 K it was one element too
 much ice. Without ice it is the mean temperature (for equal capacities).
 """
-function mean_enthalpy_temperature(th::Thermal{T2}, n::Real, Cs::Real, Ts) where {T2}
+function mean_enthalpy_temperature(th::ThermalPoints{T2}, n::Real, Cs::Real, Ts) where {T2}
     lo, hi = T2(minimum(Ts)), T2(maximum(Ts))
     lo == hi && return lo
     h(T) = enthalpy(th, T2(n), T2(Cs), T, lo)
@@ -308,7 +280,7 @@ the thaw slump, `dump/thermal/slump.jl`), and the latent heat then coupled neigh
 energy stays exact (`Σᵢ N̂ᵢ = 1`). A held vertex gets `r = 0`. The sign is the pseudo-transient one (relaxing `T` along `r` converges). `work`, if given, holds
 the elements' shares (one `SVector{3}` each), so that repeated calls allocate nothing.
 """
-function heat_residual!(r::AbstractVector{T2}, mesh::TriMesh, geo::Geometry{T2,NN,NQ}, th::Thermal{T2}, T, Tₙ, Δt::T2;
+function heat_residual!(r::AbstractVector{T2}, mesh::TriMesh, geo::Geometry{T2,NN,NQ}, th::ThermalPoints{T2}, T, Tₙ, Δt::T2;
                         source=nothing, work=nothing) where {T2,NN,NQ}
     W  = p1_weights(Val(NN), T2)
     ne = size(mesh.e2n, 2)
@@ -348,7 +320,7 @@ The heat taken up by the body from `Tₙ` to `T` [J per unit thickness], as `hea
 vertex's `enthalpy` at its own temperatures, weighted by `∫ N̂ᵢ dΩ`): over a step, the heat in through the convective
 edges and held vertices plus the source.
 """
-function heat_content(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, th::Thermal{T2}, T, Tₙ) where {T2,NN,NQ}
+function heat_content(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, th::ThermalPoints{T2}, T, Tₙ) where {T2,NN,NQ}
     W = p1_weights(Val(NN), T2)
     E = zero(T2)
     for e ∈ axes(mesh.e2n, 2), q ∈ 1:NQ, a ∈ 1:3
@@ -365,7 +337,7 @@ end
 # step's start and the iterate (refreshed every 10 iterations), let DR overshoot and diverge when the iterate crossed
 # the curve's steep part between refreshes (a frozen block thawed through its sides, `dump/thermal/heat_check.jl` (c):
 # 177 … 304 K); with the peak, 120–160 iterations per step
-function heat_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, th::Thermal{T2}, T, Δt::T2; Tn=T) where {T2,NN,NQ}
+function heat_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, th::ThermalPoints{T2}, T, Δt::T2; Tn=T) where {T2,NN,NQ}
     W  = p1_weights(Val(NN), T2)
     dg = zeros(T2, mesh.nv)
     rs = zeros(T2, mesh.nv)
@@ -399,7 +371,7 @@ end
 
 # the energy balance's scale for a step from `Tn` whose residual at its start is `r`: that residual's norm, at least
 # the heat of 1 K over the free vertices (their lumped capacity); 1 when every vertex is held (nothing to relax)
-function heat_scale(r::Vector{T2}, mesh::TriMesh{T2}, geo, th::Thermal{T2}, Tn::Vector{T2}) where {T2}
+function heat_scale(r::Vector{T2}, mesh::TriMesh{T2}, geo, th::ThermalPoints{T2}, Tn::Vector{T2}) where {T2}
     cap, _ = heat_operator(mesh, geo, th, Tn, zero(T2))
     nT = max(field_norm(r), sqrt(sum(abs2, cap[i] for i ∈ eachindex(cap) if !th.held[i]; init=zero(T2))))
     iszero(nT) && (nT = one(T2))
@@ -412,7 +384,7 @@ end
 The options (`t_end`, `Δt` needed; `tol`, `itmax`, `ncheck`, `after`, `progress`) are `solver`'s, its `heat`
 defaults, or given beside it.
 
-Heat transfer through the rigid body `mesh` with thermal properties `th` (`Thermal`), the temperature `T` [K] at its
+Heat transfer through the rigid body `mesh` with thermal properties `th` (`ThermalPoints`), the temperature `T` [K] at its
 vertices advanced from its current values to `t_end` in steps of `Δt` (the last shortened to land on it), each by
 backward Euler (`heat_residual!`) solved by DR (`dyrel!`, `operator_field`), the held vertices at their values. The energy balance
 is nonlinear where water freezes (the latent heat, the ice-dependent conductivity): the Jacobi diagonal and Gershgorin
@@ -424,7 +396,7 @@ changes little has a start residual near round-off, against which the tolerance 
 of the 60-month footing test stalled at 2e-9 and ran to the iteration cap).
 `after(T, (; step, t))`, if given, after each step. Returns the DR iterations of each step.
 """
-function heat!(T::Vector{T2}, mesh::TriMesh{T2}, th::Thermal{T2}; solver::Solver=Solver(), options...) where {T2}
+function heat!(T::Vector{T2}, mesh::TriMesh{T2}, th::ThermalPoints{T2}; solver::Solver=Solver(), options...) where {T2}
     o = solver_options(solver, :heat, options)
     t_end, Δt = run_span(o, "heat!")
     tol, itmax, ncheck, after, progress = o.tol, o.itmax, o.ncheck, o.after, o.progress
@@ -511,7 +483,7 @@ The constitutive model `cmp` of quadrature point `q` of element `e` with the str
 Menetrey–Willam Mohr–Coulomb (their Eqs 30–33); here the cohesion and friction of PFEMlasm's models are raised alike
 (`c₀` and `cᵣ` by `Δc`, `ϕ₀` by `Δφ`; von Mises only `c`), a stated difference. Elastic moduli unchanged (as theirs).
 """
-@inline function cemented(th::Thermal{T2}, cmp, e2n, geo, e, q, T) where {T2}
+@inline function cemented(th::ThermalPoints{T2}, cmp, e2n, geo, e, q, T) where {T2}
     (iszero(th.dc[q, e]) && iszero(th.dφ[q, e])) && return cmp
     f = one(T2) - exp(-th.ηc[q, e] * ice_measure(th.sfcc, point_value(T, e2n, geo, e, q)))
     return with_strength(cmp, th.dc[q, e] * f, th.dφ[q, e] * f)
@@ -547,7 +519,7 @@ The temperature as an unknown of a thermo-mechanical step of the body `B` (`B.un
 displacement increment (`solve!(Δu, B, S, T)`) and accepted into `B.T` with it.
 
 # Fields
-- `th ::TH`: the thermal properties (`Thermal`).
+- `th ::TH`: the thermal properties (`ThermalPoints`).
 - `T ::Vector{T2}`: the iterate per vertex [K], the held vertices at their values.
 - `Tn ::Vector{T2}`: the temperature at the step's start [K].
 - `Δt ::T2`: the step's duration [s].
@@ -561,8 +533,8 @@ struct Temperature{T2,TH}
     Δt ::T2
     wp ::Matrix{T2}
 end
-function Temperature(B, th::Thermal{T2}, Δt::Real) where {T2}
-    length(th.held) == B.mesh.nv || throw(ArgumentError("the Thermal's mesh has $(length(th.held)) vertices, the body $(B.mesh.nv)"))
+function Temperature(B, th::ThermalPoints{T2}, Δt::Real) where {T2}
+    length(th.held) == B.mesh.nv || throw(ArgumentError("the ThermalPoints's mesh has $(length(th.held)) vertices, the body $(B.mesh.nv)"))
     T = hold!(copy(B.T), th.held, th.Tb)
     return Temperature(th, T, copy(B.T), T2(Δt), zeros(T2, size(B.J)))
 end
@@ -581,7 +553,7 @@ end
 
 # the scale of a thermal load: the thermal stress's element forces, ∫ 3Kβ ΔT ∇N dΩ, unassembled (their norm over every
 # element's nodes), for the temperature change T − Tₙ
-function thermal_force(B, geo::Geometry{T2,NN,NQ}, th::Thermal{T2}, T, Tₙ) where {T2,NN,NQ}
+function thermal_force(B, geo::Geometry{T2,NN,NQ}, th::ThermalPoints{T2}, T, Tₙ) where {T2,NN,NQ}
     e2n = B.mesh.e2n
     s   = zero(T2)
     for e ∈ axes(e2n, 2)

@@ -16,7 +16,7 @@ ax  = Axis(fig[1, 1]; xlabel="T [K]", ylabel="z [m]", title="(a) conduction from
 τs  = [0.02, 0.1, 0.3]
 for (nz, el) ∈ ((10, T6Element()), (20, T6Element()), (20, T7Element()), (20, T3Element()))
     m  = TriMesh(rectangle_triangles((0.1, H), (1, nz))...; element=el)
-    th = Thermal(m; Cs=C, κs=κ, held=x -> x[2] > H - 1e-9 ? 1.0 : nothing)
+    th = Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[Group(Block([-1e3, H], [1e3, H]), "temperature"; T=1.0)]))
     T  = zeros(m.nv)
     snaps = Dict{Float64,Vector{Float64}}()
     its = heat!(T, m, th; t_end=0.3H^2 / D, Δt=0.002H^2 / D,
@@ -40,7 +40,7 @@ m  = TriMesh(rectangle_triangles((0.1, H), (1, 40))...; element=T6Element())
 z  = getindex.(m.x[1:m.nv], 2)
 dts, errs = Float64[], Float64[]
 for dτ ∈ (0.01, 0.005, 0.0025, 0.00125)
-    th = Thermal(m; Cs=C, κs=κ, held=x -> x[2] > H - 1e-9 ? 1.0 : nothing)
+    th = Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[Group(Block([-1e3, H], [1e3, H]), "temperature"; T=1.0)]))
     T  = zeros(m.nv)
     heat!(T, m, th; t_end=0.1H^2 / D, Δt=dτ * H^2 / D)
     push!(dts, dτ); push!(errs, maximum(abs.(T .- (1 .- series.(H .- z, 0.1)))))
@@ -53,7 +53,8 @@ axislegend(axdt; position=:lt)
 # (b) steady state: the bottom held at 0 K, the top convective (h = 10, Ta = 1 K): T = Ta h z/(κ + h H)
 hc, Ta = 10.0, 1.0
 m  = TriMesh(rectangle_triangles((0.1, H), (1, 10))...; element=T6Element())
-th = Thermal(m; Cs=C, κs=κ, held=x -> x[2] < 1e-9 ? 0.0 : nothing, convection=x -> x[2] > H - 1e-9 ? (hc, Ta) : nothing)
+th = Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[Group(Block([-1e3, 0.0], [1e3, 0.0]), "temperature"; T=0.0),
+                                                 Group(Block([-1e3, H], [1e3, H]), "convection"; h=hc, Ta)]))
 T  = zeros(m.nv)
 its = heat!(T, m, th; t_end=1.0e12, Δt=1.0e12)
 z  = getindex.(m.x[1:m.nv], 2)
@@ -64,8 +65,8 @@ scatter!(axb, T, z); lines!(axb, Ta * hc .* zz ./ (κ + hc * H), zz; color=:blac
 
 # (c) energy: a 1 × 1 m frozen block (n = 0.37, the Interfrost curve), every side convective (h = 50, Ta = 278.15 K), from 268.15 K
 m   = TriMesh(rectangle_triangles((1.0, 1.0), (8, 8))...; element=T6Element())
-th  = Thermal(m; n=0.37, Cs=2650 * 835.0, κs=9.0, ρc=920.0, cl=4182.0, κc=2.14, sfcc=ExponentialSFCC(),
-              convection=x -> (50.0, 278.15))
+th  = thermal_points(Physics(; thermal=Thermal(; n=0.37, Cs=2650 * 835.0, κs=9.0, ρc=920.0, cl=4182.0, κc=2.14,
+                                                sfcc=ExponentialSFCC(), groups=[Group(Block([-1e3, -1e3], [1e3, 1e3]), "convection"; h=50.0, Ta=278.15)])), m)
 geo = Geometry(m)
 W   = p1_weights(Val(6), Float64)
 T   = fill(268.15, m.nv)

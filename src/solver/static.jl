@@ -353,7 +353,7 @@ the degree of saturation `Sw` of the `retention` model, `Saturated()` by default
 inverts a quadrature point (`det ΔF ≤ 0`, where the Hencky strain has no logarithm), `inverted[]` is set and `r` is
 NaN: the increment is too large for the step's start mesh.
 
-With `heat` (`(; th, T, Tn, wp)`: the `Thermal`, the temperature iterate and the step's start temperature per vertex,
+With `heat` (`(; th, T, Tn, wp)`: the `ThermalPoints`, the temperature iterate and the step's start temperature per vertex,
 and an `NQ × elements` array), the step's thermal strain after the elastic step (`thermal_step`), the model cemented by
 the ice (`cemented`) for the return map, and the plastic work of the return map per unit volume of the step's start
 (`plastic_work`) written into `wp` (`thermal.jl`).
@@ -740,7 +740,7 @@ quasi-static one started from the velocities of the dynamic stage before).
 `guess`, if given, is the iteration's starting `Δu` (only the start: the solution is the same to the tolerance).
 `admissible(Δu, geo)`, if given, may refuse the converged increment (`B` unchanged; the dynamic time step's size control).
 What is solved is `B.unknowns` (`Unknowns`): the displacement, with the temperature `B.T` (`:T`, thermo-mechanics,
-the physics `thermal`, a `Thermal`) or the pore pressure `B.pw` (`:pw`, hydro-mechanics, `fluid`, a `Darcy`), each
+the physics `thermal`, a `ThermalPoints`) or the pore pressure `B.pw` (`:pw`, hydro-mechanics, `fluid`, a `Darcy`), each
 relaxed with the displacement (`Temperature`, `PorePressure`; `solve!(Δu, B, S, x)`) and accepted with it, over the
 step's duration (`dynamic`'s, else `Δt`). The physics is given exactly for the unknowns: one missing, or given for a
 field not solved, is an `ArgumentError`.
@@ -798,6 +798,7 @@ end
 # the unknowns a step solves besides the displacement, from `B.unknowns` and the physics given for them, over `Δt`
 function step_unknowns(B::Body, geo, thermal, fluid, Δt)
     U = B.unknowns
+    thermal isa Physics && (thermal = thermal_points(thermal, B))
     :u ∈ U || throw(ArgumentError("relax!: a step solves the displacement, $U does not (heat!, darcy!, thermo_flow!)"))
     for (name, physics, what) ∈ ((:T, thermal, "thermal"), (:pw, fluid, "fluid"))
         name ∈ U && physics === nothing && throw(ArgumentError("relax!: $U solves $name, but no $what was given"))

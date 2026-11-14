@@ -22,7 +22,8 @@ roll(x) = SVector(x[1] < 1e-9, x[2] < 1e-9)                       # left: x held
 m  = TriMesh(rectangle_triangles((1.0, 1.0), (4, 4))...; element=T6Element())
 B  = Body(m, model, 1000.0; unknowns=(:u, :T), fixed=roll)
 ΔT = 50.0
-th = Thermal(m; Cs=2.0e6, κs=2.0, β, held=x -> ΔT)
+th = Physics(; thermal=Thermal(; Cs=2.0e6, κs=2.0, groups=[Group(Block([-1e3, -1e3], [1e3, 1e3]), "temperature"; T=ΔT, boundary=false)]),
+             thermomechanics=ThermoMechanics(; β))
 it, ok, _ = relax!(B, g0; thermal=th, Δt=1.0)
 b  = β * ΔT
 ux = maximum(getindex.(B.u, 1))
@@ -52,7 +53,8 @@ lines!(ax3, τs, 1e3 .* utop.(τs); color=:black)
 for (el, mixed, mk) ∈ ((T6Element(), false, :circle), (T7Element(), true, :utriangle))
     mc = TriMesh(rectangle_triangles((0.1, H), (1, 20))...; element=el)
     Bc = Body(mc, VonMises{Float64,2}(G, K, 0.0, 1.0e12, 1.0e12), 1000.0; unknowns=(:u, :T), fixed=x -> SVector(x[1] < 1e-9 || x[1] > 0.1 - 1e-9, x[2] < 1e-9))
-    thc = Thermal(mc; Cs=C, κs=κ, β, held=x -> x[2] > H - 1e-9 ? 100.0 : nothing)
+    thc = Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[Group(Block([-1e3, H], [1e3, H]), "temperature"; T=100.0)]),
+                  thermomechanics=ThermoMechanics(; β))
     top = findfirst(i -> mc.x[i][2] > H - 1e-9, 1:mc.nv)
     ts, us, its = [0.0], [0.0], Int[]
     Δt = 0.005H^2 / D
@@ -72,7 +74,7 @@ c0 = 2.0e4
 mv = VonMises{Float64,2}(G, K, 0.0, c0, c0)
 m4 = TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...; element=T6Element())
 B4 = Body(m4, mv, 1000.0; unknowns=(:u, :T), fixed=x -> SVector(x[1] < 1e-9, x[2] < 1e-9 || x[2] > 1 - 1e-9))
-th4 = Thermal(m4; Cs=2.0e6, κs=0.0, χ=1.0)
+th4 = Physics(; thermal=Thermal(; Cs=2.0e6, κs=0.0), thermomechanics=ThermoMechanics(; χ=1.0))
 H4, rows = 1.0, []
 for k ∈ 1:30
     Hn = 1 - (k - 1) * 0.002

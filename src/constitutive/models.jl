@@ -73,7 +73,7 @@ export CappedDruckerPrager
 """
     CappedDruckerPrager{T2,D} <: AbstractConstitutiveModel{T2,D}
 
-A point's constants for the model of Popov, Berlie & Kaus (2025, *Geosci. Model Dev.* 18:7035, `refs/articles/plasticity/return_mapping/
+A point's constants for the model of Popov, Berlie & Kaus (2025, *Geosci. Model Dev.* 18:7035, `reference/library/articles/plasticity/return_mapping/
 popov-etal-2025-dilatant-visco-elasto-viscoplasticity.pdf`), `material.model = "DPC"`: a Drucker–Prager cone fitted to Mohr–Coulomb, joined smoothly to a
 circular tensile cap, and a flow potential built the same way. Surface and potential are continuous and
 differentiable everywhere, so a trial stress has one return direction (`capped_return`). The rate-independent limit

@@ -1,11 +1,11 @@
 # PFEMlasm.jl — Notes for Claude
 
 The particle finite element method (PFEM) for geomaterials, solved quasi-statically by dynamic relaxation (DR).
-Plan: `~/.claude/plans/i-remembered-that-we-woolly-cook.md`. Papers in `../refs/`, the reference library, one folder per topic (`articles/<topic>/`, e.g. `pfem/`, `mpm/`,
+Plan: `~/.claude/plans/i-remembered-that-we-woolly-cook.md`. Papers in `../../reference/library/`, the reference library, one folder per topic (`articles/<topic>/`, e.g. `pfem/`, `mpm/`,
 `pseudo_transient/`, `plasticity/return_mapping/`, `poroelasticity/`; `books/<topic>/`, e.g. continuum mechanics,
 plasticity and FEM textbooks such as de Souza Neto, Simo & Hughes, Belytschko; `theses/`; `benchmarks/`), files named
 `author-etal-year-keywords.pdf` (a few without author or year keep their old name): look there before citing a classic
-from memory.
+from memory. New PDFs not yet renamed and sorted are in `../../reference/raw/`.
 
 **Why it exists** (2026-11-07): DR on MPM needs `stab.sfrac` against small-cut nodes (ElastoPlasm), and SPH's DR
 (SPHlasm, paused) needs an hourglass penalty, which makes the plastic run-out depend on the number of load steps.
@@ -42,7 +42,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   - `T6Element`: quadratic, 6-point Dunavant rule, isoparametric; displacement only (P2/P1disc is not stable);
   - `T7Element`: quadratic plus a cubic bubble (P2+, FEMTools' `QuadraticElement{2,7}`), 7-point rule, isoparametric
     (the edge and bubble nodes move with `Δu`, so edges curve); displacement or mixed;
-  - `T7StraightElement`: Popov, Berlie & Kaus's Crouzeix–Raviart element (2025, §3.7, Fig 4; `../refs/articles/plasticity/return_mapping/
+  - `T7StraightElement`: Popov, Berlie & Kaus's Crouzeix–Raviart element (2025, §3.7, Fig 4; `../../reference/library/articles/plasticity/return_mapping/
     popov-etal-2025-dilatant-visco-elasto-viscoplasticity.pdf`): P2+ on straight edges (subparametric: `Geometry` maps from the corners, and `relax!` puts
     the edge and bubble nodes back at the midpoints and the centroid after each step, `straighten!`), 6-point rule;
     displacement or mixed.
@@ -187,8 +187,8 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   which `relax!` tested until 2026-11-13, hides the error for a large γ). `γ = 10 G_max` by default, a stated choice (Duretz: 15 × the mean viscosity). For von Mises it is the earlier scheme (pressure replaced
   after the return map) but for the strain a yielding point stores: the return map now rebuilds it from `p*` (changes of
   up to 6% in `ϵ.vol` at yielding points after one step; the stress and displacements to round-off).
-  - **Reference: Popov, Berlie & Kaus (2025), GMD 18:7035** (`../refs/articles/plasticity/return_mapping/popov-etal-2025-dilatant-visco-elasto-viscoplasticity.pdf`), the Crouzeix–Raviart
-    element `P2+ × P−1` (§3.7, Fig 4), LBB-stable, cited for it in place of Crouzeix & Raviart (1973, not in `refs/`).
+  - **Reference: Popov, Berlie & Kaus (2025), GMD 18:7035** (`../../reference/library/articles/plasticity/return_mapping/popov-etal-2025-dilatant-visco-elasto-viscoplasticity.pdf`), the Crouzeix–Raviart
+    element `P2+ × P−1` (§3.7, Fig 4), LBB-stable, cited for it in place of Crouzeix & Raviart (1973, not in `reference/library/`).
     Differences from this code: 6 Dunavant points (here 7); subparametric, straight edges (here the edge nodes move with
     `Δu`, so edges curve; they cite accuracy losses of curved elements, Lee & Bathe 1993; untested here); Newton, not DR.
   - **For Drucker–Prager** (§3.2–3.4): the "trial pressure" scheme (Duretz et al. 2021): the global pressure `p*` is
@@ -230,7 +230,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   - **Not done:** the Perzyna regularisation (`ηᵛᵖ > 0`: `F = ηᵛᵖ Δλ/Δt`, the paper's mesh-independence cure, needs a
     time step, so dynamic runs only), storing `χ`, a 2D run compared with the paper's (§4.3–4.4 are visco-plastic).
 
-- **Shear banding, Duretz, Souche, de Borst & Le Pourhiet (2018), Test 1** (`../refs/articles/plasticity/shearbanding/
+- **Shear banding, Duretz, Souche, de Borst & Le Pourhiet (2018), Test 1** (`../../reference/library/articles/plasticity/shearbanding/
   duretz-etal-2018-benefits-consistent-tangent-operator.pdf`; `dump/duretz/`: `setup.jl`, `run.jl`, `plots.jl`, `duretz_test1.png`): a 4 × 2 km
   box in pure shear (Δε = 5e-5 per increment to 1.75e-3, free slip), non-associated Drucker–Prager `√J₂ − C cos φ −
   P sin φ`, `Q = √J₂ − P sin ψ` (φ = 30°, ψ = 10°, C = 30 MPa; G = 10 GPa, K = 20 GPa; an inclusion r = 100 m with G =
@@ -292,7 +292,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   later). Solver grounded in Duretz et al. (2026, GMD 19:5343, §7.2: the fluid pressure relaxed with its own
   pseudo-time step and damping inside the DR iterations); PFEM references Liu et al. (2024, CMAME 427:117013, explicit
   v–w SPFEM; its benchmarks are later targets) and Wang et al. (2023, N-PFEM, drained/undrained). An earlier reply cited
-  "Leon Bal et al. 2022" in `refs/articles/pfem/hydromechanical/`: it is not there. Implicit in time: `Kw` sets no time-step
+  "Leon Bal et al. 2022" in `reference/library/articles/pfem/hydromechanical/`: it is not there. Implicit in time: `Kw` sets no time-step
   limit (an explicit scheme's pore-pressure waves and diffusion do), only the physics (storage `n/Kw`) and DR's
   iterations (to be measured in step 2).
   - **Step 1, Darcy flow on a rigid skeleton (`src/solver/hydro.jl`):** `Darcy` (porosity and conductivity per
@@ -317,7 +317,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     measurement): relaxing the displacement and the pore pressure alone (the plan's first version, a fixed-stress-like
     Jacobi term in the pressure's preconditioner) took ~300 DR iterations per step at `Kw ≈ M`, 4,400 at `Kw = 10M` and
     diverged for an incompressible fluid (the pore pressure then multiplies a volume constraint); the user chose
-    Duretz's PH over a fixed-stress split (Kim et al. 2011, not in `refs/`). Three fields: ~8.6k–15k iterations per step
+    Duretz's PH over a fixed-stress split (Kim et al. 2011, not in `reference/library/`). Three fields: ~8.6k–15k iterations per step
     (summed over the PH iterations), nearly independent of `Kw` (1e7 … ∞; `dump/hydro/coupled_probe.jl`).
     **Revised in step 4:** the fluid balance reads the *augmented* pressure `mixed.ps` (`p*`, what the momentum sees),
     not the outer iterate `mixed.π`: frozen, the fluid felt the skeleton's compression once per outer iteration, which
@@ -363,7 +363,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     starts from pw = 0, so gravity first loads the water).
   - **Step 4, dynamics (`consolidate!(…; dynamic=true)`):** the mixture's inertia, u–p (the fluid's relative
     acceleration neglected: Zienkiewicz's low-frequency form; grounded in the u–pw SPH paper, IJNAMG 2026, in
-    `refs/articles/sph/geomechanics/castillo-etal-2026-coupled-sph-formulation-hydromechanical.pdf`, assumption 2 and Eq 4, whose Darcy law (A12) has no solid-acceleration term either; Liu et al. Eq 14
+    `reference/library/articles/sph/geomechanics/castillo-etal-2026-coupled-sph-formulation-hydromechanical.pdf`, assumption 2 and Eq 4, whose Darcy law (A12) has no solid-acceleration term either; Liu et al. Eq 14
     with `a_w = a_s` would add `ρw a_s`, not done), the momentum by Zhang et al.'s θ-scheme (`Dynamic`, as `run!`), the
     fluid balance backward Euler. **θ = 0.6 by default** (not ½): with ½ the column grew a step-to-step oscillation
     from ~0.3 s (1 MPa at 0.53 s under 1 kPa). **Liu et al. (2024) §4.1** (`test/validation/hydro/liu_dynamic.jl`,
@@ -372,7 +372,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     Eq 41): top displacement within 0.3% of their Fig 4a extremes to 0.5 s, 1.8% at 1 s; base pore pressure troughs 1–3%
     low, peaks ~1.27 against ~1.23–1.25 kPa; θ = 0.55 and Δt = 1 ms agree to 0.4%; 500 steps in 76 s, ~560 DR
     iterations per step. Test: the column to 0.1 s (`runtests.jl`). Not yet: Verruijt §2.4's periodic-load solution.
-  - **Tang et al. (2025, GMD 18:4743, `refs/articles/mpm/hydromechanical/tang-etal-2025-stabilized-two-phase-material.pdf`), their five examples** (`test/validation/hydro/ (tang_*.jl)`,
+  - **Tang et al. (2025, GMD 18:4743, `reference/library/articles/mpm/hydromechanical/tang-etal-2025-stabilized-two-phase-material.pdf`), their five examples** (`test/validation/hydro/ (tang_*.jl)`,
     one script each, figures and CSVs beside them; digitized curves `tang_fig14_digitized.csv`,
     `tang_fig19_digitized.csv`). Reproduced:
     - small-strain column (`column.jl small`): pressure profiles within 1.35%, settlement within 1.2%. The drained top
@@ -398,7 +398,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
       `40 sin 5πt`, which gives an undrained −25 kPa jump); `consolidate!` ramps gravity while `load(t)` scales the
       forces. Its first step sat at a round-off floor (`‖ru‖/nu ≈ 1.75e-9` for 140k iterations), hence the several-field `dyrel!`'s
       floor acceptance (`nfloor`, `floor`, a stated choice).
-  - **Extreme compression, Juel et al. (2026, CMAME 461:119140, `refs/articles/mpm/semi_implicit/juel-etal-2026-stabilized-fractional-step-mpm.pdf`)
+  - **Extreme compression, Juel et al. (2026, CMAME 461:119140, `reference/library/articles/mpm/semi_implicit/juel-etal-2026-stabilized-fractional-step-mpm.pdf`)
     §5.3: fails.** Only §5.3 applies (§5.4–5.5 need free water, §5.6 contact and phase separation in 3D). Adapted to
     Hencky (the mixed u–p writes the fluid's volume change through the law's constant `K`, exact only for Hencky):
     `p0 = −E ln J∞/J∞ = 611.5 kPa` for their `J∞ = √5 − 2` (76% compression), `k = k0 J³/(1 − ln J)` so that Morris's
@@ -412,7 +412,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     buckles at `J ≈ 0.5` (a dry Hencky ν = 0 skeleton stalls at `J ≈ 0.548`, near Biot's surface instability): Morris's
     solution is 1D, so hold every node horizontally. Not yet rerun with the monolithic solver.
   - **Unsaturated (branch `feat-hydro-unsat`, `src/solver/retention.jl`; the user asked for rainfall-driven progressive
-    failure, restricted to 2D).** Pseudo-triphasic (air at zero pressure), Liu et al. (2024, `refs/articles/pfem/hydromechanical/
+    failure, restricted to 2D).** Pseudo-triphasic (air at zero pressure), Liu et al. (2024, `reference/library/articles/pfem/hydromechanical/
     liu-etal-2024-modeling-large-deformation-failure.pdf`, Eqs 11, 20, 24–27, 60) and Yamaguchi et al. (2023, Landslides 20:1617, Eq 4):
     `Darcy(…; retention)` (`Saturated()` by default, `LinearRetention`, `VanGenuchten` with Mualem's conductivity in the
     effective saturation, `Liakopoulos`); Bishop's stress `σ' − Sw pw I` (`bishop`, in `residual!` and `pore_law`), the
@@ -434,14 +434,14 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     Hidano's slope runs to 340 s, then one crest-surface element (c = 0) reaches the cone's apex as the wetted zone
     below swells, a vertex loses all stiffness and the relaxation drifts unconverged; options: a small cohesion as a
     regularisation (recommended first), remeshing inside `consolidate!` with loose particles dropped, a tension
-    cut-off. Hidano et al. (2024, IJNAMG, `refs/articles/mpm/semi_implicit/
+    cut-off. Hidano et al. (2024, IJNAMG, `reference/library/articles/mpm/semi_implicit/
     hidano-etal-2024-semi-implicit-material-point.pdf`, §5.3), a 56° sand slope (c = 0, φ = 35°) standing on suction until inflow from its back wets
     the toe (failure from ~2,400 s); Liu et al.'s §4.6 rainfall slope was set aside: their table (φ' = 0, c ≤ 17 kPa,
     a 27 m drop at 32.5°, c/γH ≈ 0.03) cannot stand before the rain.
 - **Thermal and thermo-mechanics, dry, with freeze–thaw** (branch `feat-thermal` off `dev`, 2026-11-10/11; plan
   `~/.claude/plans/drifting-growing-simon.md`). After Yu, Zhao, Zhao & Liang (2024, NAG, THM-MPM for freezing and
-  thawing, `../refs/articles/mpm/hydromechanical/yu-etal-2024-thermo-hydro-mechanical-coupled.pdf`) and Yu et al. (2025, JMPS,
-  hydrate THMC-MPM, `../refs/articles/mpm/hydromechanical/yu-etal-2026-fully-coupled-thmc-mpm.pdf`: the shear-heating term). **The user's scope: thermal and thermo-mechanical
+  thawing, `../../reference/library/articles/mpm/hydromechanical/yu-etal-2024-thermo-hydro-mechanical-coupled.pdf`) and Yu et al. (2025, JMPS,
+  hydrate THMC-MPM, `../../reference/library/articles/mpm/hydromechanical/yu-etal-2026-fully-coupled-thmc-mpm.pdf`: the shear-heating term). **The user's scope: thermal and thermo-mechanical
   only, no fluid coupling** (no Darcy convection, no thermal pressurisation, no pore pressure, no frost heave); freeze–thaw
   as thermal physics (the ice saturation from the temperature, latent heat, ice-weighted capacity and conductivity, ice
   cementation); the hydrate model out of scope. **Monolithic in DR** (the user's choice; both papers stagger, T first).
@@ -550,7 +550,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     (0.057 → 0.0086 K for 50 → 400 steps); the steady advected profile (Pe ≈ 4.1) to 1e-3 K.
   - **Permeability: the paper's "k₀ = 1.3e-10 m/s" is an intrinsic permeability in m²** (their Appendix B's word;
     Interfrost's, with μ = 1.793e-3 Pa s): K = kρg/μ = 7.11e-4 m/s (the user's choice; Grenier et al. 2018, Adv. Water
-    Resour. 114, to be added to `refs/`). As m/s the flow would be ~4e-12 m/s, no plume. Confirmed by TH3's outflow
+    Resour. 114, to be added to `reference/library/`). As m/s the flow would be ~4e-12 m/s, no plume. Confirmed by TH3's outflow
     matching theirs to 1–3 % (below). Their plotted k_eq is Q/(L∇h) (the outflow over the side and the gradient), not
     the printed `∫ n_l v_l·n dS/∫ n_l dS` (4.6× larger).
   - **TH2, ∇h = 3 % and 9 %** (`test/case/th2/`, `test/validation/thermal/flow/th2_flow.jl`, `th_plot.jl`; their MPM times read off Fig 10,
@@ -840,7 +840,7 @@ Before a load step, when the smallest element angle is below `remesh_angle` (20�
    - an edge that existed keeps its node;
    - a new element's points take a dΩ-weighted linear least-squares fit over the old element that contains them.
 
-Stated choices, until Zhang et al.'s algorithm paper and Oñate/Idelsohn are in `refs/`. Findings on the way (block,
+Stated choices, until Zhang et al.'s algorithm paper and Oñate/Idelsohn are in `reference/library/`. Findings on the way (block,
 g = 7.5):
 - Projecting every field onto the vertices (lumped L2) and interpolating left an out-of-balance of 0.56‖fᵉˣᵗ‖ after a
   remesh that changed nothing. With copy + local fit it is exact where nothing changed (6e-10); Delaunay flips about
@@ -993,7 +993,7 @@ Read-only audit, each equation matched to a code line (`dump/audit/`). Copies id
 6-point rule), Zhang 2013 §2.1 (Cremonesi's alpha scheme), Zhang 2017 §5 (UEM steps a–c). Fixed: the mixed pressure
 projected the whole pressure, not Popov's increment (Eq 59; von Mises unchanged to round-off, a remeshed Drucker–Prager
 block's pressure by up to 34 Pa of 44.5 kPa, positions 5 µm; `dump/audit/mixed_increment.jl`). Documented as stated
-choices: α = 1.2 (Zhang used 1.4–1.6), UEM's interpolation (Hu & Randolph 1998 not in `refs/`; a linear fit, which
+choices: α = 1.2 (Zhang used 1.4–1.6), UEM's interpolation (Hu & Randolph 1998 not in `reference/library/`; a linear fit, which
 smooths 6/7-point fields), the DR preconditioner (elastic at rest, Duretz: diag ∂r/∂u) and λmax (power iteration,
 capped), γ = 10 G_max. Measured: re-straightening T7straight leaves the next step out of balance by 8e-4 (g = 2) to
 4e-3 (g = 10) of ‖fᵉˣᵗ‖ on the elastic block (T7 curved: 1e-9; `dump/audit/straighten.jl`); a likely part of the
@@ -1078,7 +1078,7 @@ is, where needed.
   their Q4 (read off Fig 4(i): 0.139 against ~0.15 at h = 25 m, ~20% below at h = 0.78); T6, T6straight, T7 and
   T7straight at h², 8–9× below their Q8 at every h (same slope; not explained: serendipity Q8 against complete
   quadratics, or where they evaluate the error). Quadrilateral elements were considered and dropped (the user's
-  decision): no PFEM reference in `refs/articles/pfem/` uses them (Delaunay and alpha shapes give triangles; ESPFEM2D's three quads
+  decision): no PFEM reference in `reference/library/articles/pfem/` uses them (Delaunay and alpha shapes give triangles; ESPFEM2D's three quads
   per triangle are smoothing cells).
 - **Case files for the tests** (`test/case/`, asked for by the user: reproducible and editable by hand or in the window):
   `slump/slump_case.toml` (`slump_case()`: Drucker–Prager, plots on; its options equal `slump_case()`'s, tested), `column/column_case.toml` (Coombs' column held by its

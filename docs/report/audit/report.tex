@@ -20,7 +20,7 @@
 
 \begin{abstract}
 Every part of PFEMlasm.jl built since the first commit was audited against the papers it implements, read from the
-PDFs in \code{refs/}, equation by equation, each matched to a code line or recorded as absent; then the code, the tests
+PDFs in \code{reference/library/}, equation by equation, each matched to a code line or recorded as absent; then the code, the tests
 and \code{CLAUDE.md} were reviewed. Nothing was run or changed for the audit. No finding makes a supported computation
 wrong outright (no severity~1). Three findings change results or reproducibility (severity~2): a quasi-static stage in
 time keeps the velocities of a preceding dynamic stage (F5.1); the three plasticity models use three different
@@ -69,7 +69,7 @@ The same \code{Hp} softens them at rates differing by $\sqrt2$ and $\sqrt{3/2}$;
 comparable across models. Not stated. \\
 FX.1 & S2 & \code{CLAUDE.md} cites 64 paths under the ignored \code{dump/} for its results and for the measurements behind
 stated choices; one is already gone. Outside the tests, no figure or number can be reproduced from a clone. \\
-F2.3 & S2 & (inherited) The 2D Drucker--Prager fit (plane-strain Mohr--Coulomb, FLAC's) has no source in \code{refs/};
+F2.3 & S2 & (inherited) The 2D Drucker--Prager fit (plane-strain Mohr--Coulomb, FLAC's) has no source in \code{reference/library/};
 its dilation is hard-coded $\psi = 0$, not said in its docstring. \\
 F2.1 & S3 & \code{cap_yield}'s docstring and \code{CLAUDE.md} say Popov's Eq 18 prints $a\hat R_y - R_y$; the paper prints
 $a(\hat R_y - R_y)$. The code is right. \\
@@ -215,7 +215,7 @@ point flagged \ok.
 Zhang et al.\ (2013) \S2.1: Delaunay, triangles with circumradius $>\alpha h$ removed (Cremonesi et al.'s scheme)
 \ok; $h$ per particle from the zone's element size and $\alpha = 1.2$ \st. The smallest-angle criterion (ESPFEM2D):
 $\arcsin(2A/bc)$ is exact for the minimum \ok. The unique element method (Zhang et al.\ 2017 \S5; Hu \& Randolph not in
-\code{refs/}): same elements keep their state point by point, new ones a P1 least-squares fit \st. Findings F4.1--F4.3.
+\code{reference/library/}): same elements keep their state point by point, new ones a P1 least-squares fit \st. Findings F4.1--F4.3.
 
 \section{Area 5: implicit dynamics (\code{src/solver/dynamic.jl})}
 

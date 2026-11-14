@@ -5,7 +5,7 @@ code quality, tests and validation, CLAUDE.md; a LaTeX PDF report (docs/report/a
 read-only (findings, no fixes, no runs unless agreed).
 
 Method (the standing rule for audits): every numbered equation of each paper the code implements is transcribed from
-the paper itself (refs/), in the paper's numbering, and matched to a code line, or recorded as absent; a match without a
+the paper itself (reference/library/), in the paper's numbering, and matched to a code line, or recorded as absent; a match without a
 line reference is "not verified". Every "stated choice" is checked to be one (no source exists, or a source is
 contradicted). Earlier "verified" claims in CLAUDE.md are treated as unverified.
 
@@ -79,7 +79,7 @@ Findings:
   = ‖Δεᵖ‖/√2 on the cone). The same `Hp` therefore softens the three models at rates differing by √2 and √3/√2, and
   `ϵp` plotted for one model is not comparable with another's. Not stated anywhere.
 - **F2.3 (S2, inherited)** `DruckerPrager` in 2D uses the plane-strain Mohr–Coulomb fit η = 3tan φ/√(9 + 12tan²φ)
-  (FLAC's), not in refs/ (ElastoPlasm's open item); the dilation angle is hard-coded ψ = 0 in
+  (FLAC's), not in reference/library/ (ElastoPlasm's open item); the dilation angle is hard-coded ψ = 0 in
   `_druckerprager_return_map` (the struct has no ψ; the catalog offers ψ only for DPC, so consistent, but the DP
   docstring does not say non-dilatant).
 - **F2.4 (S3)** Dead copied code (verbatim-copy rule): `ImprovedHenckySolid`, `_trial_elastic_stress_improved`,

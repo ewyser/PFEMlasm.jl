@@ -1,6 +1,6 @@
 # PFEM: new in PFEMlasm. Heat transfer in a dry porous body whose pore water may freeze, after Yu, Zhao, Zhao & Liang
 # (2024, NAG, "Thermo-hydro-mechanical coupled material point method for modeling freezing and thawing of porous media",
-# `refs/articles/mpm/hydromechanical/yu-etal-2024-thermo-hydro-mechanical-coupled.pdf`) without the liquid's flow: the energy balance (their Eq 17
+# `reference/library/articles/mpm/hydromechanical/yu-etal-2024-thermo-hydro-mechanical-coupled.pdf`) without the liquid's flow: the energy balance (their Eq 17
 # without the convective term) with the ice saturation from the temperature (their Eqs 25 and B15), latent heat, and
 # the mixture's heat capacity and conductivity (their §2.4). The temperature lives on the vertices (PFEM's particles),
 # linear in each element, as the pore pressure (`p1_weights`).

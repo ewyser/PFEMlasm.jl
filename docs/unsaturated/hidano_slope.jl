@@ -1,4 +1,4 @@
-# Hidano et al. (2024, IJNAMG 48:2659, refs/articles/mpm/semi_implicit/hidano-etal-2024-semi-implicit-material-point.pdf, §5.3, Fig 12, Table 6): a sand slope in a
+# Hidano et al. (2024, IJNAMG 48:2659, reference/library/articles/mpm/semi_implicit/hidano-etal-2024-semi-implicit-material-point.pdf, §5.3, Fig 12, Table 6): a sand slope in a
 # tank, wetted from behind until it fails. Tank 0.6 m long; the sand 0.30 m high over its first 0.25 m, a 56° face down
 # to a 0.07 m toe layer 0.20 m long. Water enters through the lowest 50 mm of the back (left) face from a tank whose
 # head rises to 0.62 m over 120 s, then held; the other sides impermeable, rollers; on the free surface no flux while

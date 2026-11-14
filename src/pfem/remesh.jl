@@ -25,7 +25,7 @@ end
 The Delaunay triangulation of the points `xv` (DelaunayTriangulation.jl), without the triangles whose circumradius
 exceeds `α·h` (`h` the particles' spacing, one value or one per point: then the mean of the triangle's three): the alpha shape that recovers the body's outline from its
 particles, as PFEM does (Zhang, Sloan & Oñate 2018, Fig 4; ESPFEM2D's `mesh/mesh_alpha_shape.m`; after
-Edelsbrunner & Mücke 1994, not yet in `refs/`); the circumradius test is Cremonesi et al.'s scheme as Zhang et al.
+Edelsbrunner & Mücke 1994, not yet in `reference/library/`); the circumradius test is Cremonesi et al.'s scheme as Zhang et al.
 (2013, Comput Geotech 54:133, §2.1) describe it. `remesh!`'s `α = 1.2` is a stated choice: Zhang et al. show it in their
 illustration (§2.1.1, Fig 3: 0.9–1.3 gives the boundaries expected, above 1.3 separate groups of points merge), but for
 their own static and dynamic problems they found 1.4–1.6 appropriate (Oñate et al.: 1.3–1.5). Chosen because with 1.5
@@ -89,11 +89,11 @@ missed a stretched edge whose triangle it dropped, a flat triangle inside the bo
 h = 0.5 m: circumradius 0.79 m > 0.75 m), and so cut a notch into the body, under a shear band (the user's drawn slope at
 g = 8.75: out-of-balance 1.9‖fᵉˣᵗ‖ after the remesh, every later step inverted an element). Removing and adding
 particles is PFEM practice (Oñate, Idelsohn et al.); the thresholds are a stated choice until their procedure is in
-`refs/`. The state lives at the quadrature points, so particles carry only positions (and `u`, averaged for an added
+`reference/library/`. The state lives at the quadrature points, so particles carry only positions (and `u`, averaged for an added
 one).
 
 What is carried over: the unique element method (UEM) as Zhang et al. (2017, §5, after Hu & Randolph 1998, not in
-`refs/`) describe it: (a) the old mesh moved by the displacement, (b) the old element containing each new quadrature
+`reference/library/`) describe it: (a) the old mesh moved by the displacement, (b) the old element containing each new quadrature
 point found, (c) its state interpolated from that element. How (c) interpolates is Hu & Randolph's, so here a stated
 choice:
 - an element whose three vertices formed an old element keeps that element's state and, for an isoparametric element,

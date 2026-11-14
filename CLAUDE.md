@@ -106,6 +106,36 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   the damping comes from the update just made, before the spectrum's refresh (FEMTools.jl's order); results moved
   within the tolerance (≤1.7e-11 displacement, ≤9.4e-10 temperature change, on the digest cases). A NaN in a heat
   solve is now a `panic!`.
+- **What and how: Physics → Body, Body + stages → Problem** (branch `refactor-problem` from `refactor-unknowns`,
+  2026-11-14; the user: "Discretization + Physic -> Body, Body + Solver -> Problem", "a problem dictates what needs to
+  be solved, and the solver specifies how"; plan `~/.claude/plans/drifting-growing-simon.md`; report §"The data
+  model", Fig. and Table "Before and after the restructure"). Every commit digest-identical, suite green.
+  - `Physics` (`src/physics/physics.jl`) is a **description, plain data** (the user chose data only over allowing
+    functions: no `x -> …` anywhere): zones (values by zone: a number, a `Dict` by zone name or a vector), the domain's
+    size `L`, `tol`, gravity `G`, one **part per field** (`Mechanics`: models and density by zone, law, `Sides`,
+    mechanical groups; `Thermal`; `Hydraulic`) and the **couplings** (`ThermoMechanics`: β, cementation, χ;
+    `ThermoHydraulic`: Ω). Boundary conditions are `Sides` (`src/physics/sides.jl`, callable, a body's fixity) and
+    `Group`s (a shape, a kind, values; `boundary=false` picks inside nodes too, e.g. a temperature imposed everywhere).
+  - `Body(mesh, P)` builds a body from it (`body_groups`; `B.physics` keeps P); `Body(mesh, model, ρ; fixed::Sides, …)`
+    is the low-level form (a model and a density, or one per quadrature point). `thermal_points`/`hydraulic_points`
+    evaluate the T and H parts on a mesh at the initial positions `x − u` (the tables `ThermalPoints`,
+    `HydraulicPoints`, formerly `Thermal`/`Darcy`), at each step (the porosity follows `J`; a remesh changes the
+    points). `case_physics(case)` is the case's whole `Physics` (`case_thermal`/`case_fluid` gone).
+  - `Solver` (`src/solver/solver.jl`): every numerical option and the run's span and step, its `analysis`; a field not
+    given is the driver's default, one table (`get_solver_defaults`: `run!` tol 1e-6, `load!` diverge 10,
+    `consolidate!` θ 0.6…). The drivers still accept the options as keywords beside `solver=` (to go: see below).
+  - `Stage(unknowns, solver; plastic, ramp)`, `Problem(body, stages; after)`, `solve!(problem)`
+    (`src/solver/problem.jl`): the stages in order on one body, each driver from `get_stage_solvers()` keyed by
+    (unknowns, analysis); `Problem` refuses a stage solving a field the physics has no part for. A static stage of
+    M + T solves `(:u,)` (the temperature read). `run_case` = `solve!(Problem(case_body(case), case_stage.(…)))`.
+  - The physics' names come from the unknowns (`case_unknowns`, `physics_name`: "M + T (mechanical, thermal)", …,
+    "THM"); `"TM"`, `"HM"`, `"TH"` are gone from the code (the user: "TM or HM are confusing").
+  - **Left:** the tests and scripts still call the drivers directly with keyword options (~100 calls); moving them onto
+    `solve!(Problem(…))` and removing the keyword layer (the user's "one way") is the next step; `B.unknowns` stays,
+    set by `solve!` per stage (relax! reads it); a `Discretization` beyond the mesh (meshing rules as data) is not
+    made: the case's meshing (`case_mesh`) is it; `hidano_slope.jl`'s time- and state-dependent seepage face still
+    builds its points per step in a function (a seepage group kind and load tables would make it data); then fold
+    `consolidate!`, `heat!`, `darcy!`, `thermo_flow!` into `run!` (each now a choice of `Solver`).
 - **Robustness:**
   - `residual!` flags an iterate that inverts a quadrature point (`det ΔF ≤ 0`, where Hencky has no log);
   - `relax!` refuses such a step, or one not converged within `itmax`;

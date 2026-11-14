@@ -812,9 +812,9 @@ $\Delta H$ & heat taken up over the step [J/m³] & local & vertices (lumped) & e
 $\rho_0$ & reference density of the mixture [kg/m³]; $\rho = \rho_0/J$ & \code{B.ρ₀} & q.p. & kept & given; grows with the water an unsaturated step gains\\
 $G$, $K$, $H_p$, $c_0$, $c_r$, $\phi$, $\psi$, $p_T$ & constitutive model & \code{B.cmp} & q.p. & kept & given (per zone)\\
 $n$ & porosity, $1 - (1 - n_0)/J$ & \code{Darcy.n}, \code{Thermal.n} & q.p. & step & derived (rebuilt from the body)\\
-$k$, $K_w$, $\rho_w$, $S_w(p_w)$, $k_r$ & conductivity [m/s], water's bulk modulus and density, retention & \code{Darcy} & q.p.; constants & step & given\\
-$C_s$, $\kappa_s$, $\beta$, $\Delta c$, $\Delta\phi$, $\eta$ & grains' capacity and conductivity, expansivity, ice cementation & \code{Thermal} & q.p. & step & given\\
-$\rho_l c_l\ldots$, $L_f$, $\chi$ & water's and ice's constants, latent heat, Taylor--Quinney & \code{Thermal} & constants & step & given\\
+$k$, $K_w$, $\rho_w$, $S_w(p_w)$, $k_r$ & conductivity [m/s], water's bulk modulus and density, retention & \code{Hydraulic} & q.p.; constants & step & given\\
+$C_s$, $\kappa_s$, $\beta$, $\Delta c$, $\Delta\phi$, $\eta$ & grains' capacity and conductivity, expansivity, ice cementation & \code{Thermal}, \code{ThermoMechanics} & q.p. & step & given\\
+$\rho_l c_l\ldots$, $L_f$, $\chi$ & water's and ice's constants, latent heat, Taylor--Quinney & \code{Thermal}, \code{ThermoMechanics} & constants & step & given\\
 \multicolumn{6}{l}{\emph{Conditions and loads}}\\
 fixed & held displacement components of each node & \code{B.fixed} & nodes & kept & given; rebuilt after a remesh\\
 groups & each particle's groups (bits), each group's held components, shift, force, traction & \code{B.member}, \code{.held}, \code{.shift}, \code{.force}, \code{.traction} & vertices; per group & kept & given\\
@@ -824,7 +824,7 @@ $\vec g$, $\vec f$ & gravity [m/s²], nodal forces [N/m] & \code{S.g}, \code{S.f
 \multicolumn{6}{l}{\emph{Discretisation and solver}}\\
 $N_a$, $\nabla N_a$, $\dd\Omega$, $\vec x_q$ & shape functions, gradients, weights, point positions at the step's start & \code{Geometry} (\code{S.geo}) & q.p. & step & derived\\
 $h$ & each particle's target spacing [m] & \code{B.spacing} & vertices & kept & given (per zone)\\
---- & the fields solved for & \code{B.unknowns} & --- & kept & given (per stage)\\
+--- & the fields solved for & \code{Stage}'s \code{unknowns} (\code{B.unknowns}) & --- & per stage & given\\
 $\vec r$, $\vec r_0$, $\vec p$ & residual, its last value, DR momentum & \code{Relaxing} & as the field & solve & derived\\
 $\vec d$, $n_f$, $\Delta\tilde t$, $\alpha$, $\beta$ & Jacobi diagonal, scale, pseudo-time step, coefficients & \code{Relaxing} & as the field & solve & derived\\
 \end{longtable}}
@@ -876,8 +876,8 @@ evaluated at the iterates, and the acceptance, which writes the converged trial 
 \node[dat, fill=blue!12, align=left, text width=28mm] (du) at (5.0,0.9) {iterate $\Delta\vec u$\\ (nodes)};
 \node[dat, fill=green!12, align=left, text width=28mm] (T) at (5.0,-5.4) {iterate $T$, start $T_n$\\ (vertices)};
 \node[dat, fill=orange!25, align=left, text width=28mm] (pw) at (5.0,-7.8) {iterate $p_w$, start $p_{w,n}$\\ (vertices)};
-\node[dat, align=left, text width=40mm] (th) at (0,-5.4) {\textbf{T}: \code{Thermal} (q.p.)\\ $n$, $C_s$, $\kappa_s$, $\beta$, cementation};
-\node[dat, align=left, text width=40mm] (da) at (0,-7.8) {\textbf{H}: \code{Darcy} (q.p.)\\ $n$, $k$, $K_w$, $\rho_w$, retention};
+\node[dat, align=left, text width=40mm] (th) at (0,-5.4) {\textbf{T}: \code{ThermalPoints} (q.p.)\\ $n$, $C_s$, $\kappa_s$, $\beta$, cementation};
+\node[dat, align=left, text width=40mm] (da) at (0,-7.8) {\textbf{H}: \code{HydraulicPoints} (q.p.)\\ $n$, $k$, $K_w$, $\rho_w$, retention};
 % residuals
 \node[mod, text width=42mm] (mom) at (10.4,-1.5) {\textbf{momentum residual} (\code{residual!})\\ $\Delta\vec F$, elastic step, $p^*$ (mixed),\\ return map; $\vec r_u = \vec f^{ext} - \vec f^{int} -$ inertia};
 \node[mod, text width=42mm] (en) at (10.4,-5.4) {\textbf{energy residual}\\ $\Delta H$, conduction, convection,\\ source $\chi w_p$};
@@ -1261,8 +1261,9 @@ against $\Delta t$.}\label{fig:th}
 
 A problem is described as a \emph{case}: the geometry (domain, zones, groups of nodes) and its settings (zone
 properties, boundary conditions, options, stages), plain data stored as TOML and edited in a drawing window (PFEMDraw).
-The physics on (M, T, H) and each stage's analysis select the solver (Table~\ref{tab:stages}); which combinations exist
-is derived from this table, so the interface offers only what can be solved.
+The physics on (M, T, H: the fields solved, \code{case_unknowns}) and each stage's analysis select the driver
+(Table~\ref{tab:stages}); which combinations exist is derived from this table, so the interface offers only what can be
+solved. In code a problem is a body built from its physics and its stages (\code{Problem}, Section~\ref{sec:arch}).
 
 \begin{table}[!htbp]\centering\small
 \caption{The stage solvers, by physics and analysis. Static: load steps, no time; quasi-static: in time, no inertia;
@@ -1350,52 +1351,96 @@ PFEMlasm that knows PFEMDraw.}\label{fig:layers}
 
 \subsection{The data model}
 
-Four types carry a problem through the code (Fig.~\ref{fig:data}). A \code{Case} is PFEMDraw's: a \code{Layout} (the
-geometry: the domain, the zones, each a name and a shape, the groups of nodes) and its \code{Settings} (the values, by
-zone name: each zone's properties, the defaults, the domain's sides, the groups' kinds and values, the options, the run
-settings and its stages), plain data stored in one TOML file. PFEMlasm reads it into a \code{TriMesh} (vertices, then edge
-nodes, then bubbles; the element) and a \code{Body}: the mesh, the state at the quadrature points (elastic strain,
-Kirchhoff stress, plastic strain, $J$, density, constitutive model), the nodal fields (displacement, velocity, pore
-pressure, temperature), the conditions (held components, group membership, prescribed shifts and forces) and the list of fields its steps solve for (\code{unknowns}, Section~\ref{sec:pipeline}). Every
-solver takes and updates a \code{Body}; the case is not kept in it, so one body can be driven by several solvers in turn.
+What is solved and how are kept apart, as in ElastoPlasm: a \emph{description} of the physics and a discretisation
+make a \code{Body} (what is solved, and its state), and the body with its \emph{stages}, each a set of fields and a
+\code{Solver} (how), makes a \code{Problem} (Fig.~\ref{fig:data}). The description is plain data, no function, so that a
+body can be saved and a case written to a file: values that vary in space are given by zone (shapes), boundary
+conditions by the domain's sides and by groups of nodes (a shape and a condition).
+
+\begin{itemize}
+\item \code{Physics}: the zones (a point belongs to the last zone containing its initial position), the domain's size
+  (where the sides are), the gravity, and one \emph{part} per field: \code{Mechanics} for the displacement (the
+  constitutive model and the density by zone, the elastic law, the \code{Sides}, the mechanical groups),
+  \code{Thermal} for the temperature (porosity, the grains' capacity and conductivity by zone, the water's and the ice's
+  constants, the freezing curve, the held and convective groups), \code{Hydraulic} for the pore pressure (porosity and
+  conductivity by zone, the water, the retention, the drained sides and groups); and the \emph{couplings} present when
+  both fields are: \code{ThermoMechanics} (thermal expansivity, ice cementation, the plastic work turned into heat),
+  \code{ThermoHydraulic} (the ice's impedance). The fields a body can solve are its parts.
+\item \code{TriMesh}: the discretisation (vertices, the particles, then edge nodes and bubbles; the element). In PFEM the
+  mesh is state: it moves with the displacement and is remeshed, so the body owns it.
+\item \code{Body(mesh, physics)}: the mesh, the state at the quadrature points (elastic strain, Kirchhoff stress, plastic
+  strain, $J$, density, constitutive model) and at the nodes (displacement, velocity, temperature, pore pressure), the
+  conditions derived from the description (held components, group membership, prescribed shifts and forces), and the
+  physics it was built from.
+\item \code{ThermalPoints}, \code{HydraulicPoints}: the thermal and hydraulic parts evaluated on the body's mesh at the
+  initial positions $\vec x - \vec u$ (\code{thermal_points}, \code{hydraulic_points}), at each step, since the porosity
+  follows the volume change and a remesh changes the points.
+\item \code{Solver}: every numerical option (the dynamic relaxation's, the mixed formulation's, the time scheme and its
+  step control, the load steps, the remeshing) and the run's span and step, with its \code{analysis}: static,
+  quasi-static or dynamic. A field not given takes the driver's default, one table for all (\code{get_solver_defaults}).
+\item \code{Stage(unknowns, solver; plastic, ramp)}: which of the body's fields it solves (the others read as they are),
+  how, and what of the physics changes as it starts. \code{Problem(body, stages)} checks every stage against the body's
+  parts; \code{solve!(problem)} runs them in order.
+\end{itemize}
 
 \begin{figure}[!htbp]\centering
-\begin{tikzpicture}[node distance=5mm and 8mm]
-\node[dat, text width=48mm] (lay) {\textbf{Layout}\\ \code{L}, \code{nel}, \code{ni}\\ \code{zones}: name, shape\\ \code{groups}: name, shape\\ \code{folder}};
-\node[dat, below=of lay, text width=48mm] (set) {\textbf{Settings} (by zone name)\\ \code{zones}: $E$, $\nu$, $\rho_0$, $c_0$, $\phi$, $n_0$, $\kappa_s$\ldots\\ \code{defaults}, \code{sides}\\ \code{groups}, \code{group_values}\\ \code{options}: mesh, solver, material,\\ \quad thermal, hydraulic, plot\\ \code{run}: G, \code{stage}[ ]};
-\node[draw, dashed, fit=(lay)(set), inner sep=2mm, label={[font=\small\bfseries]above:Case (PFEMDraw)}] (casebox) {};
-\node[mod, right=12mm of lay, yshift=-12mm] (cm) {\code{case_mesh}\\ \code{case_body}\\ \code{case_fluid}, \code{case_thermal}};
-\node[dat, right=12mm of cm, yshift=14mm, text width=44mm] (mesh) {\textbf{TriMesh}\\ \code{x}: vertices, edge nodes, bubbles\\ \code{e2n}, \code{nv}, element};
-\node[dat, below=of mesh, text width=44mm] (body) {\textbf{Body}\\ \code{mesh}\\ per point: $\vec\varepsilon^e$, $\vec\tau$, $\bar\epsilon^p$, $J$, $\rho_0$, model\\ per node: \code{u}, \code{v}, \code{pw}, \code{T}\\ \code{fixed}, \code{member}, \code{shift}, \code{force}\\ \code{unknowns}: the fields solved};
-\node[dat, below=of body, text width=44mm] (fl) {\textbf{Darcy}, \textbf{Thermal}\\ per point: $n$, $k$, $C$, $\kappa$\ldots; per edge: $h$, $T_a$};
-\draw[flow] (casebox.east) -- (cm.west);
-\draw[flow] (cm) -- (mesh.west); \draw[flow] (cm) -- (body.west); \draw[flow] (cm) |- (fl.west);
-\draw[flow] (mesh) -- (body);
-\end{tikzpicture}
-\caption{The data model: a case (geometry and values, plain data) becomes a mesh and a body, and the fluid's and
-thermal properties built from the body at each step.}\label{fig:data}
+\resizebox{\textwidth}{!}{\begin{tikzpicture}[node distance=4mm and 6mm]
+\node[dat, text width=40mm] (case) at (0,0) {\textbf{Case} (PFEMDraw)\\ \code{Layout}: domain, zones,\\ groups (shapes)\\ \code{Settings}: values by zone,\\ sides, options, stages};
+\node[dat, align=left, font=\footnotesize, text width=78mm] (phys) at (8.6,0.4) {\textbf{Physics} (data)\\ \code{zones}, \code{L}, \code{tol}, \code{G}\\ \code{mechanics}: \textbf{Mechanics} model, $\rho$ by zone; law;\\ \quad \code{Sides}; groups (roller, fixed, displacement, force\ldots)\\ \code{thermal}: \textbf{Thermal} $n$, $C_s$, $\kappa_s$ by zone; water, ice;\\ \quad SFCC; groups (temperature, convection)\\ \code{hydraulic}: \textbf{Hydraulic} $n$, $k$ by zone, $K_w$, $\rho_w$;\\ \quad retention; drained sides; groups (drained, pressure)\\ \code{thermomechanics}: $\beta$, $\Delta c$, $\Delta\phi$, $\eta_c$, $\chi$\\ \code{thermohydraulic}: $\Omega$};
+\node[dat, text width=40mm] (mesh) at (0,-3.6) {\textbf{TriMesh}\\ \code{x}: vertices, edge nodes,\\ bubbles; \code{e2n}, element};
+\node[dat, align=left, font=\footnotesize, text width=78mm] (body) at (8.6,-4.6) {\textbf{Body}\\ \code{mesh} (moves, remeshed); \code{spacing}\\ per point: $\vec\varepsilon^e$, $\vec\tau$, $\bar\epsilon^p$, $J$, $\rho_0$, model\\ per node: \code{u}, \code{v}, \code{T}, \code{pw}\\ derived: \code{fixed}, \code{member}, \code{held}, \code{shift}, \code{force}\\ \code{physics}: the description};
+\node[dat, text width=36mm] (pts) at (16.4,-4.6) {\textbf{ThermalPoints},\\ \textbf{HydraulicPoints}\\ per point: $n$, $k$, $C_s$\ldots;\\ held vertices, edges};
+\node[dat, text width=40mm] (solv) at (0,-7.9) {\textbf{Solver} (how)\\ \code{analysis}\\ DR: \code{tol}, \code{itmax}, \code{c_damp}\ldots\\ mixed: $\gamma$, \code{tol_c}; $\theta_1$, $\theta_2$\\ $\Delta t$ control; \code{lstps}; remesh\\ \code{t_end}, \code{Δt}};
+\node[dat, text width=40mm] (stage) at (8.6,-8.4) {\textbf{Stage}\\ \code{unknowns} $\subseteq$ the parts\\ \code{solver}; \code{plastic}, \code{ramp}};
+\node[dat, text width=36mm] (prob) at (16.4,-8.4) {\textbf{Problem}\\ \code{body}, \code{stages}, \code{after}\\ \code{solve!(problem)}};
+\draw[flow] (case) -- node[above,font=\scriptsize]{\code{case_physics}} (case -| phys.west);
+\draw[flow] (case) -- node[left,font=\scriptsize]{\code{case_mesh}} (mesh);
+\draw[flow] (phys) -- node[right,font=\scriptsize]{\code{Body(mesh, P)}} (body);
+\draw[flow] (mesh) -- (mesh -| body.west);
+\draw[flow] (body) -- node[above,font=\scriptsize]{\code{thermal_points}} (pts);
+\draw[flow] (solv) -- (solv -| stage.west);
+\draw[flow] (stage) -- (prob);
+\draw[flow] (body.south east) -- (prob.north west);
+\end{tikzpicture}}
+\caption{The data model: a case described as \code{Physics} (data, by zone) and meshed; a \code{Body} built from both,
+holding its state; the stages, each its fields and its \code{Solver}; the \code{Problem} that runs them.}\label{fig:data}
 \end{figure}
+
+\begin{table}[!htbp]\centering\small
+\caption{Before and after the restructure (branch \code{refactor-problem}).}\label{tab:restructure}
+\begin{tabular}{>{\raggedright\arraybackslash}p{40mm}>{\raggedright\arraybackslash}p{52mm}>{\raggedright\arraybackslash}p{52mm}}\toprule
+ & before & after\\\midrule
+the physics of $T$, $p_w$ & \code{Thermal}, \code{Darcy} built by closures over the case, \code{thermal(B)} & \code{Thermal}, \code{Hydraulic} described as data, evaluated by \code{thermal_points}, \code{hydraulic_points}\\
+values varying in space & functions of the position (\code{x -> …}) & by zone; sides; groups\\
+the mechanics & \code{Body(mesh, model, ρ; fixed=x -> …)} & \code{Mechanics} in \code{Physics}, \code{Body(mesh, P)}\\
+the numerics & keyword lists, different per driver & one \code{Solver}, defaults in one table\\
+what a stage solves & \code{B.unknowns}, set by the case's stage functions & \code{Stage(unknowns, solver)}, checked by \code{Problem}\\
+the physics' names & \code{"TM"}, \code{"HM"}, \code{"TH"} & from the unknowns: M\,+\,T, M\,+\,H, T\,+\,H\\\bottomrule
+\end{tabular}
+\end{table}
 
 %----------------------------------------------------------------------------------------------------------------------
 \section{From a case to a result}\label{sec:pipeline}
 
-\code{run_case(case)} runs a problem (Fig.~\ref{fig:pipeline}): it checks the case (\code{check_case}: errors stop it),
-meshes it, builds the body, and runs the stages in order on that one body, time running on across the stages in time.
-Each stage's solver is looked up by the problem's physics and the stage's analysis in one table,
-\code{get_stage_solvers()} (Table~\ref{tab:stages}); the same table tells the window which physics may be combined.
+\code{run_case(case)} runs a case (Fig.~\ref{fig:pipeline}): it checks it (\code{check_case}: errors stop it), meshes
+it, builds the body from the case's physics, makes one \code{Stage} per stage of the case (\code{case_stage}: the
+fields the physics solves, a static stage only the displacement; a \code{Solver} with the stage's analysis and options),
+and solves the \code{Problem}. \code{solve!} runs the stages in order on that one body, time running on across the
+stages in time; each stage's driver is looked up by its fields and analysis in one table, \code{get_stage_solvers()}
+(Table~\ref{tab:stages}), which also tells the window which physics may be combined.
 
 \begin{figure}[!htbp]\centering
 \begin{tikzpicture}
 \node[dat] (case) at (0,0) {Case};
 \node[mod, text width=27mm] (chk) at (2.6,0) {\code{check_case}\\ errors, warnings};
 \node[mod, text width=30mm] (mesh) at (6.2,0) {\code{case_mesh}\\ constrained Delaunay,\\ sized by zone};
-\node[mod, text width=46mm] (body) at (10.6,0) {\code{case_body}\\ model, density by \code{zone_at};\\ sides, groups, $T_0$};
-\node[mod, text width=118mm] (loop) at (6.35,-2.0) {for each stage: $(\text{physics}, \text{analysis})\mapsto$ \code{get_stage_solvers()}};
+\node[mod, text width=46mm] (body) at (10.6,0) {\code{case_physics}, \code{Body(mesh, P)}\\ model, density by zone;\\ sides, groups; $T_0$};
+\node[mod, text width=118mm] (loop) at (6.35,-2.0) {\code{solve!(Problem(B, stages))}: for each \code{Stage}, $(\text{unknowns}, \text{analysis})\mapsto$ \code{get_stage_solvers()}};
 \node[mod, text width=20mm] (st) at (1.6,-3.6) {\code{load!}\\ static};
 \node[mod, text width=26mm] (rn) at (4.6,-3.6) {\code{run!}\\ in time; M\,+\,T};
 \node[mod, text width=26mm] (cs) at (7.8,-3.6) {\code{consolidate!}\\ M\,+\,H};
 \node[mod, text width=30mm] (ht) at (11.1,-3.6) {\code{heat!}, \code{darcy!},\\ \code{thermo_flow!}};
-\node[mod, text width=118mm] (step) at (6.35,-5.3) {each load or time step: remesh if the smallest angle $< 20°$, then\\ \code{relax!}: the step solved by DR (Fig.~\ref{fig:step})};
+\node[mod, text width=118mm] (step) at (6.35,-5.3) {each load or time step: remesh if the smallest angle $<$ the solver's, the physics' points evaluated,\\ then \code{relax!}: the step solved by DR (Fig.~\ref{fig:step})};
 \node[dat] (res) at (1.2,-6.9) {\code{(B, results)}};
 \node[mod, text width=30mm] (rec) at (6.2,-6.9) {\code{record_frames}\\ (the \code{after} hook)};
 \node[dat] (fr) at (9.6,-6.9) {\code{frames.jld2}};
@@ -1407,7 +1452,7 @@ Each stage's solver is looked up by the problem's physics and the stage's analys
 \draw[call] (step) -- (rec); \draw[flow] (rec) -- (fr); \draw[flow] (fr) -- (vid);
 \draw[flow] (step.south -| res) -- (res);
 \end{tikzpicture}
-\caption{\code{run_case}: from a case to the solved body, stage by stage.}\label{fig:pipeline}
+\caption{\code{run_case}: from a case to the solved body, through a \code{Problem}, stage by stage.}\label{fig:pipeline}
 \end{figure}
 
 \subsection{Inside a step}
@@ -1441,29 +1486,32 @@ assembled; the Jacobi diagonal and the spectral bounds come from element stiffne
 
 \subsection{What a step solves: the unknowns}
 
-A body carries the list of its fields that a step solves for, \code{B.unknowns} (an \code{Unknowns}): \code{:u}, the
+A stage says which of the body's fields it solves, its \code{unknowns} (an \code{Unknowns}), set on the body for the
+stage's steps (\code{B.unknowns}): \code{:u}, the
 displacement (the mesh moves with it), \code{:T}, the temperature, \code{:pw}, the pore pressure. Any field not in the list
 is read as it is. The list is strict: it holds only those three names, each once, and is checked whenever it is set
-(\code{B.unknowns = (:u, :T)}); a name that is not a field is an error, not a field silently left out. Each stage of a
-case sets it from its physics (Table~\ref{tab:unknowns}), and a script sets it by hand.
+(\code{B.unknowns = (:u, :T)}); a name that is not a field is an error, not a field silently left out. A case's stages
+take them from its physics (Table~\ref{tab:unknowns}); a \code{Problem} checks that the body's physics has a part for
+each.
 
 \begin{table}[!htbp]\centering\small
 \caption{The unknowns of each kind of stage, and the solver that runs them. \code{relax!} solves the first three:
 the displacement, alone or with one other field; the last three, through the rigid body, have solvers of their own.}
 \label{tab:unknowns}
 \begin{tabular}{llll}\toprule
-Physics & \code{B.unknowns} & solver & physics given to \code{relax!}\\\midrule
+Physics & unknowns & driver & points read by \code{relax!}\\\midrule
 M  & \code{(:u,)}        & \code{load!}, \code{run!}            & ---\\
-M\,+\,T & \code{(:u, :T)}     & \code{run!(B; thermal)}              & \code{thermal}: a \code{Thermal}\\
-M\,+\,H & \code{(:u, :pw)}    & \code{consolidate!(B, fluid)}        & \code{fluid}: a \code{Darcy}\\
+M\,+\,T & \code{(:u, :T)}     & \code{run!}                          & \code{ThermalPoints}, from \code{B.physics}\\
+M\,+\,H & \code{(:u, :pw)}    & \code{consolidate!}                  & \code{HydraulicPoints}, from \code{B.physics}\\
 T  & \code{(:T,)}        & \code{heat!}                         & (not \code{relax!})\\
 H  & \code{(:pw,)}       & \code{darcy!}                        & (not \code{relax!})\\
 T\,+\,H & \code{(:T, :pw)}    & \code{thermo_flow!}                  & (not \code{relax!})\\\bottomrule
 \end{tabular}
 \end{table}
 
-The list says \emph{what} is solved; the stage supplies \emph{with what}, the physics of each other field (its constants,
-its conditions, its per-point properties, rebuilt from the body because they follow the mesh and the volume change).
+The list says \emph{what} is solved; the body's physics supplies \emph{with what}, each other field's part evaluated on
+the mesh at each step (its constants, its conditions, its per-point properties: \code{thermal_points},
+\code{hydraulic_points}, since they follow the mesh and the volume change).
 \code{relax!} matches the two exactly (Fig.~\ref{fig:unknowns}): a field solved without its physics, or physics given for
 a field not solved, is an error, as is a combination it cannot solve (no displacement; temperature and pore pressure
 together). From the list and the physics it builds one object per other field, a \code{Temperature} or a
@@ -1474,7 +1522,7 @@ calls the \code{solve!} method for the unknowns given. The momentum's residual r
 \begin{figure}[!htbp]\centering
 \resizebox{\textwidth}{!}{\begin{tikzpicture}
 \node[dat, text width=34mm] (body) at (0,0) {\textbf{Body}\\ \code{u}, \code{T}, \code{pw}\\ \code{unknowns} $=$ \code{(:u, :T)}};
-\node[dat, text width=34mm] (phys) at (0,-2.2) {the stage's physics\\ \code{thermal}: \code{Thermal}\\ \code{fluid}: \code{Darcy}};
+\node[dat, text width=34mm] (phys) at (0,-2.2) {the body's physics, evaluated\\ \code{ThermalPoints}\\ \code{HydraulicPoints}};
 \node[mod, text width=40mm] (relax) at (5.0,-1.1) {\code{relax!}\\ \code{step_unknowns}: the list and\\ the physics matched, the\\ combination checked};
 \node[dat, text width=30mm] (tem) at (10.0,0) {\code{Temperature}\\ \code{T}, \code{Tn}, \code{Δt}, plastic work};
 \node[dat, text width=30mm] (pp) at (10.0,-2.2) {\code{PorePressure}\\ \code{x}, \code{pwn}, \code{Δt}, \code{dg}, $\lambda$};
@@ -1490,7 +1538,7 @@ calls the \code{solve!} method for the unknowns given. The momentum's residual r
 \draw[call] (relax) -- (acc);
 \draw[flow] (acc.west) -| node[pos=0.25,below,font=\scriptsize]{\code{B.u}, \code{B.T}, \code{B.pw}} (body.south west);
 \end{tikzpicture}}
-\caption{How a step knows what to solve: the body's list of unknowns and the stage's physics, matched by
+\caption{How a step knows what to solve: the stage's unknowns and the body's physics, matched by
 \code{relax!}, become one object per other field and the \code{solve!} method for those fields.}\label{fig:unknowns}
 \end{figure}
 
@@ -1498,7 +1546,7 @@ calls the \code{solve!} method for the unknowns given. The momentum's residual r
 \caption{What each unknown besides the displacement provides to the step.}\label{tab:unknownmethods}
 \begin{tabular}{p{30mm}p{56mm}p{56mm}}\toprule
  & \code{Temperature} & \code{PorePressure}\\\midrule
-built from & the body, a \code{Thermal}, \code{Δt}; held vertices set & the body, a \code{Darcy}, \code{Δt}; drained and held vertices set; its operator (\code{flow_operator})\\
+built from & the body, its \code{ThermalPoints}, \code{Δt}; held vertices set & the body, its \code{HydraulicPoints}, \code{Δt}; drained and held vertices set; its operator (\code{flow_operator})\\
 \code{coupling}: what the momentum reads & the temperature iterate (thermal strain, the ice's strength), and writes the plastic work & the pore pressure iterate and the retention (the total stress)\\
 \code{start_pressure!} & nothing & its part of the mixed formulation's starting total pressure\\
 relaxed with & its operator bounded again every check (\code{Rebound}) & its operator rebuilt every iteration when unsaturated (\code{Rebuild})\\

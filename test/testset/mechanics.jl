@@ -335,6 +335,12 @@
         @test_throws ArgumentError Problem(Body(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...), vm, 1000.0),
                                            [Stage((:u,), Solver(; analysis="static"))])              # a body without physics
         @test_throws ArgumentError Solver(; lstep=2)                                              # not an option
+        @test_throws ArgumentError Mechanics(; model=vm, ρ="heavy")                               # by zone: numbers
+        @test_throws ArgumentError Thermal(; Cs=Dict("soil" => "a lot"), κs=2.0)
+        th = Physics(; G=10.0, mechanics=Pm.mechanics, thermal=Thermal(; Cs=2.0e6, κs=2.0))         # a stage's physics:
+        @test Problem(mk(), [Stage((:u, :T), Solver(; analysis="quasi-static", t_end=1.0, Δt=1.0); physics=th)]) isa Problem
+        @test_throws ArgumentError Problem(mk(), [Stage((:T,), Solver(; analysis="quasi-static", t_end=1.0, Δt=1.0);
+                                                        physics=Physics(; thermal=th.thermal))])    # no mechanics: refused
         B1 = mk()
         r  = solve!(Problem(B1, [Stage((:u,), Solver(; analysis="static", lstps=2)),
                                  Stage((:u,), Solver(; analysis="quasi-static", t_end=0.2, Δt=0.1))]))

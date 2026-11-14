@@ -14,8 +14,9 @@ from one stage in time to the next; `after(B, (; step, t, …))` is called on th
 - `after`: what is called after each step, or `nothing`.
 
 # Throws
-- `ArgumentError`: a stage solving a field the body's physics has no part for, or a combination of fields and
-  analysis no driver solves (`get_stage_solvers`).
+- `ArgumentError`: a stage solving a field the physics in force has no part for (the body's, or the last stage's
+  `physics` given), a stage's physics adding or removing the mechanics, or a combination of fields and analysis no
+  driver solves (`get_stage_solvers`).
 """
 struct Problem{B<:Body}
     body   ::B
@@ -25,8 +26,14 @@ end
 function Problem(body::Body, stages; after=nothing)
     P = body.physics
     P isa Physics || throw(ArgumentError("Problem: the body has no physics (build it with Body(mesh, P::Physics))"))
-    parts = Dict(:u => P.mechanics, :T => P.thermal, :pw => P.hydraulic)
     for (k, st) ∈ enumerate(stages)
+        if st.physics !== nothing                           # the physics in force from this stage on
+            st.physics isa Physics || throw(ArgumentError("Problem: stage $k's physics is not a Physics"))
+            (st.physics.mechanics === nothing) == (P.mechanics === nothing) ||
+                throw(ArgumentError("Problem: stage $k's physics adds or removes the mechanics the body was built from"))
+            P = st.physics
+        end
+        parts = Dict(:u => P.mechanics, :T => P.thermal, :pw => P.hydraulic)
         for n ∈ st.unknowns.names
             parts[n] === nothing && throw(ArgumentError("Problem: stage $k solves $n, but the physics has no part for it"))
         end
@@ -78,6 +85,7 @@ function solve!(P::Problem)
     B, results, t = P.body, Any[], 0.0
     for (k, st) ∈ enumerate(P.stages)
         @info "solve!: stage $k of $(length(P.stages)), $(st.solver.analysis) ($(physics_name(st.unknowns.names)))"
+        st.physics === nothing || (B.physics = st.physics)   # the physics in force from this stage on
         driver = get_stage_solvers()[(st.unknowns.names, st.solver.analysis)]
         if driver === load!
             push!(results, load!(B, st; after=P.after))

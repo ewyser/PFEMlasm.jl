@@ -1,0 +1,160 @@
+# What PFEMlasm offers the drawing window (`get_catalog`), as plain data.
+
+"""
+    get_catalog() -> Dict
+
+What PFEMlasm's drawing window offers, as plain data shaped like PFEMDraw's catalog TOML:
+- zone properties (SI; shown scaled): `mesh.elements` (about how many triangles the zone is meshed with: the Mesh
+  page shows it, the Physics page the others; used when `mesh.sizing` is `elements`), `E` [Pa], `nu`, `rho0` [kg/m³], and for plasticity `c0` [Pa] and, for
+  Drucker–Prager, `phi` [rad], and for its capped form also `psi` [rad] (dilation) and `sigma_t` [Pa] (the tensile
+  strength, positive: the cap's tip is at the pressure `−sigma_t`; its default, half the default `c0`, is the ratio of
+  Popov et al.'s 0D test);
+- boundary kinds: `free`, `roller` (the normal component fixed), `fixed` (both);
+- group kinds, for nodes picked on the Boundaries page (`get_group_kinds`): `free`, `roller`, `fixed` in the sides'
+  colours, `displacement`, with its values `ux`, `uz` [m] (blank: that component free), and `force`, with `fx`, `fz`
+  [N/m] (shown in kN/m; blank: zero);
+- the problem's physics, on the Physics page (`page = "physics"`, `case_unknowns`): `mechanical.status` (`on`; `off`: a
+  rigid body), `thermal.status`, `hydraulic.status` (`off`, `on`), each with its constants shown while it is on; the
+  material's: `material.law` (`hencky`, `hypoelastic`), `material.behaviour` (`elastic`, `plastic`), `material.model`
+  (`VM`, `DP`, `DPC`: Drucker–Prager with Popov et al.'s (2025) tensile cap, `CappedDruckerPrager`);
+- the numerics, on the Options page: `mesh.element` (`get_elements`), `mesh.sizing` (`elements`: each zone's
+  `mesh.elements`; `h`: one element size `mesh.h` [m], each zone's count following from its area, `zone_sizes`),
+  `mesh.alpha` (the alpha shape's `α`), `mesh.remesh` (remesh below this smallest angle [°], 0 never),
+  `solver.formulation` (`displacement`, `mixed`), `solver.gamma` (the mixed penalty `γ/G`; both hidden with pore water,
+  whose consolidation is always the mixed three-field form with its own penalty), `plot.status` (`on`,
+  `off`: record the run's frames, `run_case`), `plot.every` (the steps in time's frame interval [s]). Only what must
+  be decided before the run: the frames hold the whole state, so what is shown (quantities, colour scales, extent,
+  video format) is picked after it, in `video_window` (or `animate_frames`);
+- run settings: `G` [m/s²]; the run's stages (the Workflow page, `settings.run["stage"]`, `run_case`), each with its
+  `analysis` (`static`: load steps, no time; `quasi-static`: in time, without inertia; `dynamic`: in time, with
+  inertia), `elastic` (plasticity off for the stage; shown when plastic), `lstps` (a static stage's load steps), and
+  for a stage in time `t_end` [s] (its duration), `dt` [s] (its first and largest time step) and, with pore water,
+  `ramp` [s] (the load's ramp).
+
+Hydraulic (`hydraulic.status` on): zone properties `n0`, `kw` [m/s]; options `hydraulic.Kw`, `hydraulic.rho_w`, and on the
+Boundaries page `hydraulic.drained` (the drained sides); the group kind `drained`.
+
+Thermal (`thermal.status` on; `thermal.jl`, after Yu et al. 2024, NAG): zone properties `T0` [K] (the initial
+temperature), `n0` (porosity), `rho_s` [kg/m³] and `cs` [J/(kg K)] (the grains' density and specific heat), `kappa_s`
+[W/(m K)] (the grains' conductivity), `beta_s` [1/K] (the skeleton's linear expansivity), `dc_max` [Pa], `dphi_max`
+[rad], `eta_c` (the ice cementation, their Eqs 36–37); options `thermal.sfcc` (`none`, `exponential`: Eq B15 with
+`thermal.Tf`, `thermal.M`, `thermal.Sres`; `vanGenuchten`: Eq 25 with `thermal.lambda`, `thermal.P0`), `thermal.chi` (the
+plastic work turned into heat), the water's and ice's constants (`thermal.rho_l`, `cl`, `kappa_l`, `rho_c`, `cc`,
+`kappa_c`, `Lf`; their Table 1); group kinds `temperature` (`T` [K], the group's nodes held at it) and `convection`
+(`h` [W/(m² K)], `Ta` [K], on the boundary edges between the group's nodes), neither holding a displacement.
+"""
+function get_catalog()
+    els = get_elements()
+    plastic = Dict("mechanical.status" => ["on"], "material.behaviour" => ["plastic"])
+    wet     = Dict("hydraulic.status" => ["on"])
+    intime  = Dict("analysis" => ["quasi-static", "dynamic"])
+    return Dict(
+        "zone" => [Dict("key" => "mesh.elements", "kind" => "integer", "label" => "elements", "default" => 200, "min" => 1),
+                   Dict("key" => "E", "section" => "mechanical", "label" => "E [MPa]", "scale" => 1.0e-6, "default" => 1.0e6),
+                   Dict("key" => "nu", "section" => "mechanical", "label" => "ν", "default" => 0.3),
+                   Dict("key" => "rho0", "label" => "ρ₀ [kg/m³]", "default" => 1000.0),
+                   Dict("key" => "c0", "section" => "mechanical", "label" => "c₀ [kPa]", "scale" => 1.0e-3, "default" => 2.0e4, "show_if" => plastic),
+                   Dict("key" => "phi", "section" => "mechanical", "label" => "φ [°]", "scale" => 180 / π, "default" => 20π / 180,
+                        "show_if" => merge(plastic, Dict("material.model" => ["DP", "DPC"]))),
+                   Dict("key" => "psi", "section" => "mechanical", "label" => "ψ [°]", "scale" => 180 / π, "default" => 0.0,
+                        "show_if" => merge(plastic, Dict("material.model" => ["DPC"]))),
+                   Dict("key" => "sigma_t", "section" => "mechanical", "label" => "σₜ [kPa]", "scale" => 1.0e-3, "default" => 1.0e4, "min" => 0.0,
+                        "show_if" => merge(plastic, Dict("material.model" => ["DPC"]))),
+                   Dict("key" => "T0", "section" => "thermal", "label" => "T₀ [K]", "default" => 273.15),
+                   Dict("key" => "n0", "label" => "porosity n₀", "default" => 0.0, "min" => 0.0),
+                   Dict("key" => "rho_s", "section" => "thermal", "label" => "ρₛ [kg/m³]", "default" => 2650.0, "min" => 0.0),
+                   Dict("key" => "cs", "section" => "thermal", "label" => "cₛ [J/(kg K)]", "default" => 835.0, "min" => 0.0),
+                   Dict("key" => "kappa_s", "section" => "thermal", "label" => "κₛ [W/(m K)]", "default" => 2.0, "min" => 0.0),
+                   Dict("key" => "beta_s", "section" => "thermal", "label" => "βₛ [1/K]", "default" => 0.0),
+                   Dict("key" => "dc_max", "section" => "thermal", "label" => "Δc_max [kPa]", "scale" => 1.0e-3, "default" => 0.0, "min" => 0.0,
+                        "show_if" => Dict("thermal.sfcc" => ["vanGenuchten"])),
+                   Dict("key" => "dphi_max", "section" => "thermal", "label" => "Δφ_max [°]", "scale" => 180 / π, "default" => 0.0, "min" => 0.0,
+                        "show_if" => Dict("thermal.sfcc" => ["vanGenuchten"])),
+                   Dict("key" => "eta_c", "section" => "thermal", "label" => "η_c", "default" => 0.05, "min" => 0.0,
+                        "show_if" => Dict("thermal.sfcc" => ["vanGenuchten"])),
+                   Dict("key" => "kw", "section" => "hydraulic", "label" => "k [m/s]", "default" => 1.0e-5, "min" => 0.0)],
+        "boundary" => Dict("kinds" => ["free", "roller", "fixed"], "colors" => ["#cccccc", "#4682b4", "#b22222"], "default" => "free"),
+        "group" => Dict("kinds" => get_group_kinds(), "colors" => ["#cccccc", "#4682b4", "#b22222", "#2e8b57", "#d2691e", "#8b4513", "#1e90ff", "#00008b", "#00ced1", "#5f9ea0",
+                                                       "#ff8c00", "#9932cc"],
+                        "fields" => [[Dict("key" => k, "label" => "$k [m]", "show_if" => Dict("kind" => ["displacement"])) for k ∈ ("ux", "uz")];
+                                     [Dict("key" => k, "label" => "$k [kN/m]", "scale" => 1.0e-3, "show_if" => Dict("kind" => ["force"]))
+                                      for k ∈ ("fx", "fz")];
+                                     [Dict("key" => k, "label" => "$k [kPa]", "scale" => 1.0e-3, "show_if" => Dict("kind" => ["traction"]))
+                                      for k ∈ ("tx", "tz")];
+                                     [Dict("key" => "p", "label" => "p [kPa]", "scale" => 1.0e-3, "show_if" => Dict("kind" => ["pressure"])),
+                                      Dict("key" => "hw", "label" => "water surface hw [m]", "show_if" => Dict("kind" => ["head"]))];
+                                     [Dict("key" => "T", "label" => "T [K]", "show_if" => Dict("kind" => ["temperature"])),
+                                      Dict("key" => "h", "label" => "h [W/(m² K)]", "show_if" => Dict("kind" => ["convection"])),
+                                      Dict("key" => "Ta", "label" => "Tₐ [K]", "show_if" => Dict("kind" => ["convection"]))]]),
+        "options" => [Dict("key" => "mesh.element", "kind" => "menu", "values" => collect(string.(keys(els))),
+                           "names" => [element_label(e) for e ∈ els], "default" => "T7"),
+                      Dict("key" => "mesh.sizing", "label" => "sizing", "kind" => "menu", "values" => ["elements", "h"],
+                           "names" => ["elements per zone", "one element size h"], "default" => "elements"),
+                      Dict("key" => "mesh.h", "label" => "h [m]", "values" => [0.25, 0.5, 1.0], "default" => 1.0, "min" => 1.0e-6),
+                      Dict("key" => "mesh.alpha", "label" => "α [h]", "values" => [1.0, 1.2, 1.5], "default" => 1.2, "min" => 0.9),
+                      Dict("key" => "mesh.remesh", "label" => "remesh below [°]", "values" => [0.0, 20.0, 90.0], "default" => 20.0, "min" => 0.0),
+                      Dict("key" => "mechanical.status", "section" => "mechanical", "label" => "mechanical", "kind" => "menu", "values" => ["on", "off"], "default" => "on",
+                           "page" => "physics"),
+                      Dict("key" => "material.law", "section" => "mechanical", "label" => "law", "kind" => "menu", "values" => ["hencky", "hypoelastic"], "default" => "hencky",
+                           "page" => "physics"),
+                      Dict("key" => "material.behaviour", "section" => "mechanical", "label" => "behaviour", "kind" => "menu", "values" => ["elastic", "plastic"], "default" => "elastic",
+                           "page" => "physics"),
+                      Dict("key" => "material.model", "section" => "mechanical", "label" => "model", "kind" => "menu", "values" => ["VM", "DP", "DPC"],
+                           "names" => ["von Mises", "Drucker–Prager", "Drucker–Prager, tensile cap"], "default" => "VM",
+                           "page" => "physics", "show_if" => plastic),
+                      Dict("key" => "solver.formulation", "label" => "formulation", "kind" => "menu", "values" => ["displacement", "mixed"], "default" => "displacement",
+                           "show_if" => Dict("hydraulic.status" => ["off"])),   # with pore water always mixed (the consolidation)
+                      Dict("key" => "solver.gamma", "label" => "γ / G (mixed)", "values" => [3.0, 10.0, 30.0], "default" => 10.0, "min" => 0.0,
+                           "show_if" => Dict("hydraulic.status" => ["off"])),
+                      Dict("key" => "thermal.status", "section" => "thermal", "label" => "thermal", "kind" => "menu", "values" => ["off", "on"], "default" => "off",
+                           "page" => "physics"),
+                      Dict("key" => "thermal.sfcc", "section" => "thermal", "label" => "freezing curve", "kind" => "menu", "values" => ["none", "exponential", "vanGenuchten"],
+                           "names" => ["no ice", "exponential (Eq B15)", "van Genuchten (Eq 25)"], "default" => "none", "page" => "physics"),
+                      Dict("key" => "thermal.Tf", "section" => "thermal", "label" => "T_f [K]", "values" => [273.15], "default" => 273.15,
+                           "show_if" => Dict("thermal.sfcc" => ["exponential"]), "page" => "physics"),
+                      Dict("key" => "thermal.M", "section" => "thermal", "label" => "M [K]", "values" => [0.5], "default" => 0.5, "min" => 1.0e-6,
+                           "show_if" => Dict("thermal.sfcc" => ["exponential"]), "page" => "physics"),
+                      Dict("key" => "thermal.Sres", "section" => "thermal", "label" => "S_res", "values" => [0.05], "default" => 0.05, "min" => 0.0,
+                           "show_if" => Dict("thermal.sfcc" => ["exponential"]), "page" => "physics"),
+                      Dict("key" => "thermal.lambda", "section" => "thermal", "label" => "λ", "values" => [0.4, 0.5], "default" => 0.5, "min" => 1.0e-6,
+                           "show_if" => Dict("thermal.sfcc" => ["vanGenuchten"]), "page" => "physics"),
+                      Dict("key" => "thermal.P0", "section" => "thermal", "label" => "P₀ [kPa]", "scale" => 1.0e-3, "values" => [1.0e5], "default" => 1.0e5, "min" => 1.0,
+                           "show_if" => Dict("thermal.sfcc" => ["vanGenuchten"]), "page" => "physics"),
+                      Dict("key" => "thermal.chi", "section" => "thermal", "label" => "plastic work to heat χ", "values" => [0.0, 0.5, 1.0], "default" => 0.0, "min" => 0.0,
+                           "show_if" => plastic, "page" => "physics"),
+                      Dict("key" => "thermal.rho_l", "section" => "thermal", "label" => "ρ_l [kg/m³]", "values" => [1000.0], "default" => 1000.0, "min" => 0.0, "page" => "physics"),
+                      Dict("key" => "thermal.cl", "section" => "thermal", "label" => "c_l [J/(kg K)]", "values" => [4200.0, 4182.0], "default" => 4200.0, "min" => 0.0, "page" => "physics"),
+                      Dict("key" => "thermal.kappa_l", "section" => "thermal", "label" => "κ_l [W/(m K)]", "values" => [0.6], "default" => 0.6, "min" => 0.0, "page" => "physics"),
+                      Dict("key" => "thermal.rho_c", "section" => "thermal", "label" => "ρ_c [kg/m³]", "values" => [917.0, 920.0], "default" => 917.0, "min" => 0.0, "page" => "physics"),
+                      Dict("key" => "thermal.cc", "section" => "thermal", "label" => "c_c [J/(kg K)]", "values" => [2060.0], "default" => 2060.0, "min" => 0.0, "page" => "physics"),
+                      Dict("key" => "thermal.kappa_c", "section" => "thermal", "label" => "κ_c [W/(m K)]", "values" => [2.2, 2.14], "default" => 2.2, "min" => 0.0, "page" => "physics"),
+                      Dict("key" => "thermal.Lf", "section" => "thermal", "label" => "L_f [J/kg]", "values" => [3.34e5], "default" => 3.34e5, "min" => 0.0, "page" => "physics"),
+                      Dict("key" => "hydraulic.status", "section" => "hydraulic", "label" => "hydraulic", "kind" => "menu", "values" => ["off", "on"],
+                           "default" => "off", "page" => "physics"),
+                      Dict("key" => "hydraulic.drained", "label" => "drained sides", "kind" => "list", "values" => ["left", "right", "bottom", "top"],
+                           "default" => String[], "page" => "boundaries", "show_if" => wet),
+                      Dict("key" => "hydraulic.Kw", "section" => "hydraulic", "label" => "Kw [Pa]", "values" => [2.2e9], "default" => 2.2e9, "min" => 0.0, "page" => "physics"),
+                      Dict("key" => "hydraulic.impedance", "section" => "hydraulic", "label" => "ice impedance Ω (Eq B16)",
+                           "values" => [0.0, 50.0], "default" => 0.0, "min" => 0.0, "page" => "physics",
+                           "show_if" => Dict("thermal.status" => ["on"])),
+                      Dict("key" => "hydraulic.rho_w", "section" => "hydraulic", "label" => "ρw [kg/m³]", "values" => [1000.0], "default" => 1000.0, "min" => 0.0, "page" => "physics"),
+                      Dict("key" => "plot.status", "label" => "record", "kind" => "menu", "values" => ["on", "off"], "default" => "on"),
+                      Dict("key" => "plot.every", "label" => "frame every [s]", "values" => [0.05, 0.1, 0.25], "default" => 0.1, "min" => 0.0)],
+        "run" => [Dict("key" => "G", "label" => "g [m/s²]", "default" => 9.81, "min" => 0.0)],
+        "stage" => [Dict("key" => "analysis", "kind" => "menu", "label" => "analysis", "values" => ["static", "quasi-static", "dynamic"],
+                         "default" => "static"),
+                    Dict("key" => "elastic", "kind" => "menu", "label" => "elastic (plasticity off)", "values" => [false, true],
+                         "names" => ["no", "yes"], "default" => false, "show_if" => plastic),
+                    Dict("key" => "lstps", "kind" => "integer", "label" => "load steps", "default" => 10, "min" => 1,
+                         "show_if" => Dict("analysis" => ["static"])),
+                    Dict("key" => "t_end", "label" => "duration [s]", "default" => 1.0, "min" => 0.0, "show_if" => intime),
+                    Dict("key" => "dt", "label" => "Δt [s] (largest)", "default" => 0.05, "min" => 0.0, "show_if" => intime),
+                    Dict("key" => "ramp", "label" => "load ramp [s]", "default" => 0.0, "min" => 0.0, "show_if" => merge(intime, wet))],
+        "sections" => [Dict("key" => k, "label" => uppercasefirst(k), "switch" => "$k.status") for k ∈ ("mechanical", "thermal", "hydraulic")],
+        "combinations" => physics_combinations())
+end
+
+# the case's catalog (`get_catalog`), as PFEMDraw reads it
+function case_catalog()
+    return PFEMDraw.Catalog(get_catalog())
+end

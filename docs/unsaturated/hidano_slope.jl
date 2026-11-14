@@ -51,8 +51,8 @@ state(B) = (B.mesh.x, B.u, B.v, B.pw, B.ϵ, B.τ, B.ϵp, B.J, B.ρ₀)   # the a
 if isfile(init)
     foreach(copyto!, state(B), deserialize(init))
 else
-    B.physics = water([Group(Block([-1e3, -1e3], [1e3, 1e3]), "pressure"; p=p0, boundary=false)]; deforming=false)
-    st0 = Stage((:u, :pw), Solver(; analysis="quasi-static", t_end=4.0, Δt=1.0); ramp=2.0, plastic=true)
+    held = water([Group(Block([-1e3, -1e3], [1e3, 1e3]), "pressure"; p=p0, boundary=false)]; deforming=false)
+    st0 = Stage((:u, :pw), Solver(; analysis="quasi-static", t_end=4.0, Δt=1.0); ramp=2.0, plastic=true, physics=held)
     w = @elapsed its0 = only(solve!(Problem(B, [st0]))).iterations
     println("initial state: DR its $its0, $(round(w, digits=1)) s, max |u| $(round(1e3 * maximum(norm, B.u), sigdigits=3)) mm, ",
             "max ϵp $(round(maximum(B.ϵp), sigdigits=3))")
@@ -60,7 +60,6 @@ else
 end
 B.u .= Ref(zero(SVector{2,Float64}))
 B.v .= Ref(zero(SVector{2,Float64}))
-B.physics = water([surface, inflow])
 
 snap(B, t) = (; t, x=copy(B.mesh.x), e2n=copy(B.mesh.e2n), nv=B.mesh.nv, pw=copy(B.pw), ϵp=copy(B.ϵp), u=copy(B.u))
 t0 = parse(Float64, get(ARGS, 5, "0"))                        # a restart from a saved state
@@ -82,7 +81,8 @@ function after(B, s)                                          # each step: a lin
 end
 rise  = LoadHistory([0.0, 120.0] .- t0, [0.0, 1.0])          # the tank's head over the stage's time (from t0)
 stage = Stage((:u, :pw), Solver(; analysis=dyn ? "dynamic" : "quasi-static", t_end=t_end - t0, Δt, itmax,
-                                  outer_max=(itmax < 1000000 ? 2 : 200)); plastic=true, load=rise)
+                                  outer_max=(itmax < 1000000 ? 2 : 200)); plastic=true, load=rise,
+              physics=water([surface, inflow]))
 try
     solve!(Problem(B, [stage]; after=(B, s) -> after(B, merge(s, (; t=t0 + s.t)))))
 catch err

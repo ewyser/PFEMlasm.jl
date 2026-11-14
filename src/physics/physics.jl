@@ -130,6 +130,22 @@ function zone_values(v, zones::AbstractVector{Zone}, what::AbstractString)
     return Float64.(collect(v))
 end
 
+# a value given by zone, checked when a part is made (its zones are matched later, `zone_values`): a number, a `Dict`
+# of numbers by zone name, or a vector of numbers in the zones' order
+function by_zone(v, what::AbstractString)
+    v isa Real && return v
+    v isa AbstractDict && all(k -> k isa AbstractString, keys(v)) && all(x -> x isa Real, values(v)) && return v
+    v isa AbstractVector && all(x -> x isa Real, v) && return v
+    throw(ArgumentError("$what: a number, a Dict of numbers by zone name or a vector of numbers in the zones' order, not $(repr(v))"))
+end
+# a constitutive model given by zone, likewise
+function models_by_zone(v)
+    v isa AbstractConstitutiveModel && return v
+    v isa AbstractDict && all(k -> k isa AbstractString, keys(v)) && all(x -> x isa AbstractConstitutiveModel, values(v)) && return v
+    v isa AbstractVector && all(x -> x isa AbstractConstitutiveModel, v) && return v
+    throw(ArgumentError("Mechanics model: a model, a Dict of models by zone name or a vector of models, not $(repr(v))"))
+end
+
 # the zone of a point: the last containing it, else the first (as a case's points); 1 without zones
 function zone_index(zones::AbstractVector{Zone}, x)
     isempty(zones) && return 1
@@ -182,7 +198,7 @@ function Thermal(; Cs, κs, n=0.0, deforming::Bool=false, ρl::Real=1000.0, cl::
     for g ∈ groups
         g.kind ∈ thermal_group_kinds() || throw(ArgumentError("Thermal: a group of kind \"$(g.kind)\" is not thermal ($(join(thermal_group_kinds(), ", ")))"))
     end
-    return Thermal(n, deforming, Cs, κs, Float64(ρl), Float64(cl), Float64(κl), Float64(ρc), Float64(cc), Float64(κc),
+    return Thermal(by_zone(n, "Thermal n"), deforming, by_zone(Cs, "Thermal Cs"), by_zone(κs, "Thermal κs"), Float64(ρl), Float64(cl), Float64(κl), Float64(ρc), Float64(cc), Float64(κc),
                    Float64(Lf), sfcc, collect(Group, groups))
 end
 
@@ -202,7 +218,8 @@ struct ThermoMechanics
     χ  ::Float64
 end
 function ThermoMechanics(; β=0.0, dc=0.0, dφ=0.0, ηc=0.0, χ::Real=0.0)
-    return ThermoMechanics(β, dc, dφ, ηc, Float64(χ))
+    return ThermoMechanics(by_zone(β, "ThermoMechanics β"), by_zone(dc, "ThermoMechanics dc"), by_zone(dφ, "ThermoMechanics dφ"),
+                           by_zone(ηc, "ThermoMechanics ηc"), Float64(χ))
 end
 
 """
@@ -249,7 +266,7 @@ function Hydraulic(; n, k, deforming::Bool=false, kJ::Integer=0, Kw::Real=2.2e9,
     for sd ∈ sides
         sd ∈ ("left", "right", "bottom", "top") || throw(ArgumentError("Hydraulic: no side \"$sd\" (left, right, bottom, top)"))
     end
-    return Hydraulic(n, deforming, k, Int(kJ), Float64(Kw), Float64(ρw), retention, collect(String, sides), collect(Group, groups))
+    return Hydraulic(by_zone(n, "Hydraulic n"), deforming, by_zone(k, "Hydraulic k"), Int(kJ), Float64(Kw), Float64(ρw), retention, collect(String, sides), collect(Group, groups))
 end
 
 """
@@ -291,7 +308,7 @@ function Mechanics(; model, ρ, law::AbstractElasticLaw=HenckySolid(), sides::Si
     for g ∈ groups
         g.kind ∈ mechanical_group_kinds() || throw(ArgumentError("Mechanics: a group of kind \"$(g.kind)\" is not mechanical ($(join(mechanical_group_kinds(), ", ")))"))
     end
-    return Mechanics(model, ρ, law, sides, collect(Group, groups))
+    return Mechanics(models_by_zone(model), by_zone(ρ, "Mechanics ρ"), law, sides, collect(Group, groups))
 end
 
 # the models by zone, in the zones' order

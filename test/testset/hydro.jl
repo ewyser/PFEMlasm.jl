@@ -203,8 +203,9 @@
         solve_stage!(B, (:u, :pw), "quasi-static"; t_end=1.0, Δt=1.0)
         @test maximum(abs, B.pw) == 0
         mass = body_mass(B)
-        B.physics = column(Group(at_z(0.0), "drained")).physics          # then through its base only
-        solve_stage!(B, (:u, :pw), "quasi-static"; t_end=600.0, Δt=120.0)
+        base = column(Group(at_z(0.0), "drained")).physics              # then through its base only: the stage's physics
+        solve_stage!(B, (:u, :pw), "quasi-static"; t_end=600.0, Δt=120.0, physics=base)
+        @test B.physics === base
         top = argmax(i -> B.mesh.x[i][2], 1:nv)
         @test -6e3 < B.pw[top] < -2e3                        # the 1D reference: −4.2 kPa at 5 min, −5.3 at 10
         @test saturation(m, B.pw[top]) < 1 && B.u[top][2] < 0

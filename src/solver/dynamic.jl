@@ -186,7 +186,7 @@ function run!(B::Body{T2}, st::Stage; t0::Real=0, after=nothing) where {T2}
         throw(ArgumentError("run!: remeshing a $(physics_name(st.unknowns.names)) stage: not yet"))
     remesh_angle > 0 && !all(isfinite, B.spacing) &&
         throw(ArgumentError("run!: remeshing needs the particles' spacing (a body from case_body)"))
-    advance! = time_step(Val(kind), B, st, o)
+    stepper = time_step(Val(kind), B, st, o)
     nearest(p) = argmin([norm(B.mesh.x[i] - p) for i ∈ 1:B.mesh.nv])
     kinetic()  = moves ? kinetic_energy(B) : zero(T2)
     fastest()  = moves ? maximum(norm, B.v; init=zero(T2)) : zero(T2)
@@ -217,7 +217,7 @@ function run!(B::Body{T2}, st::Stage; t0::Real=0, after=nothing) where {T2}
         end
         wall   = time()
         cap    = something(itmax, isempty(out.iterations) ? 1_000_000 : max(20_000, ceil(Int, stall * maximum(out.iterations))))
-        it, ok, what = advance!(t, dt, cap, ok_size, λv)
+        it, ok, what = advance!(stepper, t, dt, cap, ok_size, λv)
         wall   = time() - wall
         if !ok
             adaptive || error("run!: the step to t = $tn s not accepted with Δt = $dt s, fixed (an element inverted, " *
@@ -250,7 +250,7 @@ end
 
 The kind of step a stage in time takes, by the fields it solves: `:run` (the displacement, with the temperature or
 not), `:consolidate` (with the pore pressure), `:heat`, `:darcy`, `:thermo_flow` (through the rigid body); the key of
-its defaults in `get_solver_defaults()` and of its step (`time_step`).
+its defaults in `get_solver_defaults()` and of its step (`time_step`, `advance!`).
 """
 function time_kind(U::Unknowns)
     n = U.names
@@ -280,23 +280,53 @@ function water_varies(P, st::Stage)
     return st.load !== nothing || any(g -> g.kind == "seepage", P.hydraulic.groups)
 end
 
-# a step of the displacement, with the temperature or not, over `dt` from `t`: `step!` (dynamic) or `relax!`
-# (quasi-static), what `run!` advances by (`time_step` returns the function `(t, dt, cap, admissible, λv) -> (it, ok,
-# progress text)`)
-function time_step(::Val{:run}, B::Body{T2}, st::Stage, o) where {T2}
-    P       = B.physics
-    inertia = st.solver.analysis == "dynamic"
-    thermal = :T ∈ st.unknowns
-    return function (t, dt, cap, admissible, λv)
-        tn = t + dt
-        g  = SVector(zero(T2), -T2(P.G) * ramp_factor(st, tn))
-        F  = node_force(B)                                   # the groups' forces, at their full value
-        fl = load_factor(st, tn)
-        force = any(!iszero, F) ? (isone(fl) ? F : fl .* F) : nothing
-        th = thermal ? thermal_points(P, B) : nothing
-        sk = with(st.solver; tol=o.tol, itmax=cap)
-        it, ok = inertia ? step!(B, g, dt; solver=sk, admissible, λstart=λv, force, thermal=th, plastic=st.plastic) :
-                           relax!(B, g; solver=sk, admissible, λstart=λv, force, thermal=th, Δt=dt, plastic=st.plastic)
-        return it, ok, "relax $it"
-    end
+"""
+    MechanicsStep
+
+A time step of the displacement, with the temperature or not (`time_kind` `:run`): `step!` with the inertia (a dynamic
+stage), `relax!` over `Δt` without it; the gravity ramped and the groups' forces scaled as the stage says
+(`ramp_factor`, `load_factor`), the temperature's physics evaluated on the body at each step (`thermal_points`). What
+`run!` advances by (`advance!`).
+
+# Fields
+- `body ::BD`: the body.
+- `stage ::ST`: its stage.
+- `tol ::TL`: the step's DR tolerance (the stage's `run` defaults: 1e-6).
+- `inertia ::Bool`: the stage dynamic.
+- `thermal ::Bool`: the temperature solved with the displacement.
+
+`BD`, `ST`, `TL` are the fields' types.
+"""
+struct MechanicsStep{BD,ST,TL}
+    body    ::BD
+    stage   ::ST
+    tol     ::TL
+    inertia ::Bool
+    thermal ::Bool
+end
+function time_step(::Val{:run}, B::Body, st::Stage, o)
+    return MechanicsStep(B, st, o.tol, st.solver.analysis == "dynamic", :T ∈ st.unknowns)
+end
+
+"""
+    advance!(step, t, dt, cap, admissible, λv) -> (iterations, accepted, text)
+
+One step of a stage in time over `dt` from the stage's time `t` (`run!`'s loop): `cap` the iteration cap, `admissible`
+the step-size test (`run!`'s `ok_size`), `λv` the power iteration's start kept between steps; `text` what the progress
+bar shows. A method per kind of step (`MechanicsStep`, `ConsolidationStep`, `HeatStep`, `DarcyStep`,
+`ThermoFlowStep`).
+"""
+function advance!(k::MechanicsStep{<:Body{T2}}, t, dt, cap, admissible, λv) where {T2}
+    B, st = k.body, k.stage
+    P  = B.physics
+    tn = t + dt
+    g  = SVector(zero(T2), -T2(P.G) * ramp_factor(st, tn))
+    F  = node_force(B)                                       # the groups' forces, at their full value
+    fl = load_factor(st, tn)
+    force = any(!iszero, F) ? (isone(fl) ? F : fl .* F) : nothing
+    th = k.thermal ? thermal_points(P, B) : nothing
+    sk = with(st.solver; tol=k.tol, itmax=cap)
+    it, ok = k.inertia ? step!(B, g, dt; solver=sk, admissible, λstart=λv, force, thermal=th, plastic=st.plastic) :
+                         relax!(B, g; solver=sk, admissible, λstart=λv, force, thermal=th, Δt=dt, plastic=st.plastic)
+    return it, ok, "relax $it"
 end

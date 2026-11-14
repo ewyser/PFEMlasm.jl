@@ -12,7 +12,7 @@ end
 
 # one stage solved on `B` (`solve!(Problem(B, [Stage(…)]))`): the fields `U`, the analysis and the solver's options;
 # its result
-function solve_stage!(B, U, analysis; plastic=false, ramp=0.0, load=nothing, after=nothing, options...)
-    stage = Stage(U, Solver(; analysis, options...); plastic, ramp, load)
+function solve_stage!(B, U, analysis; plastic=false, ramp=0.0, load=nothing, physics=nothing, after=nothing, options...)
+    stage = Stage(U, Solver(; analysis, options...); plastic, ramp, load, physics)
     return only(solve!(Problem(B, [stage]; after)))
 end

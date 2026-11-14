@@ -982,6 +982,22 @@ converge in 2·10⁶ iterations in the displacement form (mixed: 10,519).
   - at h = 0.25 m, 10 steps: stopped after 90 min with no step finished (no per-step output); the plastic refinement and
     the load-step series are on hold, while the elastic behaviour is checked first.
 
+## To do (set aside, 2026-11-14)
+
+The user's order: the shared problem description (`docs/api/problem_api.md`, Q1–Q10 decided as recommended) and the
+report's cleanup first; then performance, from the survey in `test/validation/perf/README.md` (DR runs at its
+theoretical rate, iterations ≈ √κ ln(1/tol)/(2 c_cfl q) within 0–5 %; `residual!`'s element loop is 92–97 % of a run;
+Hencky kept as it is, the user's rule). On a branch `perf-dr` from `dev`, each change measured against `dev`
+(iterations and wall), results to tolerance, digests regenerated with the reason:
+1. **Cheap levers:** `load!` passes the previous `λstart` (a cold power iteration costs 26 residuals, a warm one 3);
+   λmax used 8–20 % above the true one, `c_damp = 0.9` costs ~10 %: tighten both (~10–15 % fewer iterations); thread
+   the serial loops of an iteration (`update!`, norms, the water operator; whole runs reach 72–84 % at 4 threads
+   while `residual!` reaches 85–96 %); run with `-t` = physical cores (8 threads is slower than 4 here).
+2. **A better preconditioner than Jacobi** (two-level or aggregation), the real gain: κ ∝ 1/h², so iterations ∝ 1/h;
+   estimated 3–10× fewer iterations on fine meshes. Find the published scheme first and add it to
+   `../../reference/library/`; prototype on the cantilever (13,500 its/step) and th2_case2.
+3. Later: CG/Chebyshev instead of the heavy ball (≤ 15 %), not before 1–2; GPU only long term.
+
 ## Branches
 
 `main` (skeleton) / `dev` (work). Commit only when asked.

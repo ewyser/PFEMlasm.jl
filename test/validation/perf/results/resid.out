@@ -1,0 +1,16 @@
+threads=1 coarsen=2.0 ne=184 residual!=330.7 us  serial tail (fill+scatter+mask)=2.1 us (1%)  alloc=2576 B
+threads=1 coarsen=1.0 ne=774 residual!=1365.1 us  serial tail (fill+scatter+mask)=9.2 us (1%)  alloc=976 B
+threads=1 coarsen=0.5 ne=3143 residual!=5322.8 us  serial tail (fill+scatter+mask)=38.1 us (1%)  alloc=976 B
+threads=1 coarsen=0.2 ne=12718 residual!=20890.0 us  serial tail (fill+scatter+mask)=178.8 us (1%)  alloc=976 B
+threads=2 coarsen=2.0 ne=184 residual!=166.1 us  serial tail (fill+scatter+mask)=2.1 us (1%)  alloc=3584 B
+threads=2 coarsen=1.0 ne=774 residual!=677.6 us  serial tail (fill+scatter+mask)=8.9 us (1%)  alloc=1888 B
+threads=2 coarsen=0.5 ne=3143 residual!=2772.2 us  serial tail (fill+scatter+mask)=37.6 us (1%)  alloc=1888 B
+threads=2 coarsen=0.2 ne=12718 residual!=11441.8 us  serial tail (fill+scatter+mask)=176.2 us (2%)  alloc=1888 B
+threads=4 coarsen=2.0 ne=184 residual!=97.5 us  serial tail (fill+scatter+mask)=2.1 us (2%)  alloc=5424 B
+threads=4 coarsen=1.0 ne=774 residual!=355.7 us  serial tail (fill+scatter+mask)=8.9 us (3%)  alloc=3728 B
+threads=4 coarsen=0.5 ne=3143 residual!=1422.5 us  serial tail (fill+scatter+mask)=38.0 us (3%)  alloc=3728 B
+threads=4 coarsen=0.2 ne=12718 residual!=5890.6 us  serial tail (fill+scatter+mask)=179.7 us (3%)  alloc=3728 B
+threads=8 coarsen=2.0 ne=184 residual!=76.1 us  serial tail (fill+scatter+mask)=2.3 us (3%)  alloc=9104 B
+threads=8 coarsen=1.0 ne=774 residual!=286.8 us  serial tail (fill+scatter+mask)=9.2 us (3%)  alloc=7520 B
+threads=8 coarsen=0.5 ne=3143 residual!=1165.3 us  serial tail (fill+scatter+mask)=40.0 us (3%)  alloc=7408 B
+threads=8 coarsen=0.2 ne=12718 residual!=4753.9 us  serial tail (fill+scatter+mask)=177.3 us (4%)  alloc=7408 B

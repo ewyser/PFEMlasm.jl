@@ -1,0 +1,34 @@
+┌ Welcome to PFEMlasm v0.1.0
+│ New comer ? Try slumping out
+│   case = draw_case(slump_case())    # look, edit; Create… picks a folder (plastic: static, then dynamic)
+│   B, r = run_case(case)             # its frames recorded there, frames.jld2
+│   using GLMakie                     # the video window's
+└   video_window(joinpath(case.layout.folder, "frames.jld2"))   # fields, ranges, extent; Save video
+oedometer          ne=   16 nv=   18 wall=    0.03s gc= 0.00s alloc=   0.014GB steps=    1 iters=      403 mean=   403.0 max=     403  us/(it*el)=  4.732
+cantilever         ne=  151 nv=   95 wall=  217.03s gc= 0.20s alloc=   1.143GB steps=   50 iters=   678024 mean= 13560.5 max=   22512  us/(it*el)=  2.120
+terzaghi           ne=   16 nv=   18 wall=   12.21s gc= 0.01s alloc=   0.367GB steps=  101 iters=   161794 mean=  1601.9 max=    2761  us/(it*el)=  4.716
+tang_selfweight    ne=  141 nv=   85 wall=   89.79s gc= 0.04s alloc=   0.776GB steps=  200 iters=   169457 mean=   847.3 max=    1694  us/(it*el)=  3.758
+rock               ne= 4169 nv= 2185 wall=   77.24s gc= 0.03s alloc=   0.542GB steps=  500 iters=    66250 mean=   132.5 max=     160  us/(it*el)=  0.280
+th2_case2          ne= 3767 nv= 1966 wall=  815.16s gc= 0.06s alloc=   1.541GB steps= 1000 iters=   573058 mean=   573.1 max=    1995  us/(it*el)=  0.378
+thaw_slump         ne=  277 nv=  178 wall=   73.82s gc= 0.07s alloc=   0.924GB steps=  410 iters=    66596 mean=   162.4 max=     299  us/(it*el)=  4.002
+slump              ne=  184 nv=  125 wall=    5.87s gc= 0.01s alloc=   0.216GB steps=  120 iters=    13933 mean=   116.1 max=     986  us/(it*el)=  2.289
+[ Info: solve!: stage 1 of 1, static (M (mechanical))
+[ Info: solve!: stage 1 of 1, static (M (mechanical))
+[ Info: solve!: stage 1 of 1, static (M (mechanical))
+[ Info: solve!: stage 1 of 1, static (M (mechanical))
+[ Info: solve!: stage 1 of 1, quasi-static (M + H (mechanical, hydraulic))
+[ Info: solve!: stage 1 of 1, quasi-static (M + H (mechanical, hydraulic))
+[ Info: solve!: stage 1 of 1, dynamic (M + H (mechanical, hydraulic))
+[ Info: solve!: stage 1 of 1, dynamic (M + H (mechanical, hydraulic))
+[ Info: solve!: stage 1 of 1, quasi-static (T (thermal))
+[ Info: solve!: stage 1 of 1, quasi-static (T (thermal))
+[ Info: solve!: stage 1 of 1, quasi-static (T + H (thermal, hydraulic))
+[ Info: solve!: stage 1 of 1, quasi-static (T + H (thermal, hydraulic))
+[ Info: solve!: stage 1 of 2, static (M (mechanical))
+[ Info: solve!: stage 2 of 2, dynamic (M + T (mechanical, thermal))
+[ Info: solve!: stage 1 of 2, static (M (mechanical))
+[ Info: solve!: stage 2 of 2, dynamic (M + T (mechanical, thermal))
+[ Info: solve!: stage 1 of 2, static (M (mechanical))
+[ Info: solve!: stage 2 of 2, dynamic (M (mechanical))
+[ Info: solve!: stage 1 of 2, static (M (mechanical))
+[ Info: solve!: stage 2 of 2, dynamic (M (mechanical))

@@ -1,0 +1,8 @@
+(name = "oedometer", ne = 16, nv = 18, ne_end = 16, wall = 0.030513737, gc = 0.0, alloc = 14271064, steps = 1, total = 403, mean = 403.0, max = 403, us_per_it_el = 4.732279311414391, nstages = 1)
+(name = "cantilever", ne = 151, nv = 95, ne_end = 151, wall = 217.03027307, gc = 0.198237144, alloc = 1143062744, steps = 50, total = 678024, mean = 13560.48, max = 22512, us_per_it_el = 2.11981666817475, nstages = 1)
+(name = "terzaghi", ne = 16, nv = 18, ne_end = 16, wall = 12.208717537, gc = 0.009101505, alloc = 366628016, steps = 101, total = 161794, mean = 1601.920792079208, max = 2761, us_per_it_el = 4.716150450959245, nstages = 1)
+(name = "tang_selfweight", ne = 141, nv = 85, ne_end = 141, wall = 89.786579052, gc = 0.037019719, alloc = 776019424, steps = 200, total = 169457, mean = 847.285, max = 1694, us_per_it_el = 3.757792529053061, nstages = 1)
+(name = "rock", ne = 4169, nv = 2185, ne_end = 4169, wall = 77.242622814, gc = 0.033038616, alloc = 541553632, steps = 500, total = 66250, mean = 132.5, max = 160, us_per_it_el = 0.2796657189009626, nstages = 1)
+(name = "th2_case2", ne = 3767, nv = 1966, ne_end = 3767, wall = 815.164841284, gc = 0.061202058, alloc = 1540755728, steps = 1000, total = 573058, mean = 573.058, max = 1995, us_per_it_el = 0.37761674119219574, nstages = 1)
+(name = "thaw_slump", ne = 277, nv = 178, ne_end = 277, wall = 73.818105209, gc = 0.068485861, alloc = 924036760, steps = 410, total = 66596, mean = 162.42926829268293, max = 299, us_per_it_el = 4.001612026925436, nstages = 2)
+(name = "slump", ne = 184, nv = 125, ne_end = 184, wall = 5.869103404, gc = 0.014859006, alloc = 215517752, steps = 120, total = 13933, mean = 116.10833333333333, max = 986, us_per_it_el = 2.289334752651665, nstages = 2)

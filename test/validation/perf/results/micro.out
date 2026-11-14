@@ -1,0 +1,48 @@
+### slump: body after run
+ne=184 nv=125 element=T7StraightElement()
+Geometry(mesh)              : 125.8 us
+Geometry alloc               : 152608 bytes
+Step(B)                      : 60.7 us
+residual! plastic=true         : 361.4 us  (1963.9 ns/element) alloc=976 bytes, inverted=false
+residual! plastic=false         : 302.0 us  (1641.3 ns/element) alloc=976 bytes, inverted=false
+elastic_step only (loop)    : 1544.0 us
+stiffness_estimate           : 425.3 us
+external_norm                : 21.6 us
+power_λmax cold              : 11.04 ms, 26 residuals (λ=3.051958475184957); warm: 3 residuals (λ=3.0557884282363843)
+   => at nλ=500: cold power it costs 5.2 % of iterations, warm 0.6 %
+relax! (tol 1e-6, 0.5 m/s2): iterations=873 alloc=2.8 MB  => 3206.0 bytes/iteration
+
+### code_warntype: non-concrete lines
+-- residual!: 0 lines with Any/Union
+-- power_λmax: 0 lines with Any/Union
+-- update!: 0 lines with Any/Union
+-- stiffness_estimate: 0 lines with Any/Union
+-- elastic_step: 0 lines with Any/Union
+-- plastic_step: 0 lines with Any/Union
+-- solve!: 0 lines with Any/Union
+-- relax! (kw-less sig): 0 lines with Any/Union
+   (relax!'s keyword body: see Body type; Solver fields are untyped `Any`: struct Solver has no field types)
+Solver fieldtypes all Any: true
+Body type fully concrete: true
+   Body field not concrete: physics :: Any
+
+### remesh!
+remesh! slump (final body): 3127.1 ms; elements 311
+   best of 3 (incl deepcopy): 10.9 ms
+min_angle: 7.7 us
+
+### th2_case2: point evaluation
+ne=3767
+thermal_points(P,B): 4.038 ms (1.07 us/element)
+hydraulic_points(P,B): 2.659 ms (0.71 us/element)
+Geometry: 0.425 ms
+
+### thaw_slump: point evaluation
+ne=277
+thermal_points(P,B): 0.297 ms (1.07 us/element)
+Geometry: 0.063 ms
+
+### tang_selfweight: point evaluation
+ne=141
+hydraulic_points(P,B): 0.156 ms (1.1 us/element)
+Geometry: 0.034 ms

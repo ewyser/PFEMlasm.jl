@@ -1,0 +1,55 @@
+== terzaghi wall=13.07 s samples=5301; outside run!/load!: 47.9%
+  inclusive by source file:
+    static.jl           92.3%
+    hydro.jl            53.4%
+    dynamic.jl          52.1%
+    dyrel.jl            50.7%
+    elasticity.jl       21.6%
+    p1.jl                0.6%
+    geometry.jl          0.1%
+    physics.jl           0.1%
+  leaf of samples outside run!/load!:
+    ("muladd", "float.jl")                     6.7%
+    ("*", "float.jl")                          6.6%
+    ("getindex", "essentials.jl")              4.5%
+    ("macro expansion", "ntuple.jl")           4.0%
+    ("_wait", "task.jl")                       2.8%
+    ("+", "float.jl")                          2.3%
+    ("-", "float.jl")                          1.6%
+    ("atan", "trig.jl")                        1.5%
+== slump wall=7.46 s samples=2822; outside run!/load!: 83.2%
+  inclusive by source file:
+    static.jl           91.8%
+    elasticity.jl       52.4%
+    dyrel.jl            14.2%
+    dynamic.jl           7.6%
+    geometry.jl          0.9%
+    physics.jl           0.0%
+  leaf of samples outside run!/load!:
+    ("*", "float.jl")                         17.0%
+    ("muladd", "float.jl")                    14.5%
+    ("+", "float.jl")                          7.9%
+    ("getindex", "essentials.jl")              4.8%
+    ("atan", "trig.jl")                        3.1%
+    ("-", "float.jl")                          2.3%
+    ("macro expansion", "static.jl")           2.2%
+    ("macro expansion", "array.jl")            1.9%
+== tang_selfweight wall=110.02 s samples=40525; outside run!/load!: 45.3%
+  inclusive by source file:
+    static.jl           96.8%
+    hydro.jl            56.3%
+    dynamic.jl          54.7%
+    dyrel.jl            53.8%
+    elasticity.jl       22.3%
+    p1.jl                1.0%
+    geometry.jl          0.1%
+    physics.jl           0.0%
+  leaf of samples outside run!/load!:
+    ("*", "float.jl")                          7.0%
+    ("muladd", "float.jl")                     6.7%
+    ("getindex", "essentials.jl")              4.6%
+    ("+", "float.jl")                          3.5%
+    ("macro expansion", "ntuple.jl")           3.2%
+    ("-", "float.jl")                          1.5%
+    ("setindex!", "array.jl")                  1.4%
+    ("atan", "trig.jl")                        1.2%

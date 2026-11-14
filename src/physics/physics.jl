@@ -1,4 +1,4 @@
-export Group, Physics, Thermal, ThermoMechanics, Hydraulic, thermal_points, hydraulic_points
+export Group, Physics, Mechanics, Thermal, ThermoMechanics, Hydraulic, thermal_points, hydraulic_points, get_group_kinds
 
 """
     Group(shape, kind; values...)
@@ -14,6 +14,7 @@ material. Plain data, as a case's groups of nodes.
 - `values ::Dict{String,Float64}`: the condition's values, by key.
 - `boundary ::Bool`: the nodes picked among the boundary nodes only (a boundary condition, as a case's groups), or
   among all (a field prescribed inside the body, e.g. a temperature imposed everywhere).
+- `name ::String`: the group's name, for messages (a case's group's; empty by default).
 
 # Examples
 ```julia
@@ -26,10 +27,71 @@ struct Group
     kind     ::String
     values   ::Dict{String,Float64}
     boundary ::Bool
+    name     ::String
 end
-function Group(shape::PFEMDraw.AbstractShape, kind::AbstractString; boundary::Bool=true, values...)
-    return Group(shape, String(kind), Dict{String,Float64}(String(k) => Float64(v) for (k, v) ∈ values), boundary)
+function Group(shape::PFEMDraw.AbstractShape, kind::AbstractString; boundary::Bool=true, name::AbstractString="", values...)
+    kind ∈ get_group_kinds() || throw(ArgumentError("group \"$name\": kind \"$kind\" is not one of $(get_group_kinds())"))
+    return Group(shape, String(kind), Dict{String,Float64}(String(k) => Float64(v) for (k, v) ∈ values), boundary, String(name))
 end
+
+"""
+    get_group_kinds() -> Vector{String}
+
+The kinds a group of picked nodes may be, in the order offered, the sides' kinds: `free` (nothing held), `roller` (one
+component held: which one from how the group's nodes lie, `case_groups`) and `fixed` (both); then `displacement`: the
+components the group's values give (`ux`, `uz` [m], the group's settings, `case.settings.group_values`) held at those
+values at full load, `load!` applying them in proportion to the load (a blank one is free); `force`: a dead load, the
+force `fx`, `fz` [N/m, per unit thickness] (the group's values) on the group at full load, shared equally by its nodes
+(`node_force`), applied likewise; it holds nothing, so its nodes keep what the sides give them; `traction`: a
+distributed dead load `tx`, `tz` [Pa] on the group's boundary edges, as consistent nodal forces (`node_force`), holding
+nothing either; `drained` (saturated cases, `hydraulic.status`): its nodes' pore pressure held at zero (`Hydraulic`); `pressure`
+likewise, held at its value `p` [Pa] (an inflow's head; shown in kPa); for both the
+skeleton's conditions left to the sides. A group replaces what the
+sides give its nodes (`node_fixed`), so a `free` group releases nodes on a held side. Thermal kinds (`Thermal`):
+`temperature`, the group's nodes held at the temperature `T` [K], and `convection`, the boundary edges between the
+group's nodes exchanging heat with the ambient temperature `Ta` [K] through the coefficient `h` [W/(m² K)] (Yu et al.
+2024, Eq 24); they hold no displacement and leave the sides' and other groups' conditions as they are.
+"""
+function get_group_kinds()
+    return ["free", "roller", "fixed", "displacement", "force", "traction", "drained", "pressure", "temperature", "convection"]
+end
+
+# the group kinds that hold or load the skeleton (`Mechanics`)
+function mechanical_group_kinds()
+    return ("free", "roller", "fixed", "displacement", "force", "traction")
+end
+# the group kinds that are thermal boundary conditions only (`Thermal`), not mechanical (`Mechanics`)
+function thermal_group_kinds()
+    return ("temperature", "convection")
+end
+# the group kinds that are hydraulic boundary conditions (`Hydraulic`) and dead loads (`case_groups`)
+function hydraulic_group_kinds()
+    return ("drained", "pressure")
+end
+function load_group_kinds()
+    return ("force", "traction")
+end
+
+# the values each group kind needs: `any` of the keys (a component each, one at least) or `all` of them
+function get_group_values()
+    return (; displacement=(; keys=("ux", "uz"), need=:any), force=(; keys=("fx", "fz"), need=:any),
+            traction=(; keys=("tx", "tz"), need=:any), temperature=(; keys=("T",), need=:all),
+            pressure=(; keys=("p",), need=:all), convection=(; keys=("h", "Ta"), need=:all))
+end
+
+# what a group of `kind` with the values `vals` lacks, as a message, or nothing
+function missing_group_values(name, kind, vals)
+    table = get_group_values()
+    haskey(table, Symbol(kind)) || return nothing
+    t   = table[Symbol(kind)]
+    has = [haskey(vals, k) for k ∈ t.keys]
+    (t.need == :any ? any(has) : all(has)) && return nothing
+    what = t.need == :any ? "a value for $(join(t.keys, " or "))$(length(t.keys) > 1 ? " (or both)" : "")" :
+                            join(t.keys, " and ")
+    return "group \"$name\": a $kind group needs $what"
+end
+
+
 
 # the vertices a group picks (among the boundary ones `bnd`, unless the group is not a boundary condition) at their
 # initial positions `X`
@@ -178,10 +240,112 @@ function Hydraulic(; n, k, deforming::Bool=false, kJ::Integer=0, Kw::Real=2.2e9,
 end
 
 """
-    Physics(; zones=Zone[], L=Float64[], tol=1e-9, thermal=nothing, hydraulic=nothing, thermomechanics=nothing)
+    Mechanics(; model, ρ, law=HenckySolid(), sides=Sides(), groups=Group[])
 
-What a body is made of and its boundary conditions, by part (one per field: `thermal` for the temperature,
-`hydraulic` for the pore pressure) and by coupling (`thermomechanics`), as descriptions (plain data). The values given
+The skeleton's physics, as a description (plain data): the constitutive model and the density by zone, the elastic
+law, the domain's sides and the groups of nodes holding or loading it. A body is built from it (`Body(mesh, P)`).
+
+# Fields
+- `model ::Any`: the constitutive model (`VonMises`, `DruckerPrager`, `CappedDruckerPrager`), one for every zone, or
+  by zone (a `Dict` by zone name, or a vector in the zones' order).
+- `ρ ::Any`: the density [kg/m³] by zone (the mixture's when saturated).
+- `law ::AbstractElasticLaw`: `HenckySolid()` (finite strain) or `HypoelasticSolid()`.
+- `sides ::Sides`: the domain's sides.
+- `groups ::Vector{Group}`: the mechanical groups (`mechanical_group_kinds`): `free`, `roller`, `fixed`,
+  `displacement` (`ux`, `uz`), `force` (`fx`, `fz`), `traction` (`tx`, `tz`).
+"""
+struct Mechanics
+    model  ::Any
+    ρ      ::Any
+    law    ::AbstractElasticLaw
+    sides  ::Sides
+    groups ::Vector{Group}
+end
+function Mechanics(; model, ρ, law::AbstractElasticLaw=HenckySolid(), sides::Sides=Sides(), groups=Group[])
+    for g ∈ groups
+        g.kind ∈ mechanical_group_kinds() || throw(ArgumentError("Mechanics: a group of kind \"$(g.kind)\" is not mechanical ($(join(mechanical_group_kinds(), ", ")))"))
+    end
+    return Mechanics(model, ρ, law, sides, collect(Group, groups))
+end
+
+# the models by zone, in the zones' order
+function zone_models(v, zones::AbstractVector{Zone})
+    nz = max(length(zones), 1)
+    v isa AbstractConstitutiveModel && return fill(v, nz)
+    if v isa AbstractDict
+        missing = [z.name for z ∈ zones if !haskey(v, z.name)]
+        isempty(missing) || throw(ArgumentError("Mechanics model: no model for the zone(s) $(join(missing, ", "))"))
+        return [v[z.name] for z ∈ zones]
+    end
+    length(v) == nz || throw(ArgumentError("Mechanics model: $(length(v)) models for $nz zone(s)"))
+    return collect(v)
+end
+
+"""
+    body_groups(groups, xv, tri, tol) -> (; member, held, shift, force, traction)
+
+The mechanical groups (`Mechanics`'s) on the particles (vertices `xv` of the triangles `tri`, 3 × triangles), as `Body`
+takes them: `member`, each particle's groups as bits (group `g`: bit `g`), picked among the boundary vertices
+(`group_vertices`); `held`, the components each group holds; `shift`, the displacement [m] each holds them at, at full
+load (zero but for a `displacement` group); `force`, the force [N/m] on each at full load (zero but for a `force`
+group), or its traction [Pa] (a `traction` group, flagged in `traction`). A `free` group holds nothing, a `fixed` one
+both components, a `displacement` one those it has a value for (`ux`, `uz`). A `roller` group slides along the
+direction its nodes spread over most: wider in x than in z, z is held; otherwise x is (a stated choice).
+
+# Throws
+- `ArgumentError`: a roller group with fewer than two nodes (no direction: use `fixed`), a displacement group with
+  neither `ux` nor `uz`, a force group neither `fx` nor `fz`, a traction group neither `tx` nor `tz`, more than 64.
+"""
+function body_groups(groups::AbstractVector{Group}, xv, tri, tol)
+    mech     = [g for g ∈ groups if g.kind ∈ mechanical_group_kinds()]
+    length(mech) ≤ 64 || throw(ArgumentError("at most 64 groups of nodes, got $(length(mech))"))
+    member   = zeros(UInt64, length(xv))
+    held     = SVector{2,Bool}[]
+    shift    = SVector{2,Float64}[]
+    force    = SVector{2,Float64}[]
+    traction = Bool[]
+    bnd      = PFEMDraw.boundary_vertices(tri, length(xv))
+    for (j, g) ∈ enumerate(mech)
+        kind = g.kind
+        ks   = group_vertices(g, xv, bnd, tol)
+        msg  = missing_group_values(g.name, kind, g.values)
+        isnothing(msg) || throw(ArgumentError(msg))
+        h = kind ∈ ("free", "force", "traction") ? SVector(false, false) : SVector(true, true)
+        s = SVector(0.0, 0.0)
+        f = SVector(0.0, 0.0)
+        if kind ∈ load_group_kinds()                         # a dead load: nothing held, the sides' kept
+            a, b = kind == "force" ? ("fx", "fz") : ("tx", "tz")
+            f = SVector(get(g.values, a, 0.0), get(g.values, b, 0.0))
+        end
+        if kind == "displacement"
+            ux, uz = get(g.values, "ux", nothing), get(g.values, "uz", nothing)
+            h = SVector(!isnothing(ux), !isnothing(uz))
+            s = SVector(something(ux, 0.0), something(uz, 0.0))
+        end
+        if kind == "roller"
+            length(ks) ≥ 2 || throw(ArgumentError("group \"$(g.name)\": a roller needs at least two nodes to slide along; " *
+                                                  "it has $(length(ks)) (use fixed)"))
+            dx = maximum(k -> xv[k][1], ks) - minimum(k -> xv[k][1], ks)
+            dz = maximum(k -> xv[k][2], ks) - minimum(k -> xv[k][2], ks)
+            h = dx ≥ dz ? SVector(false, true) : SVector(true, false)
+        end
+        push!(held, h)
+        push!(shift, s)
+        push!(force, f)
+        push!(traction, kind == "traction")
+        for k ∈ ks
+            member[k] |= one(UInt64) << (j - 1)
+        end
+    end
+    return (; member, held, shift, force, traction)
+end
+
+"""
+    Physics(; zones=Zone[], L=Float64[], tol=1e-9, mechanics=nothing, thermal=nothing, hydraulic=nothing,
+              thermomechanics=nothing)
+
+What a body is made of and its boundary conditions, by part (one per field: `mechanics` for the displacement,
+`thermal` for the temperature, `hydraulic` for the pore pressure) and by coupling (`thermomechanics`), as descriptions (plain data). The values given
 by zone refer to `zones` (shapes, in order: a point belongs to the last zone containing it, else to the first), found
 at each point's initial position.
 
@@ -189,6 +353,7 @@ at each point's initial position.
 - `zones ::Vector{Zone}`: where the values by zone apply (none: the whole body one zone).
 - `L ::Vector{Float64}`: the domain's size [m], its lower corner at the origin, where its sides are (none: no side).
 - `tol ::Float64`: the geometric tolerance [m] of the groups (`group_members`) and the sides.
+- `mechanics ::Union{Mechanics,Nothing}`: the displacement's part.
 - `thermal ::Union{Thermal,Nothing}`: the temperature's part.
 - `hydraulic ::Union{Hydraulic,Nothing}`: the pore pressure's part.
 - `thermomechanics ::Union{ThermoMechanics,Nothing}`: the coupling of the temperature and the mechanics.
@@ -197,15 +362,17 @@ struct Physics
     zones           ::Vector{Zone}
     L               ::Vector{Float64}
     tol             ::Float64
+    mechanics       ::Union{Mechanics,Nothing}
     thermal         ::Union{Thermal,Nothing}
     hydraulic       ::Union{Hydraulic,Nothing}
     thermomechanics ::Union{ThermoMechanics,Nothing}
 end
-function Physics(; zones=Zone[], L=Float64[], tol::Real=1.0e-9, thermal=nothing, hydraulic=nothing, thermomechanics=nothing)
+function Physics(; zones=Zone[], L=Float64[], tol::Real=1.0e-9, mechanics=nothing, thermal=nothing, hydraulic=nothing,
+                 thermomechanics=nothing)
     if hydraulic !== nothing && !isempty(hydraulic.sides) && length(L) != 2
         throw(ArgumentError("Physics: drained sides need the domain's size L"))
     end
-    return Physics(collect(Zone, zones), Float64.(collect(L)), Float64(tol), thermal, hydraulic, thermomechanics)
+    return Physics(collect(Zone, zones), Float64.(collect(L)), Float64(tol), mechanics, thermal, hydraulic, thermomechanics)
 end
 
 # the nodes' initial positions (`x − u`; the current ones without `u`) and the zone of each quadrature point there
@@ -310,4 +477,23 @@ function darcy!(pw::Vector{T2}, mesh::TriMesh{T2}, P::Physics; options...) where
 end
 function thermo_flow!(T::Vector{T2}, pw::Vector{T2}, mesh::TriMesh{T2}, P::Physics; options...) where {T2}
     return thermo_flow!(T, pw, mesh, thermal_points(P, mesh), hydraulic_points(P, mesh); options...)
+end
+
+"""
+    Body(mesh, P::Physics; spacing=nothing, unknowns=(:u,)) -> Body
+
+A body of the mesh `mesh` made of `P`'s mechanics: each quadrature point's model and density from its zone, the
+elastic law, the sides and the groups of nodes (`body_groups`); `spacing`, the particles' (one per vertex, for the
+remesh); `unknowns`, the fields solved for.
+"""
+function Body(mesh::TriMesh{T2}, P::Physics; spacing=nothing, unknowns=(:u,)) where {T2}
+    m = P.mechanics
+    m === nothing && throw(ArgumentError("Body: the physics has no mechanics"))
+    xq = Geometry(mesh).xq
+    zq = [zone_index(P.zones, x) for x ∈ xq]
+    models = zone_models(m.model, P.zones)
+    ρz     = zone_values(m.ρ, P.zones, "Mechanics ρ")
+    nv     = mesh.nv
+    groups = isempty(m.groups) ? nothing : body_groups(m.groups, mesh.x[1:nv], mesh.e2n[1:3, :], P.tol)
+    return Body(mesh, [models[z] for z ∈ zq], [ρz[z] for z ∈ zq]; m.law, fixed=m.sides, spacing, groups, unknowns)
 end

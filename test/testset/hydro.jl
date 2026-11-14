@@ -117,11 +117,11 @@
         bad = deepcopy(tz); bad.settings.options["hydro"] = pop!(bad.settings.options, "hydraulic")   # the old key: refused
         @test any(occursin("options.hydro is now options.hydraulic", e) for e ∈ check_case(bad).errors)
         bad = deepcopy(tz); bad.settings.run["stage"][1]["analysis"] = "static"      # load steps with pore water: not yet
-        @test any(occursin("static analysis of a HM problem", e) for e ∈ check_case(bad).errors)
+        @test any(occursin("static analysis of a M + H (mechanical, hydraulic) problem", e) for e ∈ check_case(bad).errors)
         bad = deepcopy(tz); pushfirst!(bad.settings.run["stage"], Dict{String,Any}("analysis" => "dynamic"))
         @test any(occursin("first stage", e) for e ∈ check_case(bad).errors)          # a consolidation starts from rest
         bad = deepcopy(tz); bad.settings.options["thermal"] = Dict{String,Any}("status" => "on")   # no THM coupling yet
-        @test any(occursin("THM problem", e) && occursin("not yet", e) for e ∈ check_case(bad).errors)
+        @test any(occursin("THM (thermo-hydro-mechanical) problem", e) && occursin("not yet", e) for e ∈ check_case(bad).errors)
         bad = deepcopy(tz); bad.settings.run["analysis"] = "consolidation"           # the old form: refused, not ignored
         @test any(occursin("run.analysis", e) for e ∈ check_case(bad).errors)
         Bd = Body(TriMesh(rectangle_triangles((1.0, 10.0), (1, 4))...; element=T7Element()), vm, 1000.0;   # a dry
@@ -131,8 +131,9 @@
         push!(dz.layout.groups, Zone("drain", Block([-0.1, -0.1], [1.1, 0.1])))
         dz.settings.groups["drain"] = "drained"
         Bg, gz = case_body(dz), case_groups(dz, Bz.mesh.x[1:Bz.mesh.nv], Bz.mesh.e2n[1:3, :])
-        @test Bg.fixed == Bz.fixed && all(m -> m >> (length(gz.held) - 1) & 1 == 0, gz.member)
-        fl = hydraulic_points(case_fluid(dz), Bg)
+        g0 = case_groups(tz, Bz.mesh.x[1:Bz.mesh.nv], Bz.mesh.e2n[1:3, :])
+        @test Bg.fixed == Bz.fixed && gz.member == g0.member && gz.held == g0.held   # not a mechanical group
+        fl = hydraulic_points(case_physics(dz), Bg)
         @test all(i -> fl.drained[i] == (Bg.mesh.x[i][2] > 10 - 1e-9 || Bg.mesh.x[i][2] < 1e-9), 1:Bg.mesh.nv)
         Br = case_body(tz)                                          # the remesh keeps each particle's pore pressure
         Br.pw .= [1.0e3 * x[2] for x ∈ Br.mesh.x[1:Br.mesh.nv]]

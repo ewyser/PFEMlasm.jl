@@ -14,7 +14,7 @@ length(ARGS) ≥ 3 && (st["dt"] = parse(Float64, ARGS[3]))
 h, Δt, t_end = case_option(case, "mesh.h"), stage_option(case, st, "dt"), stage_option(case, st, "t_end")
 B    = case_body(case)
 m    = B.mesh
-th   = thermal_points(case_thermal(case), B)
+th   = thermal_points(case_physics(case), B)
 geo  = Geometry(m)
 zs   = collect(range(0, 1, 201))
 loc  = locate(m, [SVector(0.5, z) for z ∈ zs])
@@ -31,7 +31,7 @@ if k == 1
         any(abs.(s.t .- marks) .< Δt / 2) && (global prof = hcat(prof, sample(m, T, loc)); global maps = hcat(maps, T))
     end)
 else
-    d  = hydraulic_points(case_fluid(case), B)
+    d  = hydraulic_points(case_physics(case), B)
     Ω  = case_option(case, "hydraulic.impedance")
     p1 = maximum(d.held)
     ∇h = p1 / (1000 * 9.81 * 1.0)

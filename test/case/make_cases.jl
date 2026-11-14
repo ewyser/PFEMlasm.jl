@@ -95,6 +95,6 @@ write("tang", "tang_selfweight_case.toml",
 for d ∈ filter(isdir, readdir(root; join=true)), f ∈ filter(endswith(".toml"), readdir(d; join=true))
     c = load_case(f)
     ch = check_case(c)
-    println(rpad(basename(f), 32), case_physics(c), " ", [stage_option(c, s, "analysis") for s ∈ case_stages(c)],
+    println(rpad(basename(f), 32), PFEMlasm.physics_name(case_unknowns(c)), " ", [stage_option(c, s, "analysis") for s ∈ case_stages(c)],
             isempty(ch.errors) ? "" : " ERRORS $(ch.errors)", isempty(ch.warnings) ? "" : " warnings $(ch.warnings)")
 end

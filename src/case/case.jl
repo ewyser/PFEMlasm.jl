@@ -2,7 +2,7 @@
 # in code. PFEMlasm gives the settings their meaning (the catalog, `get_catalog`), meshes the zones, and builds the body
 # and the run from them.
 export Layout, Settings, Case, Zone, Polygon, Block, Ball, Spot, save_case, load_case
-export get_catalog, get_group_kinds, get_stage_solvers, case_option, case_physics, case_stages, stage_option, case_mesh, case_groups, case_body, case_thermal, case_temperature, case_fluid, run_case, check_case, mesh_preview, element_preview, boundary_preview, draw_case, block_case, slump_case
+export get_catalog, get_stage_solvers, case_option, case_physics, case_stages, stage_option, case_mesh, case_groups, case_body, case_unknowns, case_temperature, run_case, check_case, mesh_preview, element_preview, boundary_preview, draw_case, block_case, slump_case
 
 """
     get_catalog() -> Dict
@@ -17,7 +17,7 @@ What PFEMlasm's drawing window offers, as plain data shaped like PFEMDraw's cata
 - group kinds, for nodes picked on the Boundaries page (`get_group_kinds`): `free`, `roller`, `fixed` in the sides'
   colours, `displacement`, with its values `ux`, `uz` [m] (blank: that component free), and `force`, with `fx`, `fz`
   [N/m] (shown in kN/m; blank: zero);
-- the problem's physics, on the Physics page (`page = "physics"`, `case_physics`): `mechanical.status` (`on`; `off`: a
+- the problem's physics, on the Physics page (`page = "physics"`, `case_unknowns`): `mechanical.status` (`on`; `off`: a
   rigid body), `thermal.status`, `hydraulic.status` (`off`, `on`), each with its constants shown while it is on; the
   material's: `material.law` (`hencky`, `hypoelastic`), `material.behaviour` (`elastic`, `plastic`), `material.model`
   (`VM`, `DP`, `DPC`: Drucker–Prager with Popov et al.'s (2025) tensile cap, `CappedDruckerPrager`);
@@ -310,28 +310,6 @@ function case_mesh(case::Case)
 end
 
 """
-    get_group_kinds() -> Vector{String}
-
-The kinds a group of picked nodes may be, in the order offered, the sides' kinds: `free` (nothing held), `roller` (one
-component held: which one from how the group's nodes lie, `case_groups`) and `fixed` (both); then `displacement`: the
-components the group's values give (`ux`, `uz` [m], the group's settings, `case.settings.group_values`) held at those
-values at full load, `load!` applying them in proportion to the load (a blank one is free); `force`: a dead load, the
-force `fx`, `fz` [N/m, per unit thickness] (the group's values) on the group at full load, shared equally by its nodes
-(`node_force`), applied likewise; it holds nothing, so its nodes keep what the sides give them; `traction`: a
-distributed dead load `tx`, `tz` [Pa] on the group's boundary edges, as consistent nodal forces (`node_force`), holding
-nothing either; `drained` (saturated cases, `hydraulic.status`): its nodes' pore pressure held at zero (`case_fluid`); `pressure`
-likewise, held at its value `p` [Pa] (an inflow's head; shown in kPa); for both the
-skeleton's conditions left to the sides. A group replaces what the
-sides give its nodes (`node_fixed`), so a `free` group releases nodes on a held side. Thermal kinds (`case_thermal`):
-`temperature`, the group's nodes held at the temperature `T` [K], and `convection`, the boundary edges between the
-group's nodes exchanging heat with the ambient temperature `Ta` [K] through the coefficient `h` [W/(m² K)] (Yu et al.
-2024, Eq 24); they hold no displacement and leave the sides' and other groups' conditions as they are.
-"""
-function get_group_kinds()
-    return ["free", "roller", "fixed", "displacement", "force", "traction", "drained", "pressure", "temperature", "convection"]
-end
-
-"""
     case_groups(case, xv, tri) -> (; member, held, shift, force, traction)
 
 The case's groups of nodes (`case.layout.groups`, their kinds in `case.settings.groups`, `get_group_kinds`) on the
@@ -355,57 +333,8 @@ held separately, so a roller slides along x or z only; a group along a slope tak
   there are more than 64 groups.
 """
 function case_groups(case::Case, xv, tri)
-    member = zeros(UInt64, length(xv))
-    held   = SVector{2,Bool}[]
-    shift  = SVector{2,Float64}[]
-    force  = SVector{2,Float64}[]
-    traction = Bool[]
-    tol    = case_tol(case)
-    bnd    = PFEMDraw.boundary_vertices(tri, length(xv))
     length(case.layout.groups) ≤ 64 || throw(ArgumentError("at most 64 groups of nodes, got $(length(case.layout.groups))"))
-    j      = 0                                                # the mechanical groups' bits
-    for g ∈ case.layout.groups
-        kind = group_kind(case, g)
-        kind ∈ get_group_kinds() || throw(ArgumentError("group \"$(g.name)\": kind \"$kind\" is not one of $(get_group_kinds())"))
-        kind ∈ thermal_group_kinds() && continue              # thermal only: case_thermal's
-        j += 1
-        ks = PFEMDraw.group_members(g.shape, xv, bnd; tol)
-        h = kind ∈ ("free", "force", "traction", "drained", "pressure") ? SVector(false, false) : SVector(true, true)
-        s = SVector(0.0, 0.0)
-        f = SVector(0.0, 0.0)
-        if kind ∈ load_group_kinds()                     # a dead load: nothing held, the sides' kept
-            vals = group_values(case, g)
-            a, b = kind == "force" ? ("fx", "fz") : ("tx", "tz")
-            msg = missing_group_values(g.name, kind, vals)
-            isnothing(msg) || throw(ArgumentError(msg))
-            fx, fz = get(vals, a, nothing), get(vals, b, nothing)
-            f = SVector(Float64(something(fx, 0.0)), Float64(something(fz, 0.0)))
-        end
-        if kind == "displacement"
-            vals = group_values(case, g)
-            msg = missing_group_values(g.name, kind, vals)
-            isnothing(msg) || throw(ArgumentError(msg))
-            ux, uz = get(vals, "ux", nothing), get(vals, "uz", nothing)
-            h = SVector(!isnothing(ux), !isnothing(uz))
-            s = SVector(Float64(something(ux, 0.0)), Float64(something(uz, 0.0)))
-        end
-        if kind == "roller"
-            length(ks) ≥ 2 || throw(ArgumentError("group \"$(g.name)\": a roller needs at least two nodes to slide along; " *
-                                                  "it has $(length(ks)) (use fixed)"))
-            dx = maximum(k -> xv[k][1], ks) - minimum(k -> xv[k][1], ks)
-            dz = maximum(k -> xv[k][2], ks) - minimum(k -> xv[k][2], ks)
-            h = dx ≥ dz ? SVector(false, true) : SVector(true, false)
-        end
-        push!(held, h)
-        push!(shift, s)
-        push!(force, f)
-        push!(traction, kind == "traction")
-        kind ∈ hydraulic_group_kinds() && continue           # a hydraulic condition only: no member, the sides kept
-        for k ∈ ks
-            member[k] |= one(UInt64) << (j - 1)
-        end
-    end
-    return (; member, held, shift, force, traction)
+    return body_groups(case_physics(case).mechanics.groups, xv, tri, case_tol(case))
 end
 
 # a node's fixed components from the domain's sides it lies on (`Sides`): a roller side fixes the normal component, a
@@ -416,53 +345,35 @@ function case_fixity(case::Case)
                  tol=case_tol(case))
 end
 
-# the group kinds that are thermal boundary conditions only (`case_thermal`), not mechanical (`case_groups`)
-function thermal_group_kinds()
-    return ("temperature", "convection")
-end
-# the group kinds that are hydraulic boundary conditions (`case_fluid`) and dead loads (`case_groups`)
-function hydraulic_group_kinds()
-    return ("drained", "pressure")
-end
-function load_group_kinds()
-    return ("force", "traction")
-end
-
-# the values each group kind needs: `any` of the keys (a component each, one at least) or `all` of them
-function get_group_values()
-    return (; displacement=(; keys=("ux", "uz"), need=:any), force=(; keys=("fx", "fz"), need=:any),
-            traction=(; keys=("tx", "tz"), need=:any), temperature=(; keys=("T",), need=:all),
-            pressure=(; keys=("p",), need=:all), convection=(; keys=("h", "Ta"), need=:all))
-end
-
-# what a group of `kind` with the values `vals` lacks, as a message, or nothing
-function missing_group_values(name, kind, vals)
-    table = get_group_values()
-    haskey(table, Symbol(kind)) || return nothing
-    t   = table[Symbol(kind)]
-    has = [haskey(vals, k) for k ∈ t.keys]
-    (t.need == :any ? any(has) : all(has)) && return nothing
-    what = t.need == :any ? "a value for $(join(t.keys, " or "))$(length(t.keys) > 1 ? " (or both)" : "")" :
-                            join(t.keys, " and ")
-    return "group \"$name\": a $kind group needs $what"
-end
-
 """
-    case_body(case) -> Body
+    case_physics(case) -> Physics
 
-The case's body: its zones meshed (`case_mesh`) with its element (`mesh.element`), each quadrature point's material
-from its zone (`E`, `nu`, `rho0`, `c0`, `phi`, `psi`, `sigma_t`; `material.model`), the elastic law (`material.law`), and the nodes
-fixed by the sides they lie on (`roller`: the normal component, `fixed`: both) and the particles pinned by its groups of
-nodes (`case_groups`).
+The case's physics as a description (`Physics`, plain data) by its zones (`case.layout.zones`): the mechanics
+(`Mechanics`: each zone's model from `E`, `nu`, `c0`, `phi`, `psi`, `sigma_t` and `material.model`, its density
+`rho0`, the mixture's `(1 − n0) rho0 + n0 rho_w` when saturated, the elastic law `material.law`, the sides
+(`case_fixity`) and the mechanical groups); with `thermal.status` the temperature's (`Thermal`: each zone's `n0`, the
+porosity following the volume change, `rho_s`·`cs`, `kappa_s`; the freezing curve `thermal.sfcc`; the water's and
+ice's constants `thermal.*`; the `temperature` and `convection` groups) and its coupling (`ThermoMechanics`: `beta_s`,
+`dc_max`, `dphi_max`, `eta_c`, `thermal.chi`); with `hydraulic.status` the pore water's (`Hydraulic`: each zone's
+`n0`, following the volume change, and `kw`; `hydraulic.Kw`, `hydraulic.rho_w`; the drained sides
+`hydraulic.drained`, the `drained` and `pressure` groups). Sides, groups and zones are found at each point's initial
+position, `x − u` (the material's, as the case describes it): at the current one, a column that settled 1 cm had no
+vertex left on its drained top, which then stopped draining after the first step.
 """
-function case_body(case::Case)
-    xv, tri, _, sp = case_mesh(case)
-    mesh  = TriMesh(xv, tri; element=case_element(case))
+function case_physics(case::Case)
+    zones  = case.layout.zones
+    isempty(zones) && throw(ArgumentError("no zone"))
+    for g ∈ case.layout.groups
+        kind = group_kind(case, g)
+        kind ∈ get_group_kinds() || throw(ArgumentError("group \"$(g.name)\": kind \"$kind\" is not one of $(get_group_kinds())"))
+    end
+    byzone(key) = [zone_value(case, k, key) for k ∈ eachindex(zones)]
+    groups(kinds) = [Group(g.shape, kind; name=g.name, (Symbol(k) => v for (k, v) ∈ group_values(case, g))...)
+                     for g ∈ case.layout.groups for kind ∈ (group_kind(case, g),) if kind ∈ kinds]
+    on(key) = case_option(case, key) == "on"
     law   = case_option(case, "material.law") == "hypoelastic" ? HypoelasticSolid() : HenckySolid()
     kind  = case_option(case, "material.model")
-    zones = case.layout.zones
-    function model(x)
-        k = case_zone(case, x)
+    function model(k)
         K, G = get_elastic_moduli(zone_value(case, k, "E"), zone_value(case, k, "nu"))
         c = zone_value(case, k, "c0")
         kind == "VM" && return VonMises{Float64,2}(G, K, 0.0, c, c)
@@ -470,43 +381,46 @@ function case_body(case::Case)
         kind == "DP" && return DruckerPrager{Float64,2}(G, K, 0.0, c, c, φ)
         return CappedDruckerPrager{Float64,2}(G, K, 0.0, c, c, φ, zone_value(case, k, "psi"), -zone_value(case, k, "sigma_t"))
     end
-    hydro = case_option(case, "hydraulic.status") == "on"
     ρw    = Float64(case_option(case, "hydraulic.rho_w"))
-    function density(x)                                     # saturated: rho0 is the grains', the body's the mixture's
-        k = case_zone(case, x)
-        hydro || return zone_value(case, k, "rho0")
+    function density(k)                                     # saturated: rho0 is the grains', the body's the mixture's
+        on("hydraulic.status") || return zone_value(case, k, "rho0")
         n0 = zone_value(case, k, "n0")
         return (1 - n0) * zone_value(case, k, "rho0") + n0 * ρw
     end
-    isempty(zones) && throw(ArgumentError("no zone"))
-    xq = Geometry(mesh).xq
-    B  = Body(mesh, [model(x) for x ∈ xq], [density(x) for x ∈ xq]; law, fixed=case_fixity(case), spacing=sp,
-              groups=case_groups(case, xv, tri))
-    case_option(case, "thermal.status") == "on" && (B.T .= case_temperature(case, B))
-    return B
+    mechanics = Mechanics(; model=[model(k) for k ∈ eachindex(zones)], ρ=[density(k) for k ∈ eachindex(zones)], law,
+                          sides=case_fixity(case), groups=groups(mechanical_group_kinds()))
+    thermal, tm = nothing, nothing
+    if on("thermal.status")
+        opt(k) = Float64(case_option(case, "thermal.$k"))
+        thermal = Thermal(; n=byzone("n0"), deforming=true, Cs=byzone("rho_s") .* byzone("cs"), κs=byzone("kappa_s"),
+                          ρl=opt("rho_l"), cl=opt("cl"), κl=opt("kappa_l"), ρc=opt("rho_c"), cc=opt("cc"), κc=opt("kappa_c"),
+                          Lf=opt("Lf"), sfcc=case_sfcc(case), groups=groups(thermal_group_kinds()))
+        tm = ThermoMechanics(; β=byzone("beta_s"), dc=byzone("dc_max"), dφ=byzone("dphi_max"), ηc=byzone("eta_c"), χ=opt("chi"))
+    end
+    hydraulic = nothing
+    if on("hydraulic.status")
+        hg = [Group(g.shape, kind; name=g.name, (kind == "pressure" ? (; p=Float64(get(group_values(case, g), "p", 0.0))) : (;))...)
+              for g ∈ case.layout.groups for kind ∈ (group_kind(case, g),) if kind ∈ hydraulic_group_kinds()]
+        hydraulic = Hydraulic(; n=byzone("n0"), deforming=true, k=byzone("kw"), Kw=Float64(case_option(case, "hydraulic.Kw")),
+                              ρw, sides=String.(case_option(case, "hydraulic.drained")), groups=hg)
+    end
+    return Physics(; zones, L=case.layout.L, tol=case_tol(case), mechanics, thermal, hydraulic, thermomechanics=tm)
 end
 
 """
-    case_thermal(case) -> Physics
+    case_body(case) -> Body
 
-The case's thermal physics, a description (`Physics` with its `Thermal` part and its `ThermoMechanics` coupling) by
-the case's zones: each zone's `n0` (the porosity following the volume change, `deforming`), `rho_s`·`cs`, `kappa_s`,
-`beta_s`, `dc_max`, `dphi_max`, `eta_c`; the freezing curve `thermal.sfcc`; the water's and ice's constants
-`thermal.*`; `thermal.chi`; held temperatures and convective edges from the `temperature` and `convection` groups.
-Evaluated on the body at each step (`thermal_points`), zones and groups at the initial positions `x − u` (a deformed
-boundary stays the group's).
+The case's body: its zones meshed (`case_mesh`) with its element (`mesh.element`), built from the case's physics
+(`case_physics`, `Body(mesh, P)`): each quadrature point's material from its zone, the elastic law, the nodes fixed by
+the sides they lie on and the particles pinned by its groups of nodes; with the thermal physics, each vertex's initial
+temperature (`case_temperature`).
 """
-function case_thermal(case::Case)
-    opt(k) = Float64(case_option(case, "thermal.$k"))
-    zones  = case.layout.zones
-    byzone(key) = [zone_value(case, k, key) for k ∈ eachindex(zones)]
-    groups = [Group(g.shape, kind; (Symbol(k) => v for (k, v) ∈ group_values(case, g))...)
-              for g ∈ case.layout.groups for kind ∈ (group_kind(case, g),) if kind ∈ thermal_group_kinds()]
-    th = Thermal(; n=byzone("n0"), deforming=true, Cs=byzone("rho_s") .* byzone("cs"), κs=byzone("kappa_s"),
-                 ρl=opt("rho_l"), cl=opt("cl"), κl=opt("kappa_l"), ρc=opt("rho_c"), cc=opt("cc"), κc=opt("kappa_c"),
-                 Lf=opt("Lf"), sfcc=case_sfcc(case), groups)
-    tm = ThermoMechanics(; β=byzone("beta_s"), dc=byzone("dc_max"), dφ=byzone("dphi_max"), ηc=byzone("eta_c"), χ=opt("chi"))
-    return Physics(; zones, tol=case_tol(case), thermal=th, thermomechanics=tm)
+function case_body(case::Case)
+    xv, tri, _, sp = case_mesh(case)
+    mesh = TriMesh(xv, tri; element=case_element(case))
+    B    = Body(mesh, case_physics(case); spacing=sp)
+    case_option(case, "thermal.status") == "on" && (B.T .= case_temperature(case, B))
+    return B
 end
 
 # the case's freezing curve (`thermal.sfcc`)
@@ -534,7 +448,7 @@ function case_temperature(case::Case, B)
         z = case_zone(case, c)
         foreach(i -> push!(zs[i], z), v)
     end
-    th = thermal_points(case_thermal(case), B)
+    th = thermal_points(case_physics(case), B)
     function initial(z)
         isempty(z) && return 0.0
         length(z) == 1 && return zone_value(case, first(z), "T0")
@@ -554,7 +468,7 @@ end
     run_case(case; kwargs...) -> (B, results)
 
 The case solved, stage after stage (`case_stages`), on one body (`case_body`), each stage from the state the previous
-one left: what a stage solves is the problem's physics (`case_physics`: mechanical, thermal, hydraulic) under the
+one left: what a stage solves is the problem's physics (`case_unknowns`: mechanical, thermal, hydraulic) under the
 stage's analysis, through `get_stage_solvers()`; `results` holds each stage's, in order. Time runs on across the stages
 in time (a static stage takes none). `kwargs` are `Solver` options set over every stage's own (`run_case(case;
 verbose=true)`); an option a stage's driver does not use is ignored by it.
@@ -563,7 +477,7 @@ verbose=true)`); an option a stage's driver does not use is ignored by it.
   stage's result the DR iterations of each load step.
 - `quasi-static`, `dynamic` (in time, for `t_end` seconds from `Δt = dt`, also the largest): the mechanics by `run!`
   (with inertia when dynamic; adaptive, the strain increment limited to `β = 0.05`, `limit = :strain`, the plastic
-  slump's), thermo-mechanical with the temperature (`case_thermal`); heat alone through the rigid body by `heat!`;
+  slump's), thermo-mechanical with the temperature (`case_physics`'s thermal part); heat alone through the rigid body by `heat!`;
   heat and water through the rigid body together by `thermo_flow!` (thermal and hydraulic, no mechanics: frozen
   soil's flow, `hydraulic.impedance`); with pore water, `consolidate!` (`ramp`: the load ramped over it; the stage first, since it applies the load from rest);
   the result `run!`'s time series or the DR iterations of each step.
@@ -597,7 +511,7 @@ function run_case(case::Case; kwargs...)
     ctx    = (; mixed=case_option(case, "solver.formulation") == "mixed", γ, after,
                remesh=(; remesh_angle=Float64(case_option(case, "mesh.remesh")), α=Float64(case_option(case, "mesh.alpha"))),
                overrides=Solver(; kwargs...))
-    physics = case_physics(case)
+    physics = case_unknowns(case)
     results = Any[]
     t = 0.0
     for (k, st) ∈ enumerate(stages)
@@ -614,15 +528,15 @@ function run_case(case::Case; kwargs...)
 end
 
 """
-    case_physics(case) -> String
+    case_unknowns(case) -> Tuple{Vararg{Symbol}}
 
-The problem's physics, by its letters in the usual order: `T` (thermal, `thermal.status`), `H` (hydraulic,
-`hydraulic.status`), `M` (mechanical, `mechanical.status`): `"M"`, `"TM"`, `"HM"`, `"THM"`, `"T"`, `"H"`, …; mechanical off,
-the body is rigid.
+The fields the case's physics solves, in `get_unknown_fields()`'s order: `:u` (mechanical, `mechanical.status`),
+`:T` (thermal, `thermal.status`), `:pw` (hydraulic, `hydraulic.status`); none, an empty tuple. They name the problem
+(`physics_name`): mechanical off, the body is rigid.
 """
-function case_physics(case::Case)
+function case_unknowns(case::Case)
     on(key) = case_option(case, key) == "on"
-    return (on("thermal.status") ? "T" : "") * (on("hydraulic.status") ? "H" : "") * (on("mechanical.status") ? "M" : "")
+    return Tuple(n for (n, key) ∈ ((:u, "mechanical.status"), (:T, "thermal.status"), (:pw, "hydraulic.status")) if on(key))
 end
 """
     physics_combinations() -> Vector{Vector{String}}
@@ -631,14 +545,21 @@ The physics a problem may have together: those a stage can solve (`get_stage_sol
 keys (`"mechanical"`, `"thermal"`, `"hydraulic"`); the drawing window refuses switching to another set.
 """
 function physics_combinations()
-    names = Dict('T' => "thermal", 'H' => "hydraulic", 'M' => "mechanical")
-    return sort(unique([sort([names[c] for c ∈ p]) for (p, _) ∈ keys(get_stage_solvers())]))
+    names = Dict(:u => "mechanical", :T => "thermal", :pw => "hydraulic")
+    return sort(unique([sort([names[n] for n ∈ U]) for (U, _) ∈ keys(get_stage_solvers())]))
 end
-# the physics in words, for messages
-function physics_name(p::AbstractString)
-    names = Dict('T' => "thermal", 'H' => "hydraulic", 'M' => "mechanical")
-    isempty(p) && return "no physics"
-    return length(p) == 1 ? "$(names[p[1]]) problem" : "$p problem (" * join([names[c] for c ∈ p], ", ") * ")"
+"""
+    physics_name(unknowns) -> String
+
+The problem's physics in words, from the fields it solves: `"M (mechanical)"`, `"M + T (mechanical, thermal)"`,
+`"T + H (thermal, hydraulic)"`, …, `"THM (thermo-hydro-mechanical)"`; the letters M, T and H, and their sums.
+"""
+function physics_name(U)
+    isempty(U) && return "no physics"
+    letters = Dict(:u => "M", :T => "T", :pw => "H")
+    words   = Dict(:u => "mechanical", :T => "thermal", :pw => "hydraulic")
+    length(U) == 3 && return "THM (thermo-hydro-mechanical)"
+    return join([letters[n] for n ∈ U], " + ") * " (" * join([words[n] for n ∈ U], ", ") * ")"
 end
 
 """
@@ -659,7 +580,7 @@ end
 """
     get_stage_solvers() -> Dict
 
-What solves a stage, by the problem's physics (`case_physics`) and the stage's analysis: a function `(case, B, stage,
+What solves a stage, by the fields the problem's physics solves (`case_unknowns`) and the stage's analysis: a function `(case, B, stage,
 t, ctx) -> (result, t)` advancing the body from time `t`. Each sets the fields the stage solves for
 (`B.unknowns`): `(:u,)` for load steps and the mechanics, `(:u, :T)` with the temperature, `(:u, :pw)` for a
 consolidation, `(:T,)`, `(:pw,)`, `(:T, :pw)` through the rigid body. A pair not listed cannot run yet (`check_case`
@@ -667,11 +588,12 @@ says so): the thermo-hydro-mechanical coupling, load steps with pore water, a st
 time, nothing evolves).
 """
 function get_stage_solvers()
-    return Dict(("M", "static") => stage_load, ("M", "quasi-static") => stage_time, ("M", "dynamic") => stage_time,
-                ("TM", "static") => stage_load, ("TM", "quasi-static") => stage_time, ("TM", "dynamic") => stage_time,
-                ("T", "quasi-static") => stage_heat,
-                ("HM", "quasi-static") => stage_consolidation, ("HM", "dynamic") => stage_consolidation,
-                ("H", "quasi-static") => stage_flow, ("TH", "quasi-static") => stage_thermo_flow)
+    M, MT, T, MH, H, TH = (:u,), (:u, :T), (:T,), (:u, :pw), (:pw,), (:T, :pw)
+    return Dict((M, "static") => stage_load, (M, "quasi-static") => stage_time, (M, "dynamic") => stage_time,
+                (MT, "static") => stage_load, (MT, "quasi-static") => stage_time, (MT, "dynamic") => stage_time,
+                (T, "quasi-static") => stage_heat,
+                (MH, "quasi-static") => stage_consolidation, (MH, "dynamic") => stage_consolidation,
+                (H, "quasi-static") => stage_flow, (TH, "quasi-static") => stage_thermo_flow)
 end
 # whether the stage is plastic: the material's behaviour, unless the stage is elastic
 function stage_plastic(case, st)
@@ -702,7 +624,7 @@ end
 # in time, the mechanics (run!): with inertia when dynamic, thermo-mechanical with the temperature
 function stage_time(case, B, st, t, ctx)
     te, dt  = stage_time_span(case, st)
-    thermal = case_option(case, "thermal.status") == "on" ? case_thermal(case) : nothing
+    thermal = case_option(case, "thermal.status") == "on" ? case_physics(case) : nothing
     B.unknowns = thermal === nothing ? (:u,) : (:u, :T)
     out = run!(B; G=Float64(case_option(case, "G")), plastic=stage_plastic(case, st), thermal,
                solver=stage_solver(ctx; t, t_end=t + te, Δt=dt, Δt_max=dt, mixed=ctx.mixed, ctx.γ, ctx.remesh...,
@@ -715,7 +637,7 @@ function stage_heat(case, B, st, t, ctx)
     te, dt = stage_time_span(case, st)
     after  = shifted(ctx.after, t)
     isnothing(after) || after(B, (; step=0, t=0.0))
-    its = heat!(B.T, B.mesh, thermal_points(case_thermal(case), B);
+    its = heat!(B.T, B.mesh, thermal_points(case_physics(case), B);
                 solver=stage_solver(ctx; t_end=te, Δt=dt, after=isnothing(after) ? nothing : (T, s) -> after(B, s)))
     return its, t + te
 end
@@ -725,7 +647,7 @@ function stage_flow(case, B, st, t, ctx)
     te, dt = stage_time_span(case, st)
     after  = shifted(ctx.after, t)
     isnothing(after) || after(B, (; step=0, t=0.0))
-    its = darcy!(B.pw, B.mesh, hydraulic_points(case_fluid(case), B); g=SVector(0.0, -Float64(case_option(case, "G"))),
+    its = darcy!(B.pw, B.mesh, hydraulic_points(case_physics(case), B); g=SVector(0.0, -Float64(case_option(case, "G"))),
                  solver=stage_solver(ctx; t_end=te, Δt=dt, after=isnothing(after) ? nothing : (pw, s) -> after(B, s)))
     return its, t + te
 end
@@ -735,7 +657,7 @@ function stage_thermo_flow(case, B, st, t, ctx)
     te, dt = stage_time_span(case, st)
     after  = shifted(ctx.after, t)
     isnothing(after) || after(B, (; step=0, t=0.0))
-    its = thermo_flow!(B.T, B.pw, B.mesh, thermal_points(case_thermal(case), B), hydraulic_points(case_fluid(case), B);
+    its = thermo_flow!(B.T, B.pw, B.mesh, thermal_points(case_physics(case), B), hydraulic_points(case_physics(case), B);
                        impedance=Float64(case_option(case, "hydraulic.impedance")), g=SVector(0.0, -Float64(case_option(case, "G"))),
                        solver=stage_solver(ctx; t_end=te, Δt=dt, after=isnothing(after) ? nothing : (T, pw, s) -> after(B, s)))
     return its, t + te
@@ -748,33 +670,11 @@ end
 function stage_consolidation(case, B, st, t, ctx)
     B.unknowns = (:u, :pw)
     te, dt = stage_time_span(case, st)
-    its = consolidate!(B, case_fluid(case); G=Float64(case_option(case, "G")), ramp=Float64(stage_option(case, st, "ramp")),
+    its = consolidate!(B, case_physics(case); G=Float64(case_option(case, "G")), ramp=Float64(stage_option(case, st, "ramp")),
                        plastic=stage_plastic(case, st),
                        solver=stage_solver(ctx; t_end=te, Δt=dt, after=shifted(ctx.after, t),
                                            inertia=stage_option(case, st, "analysis") == "dynamic"))
     return its, t + te
-end
-
-"""
-    case_fluid(case) -> Physics
-
-The case's pore fluid, a description (`Physics` with its `Hydraulic` part) by the case's zones: the porosity following
-the volume change (`deforming`) from each zone's `n0`, the conductivity its zone's `kw` [m/s], the water's
-`hydraulic.Kw` and `hydraulic.rho_w`; the drained sides `hydraulic.drained` and the `drained` groups (held at zero)
-and `pressure` groups (held at their `p` [Pa], an inflow's head; a later group wins). Evaluated on the body at each step
-(`hydraulic_points`): sides, groups and zones at each point's **initial** position, `x − u` (the material's, as the
-case describes it): at the current one, a column that settled 1 cm had no vertex left on its drained top, which then
-stopped draining after the first step.
-"""
-function case_fluid(case::Case)
-    zones  = case.layout.zones
-    byzone(key) = [zone_value(case, k, key) for k ∈ eachindex(zones)]
-    groups = [Group(g.shape, kind; (kind == "pressure" ? (; p=Float64(get(group_values(case, g), "p", 0.0))) : (;))...)
-              for g ∈ case.layout.groups for kind ∈ (group_kind(case, g),) if kind ∈ hydraulic_group_kinds()]
-    hy = Hydraulic(; n=byzone("n0"), deforming=true, k=byzone("kw"), Kw=Float64(case_option(case, "hydraulic.Kw")),
-                   ρw=Float64(case_option(case, "hydraulic.rho_w")), sides=String.(case_option(case, "hydraulic.drained")),
-                   groups)
-    return Physics(; zones, L=case.layout.L, tol=case_tol(case), hydraulic=hy)
 end
 
 """
@@ -795,8 +695,8 @@ function check_case(case::Case)
     if case_option(case, "solver.formulation") == "mixed" && !has_pressure(el)
         push!(errors, "the mixed formulation needs a P2+ element (T7 or T7straight), not $(element_label(el))")
     end
-    physics = case_physics(case)
-    'H' ∈ physics && 'M' ∈ physics && !has_pressure(el) &&
+    physics = case_unknowns(case)
+    :pw ∈ physics && :u ∈ physics && !has_pressure(el) &&
         push!(errors, "a saturated case needs a P2+ element (T7 or T7straight: displacement, total and pore pressure), not $(element_label(el))")
     isempty(physics) && push!(errors, "no physics: turn on the mechanical, thermal or hydraulic one (Physics page)")
     for (was, now) ∈ (("hydro", "hydraulic"), ("mechanics", "mechanical"))
@@ -812,8 +712,8 @@ function check_case(case::Case)
         if analysis ∉ ("static", "quasi-static", "dynamic")
             push!(errors, "stage $k: analysis \"$analysis\" is not static, quasi-static or dynamic")
         elseif !haskey(solvers, (physics, analysis))
-            why = analysis == "static" && 'M' ∉ physics ? ": no time elapses in a static stage, so nothing evolves" : ""
-            isempty(physics) || push!(errors, "stage $k: a $analysis analysis of a $(physics_name(physics)): not yet$why")
+            why = analysis == "static" && :u ∉ physics ? ": no time elapses in a static stage, so nothing evolves" : ""
+            isempty(physics) || push!(errors, "stage $k: a $analysis analysis of a $(physics_name(physics)) problem: not yet$why")
         elseif solvers[(physics, analysis)] === stage_consolidation && k > 1
             push!(errors, "stage $k: a consolidation applies its load from rest, so it is the first stage (not yet after another)")
         end

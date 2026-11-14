@@ -348,7 +348,7 @@
             @test isempty(check_case(c).errors)
         end
         c = load_case(joinpath(@__DIR__, "..", "case", "th2", "th2_case3_case.toml"))      # TH: two steps on a coarse mesh
-        @test case_physics(c) == "TH" && "pressure" ∈ values(c.settings.groups)
+        @test case_unknowns(c) == (:T, :pw) && "pressure" ∈ values(c.settings.groups)
         c.settings.options["mesh"]["h"] = 0.04                # cell Péclet ≈ 0.9: plain Galerkin overshoots a little
         c.settings.run["stage"][1]["t_end"], c.settings.run["stage"][1]["dt"] = 400.0, 200.0   # (278.4 K at h = 0.1 m)
         B, r = run_case(c)

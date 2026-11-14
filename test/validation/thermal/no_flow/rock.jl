@@ -14,7 +14,7 @@ case = load_case(joinpath(@__DIR__, "..", "..", "..", "case", "rock", "rock_case
 case.settings.options["mesh"]["h"] = h
 B   = case_body(case)
 m   = B.mesh
-th  = thermal_points(case_thermal(case), B)                                   # the hole convective (h = 100, Ta = 253.15 K), T0 = 295.15 K
+th  = thermal_points(case_physics(case), B)                                   # the hole convective (h = 100, Ta = 253.15 K), T0 = 295.15 K
 T   = copy(B.T)
 AB  = locate(m, [SVector(0.033, 0.0), SVector(0.063, 0.0)])
 hist = [0.0 sample(m, T, AB)...]

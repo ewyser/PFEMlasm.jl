@@ -2,7 +2,10 @@
 
 The particle finite element method (PFEM) for geomaterials, solved quasi-statically by dynamic relaxation (DR).
 Plan: `~/.claude/plans/i-remembered-that-we-woolly-cook.md`. Papers in `../refs/PFEM/` (and `../refs/ElastoPlasm/` for
-DR and Sutcliffe et al.).
+DR and Sutcliffe et al.). The user's wider reference library, `~/Dropbox/Jobs/references/` (~660 PDFs: `books/` with
+continuum mechanics, plasticity and FEM textbooks, e.g. de Souza Neto, Simo & Hughes, Belytschko; `article/` by topic,
+e.g. `continuum_refs/poroelasticity/` with Biot 1941 and Coussy, `continuum_refs/plasticity/return_mapping/`; `phd/`):
+look there before citing a classic from memory; many files are named by DOI, so search their first pages.
 
 **Why it exists** (2026-11-07): DR on MPM needs `stab.sfrac` against small-cut nodes (ElastoPlasm), and SPH's DR
 (SPHlasm, paused) needs an hourglass penalty, which makes the plastic run-out depend on the number of load steps.
@@ -48,6 +51,9 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   `NN` (nodes) and `NQ` (quadrature points) from them. Generalising from T7 only reproduced the earlier results to
   round-off (≤5e-13 relative; `dump/elements/baseline.jl`, identical iteration counts): the new code is
   deterministic run to run, so the difference is StaticArrays' `muladd` compiled differently (ElastoPlasm's gotcha).
+  Seen again on 2026-11-13: the pore pressure interpolated through `point_value` (`src/fem/p1.jl`) instead of written
+  out in `pore_law` and `residual!` moved Terzaghi by 1e-11 relative, the same operations; those two sites keep it
+  written out (with `corners`). Check refactors against digests of whole runs (every frame's arrays), not the suite.
 
   The state is stored at the quadrature points:
   - the logarithmic elastic strain;
@@ -69,10 +75,90 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     integral, results equal to round-off (≤2e-12 relative, same iterations; `dump/elements/baseline.jl`);
   - Duretz's DR (`dyrel!`, Eqs 14–21) with λmax re-measured every 500 iterations by a power iteration (FEMTools'
     `measure_λmax`), capped by the Gershgorin bound at rest: a stated choice (Duretz §7.3 re-evaluates the Gershgorin
-    bound every 100 iterations);
+    bound every 100 iterations). The cap is wrong under strong compression (Hencky's tangent stiffer than at rest:
+    Juel §5.3 at `J ≈ 0.3`, measured 1.5–2.2 times the cap, the relaxation diverged), so when the power iteration's own
+    value, a lower bound, exceeds the cap, the measure is used;
   - the Jacobi diagonal and Gershgorin bound from the exact small-strain elastic element stiffness
     (`stiffness_estimate`), not ForwardDiff as the plan said: exact at rest, and the re-measure follows the nonlinear
     tangent.
+  - `panic!(msg)` (`dyrel.jl`, asked for by the user) throws a `PanicError` when a relaxation's residual is not finite,
+    or (several fields, `dyrel!(fields, res!)`) grew `diverge` = 1e6 times its start: before, a NaN iterated to `itmax` (1e6 iterations per outer
+    iteration: the "45 min without a step" of Tang's cyclic box and Juel's §5.3). `dyrel!` first asks the caller's
+    `stop` (an inverted element in `load!`/`run!` stays a refused, retried step). The body is updated only after a
+    converged step, so it stays at the last accepted one (Juel §5.3: step 13 caught in 30 s, `J` finite).
+- **The step's structure** (branch `refactor-unknowns`, 2026-11-13; plan `~/.claude/plans/drifting-growing-simon.md`):
+  a `Step` holds one load or time step's data (start configuration, gravity, forces, inertia, mixed pressure, plastic
+  flag, the trial state `residual!` writes); what a step solves is a stage's `unknowns` (`Unknowns`,
+  `src/solver/unknowns.jl`: names of the body's fields only, `:u`, `:T`, `:pw`, each once; asked for by the user: "a
+  stricter implementation, where you cannot have a list with unknowns that do not exist"; until `00d80ef` the body's
+  `B.unknowns`). `relax!(B, g; thermal, fluid, …)` solves the displacement with the field whose physics it is given
+  (`step_unknowns`: both, or one without a duration, are `ArgumentError`s) and solves the
+  displacement increment with the unknowns besides it, a tuple of `Temperature` (`thermal.jl`) and `PorePressure` (`hydro.jl`), each with
+  `coupling` (what the momentum's residual reads of it), `start_pressure!` (its part of the mixed formulation's
+  starting pressure) and `accept!`; `solve!(Δu, B, S, others...)` picks its method by the unknowns given; the
+  relaxation of several fields together is `dyrel!(fields, res!)`, each field a `Relaxing` (iterate, residual,
+  diagonal, scale, pseudo-time state) with its refresh rule (`Remeasure`, `Rebound`, `Rebuild`). A consolidation step
+  is `relax!(…; fluid)` with the mixed formulation (`time_step(Val(:consolidate), …)`). The list says what is solved;
+  the physics (constants, conditions, per-point properties, evaluated on the body each step) is the body's. Future (the user,
+  not now): the user picks the unknowns freely and the selection defines the problem type. Every change digest-identical (`test/validation/digest.jl`) but one:
+  every relaxation is `dyrel!(fields)` (the single-field `dyrel!` and `relax_heat!` removed, `0ff2e28`), and at a check
+  the damping comes from the update just made, before the spectrum's refresh (FEMTools.jl's order); results moved
+  within the tolerance (≤1.7e-11 displacement, ≤9.4e-10 temperature change, on the digest cases). A NaN in a heat
+  solve is now a `panic!`.
+- **What and how: Discretization + Physics → Body, Body + stages → Problem** (branch `refactor-problem` from
+  `refactor-unknowns`, 2026-11-14; the user: "Discretization + Physic -> Body, Body + Solver -> Problem", "a problem
+  dictates what needs to be solved, and the solver specifies how"; plan `~/.claude/plans/drifting-growing-simon.md`;
+  report Part III: Fig. "The implementation at a glance", "The data model, field by field", Table "Before and after").
+  Every commit digest-identical, suite green.
+  - **One way to solve** (the user's "one way"): `solve!(Problem(body, stages; after))`, nothing else. A stage's
+    options are its `Solver`'s; `load!`, `run!`, `relax!`, `step!` are not exported and take no option keywords
+    (`relax!`/`step!` take `solver=`, the tests call them as step units through `P.relax!`). Tests and scripts use
+    `test/stage.jl`'s `body(mesh, model, ρ; G, sides, groups, thermal, hydraulic…)` and `solve_stage!(B, U, analysis;
+    plastic, ramp, load, after, options…)`, a one-stage `solve!(Problem(…))`.
+  - The descriptions, **plain data** (the user chose data only: no `x -> …` anywhere): `Physics`
+    (`src/physics/physics.jl`): zones (values by zone: a number, a `Dict` by zone name or a vector), `L`, `tol`, `G`, one
+    **part per field** (`Mechanics`: models and density by zone, law, `Sides`, mechanical groups; `Thermal`;
+    `Hydraulic`) and the **couplings** (`ThermoMechanics`, `ThermoHydraulic`); no `Mechanics` = a rigid body (model
+    `nothing`). `Group(shape, kind; values…, boundary, name)` checks its values (`get_group_values`). `Discretization`
+    (`src/physics/discretization.jl`): a PFEMDraw `Layout` (zones, domain), the element, elements per zone (or one
+    `h`), `min_angle`; `discretize(D)` meshes it (`triangulate_zones`, `case_mesh`'s former body), `Body(D, P)`.
+    Things over time are tables: `LoadHistory(t, f)` (`src/solver/stage.jl`).
+  - **Hydraulic groups** (2026-11-14): `drained`, `pressure` (`p`), `head` (free water at the level `hw`: held at
+    `ρw G (hw − z)` below it, at the current z, free above), `seepage` (held at zero where `pw ≥ 0` at the step's start,
+    impermeable where not; Hidano et al. 2024 §5.3). A stage's `load` scales the held `p` and `hw` (and the forces);
+    `hydraulic_points(P, B; f)`; the points of a rigid body's stage are evaluated each step only when they vary
+    (`water_varies`). `hidano_slope.jl` is now data (a `head` and a `seepage` group, `load=LoadHistory([0,120]…)`).
+  - `Body(mesh, P)` builds a body on a given mesh (`body_groups`; `B.physics` keeps P); `Body(mesh, model, ρ; fixed,
+    …)` is the low-level form (no physics: a `Problem` refuses it). `thermal_points`/`hydraulic_points` evaluate the T
+    and H parts on a mesh at the initial positions `x − u` (`ThermalPoints`, `HydraulicPoints`, formerly `Thermal`/
+    `Darcy`).
+  - `Solver` (`src/solver/solver.jl`): every numerical option, the stage's `t_end`/`Δt`, `analysis`; an option not
+    given is the default of the kind of step (`get_solver_defaults` keys `relax`, `step`, `load`, `run`,
+    `consolidate`, `heat`, `darcy`, `thermo_flow`). No `t`, `after`, `inertia` (the analysis decides).
+  - `Stage(unknowns, solver; plastic, ramp, load)`, `Problem`, `solve!` (`src/solver/problem.jl`): static stages →
+    `load!` (load steps), others → `run!(B, stage; t0, after)`, **one time loop for every physics**: each step's kind
+    from the unknowns (`time_kind`: `:run` = `(:u,)`/`(:u,:T)` by `relax!`/`step!`; `:consolidate`; `:heat`,
+    `:darcy`, `:thermo_flow` through the rigid body by `heat_step!`, `darcy_step!`, `thermo_flow_step!`), each built by
+    `time_step(Val(kind), B, stage, o)` returning `(t, dt, cap, admissible, λv) -> (it, ok, text)`. `consolidate!`,
+    `heat!`, `darcy!`, `thermo_flow!` are gone (`00d80ef`). A stage's times run from 0 (its steps, ramp, load);
+    `run!`'s results and `after` get the problem's time (`t0 + t`). Every stage in time returns `run!`'s time series
+    (`.iterations`, `.t`, …); a static one the iterations per load step. `ramp` ramps gravity and forces in every
+    stage in time (until then `run!` had its own `tg`, unused).
+  - The physics' names come from the unknowns (`case_unknowns`, `physics_name`: "M + T (mechanical, thermal)", …,
+    "THM"); `"TM"`, `"HM"`, `"TH"` are gone from the code (the user: "TM or HM are confusing").
+  - Checks of the migration (`00d80ef`): the 7 digests identical; `tm_check`, `heat_check`, `th_check`,
+    `darcy_check` print the same numbers as before (compared with a worktree of the commit before). Explicit nodal
+    forces in tests/scripts became `traction` groups (the same consistent forces); `liu_dynamic`'s `f1(t)` a
+    `LoadHistory` sampled every 1e-4 s (to round-off of the interpolation).
+  - **Reading older notes** (the sections below keep the names of their time): `consolidate!(B, fluid; …)` is now a
+    stage `(:u, :pw)`, `heat!(T, mesh, th; …)` a stage `(:T,)` on a rigid body, `darcy!` `(:pw,)`, `thermo_flow!`
+    `(:T, :pw)`, `run!(B; thermal)` a stage `(:u, :T)`, `B.unknowns = …` a stage's `unknowns`; their keywords are
+    `Solver` options (`t_end`, `Δt`, `tol`, `θ₁`…; `dynamic=true` is `analysis = "dynamic"`) or `Stage` fields
+    (`plastic`, `ramp`, `load`: a `LoadHistory` for the old `load(t)`); `G` is the physics', `force=F` a `traction` or
+    `force` group.
+  - **Left:** a stage's physics changes (a group switched on or off, a zone's values) are done by replacing
+    `B.physics` (the unsaturated tests, Liakopoulos, Hidano); `Stage(…; changes)` would make them data. The
+    thermo-hydro-mechanical step does not exist. Remeshing a consolidation stage is refused (`run!`).
 - **Robustness:**
   - `residual!` flags an iterate that inverts a quadrature point (`det ΔF ≤ 0`, where Hencky has no log);
   - `relax!` refuses such a step, or one not converged within `itmax`;
@@ -89,7 +175,8 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   volume change cancels), so Drucker–Prager works as well as von Mises (they found it more robust than the "true
   pressure" scheme). Powell–Hestenes around the DR (Duretz et al. 2026, Algorithm 1; Popov et al. use Newton),
   `π ← p*`; the update is local (a 3 × 3 solve per element), no global pressure solve. Converges when
-  `max|Π(pₜ − p*)/K| < tol_c` (1e-9). `γ = 10 G_max` by default, a stated choice (Duretz: 15 × the mean viscosity). For von Mises it is the earlier scheme (pressure replaced
+  `max|Π(pₜ − π)/K| < tol_c` (1e-9; `continuity_error`, shared with `consolidate!`: `(pₜ − p*)/K = (pₜ − π)/(K + γ)`,
+  which `relax!` tested until 2026-11-13, hides the error for a large γ). `γ = 10 G_max` by default, a stated choice (Duretz: 15 × the mean viscosity). For von Mises it is the earlier scheme (pressure replaced
   after the return map) but for the strain a yielding point stores: the return map now rebuilds it from `p*` (changes of
   up to 6% in `ϵ.vol` at yielding points after one step; the stress and displacements to round-off).
   - **Reference: Popov, Berlie & Kaus (2025), GMD 18:7035** (`../refs/PFEM/gmd-18-7035-2025.pdf`), the Crouzeix–Raviart
@@ -120,7 +207,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     stated choice (the paper is small-strain); works with the mixed formulation unchanged (the trial-pressure scheme
     above is the paper's own);
   - **checked:** their 0D test (§4.1, Fig 5, Table 1's values, linear creep folded in as an effective shear modulus;
-    `dump/popov/fig5.jl`, `fig5_repro.png`) reproduced: the extension's pressure stops at pT = −0.5 MPa at 12 yr, the
+    `test/validation/mechanics/popov_fig5.jl`, `fig5_repro.png`) reproduced: the extension's pressure stops at pT = −0.5 MPa at 12 yr, the
     shear meets the cap at p = 0, τII = 0.85 MPa at 20 yr and then follows the cone with p rising (0.30 MPa at 26 yr),
     the mixed path's pressure is lowest (−0.40 MPa) at 10 yr; Newton converged on all 43,884 plastic trial states of a
     meridional grid, ≤ 8 iterations (mean 1.9); tests: continuity across both boundaries, the return's equations at
@@ -207,14 +294,14 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     2's quadratic displacement); its functions are the corner linear functions interpolated by the element's own basis
     (`p1_weights`: 1 at the corner, ½ at its edge nodes, ⅓ at the bubble), exact on T3/T6/T7, straight or curved
     (checked to 1e-16). Conductivity `k` [m/s] with the mobility `k/(ρw g₀)`, `g₀ = 9.81` whatever the body force.
-    Checked (`dump/hydro/darcy_check.jl`, `darcy_check.png`; `darcy_dt.jl`): diffusion out of a drained top within
+    Checked (`test/validation/hydro/darcy_check.jl`, `darcy_check.png`; `darcy_dt.jl`): diffusion out of a drained top within
     0.1–0.5% of the series solution, the error Δt's (first order: 0.42, 0.20, 0.098, 0.046% for ΔT halved), T6 = T7;
     hydrostatic under gravity to 2e-4 Pa of 98 kPa; ~230–370 DR iterations per step (10–20 elements).
   - **Step 2, consolidation (`consolidate!`, `hydro.jl`):** three fields, as Duretz et al. (2026, §7.2): the
     displacement, the **total** pressure (the mixed formulation's element pressure `Mixed`, P1disc, a Powell–Hestenes
     variable: `residual!`'s mixed trial pressure is the skeleton's plus the pore pressure, `pore_law`, in the law's
     measure; the return map gets the effective part) and the pore pressure (vertices); inside each Powell–Hestenes
-    iteration the displacement and the pore pressure are relaxed together by `dyrel2!` (each its own pseudo-time step
+    iteration the displacement and the pore pressure are relaxed together by `dyrel!(fields, res!)` (each its own pseudo-time step
     and damping); the fluid mass balance writes the skeleton's volume change through its volumetric law,
     `Δεv = −[(P − Pₙ) − (pf − pfₙ)]/K` (`hydro_residual!`), so the pore pressure's block has the storage
     `n/Kw + 1/K` and stays conditioned for an incompressible fluid. Mixed elements only (T7, T7straight).
@@ -224,7 +311,17 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     diverged for an incompressible fluid (the pore pressure then multiplies a volume constraint); the user chose
     Duretz's PH over a fixed-stress split (Kim et al. 2011, not in `refs/`). Three fields: ~8.6k–15k iterations per step
     (summed over the PH iterations), nearly independent of `Kw` (1e7 … ∞; `dump/hydro/coupled_probe.jl`).
-    **Terzaghi** (`dump/hydro/terzaghi_fig.jl`, `terzaghi_nz20.png`; column 1 × 10 m, 20 T7, E = 10 MPa, ν = 0,
+    **Revised in step 4:** the fluid balance reads the *augmented* pressure `mixed.ps` (`p*`, what the momentum sees),
+    not the outer iterate `mixed.π`: frozen, the fluid felt the skeleton's compression once per outer iteration, which
+    converged sublinearly when a step is nearly undrained (Liu's column, 2 ms steps: |r_c| ~ 1/outer, ~200k DR
+    iterations per step, never reaching 1e-9); the earlier stopping test `(pₜ − p*)/K` hid it for a large γ (it is
+    `(pₜ − π)/(K + γ)`), now `Π(pₜ − π)/K`. The storage the pore pressure sees becomes `n/Kw + 1/(K + γ)`, so γ is bounded:
+    `hydro_penalty` (measured, a stated choice): quasi-static `2 M_max` (Terzaghi `Kw = ∞`: 3,659 / 2,051 / 1,568 DR
+    iterations per step at 1 / 2 / 3 M, NaN at 5 M; was 9,366 with the frozen π at 5 M; same 1.1% error), dynamic
+    `10·max(G, K + Kw/n)` (inertia keeps it stable: Liu's column 2 outer iterations per step; without inertia NaN at that
+    γ). Popov et al. (2025, §4.4, Eq 70) have the same effective-stress split but a prescribed pf (spread by a plastic
+    strain rule, no fluid balance), so no coupled solve to compare with.
+    **Terzaghi** (`test/validation/hydro/terzaghi.jl`, `terzaghi_nz20.png`; column 1 × 10 m, 20 T7, E = 10 MPa, ν = 0,
     k = 1e-5 m/s, incompressible fluid, q on the drained top at t = 0⁺; ΔT 0.0005 → 0.01): undrained step `pw = q` to
     1.5e-5; isochrones within 0.15–0.43% (T = 0.05 … 1; 1% at T = 0.01, the drained boundary's layer two elements
     thick); settlement within 0.3% of the degree of consolidation; drained limit `0.99834 qH/M` (finite strain:
@@ -233,8 +330,266 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     **A trap found on the way:** the load as equal nodal shares (`node_force`'s rule) on a one-element-wide column put
     q/3 on each top corner instead of the consistent q/6, 4q/6, q/6, and the corner settled 2.3–3% too much (dry or
     wet, every element); consistent forces give the exact oedometric settlement. A force group stands for a point load;
-    a distributed load needs consistent nodal forces (a `traction` group kind: follow-up). Plasticity with a pore
-    pressure, cases and remeshing: step 3.
+    a distributed load needs consistent nodal forces (a `traction` group kind: done in step 3).
+  - **Step 3, cases (branch `feat-hydro`, merged into `dev` only when the hydro work is validated, the user's rule):**
+    `Body.pw` (per vertex; `remesh!` carries it with the particles, an added one its edge ends' mean), `Frame.pw` (frames
+    recorded before do not load), quantity `pw` (`pore_at_points`). `consolidate!(B, fluid; …)` takes a `Darcy` or a
+    function of the body returning one each step, uses `B.pw`, calls `after(B, (; step, t))` (so `record_frames`
+    works), takes `plastic` (the return map on the effective stress; Popov's trial-pressure scheme puts the plastic
+    volume change into the fluid balance through the trial total pressure). Catalog (keys `hydraulic.*` since `feat-workflow-stages`): options `hydro.status` (`pore
+    water`), `hydro.drained` (sides), `hydro.Kw` [Pa], `hydro.rho_w`; zone properties `n0`, `kw` [m/s] (shown with hydro
+    on); with hydro on a zone's `rho0` is the **grains'** density, the body's the mixture's `(1 − n₀)ρs + n₀ρw`; run
+    `analysis = "consolidation"` (`t_end`, `dt`, `ramp`; `lstps` hidden), `run_case` → `run_consolidation` (since
+    `feat-workflow-stages`: a quasi-static or dynamic stage of an HM problem, `stage_consolidation`, see "Physics and stages");
+    `case_fluid(case)` (porosity `1 − (1 − n₀)/J`, conductivity by zone, drained sides and groups, all at the points'
+    **initial** positions `x − u`: at the current ones a settled column's top was no longer on its drained side and
+    stopped draining after one step, `|pw − series|` 90%); `check_case`: hydro needs T7/T7straight and a consolidation,
+    a consolidation needs hydro. Group kinds `traction` (`tx`, `tz` [Pa] on the group's boundary edges, consistent
+    nodal forces, `traction_forces!`; a flag `Body.traction` per group, its value in `Body.force`) and `drained` (no
+    member bit: a hydraulic condition only, the sides untouched). `test/case/terzaghi/terzaghi_case.toml`
+    (`dump/hydro/make_terzaghi_case.jl`): real water (B = 0.99864), 80 T7 unstructured, 101 steps of ΔT = 0.01, through
+    `run_case`: `|pw − series| = 0.29%` of q at T = 1, 2 min. Plastic consolidation (von Mises c₀ = 3 kPa,
+    `dump/hydro/plastic_consolidation.jl`): every point on the surface to 5e-13 Pa, plastic strain from the drained top
+    down. Pictures: the load transfer (`dump/hydro/load_transfer.png`: water and skeleton sum to q to <0.2%), the
+    Options/Physics/Create pages (`dump/check/shots_hydro/`). Not yet: an initial hydrostatic state (consolidation
+    starts from pw = 0, so gravity first loads the water).
+  - **Step 4, dynamics (`consolidate!(…; dynamic=true)`):** the mixture's inertia, u–p (the fluid's relative
+    acceleration neglected: Zienkiewicz's low-frequency form; grounded in the u–pw SPH paper, IJNAMG 2026, in
+    `refs/SPHasm`, assumption 2 and Eq 4, whose Darcy law (A12) has no solid-acceleration term either; Liu et al. Eq 14
+    with `a_w = a_s` would add `ρw a_s`, not done), the momentum by Zhang et al.'s θ-scheme (`Dynamic`, as `run!`), the
+    fluid balance backward Euler. **θ = 0.6 by default** (not ½): with ½ the column grew a step-to-step oscillation
+    from ~0.3 s (1 MPa at 0.53 s under 1 kPa). **Liu et al. (2024) §4.1** (`test/validation/hydro/liu_dynamic.jl`,
+    `liu_plot.jl`, `liu_dynamic.png`; column 2 × 10 m, 20 T7, E = 10 MPa, ν = 0.2, n = 0.35, k = 1e-2 m/s,
+    Kw = 2.2 GPa (their printed 2.2 MPa is inconsistent with their base pressure), load f₁ as their Fig 3 and Zhang 2026
+    Eq 41): top displacement within 0.3% of their Fig 4a extremes to 0.5 s, 1.8% at 1 s; base pore pressure troughs 1–3%
+    low, peaks ~1.27 against ~1.23–1.25 kPa; θ = 0.55 and Δt = 1 ms agree to 0.4%; 500 steps in 76 s, ~560 DR
+    iterations per step. Test: the column to 0.1 s (`runtests.jl`). Not yet: Verruijt §2.4's periodic-load solution.
+  - **Tang et al. (2025, GMD 18:4743, `refs/benchmarks/gmd-18-4743-2025.pdf`), their five examples** (`test/validation/hydro/ (tang_*.jl)`,
+    one script each, figures and CSVs beside them; digitized curves `tang_fig14_digitized.csv`,
+    `tang_fig19_digitized.csv`). Reproduced:
+    - small-strain column (`column.jl small`): pressure profiles within 1.35%, settlement within 1.2%. The drained top
+      is fixed from the **initial** positions in a `fluid(B)` rebuilt each step (at the current ones the top left its
+      drained side and settled 10× too little).
+    - large-strain column against Xie & Leo (`column.jl large hypo … lambda2`): settlement within 0.35%, final 0.1818
+      against 0.1812 m. Xie & Leo assume `k ∝ λ²` with Cauchy `σ' = E ln λ` (the hypoelastic law in 1D): with a
+      constant `k` the history was 8.5% off. The hypoelastic increment `sym(ΔF) − I` is first order: the final
+      settlement overshoots 0.6%, 0.3% with ΔT/4.
+    - strip load (`strip.jl`, 10 × 10 m, 20 × 20 T7, dynamic): 6.85 mm against 6.737 mm (Δt 0.5 ms: 6.854).
+    - self-weight block (`selfweight.jl`, 16 × 16 T7, drained top and right): P1 23.5 against 21 kPa at 0.1 s, peak
+      26.7 against 25.6, 16.8 against 17.2 at 0.5 s; P2 5.9 against 7.0 at 0.5 s; fields as their Figs 17, 18, 20.
+      The top surface rises towards the free right side by 0.5 s (top 1.63 m at the axis, 1.79 m at the right, coarse
+      case file), as in their Figs 17c and 20 read at 220 dpi (a low-resolution render had suggested the opposite);
+      unchanged by the mesh (case or structured), the law (Hencky or hypoelastic) or θ = 0.5. Suction one element below
+      the drained top near the axis from ~0.2 s, growing to −14.2 kPa (h = 25 cm) and −15.1 kPa (h = 12.5 cm) at 0.5 s:
+      not the drained layer being thinner than an element (halving h barely changes it); unexplained, possibly the
+      top spreading as the block slumps (their colour scale starts at 0, so their figures cannot show it). At
+      h = 6.25 cm the case's run stops at 0.19 s (an element inverts; Δt = 2.5 ms).
+      Their Fig 15 swaps P1 and P2 (P1 is the base).
+    - **Not reproduced: the cyclic box** (`cyclic.jl`): matches their Fig 14 to t ≈ 0.3 s, then the DR stalls (45 min
+      without a step, twice). The load is `40 sin(5π(t − 0.1))` kPa from 0.1 s, what Fig 14's phases imply (printed
+      `40 sin 5πt`, which gives an undrained −25 kPa jump); `consolidate!` ramps gravity while `load(t)` scales the
+      forces. Its first step sat at a round-off floor (`‖ru‖/nu ≈ 1.75e-9` for 140k iterations), hence the several-field `dyrel!`'s
+      floor acceptance (`nfloor`, `floor`, a stated choice).
+  - **Extreme compression, Juel et al. (2026, CMAME 461:119140, `refs/benchmarks/mpm-twopoint-twophase-gaume-2026.pdf`)
+    §5.3: fails.** Only §5.3 applies (§5.4–5.5 need free water, §5.6 contact and phase separation in 3D). Adapted to
+    Hencky (the mixed u–p writes the fluid's volume change through the law's constant `K`, exact only for Hencky):
+    `p0 = −E ln J∞/J∞ = 611.5 kPa` for their `J∞ = √5 − 2` (76% compression), `k = k0 J³/(1 − ln J)` so that Morris's
+    solution still holds (`dump/gaume/morris.jl`). Load at once: no step in 8 min (the drained top element must
+    compress 76% in one step); `Kw = ∞` likewise; load ramped over 1e-4 s with ΔT 1e-6: 10 steps (top element
+    `J = 0.65`, ~20 s each), then NaN in the displacement at step 11. **Open:** why the two-field relaxation diverges under a large
+    compression within a step (a stale stiffness estimate as Hencky stiffens, or the pressure coupling); possibly the
+    same weakness as the cyclic box's stall and Terzaghi's NaN at `γ = 5M`. Found since (on a split-coupling branch,
+    implicit displacement and a projection for the pressure, which the user discarded once it proved conditionally
+    stable in Δt): `solve!`'s `λmax` cap was wrong under compression (fixed, Robustness above), and the 2D column
+    buckles at `J ≈ 0.5` (a dry Hencky ν = 0 skeleton stalls at `J ≈ 0.548`, near Biot's surface instability): Morris's
+    solution is 1D, so hold every node horizontally. Not yet rerun with the monolithic solver.
+  - **Unsaturated (branch `feat-hydro-unsat`, `src/solver/retention.jl`; the user asked for rainfall-driven progressive
+    failure, restricted to 2D).** Pseudo-triphasic (air at zero pressure), Liu et al. (2024, `refs/PFEM/hydromechanical/
+    1-s2.0-S004578252400269X-main.pdf`, Eqs 11, 20, 24–27, 60) and Yamaguchi et al. (2023, Landslides 20:1617, Eq 4):
+    `Darcy(…; retention)` (`Saturated()` by default, `LinearRetention`, `VanGenuchten` with Mualem's conductivity in the
+    effective saturation, `Liakopoulos`); Bishop's stress `σ' − Sw pw I` (`bishop`, in `residual!` and `pore_law`), the
+    fluid's storage `n(Sw − Swn) + n Sw Δpw/Kw` written as a difference (mass-conservative, Celia et al. 1990), the
+    skeleton's volume change weighted by `Sw`, the conductivity `k kr(Sw)`; the relaxation's diagonal adds the moisture
+    capacity at the step's start; the mixture's density follows the water gained, one step late (`gain_water!`; the
+    porosity change's water not counted, as saturated). Saturated runs bit-identical to before (a gravity column, 5
+    steps). **Liakopoulos's drainage** (`dump/unsat/liakopoulos.jl`, `liakopoulos_nz20_s1.0.png`; Lewis & Schrefler's
+    k = 4.5e-6 m/s and real water, not Liu's scaled values): against the same equations in 1D on 400 cells (small
+    strain, same time steps) pw within 29 Pa of 9.2 kPa, top settlement within 1.1% (1.54 mm at 120 min); 194 steps
+    in 4.4 min, ~2,760 DR iterations per step (2 × 20 T7). `Darcy.held`: the pressure a drained vertex is held at
+    (0 by default; an inflow's head). **The pore pressure's relaxation, unsaturated:** a van Genuchten soil with
+    `n = 12.9` (Hidano's sand) wetted at an inflow diverged within 3 DR iterations from the step-start bound (the
+    conductivity grows ~1000× as the soil wets); rebuilt at the iterate (the `Rebuild` refresh, every iteration: every
+    10 was too late), the pore pressure then ran away where the soil dried (to −1e9 Pa: the moisture capacity and
+    conductivity vanish, so did the diagonal) and inverted elements through Bishop's stress; fixed by never letting the
+    diagonal fall below its step-start value (`flow_operator(…; floor)`). Hidano's slope: ~4–6k DR iterations, ~20 s
+    per 10 s step (h = 0.02 m, 593 T7). **Stopped (2026-11-11), status and options in `docs/unsaturated/README.md`:**
+    Hidano's slope runs to 340 s, then one crest-surface element (c = 0) reaches the cone's apex as the wetted zone
+    below swells, a vertex loses all stiffness and the relaxation drifts unconverged; options: a small cohesion as a
+    regularisation (recommended first), remeshing inside `consolidate!` with loose particles dropped, a tension
+    cut-off. Hidano et al. (2024, IJNAMG, `refs/ElastoPlasm/
+    fractional_step/`, §5.3), a 56° sand slope (c = 0, φ = 35°) standing on suction until inflow from its back wets
+    the toe (failure from ~2,400 s); Liu et al.'s §4.6 rainfall slope was set aside: their table (φ' = 0, c ≤ 17 kPa,
+    a 27 m drop at 32.5°, c/γH ≈ 0.03) cannot stand before the rain.
+- **Thermal and thermo-mechanics, dry, with freeze–thaw** (branch `feat-thermal` off `dev`, 2026-11-10/11; plan
+  `~/.claude/plans/drifting-growing-simon.md`). After Yu, Zhao, Zhao & Liang (2024, NAG, THM-MPM for freezing and
+  thawing, `../refs/ElastoPlasm/hydromechanical/2024-NAG-Jidu.pdf`, also in `refs/RBF_FD/`) and Yu et al. (2025, JMPS,
+  hydrate THMC-MPM, `2025JMPS_MHBS.pdf`: the shear-heating term). **The user's scope: thermal and thermo-mechanical
+  only, no fluid coupling** (no Darcy convection, no thermal pressurisation, no pore pressure, no frost heave); freeze–thaw
+  as thermal physics (the ice saturation from the temperature, latent heat, ice-weighted capacity and conductivity, ice
+  cementation); the hydrate model out of scope. **Monolithic in DR** (the user's choice; both papers stagger, T first).
+  Code: `src/solver/thermal.jl`; hooks in `residual!` (`heat`), `relax!` (`heat`), `run!` (`thermal`, `inertia`),
+  `dyrel!(fields)` (`stop`, the `Rebound` refresh), `remesh!` (`B.T` follows the particles), `Frame.T`, quantity `T`, the case
+  layer. Checks and reproductions in `test/validation/thermal/no_flow/` (one script each, figures in its `out/`).
+  - **Equations.** Energy (NAG Eq 17 without convection; JMPS Eq 27 for `χ σ:ε̇ᵖ`), backward Euler in enthalpy form,
+    `ΔH = C_m(Tₙ)(T − Tₙ) + ρ_c L_f n (S_l(T) − S_l(Tₙ))` (exact latent heat over a step, stated), `C_m`, `κ_m`
+    algebraic averages (NAG §2.4), `n = 1 − (1 − n₀)/J`; freezing curves: exponential (Eq B15, read piecewise: 1 above
+    `T_f`) and van Genuchten (Eq 25 with `p_l = 0`); convection `h(T_a − T)` (Eq 24); thermal strain (Eq 29, `β_s`
+    linear) as `F = Fᵉ exp(βΔT) I` (Hencky: the log strain's volume loses `3βΔT`; hypoelastic: `p += 3KβΔT`; a wrapper
+    `thermal_step`, the copied `steps.jl` untouched); ice cementation (Eqs 34, 36, 37: `s_c` is Eq 25's `X`, so van
+    Genuchten only) on DP/DPC/VM's `c` and `φ` (NAG's Menetrey–Willam MC not ported, stated); plastic work
+    `τ : C⁻¹(τ_trial − τ)` per point (exact for the Hencky return maps). **Temperatures in K** (branch `feat-kelvin`,
+    the user: "consistency is important"; in °C until then): the stored state, the case files (`T0`, `T`, `Ta`, `Tf`),
+    the catalog, the outputs and plots; the freezing curves read absolute temperatures (`Tf` = 273.15 K, van Genuchten's
+    `ln(T/273.15)`); everything else only differences. The paper's digitized curves stay in °C (`_C` columns), converted
+    when read. A body's `T` is 0 until a thermal case sets it (a reference for differences, read only by thermal runs).
+  - **Discretisation.** Temperature P1 on the vertices (`p1_weights`, as the pore pressure). **Lumped** capacity,
+    latent heat and convection (each vertex's `ΔH` at its own temperature, weighted by `∫N̂ᵢ dΩ` with the points'
+    porosity and grains), a stated choice: the consistent form cooled a surface's neighbours from 263.15 to 255.35 K when
+    the surface jumped to 283.15 K with `Δt` short against `h²C/κ` (the thaw slump), and the latent heat then stalled DR.
+    The DR diagonal takes the freezing curve's **peak slope** (`peak_slope`) for the latent capacity at every vertex
+    (stated): the slope at the iterate, or the steepest between the step's start and the iterate refreshed every 10
+    iterations, both let DR overshoot and diverge (a frozen block, 177 … 304 K); with the peak, 120–160 iterations per
+    step. `heat!`'s field (`operator_field`, relaxed by `dyrel!`) refreshes its diagonal every `ncheck` (10). **Its scale is
+    `heat_scale`**: the step's start residual, at least the heat of 1 K over the free vertices (stated; with the start
+    residual alone, one daily step of the footing stalled at 2e-9 against 1e-9 and ran to the 1e6 cap: 1,858 → 408 s,
+    results within 8e-5 K). The thermo-mechanical `solve!` uses the same scale.
+  - **Monolithic step (`solve!(Δu, B, S, T::Temperature)`).** Its λmax follows `solve!`'s rule (`λmax_estimate`: the measure where it
+    exceeds the bound at rest; until 2026-11-13 it kept the bound). `dyrel!` on `(Δu, T)`: the momentum with the thermal strain, cemented
+    strength and plastic work; the energy balance with `χ wᵖ`. Start: a heat-only predictor to the step's scale.
+    Scales (stated): mechanics `max(‖fᵉˣᵗ‖, ‖∫3KβΔT∇N‖ unassembled, inertia at Δu = 0 in a dynamic step)`, else the
+    held values' force; temperature `max(‖r(start)‖, ‖Σ C N̂ dΩ‖·1 K)`. **Two traps found:** the residual at Δu = 0
+    in a static step is the last step's round-off, not a scale (it made a plastic step need 1e9 relative reduction); a
+    self-equilibrated thermal load (all sides on rollers) has a round-off assembled residual, hence the unassembled
+    thermal force. The predictor needs the step's scale, not its own start (a later Powell–Hestenes iteration starts
+    converged and otherwise ground to the cap).
+  - **Exact checks** (`heat_check.jl`, `tm_check.jl`, tests): conduction series, first order in Δt (0.0135 → 0.0018
+    K for Δτ 0.01 → 0.00125); a convective face's steady state to 8e-8 K; energy with latent heat to 3e-10 (3.3e-8 since `heat_scale`'s floor, rerun in `test/validation/`); free
+    heating `exp((1+ν)βΔT)` to 7e-9 and `τyy = −EβΔT`; all rollers `p = 3KβΔT` to 4e-16; a column heated at its top
+    within 1.1% of the exact top displacement (T6 and mixed T7, the temperature's Δt error; mixed 5× the iterations);
+    adiabatic shear heating `CΔT = |τzz|Δln λ/Jₙ` to 3e-10 once the flow is steady, plastic steps taking exactly the
+    isothermal iteration counts. Three thermal testsets in `test/runtests.jl`; the suite 231/231.
+  - **NAG reproductions** (digitized curves `nag_fig*_digitized.csv`, their panels cropped `nag_fig*.png`):
+    - **TH2 frozen inclusion, Case 1** (§5.1.1, `th2.jl`, `th2_plot.jl`, `th2_compare.png`): the axis profiles as
+      Fig 4a; the inclusion thaws (`T_min > 273.15 K`) at 1.270e5 s (h = 0.04 m) and 1.246e5 s (0.02 m), theirs 1.27e5 s, the
+      other codes 1.18–1.44e5 s; the initial water 1.0713/1.0716 m³ against the exact 1.0717. **The inclusion's edge
+      vertices start at the temperature of the two zones' mean heat content** (`mean_enthalpy_temperature`, stated;
+      `case_temperature` does the same between zones): at 268.15 K the elements around it froze too (25% more ice at
+      h = 0.04 m, the thaw 30% late), at 273.15 K it held no ice (the thaw 14–25% early).
+    - **TH3 talik, Case 1** (§5.1.2, `th3.jl`, `th3_plot.jl`, `th3_compare.png`, h = 0.02 m, Δt = 100 s): the
+      vertical-axis profiles as Fig 8a (the talik closes, the centre near 272.65 K at 2.34e5 s) and the contours and
+      273.15 K line as Fig 9a at its six times.
+    - **Footing, thermal only** (§5.3.2, `footing_heat.jl`, `nag_heat_plot.jl`, `nag_heat_compare.png`, Δt = 1 day,
+      60 months): at h = 0.2 / 0.1 m `T_A` 279.43 / 279.43 K (theirs 279.46 at h = 0.05 m), `T_B` 273.28 / 273.26 (273.26), thaw depth
+      4.43 m (~4.45); the 273.15 K lines of Fig 24d on their axis marks. h = 0.2 m: 408 s, ≤ 120 iterations per step.
+      (Runs at h = 0.05 m and Δt = 0.25 day were dropped: too long, 8 h and more, for a check the two meshes already
+      give.)
+    - **Rock freezing temperatures** (§5.2.2, `rock.jl`, quarter of the 45 × 30 cm sample, h = 2 mm, Robin h = 100,
+      T_a = 253.15 K): at 5e4 s `T_A` 263.50 K (their MPM 263.42), `T_B` 270.82 (270.56); both curves on theirs through the
+      run, the experiment a little colder at B, as theirs (Fig 17a–b).
+    - **Thaw slump** (§5.3.1, `slump.jl`, `slump_plot.jl`, `slump_compare_h0.1.png`, h = 0.1 m, 400 steps, 515 s):
+      the thaw front as Fig 20 (≈2.05 m deep on the left against 1.97, ≈0.3 m on the right against 0.25); plastic
+      strain gathers along the thaw front but stays small (max 0.0044, |u| 3.3 mm): **no failure without the pore
+      pressure**, as expected (φ′ = 20° above the ~16° slope); their failure needs the thaw consolidation.
+      **Open, element-scale oscillations at the thaw front** (seen by the user): the 273.15 K line zigzags at one element
+      (h = 0.1 m; theirs smooth) and the plastic strain has spots and streaks along it, an element apart. Not checked;
+      hypotheses: (1) with the lumped capacity and a steep curve each vertex holds near 273.15 K until its own latent heat
+      is spent, so the front advances vertex by vertex (a known trait of lumped enthalpy schemes); (2) the cementation
+      jumps the strength 2 → ~200 kPa within the one element the front crosses, so each zigzag is a strong/weak step for
+      the mechanics. Cheap checks: a 1D column thawed from its top (front depth against time: steps of one element,
+      shrinking with h?), vertex temperatures along a vertical line through the slump (plateaus at 273.15 K, one vertex
+      after another?). Remedies if confirmed: a finer mesh at the front, or the latent heat distributed over the
+      element (the curve sampled at the quadrature points; needs a source, and lumping was chosen against the
+      undershoot). To redo with the slump once `feat-hydro` and `feat-thermal` are merged (its failure needs the pore
+      pressure), as is TH2's heat map (`th2_maps.jl`: Case 1 only, the paper maps Cases 2–3, with flow).
+  - **Not reproducible without the fluid** (the user's scope then): the thaw consolidation (§5.2.1), the rock's
+    frost-heave strains (Fig 17c–d), the footing's resistance curves (Figs 25–28; prescribed velocities too). The
+    3 %/9 % flow cases are since reproduced by the thermo-hydraulic coupling (below).
+  - **Open:** the ice cementation for the exponential curve (Eq 37 needs Eq 25's λ); `Frame` holds `T`, not `S_c`
+    (needs the case's curve); the thermal strain's coupling to a pore pressure (thermal pressurisation, THM).
+- **Thermo-hydraulic coupling, TH** (branch `feat-validation-cases` off `feat-workflow-stages`, 2026-11-11; asked for:
+  the validation cases as case files, "and especially the one that was not possible", Yu et al.'s Fig 5, the TH2
+  inclusion with groundwater flow). `src/solver/thermohydro.jl`: water through freezing soil carrying heat, on a rigid
+  skeleton (Yu et al. 2024, the TH part of Eqs 7 and 17).
+  - **Equations.** Mass, Eq 7 without the thermal expansion terms (`β_m Ṫ`, ~1e-4 of the latent term, stated):
+    `n S_l (p − pₙ)/K_w + ζ n (S_l(T) − S_l(Tₙ)) + Δt ∇·q = 0`, `ζ = 1 − ρ_c/ρ_l` (the ice term lumped, as the latent
+    heat), `q = −(k k_r/(ρw g₀))(∇p − ρw g)`, the ice's impedance Eq B16, `k_r = max(10^(−nΩ(1 − S_l)), 1e-6)`
+    (`ice_conductivity`, `hydraulic.impedance`, Ω = 50). Energy: `heat_residual!` with the convected heat as its
+    source, `s = −Δt ρ_l c_l q·∇T`, plain Galerkin as theirs (the cell Péclet number `ρ_l c_l |q| h/(2κ_m)` must stay
+    below about 1: 0.45 at 9 %, h = 0.02 m; at h = 0.1 m, 2.3, TH2 overshot to 278.40 K, at 0.04 m to 278.17).
+  - **Solve (`thermo_flow!`), per backward-Euler step:** the water with the temperature fixed (`dyrel!`, its operator
+    then fixed), then the energy with the pressure fixed (`dyrel!` on `operator_field`), repeated until both balance (block
+    Gauss–Seidel; converged, the monolithic solution). Relaxing both together (`dyrel!` on both, as the thermo-mechanical `solve!`) diverged
+    in the first TH2 step, twice: first a held inlet's unbalanced first pressures (a flux ~1e4× the true one) convected
+    heat wildly (a water predictor fixed that), then the ice: frozen soil's conductivity is 1e-6 of the thawed one, so
+    the water's Jacobi diagonal is tiny there, while the ice's volume change moves its balance by orders of magnitude
+    more per kelvin (rebuilding the diagonal every iteration did not help). Yu et al. stagger too.
+  - **Case layer:** physics `TH`, quasi-static (`stage_thermo_flow`), so the window offers Thermal + Hydraulic; group
+    kind `pressure` (`p` [Pa], a held pore pressure, an inlet's head; `drained` is its zero), drawn on the Boundaries
+    page; `hydraulic.impedance`. Diagnostics `liquid_volume`, `side_outflow` (the held vertices' residual: the
+    conservative outflow).
+  - **Exact checks** (`test/validation/thermal/flow/th_check.jl`, `th_check.png`; tests): no flow, `thermo_flow!` = `heat!` bit for bit; a
+    held inlet's uniform flow, pw linear to 4e-6 Pa, a heated inlet's front against Ogata & Banks, first order in Δt
+    (0.057 → 0.0086 K for 50 → 400 steps); the steady advected profile (Pe ≈ 4.1) to 1e-3 K.
+  - **Permeability: the paper's "k₀ = 1.3e-10 m/s" is an intrinsic permeability in m²** (their Appendix B's word;
+    Interfrost's, with μ = 1.793e-3 Pa s): K = kρg/μ = 7.11e-4 m/s (the user's choice; Grenier et al. 2018, Adv. Water
+    Resour. 114, to be added to `refs/`). As m/s the flow would be ~4e-12 m/s, no plume. Confirmed by TH3's outflow
+    matching theirs to 1–3 % (below). Their plotted k_eq is Q/(L∇h) (the outflow over the side and the gradient), not
+    the printed `∫ n_l v_l·n dS/∫ n_l dS` (4.6× larger).
+  - **TH2, ∇h = 3 % and 9 %** (`test/case/th2/`, `test/validation/thermal/flow/th2_flow.jl`, `th_plot.jl`; their MPM times read off Fig 10,
+    `nag_fig10_readings.csv`): T3, Δt = 200 s, h = 0.04 m: T_min crosses 274.15 K at 4.10e4 s (9 %; theirs 3.88e4, the
+    other codes ~3.9–4.6e4) and 6.87e4 s (3 %; 6.47e4, up to ~7.5e4); liquid 1.100 m³ at 2.65e4 (2.58e4) and 4.23e4
+    (4.18e4), 1.109 m³ at 3.85e4 (3.65e4) and 6.39e4 (6.12e4); 1966 vertices, 8–14 min. At h = 0.02 m (9 %, 7693 vertices, 666 DR iterations per step, 78 min shared):
+    4.19e4 s, 2.68e4, 3.92e4 (within 2 % of h = 0.04: converged; ~8 % later than their MPM, inside the codes' spread);
+    3 % (944 iterations per step, 64 min): 6.79e4, 4.18e4, 6.32e4 (within 1.2 % of h = 0.04; theirs 6.47e4, 4.18e4,
+    6.12e4).
+    The other 12 codes' crossings of the same levels (`nag_fig10_codes.csv`, digitized from their Fig 10: their dashes on
+    each level's row, each assigned to the gradient of the nearest MPM crossing; unnamed, shades too close and the palest
+    near white, 2–6 of 12 found per level): T_min 274.15 K at 3.80–4.61e4 s (9 %), 6.38–7.45e4 (3 %), 1.20–1.46e5 (0 %);
+    liquid 1.100 m³ at 2.50–2.98e4, 4.03–4.68e4, 5.79–7.24e4; PFEMlasm inside every range (`th2_flow_compare.png`).
+    The fields in Fig 5's layout (`th2_flow_maps.png`): the plume's shapes and timing as theirs (Case 3 elongated
+    downstream from t = 120, the inclusion gone by 420; Case 2 wider, the plume drifting right through 1000), drawn
+    with their colour bar's 20 bands sampled off the figure (`nag_fig5_colorbar.csv`): a palette guessed by eye first
+    made the same fields look different (orange where theirs is yellow).
+  - **TH3, ∇h = 3 % and 9 %** (`test/case/th3/`, `test/validation/thermal/flow/th3_flow.jl`; their Fig 11 digitized, `ref/nag_fig11*_digitized.csv`):
+    h = 0.04 m, Δt = 100 s. 9 % (opening): T at A 274.40/276.26/277.25/277.77/277.89 K at 1e4/5e4/1e5/2e5/3e5 s against
+    274.60/276.16/277.21/277.81/277.90; k_eq 1.79e-4 → 4.52e-4 m/s against 1.80e-4 → 4.54e-4. 3 % (closing): T at A 272.38 K at
+    3e5 s (272.33), k_eq to zero by 5e4 s, a little earlier than theirs (2.2e-5 against 4.2e-5 at 3e4 s). 724 vertices,
+    34–44 min (two threads, shared). h = 0.02 not run (~4 h each).
+- **Validation cases as case files** (`test/case/`, 19 files, `feat-validation-cases`; each with a header naming its
+  source, figure and values; written by `test/case/make_th.jl` and `test/case/make_cases.jl`; every one passes
+  `check_case`, tested): cantilever, column (×2), duretz, slump, terzaghi, `th2/` and `th3/`
+  (Cases 1–3 each: T, then TH), `footing/` (thermal), `rock/`, `thaw_slump/` (TM, two stages), `darcy/` (hydrostatic,
+  H: 4.5e-7 relative), `oedometer/` (0.99850 qH/M, Hencky's ε(1 − 1.5ε)), `tang/` (strip: 6.60 mm against 6.737;
+  self-weight: P1 23.2 kPa at 0.1 s against 21, 16.7 at 0.5 s against 17.2, P2 5.6 against 7.0;
+  `test/validation/hydro/tang_cases.jl`). The self-weight file uses Δt = 2.5 ms: at 5 ms the case mesher's unstructured mesh failed
+  after 0.2 s, where the script's structured one ran.
+  - **Run from the file itself, or not yet** (checked 2026-11-11; every file loads and passes `check_case`, tested):
+    run from the file: cantilever, column (×2), duretz (`test/validation/mechanics/cantilever.jl`, `test/validation/mechanics/duretz_case.jl`, the
+    tests), terzaghi (the tests, also after the penalty fix), darcy, oedometer (`test/validation/hydro/exact.jl`), tang strip and
+    self-weight (`test/validation/hydro/tang_cases.jl`), th2 and th3 Cases 2–3 (`test/validation/thermal/flow/th2_flow.jl`, `th3_flow.jl`),
+    and since `feat-test-validation` th2 Case 1 (1.268e5 s, 1.270e5 recorded from the hand-built setup), th3 Case 1
+    (`th3.jl`, runs) and the footing (as recorded); rock and thaw_slump's scripts read their files too, not rerun.
+    `terzaghi_plastic` (a von Mises skeleton, c₀ = 3 kPa) was dropped (2026-11-11, the user's decision): it was never
+    run from its file.
+  - **Fixed on the way:** the consolidation stage passed `consolidate!` the mixed formulation's penalty `solver.gamma ·
+    G` (from the old `run_consolidation`), 10⁵ times below `consolidate!`'s own `hydro_penalty` on Tang's soft block:
+    108 kPa at its base at 0.1 s (21 theirs), then NaN. The stage now leaves γ to `consolidate!`; Terzaghi's case moves
+    from 10 G to 2 M (the suite's Terzaghi checks hold).
+  - **Not yet expressible (follow-up, the user's scope choice):** an initial pore pressure (Tang's column, the Darcy
+    diffusion check), a time-varying load (Liu's dynamic column, Tang's cyclic box), k(J) (Tang's large-strain column,
+    Morris), several consolidation stages or a growing Δt (Terzaghi's figure, Morris, Liakopoulos), a retention model,
+    held/seepage pore pressures with a time-varying head (Liakopoulos, Hidano), an interior held temperature or a
+    displacement rate (`tm_check` (1), (2), (4)), a structured mesh.
 
 ## Plots of a run (`get_quantities`, `plot_steps`, `record_frames`)
 
@@ -338,7 +693,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   `bₙ = exp(2ϵₙ)` from the step's start strain, the same at every DR iteration of a step (cacheable per point, exact);
   the rest is the push-forward's eigen (atan, cos, sin) and two logs (a closed-form 2×2 log via the invariants would
   drop the trigonometry). Not done.
-- **Hydro-mechanics, scoped, not started**: refs `PFEM/hydromechanical/` (Leon Bal et al. 2022: PFEM, solid velocity
+- **Hydro-mechanics, the original scoping (superseded by the hydro section above)**: refs `PFEM/hydromechanical/` (Leon Bal et al. 2022: PFEM, solid velocity
   and water pressure, linear triangles with Fluid Pressure Laplacian stabilisation, monolithic Newton). Here: a
   continuous pore pressure on the vertices (the particles, so a remesh needs no transfer), P2–P1 with T6/T7 (inf-sup
   stable undrained, no stabilisation), effective stress into the return maps, the fluid mass balance in the residual,
@@ -385,7 +740,7 @@ starts from a geometry that is not the one equilibrium was found on — a candid
 - A case is PFEMDraw's `Case` (a `Layout`: domain, grid, zones; and `Settings`: zone values, sides, options, run),
   re-exported. PFEMlasm gives it meaning: `get_catalog()` (zone `E`, `nu`, `rho0`, `c0`, `phi`; sides `free`/`roller`/
   `fixed`; options `mesh.element`, `mesh.alpha`, `mesh.remesh`, `material.law`, `material.behaviour`,
-  `material.model`, `solver.formulation`, `solver.gamma`, `plot.*`; run `analysis`, `G`, `lstps`, and for a dynamic analysis `t_end`, `dt`), `case_option`, `case_mesh`
+  `material.model`, `solver.formulation`, `solver.gamma`, `plot.*`; run `G` and the stages, see "Physics and stages"), `case_option`, `case_mesh`
   (PFEMDraw's `partition` of the zones as constraints of a Delaunay triangulation, refined by DelaunayTriangulation.jl's
   `refine!` with a per-zone area bound and angles ≥ 25°, seeded; a stated choice), `case_body`, `run_case`,
   `check_case`, `block_case()` (§4.3).
@@ -459,6 +814,11 @@ starts from a geometry that is not the one equilibrium was found on — a candid
 
 ## Remeshing (`src/pfem/remesh.jl`)
 
+`remesh!` is its steps' functions: `resample_particles` (1–3 below), `retriangulate!`, `new_mesh`, `map_state` (the
+UEM, with `containing_element`, shared with `remesh_velocity`); what follows the particles is listed once
+(`particle_fields`: positions, displacement, spacing, groups, temperature, pore pressure), so a new vertex field is
+one entry there.
+
 Before a load step, when the smallest element angle is below `remesh_angle` (20°, ESPFEM2D's criterion), `remesh!`:
 1. Laplacian-smooths vertices closer than 0.2h (ESPFEM2D);
 2. removes one of two vertices closer than `rmin·h` (0.5);
@@ -480,7 +840,80 @@ g = 7.5):
 - Without particle removal and insertion, Delaunay on the squashed and stretched particles left 9° triangles, and any
   load increment then inverted an element.
 
+## Audit (2026-11-11, at `cf46a3a`)
+
+The whole project audited against its papers (each equation transcribed from the PDF and matched to a code line),
+plus code, tests and this file: `docs/report/audit/report.pdf` (`report.tex`; working notes `notes.md`). Read-only:
+nothing fixed. No S1. Open, by severity:
+- **Fixed:** FX.1, the published comparisons moved from the ignored `dump/` into `test/validation/` (branch
+  `feat-test-validation`; README with each comparison's kind, case file, scripts, reference and recorded result; own
+  environment; `ref/` versioned, `out/` ignored; the case-file generators in `test/case/make_th.jl`, `make_cases.jl`,
+  which rewrite the files byte for byte). Rerun from there: the exact checks (oedometer, hydrostatics, heat, thermo-
+  mechanics, TH advection, Darcy, Popov's 0D test) give their recorded numbers; Terzaghi (its script brought to the
+  current `consolidate!`) 0.08–0.41 % for T = 0.05 … 1; TH2 Case 1 and the footing **from their case files** give
+  1.268e5 s (recorded 1.270e5 from the hand-built setup) and T_A 279.43, T_B 273.28 K, depth 4.43 m (as recorded). The
+  heat check's energy now closes to 3.3e-8 relative (3e-10 recorded before `heat_scale`'s floor). The `dump/` paths
+  still cited here are exploration and the measurements behind stated choices: local, not reproducible.
+- **Fixed:** F5.1 (and F6.4), a quasi-static stage in time kept a preceding dynamic stage's velocities: a step without
+  inertia now sets `B.v` itself, `Δu/Δt` in time (`run!` without inertia, `consolidate!` quasi-static) or zero for a
+  load step (`relax!`'s `Δt`, `quasistatic_velocity!`; branch `fix-quasistatic-velocity`, tested on a moving body).
+- **S2** F2.2 three plastic-strain measures (VM ‖Δεᵖ‖, DP Huang's Eq 48, DPC Popov's Δκ) under
+  one `Hp` and one plotted `ϵp`; F2.3 the 2D
+  DP fit unsourced, ψ = 0 unsaid.
+- **S3** F2.1 Eq 18 is printed `a(R̂y − Ry)` (`cap_yield`'s docstring and the capped-cone note above say it prints `a R̂y − Ry`);
+  F3.1 the mixed PH pressure is a semi-implicit variant of Duretz's Algorithm 1, not it; F3.2 `load!` still names
+  `analysis = "dynamic"`; F3.3 tractions on the current length, called dead loads; F4.1–F4.3 remesh: smoothing moves
+  vertex fields, heat and water not conserved, τ ≠ law(ϵ) in new elements, straight containment for curved ones;
+  F5.2 `tg` absolute; F6.1 Liu's Eq 24 sign; F6.2 `hydro_penalty` vs Duretz's γ rule; F6.3 HM stages never remesh;
+  F8.1 `thermal.rho_l` vs `hydraulic.rho_w`; F8.2 no Péclet check; F9.1 `run_case` kwargs to every stage; F2.4 dead
+  copied code; FX.2 plasticity thin in tests; FX.3 this file's length and stale plan pointer; FX.4 `case.jl` size,
+  four Jacobi builders.
+
+## Tests (`test/`)
+
+- `test/runtests.jl` drives `test/testset/<area>.jl`, one file per area (`mesh`, `mechanics`, `dynamics`, `hydro`,
+  `thermal`, `cases`), each an `@testset` of the area's testsets; shared values (`K`, `G`, `vm`, `roll`) in
+  `test/common.jl`. All areas by default; some by name: `julia --project test/runtests.jl hydro thermal` or
+  `Pkg.test(test_args=["hydro"])`. A new testset goes into its area's file; a new area into `AREAS` too.
+  Until `feat-test-figures` it was one 870-line file, the shared values locals of an outer testset: a testset reassigning
+  `K, G` (field recovery's 1 MPa moduli) changed them for every later testset (thermo-mechanics, pure shear ran with
+  them; their checks hold for any moduli). Each testset now names its own (`Kr`, `Ku`, `Kh`).
+- **Figures, on request:** `PFEMLASM_TEST_FIGURES=1 julia --project=test/validation test/runtests.jl [areas]` draws what
+  each testset checks (the computed result against its exact solution or reference) into `test/figures/` (ignored),
+  listed with captions in `test/figures/index.html` (`test/figures.jl`: `test_figure(f, name, caption)`, a no-op
+  without the variable, so a plain `Pkg.test()` neither slows nor needs a plotting package; CairoMakie comes from the
+  validation environment). A failing figure is a warning, not a test failure.
+- **Progress bars** (`src/solver/progress.jl`, ProgressMeter): every solver loop draws one (`load!`, `run!`,
+  `consolidate!`, `heat!`, `darcy!`, `thermo_flow!`; so every `run_case` stage), in thousandths of its load or time, the
+  step's values beneath: `iteration` first (`relax`: its DR iterations; `PH`: `consolidate!`'s Powell–Hestenes
+  iterations of the total pressure), then step, load or t, Δt, wall time (ProgressMeter right-aligns the names, so no
+  nested block). Asked for by the user after a dynamic HM run showed
+  nothing for minutes. `progress=false` turns one call's off; `PFEMLASM_PROGRESS=0` all of them (`show_progress()`),
+  which `runtests.jl` sets. `load!`'s and `run!`'s per-step `@info` lines are off by default since (`verbose=true`).
+- `test/validation/`: the published comparisons, run by hand (its README); `check.jl` reruns the quick ones and checks
+  their numbers against `expected.toml` (each script's `record_result`).
+- **No warnings in a passing run:** the full suite printed `darcy!: no convergence after 1000000 iterations`, a sliver
+  step: 100 steps of Δt summed fell a few rounding errors short of `t_end`, more than the loops' `eps` margin, so a
+  101st step of ~1e-13 Δt ran, which DR does not converge (6 s for nothing). Every time loop now uses `time_left`
+  (`dynamic.jl`: a step only while more than 1e-6 Δt remains, `consolidate!`'s rule since `75dc6a5`, which the others
+  lacked). The `load!` testset's three intended `solve!` warnings are asserted (`@test_logs`), not printed. `test/case/`: the case files and their
+  generators.
+
 ## Results
+
+**Report, the method:** `docs/report/pfem/report.tex` (`report.pdf` beside it; `latexmk -lualatex -outdir=build`), the
+numerical implementation: Part I the continuum theory, Part II the numerical methods (with §"The variables: solved,
+stored and derived": every variable's symbol, code name, location on the element, lifetime and role, the pressures, and
+what a step reads and writes with M, T and H; asked for by the user, who found the pressure and the displacement missing
+from the data description: keep it complete when a variable is added), Part III the implementation (the
+packages' layers, the data model, `run_case`'s pipeline, a step, the unknowns and the N-field kernel, the drawing window's view/glue/state, its pages and
+catalog, as TikZ diagrams in one notation; update them when the structure changes), each scheme traced to its paper, stated choices marked,
+and the validation: every case file, coarse, grouped by physics (M; H and M + H; T; T + H; M + T), each group a table
+with the literature's values and PFEMlasm's side by side and a figure per case (`fig/cases/`, from
+`test/validation/cases/`), then the comparisons without a case file, listed with their references (the user asked for
+the fine-resolution results of the old "Comparisons" section to be removed). Physics combinations are written M + T,
+M + H, T + H in the report (the user: "TM or HM are confusing"; THM stays); the code's `"TM"`/`"HM"`/`"TH"` are to be
+renamed with the Body/Problem restructure. Update it when a method changes.
 
 **Report:** `docs/report/elastic/report.tex` (LaTeX, `latexmk -pdf -outdir=build`; `build/` ignored), the elastic
 results with 7 figures. Its data and figures are reproducible: `dump/results/run.jl` (every case, one session, ~10 min
@@ -631,7 +1064,7 @@ is, where needed.
   times the most iterations an accepted step took, and `diverge = 10` (`solve!` stops once `‖r‖` exceeds 10 times its
   start). Same runs to the bit (accepted steps and iterations); refused steps now stop after 700–16,000 iterations.
   Wall time with both (cap 200k before): T6straight 477 → 68 s, T7straight 185 → 90 s, mixed 746 → 345 s.
-- **Coombs' elastic column, convergence** (`dump/column/coombs.jl`, `coombs_figure.jl`, `coombs_convergence.png`; test
+- **Coombs' elastic column, convergence** (`test/validation/mechanics/coombs_column.jl`, `coombs_figure.jl`, `coombs_convergence.png`; test
   in `runtests.jl`): Coombs et al. (2018, CMAME 333, §4.1), 50 × 2 m, E = 1 MPa, ν = 0, ρ₀ = 80, g = 10 in 50 load steps,
   rollers, one cell across (a stated choice), error Eq 44 over the quadrature points. T3 converges at h¹ and matches
   their Q4 (read off Fig 4(i): 0.139 against ~0.15 at h = 25 m, ~20% below at h = 0.78); T6, T6straight, T7 and
@@ -661,7 +1094,9 @@ is, where needed.
   of one triangle; the window and `case_groups` alike, a click takes the nearest boundary node within the snap radius, else clears the pick), asked for by the user:
   a node held inside the material is no boundary condition. That test found the first rule wrong: with pins per particle, the diagonals' middle nodes,
   between the two walls' rollers, were held in x. The user chose that a group follows the material.
-  `check_case` refuses an unknown kind and a roller picked by a click (one node), without meshing; a box or lasso
+  `check_case` refuses an unknown kind, a group missing the values its kind needs (`get_group_values()`: one table, read
+  by `check_case` and `case_groups`; until 2026-11-13 a `traction` group without `tx`/`tz` passed the checks) and a
+  roller picked by a click (one node), without meshing; a box or lasso
   roller holding one node is found only by `case_groups`, when the body is built (the checks do not mesh). Tested
   through a remesh that adds particles (a strip stretched twice: midpoints between two members join the group, between
   two groups none) and drops one (the survivor keeps its group). Open: a held particle that a remesh leaves inside the
@@ -677,7 +1112,46 @@ is, where needed.
   legend counts each. A side change no longer makes the mesh stale (`case_key(e; sides=false)` for the mesh). Tabs
   sized to their labels (six pages cut them). Checked offscreen and natively (cocoa, dark mode):
   `dump/groups/shots_boundaries.jl`.
-- **Static or dynamic analysis** (asked for, run setting `analysis`): `static`, the load steps (`load!`); `dynamic`, the
+- **Physics and stages** (branch `feat-workflow-stages` off `feat-hydro-thermo`, 2026-11-11; asked for: "a problem is a
+  mechanical, thermal or hydro one; then it is solved in one or more stages, static or dynamic", the user to compose
+  them, and options grouped by meaning). Replaces the run setting `analysis` (below), whose names hid stages
+  (`dynamic` = elastic load steps, then dynamics).
+  - **The problem's physics** (`case_physics`: letters in the usual order, `M`, `TM`, `HM`, `THM`, `T`, `H`): options
+    `mechanical.status` (new, default on; off: a rigid body), `thermal.status`, `hydraulic.status` (renamed from
+    `hydro.*`, `mechanics.*`, the user's choice of the THM words; `check_case` refuses the old sections). The **Physics
+    page** (asked for: "the Zone, and then Mechanical, Thermal and Hydraulic subsections, that can be simply checked or
+    not, with physics unrolling when checked"): the zone and its shared values (ρ₀, n₀: always shown, the user's
+    choice), then the catalog's `sections`, each a check box (its `*.status`) unrolling its options (`material.*` under
+    Mechanical) and the zone's values of that section (a field's `section`). Which physics may be on together is the
+    solvers' (the user: "define possible combination at the solver level, not the interface"):
+    `physics_combinations()` derives them from `get_stage_solvers()`, the catalog carries them (`combinations`), the
+    page refuses a switch to another set with a message (THM today). `hydraulic.drained` on the **Boundaries page**.
+    Options keeps the numerics (`mesh.*`, `solver.*`, `plot.*`).
+  - **Stages** (`settings.run["stage"]`, TOML `[[settings.run.stage]]`; `case_stages`, `stage_option`), run in order on
+    one body, time running on across stages in time; each an `analysis`: `static` (load steps, no time: T and `pw`
+    unchanged), `quasi-static` (in time, every physics evolves, no inertia), `dynamic` (with inertia); `elastic`
+    (plasticity off for the stage, the slump's start), `lstps`, `t_end`, `dt`, `ramp`. None written: one static stage.
+    `run.G` stays case-wide. Edited on the window's **Workflow page** (add, remove, move).
+  - **`get_stage_solvers()`**, `(physics, analysis)` → a runner `(case, B, stage, t, ctx; kwargs…) -> (result, t)`:
+    M static `load!`, quasi-static/dynamic `run!(inertia)`; TM the same (static with T frozen, in time
+    `run!(thermal)`); T quasi-static `heat!`; HM quasi-static/dynamic `consolidate!(dynamic)` (first stage only: it
+    applies its load from rest; not checked from a loaded state); H quasi-static `darcy!` (wired, untested). Anything
+    else `check_case` names as "not yet" (THM, static HM, static T or H: "nothing evolves"). `run_case` runs
+    `check_case` first (throws on an error), returns `(B, results)`, one result per stage; `kwargs` go to every
+    stage's solver.
+  - `check_case` refuses the old `run.analysis` (not silently ignored); every case in `test/case/` and `block_case`/
+    `slump_case` rewritten; `boundary_preview` returns `(; held, kinds)`, the other conditions (force, traction,
+    temperature, convection, drained) drawn as diamonds on the Boundaries page.
+  - PFEMDraw: a catalog `Field` has a `page` (`options`/`physics`/`boundaries`) and a `section`; the catalog has
+    `sections` (`key`, `label`, `switch`) and `combinations`; `switch_section!`; `show_if` may list several
+    conditions, any of them (`meets`); the catalog's `stage` fields; `Values`' stage edits (like the run settings,
+    not undo steps); option rows shared by three pages (`option_groups`, `OptionGroups.qml`, the row calls moved to
+    `frame_calls`); option rows follow their `show_if` (they were always listed).
+  - Verified: the old analyses run as stages (`dump/workflow/regress.jl old|new|compare`, `-t 1`: every case and
+    each old kind incl. heat, thermal, consolidation): all 11 runs bit-identical (every state array) with equal DR
+    iteration counts; suite 265/265; PFEMDraw's tests; the pages
+    offscreen (`dump/workflow/shots.jl`, `shots/`). Not done: frames tagged with their stage (`Frame` unchanged).
+- **Static or dynamic analysis** (superseded by "Physics and stages" above; asked for, run setting `analysis`): `static`, the load steps (`load!`); `dynamic`, the
   load steps elastic, then `run!` from that state for `t_end` from `Δt = dt` (also the largest), adaptive, `limit =
   :strain`, `β = 0.05`, plastic as `material.behaviour` (the plastic slump's recipe; the user chose starting from the
   static state). `run_case` returns `(B, its)` or `(B, (; load, dynamic))`; `plot_steps` titles and names time steps

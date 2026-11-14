@@ -1,4 +1,4 @@
-export Dynamic, step!, run!, kinetic_energy, internal_force
+export Dynamic, kinetic_energy, internal_force
 
 """
     Dynamic{T2}
@@ -34,9 +34,8 @@ Each node's internal force `fⁱⁿᵗ = ∫ σ ∇ₓN dΩ` in the body's curre
 zero on fixed components: the residual at `Δu = 0` without gravity, with the sign changed.
 """
 function internal_force(B::Body{T2}) where {T2}
-    geo = Geometry(B.mesh)
     r   = zeros(SVector{2,T2}, length(B.mesh.x))
-    residual!(r, B, geo, zero(r), zero(SVector{2,T2}), copy(B.ϵ), copy(B.τ), copy(B.ϵp), copy(B.J))
+    residual!(r, B, Step(B), zero(r))
     return -r
 end
 
@@ -60,9 +59,11 @@ function kinetic_energy(B::Body{T2}) where {T2}
 end
 
 """
-    step!(B, g, Δt; θ₁=0.5, θ₂=0.5, predict=true, admissible=nothing, kwargs...) -> (iterations, accepted, outer)
+    step!(B, g, Δt; admissible=nothing, solver=Solver(), kwargs...) -> (iterations, accepted, outer)
 
-One implicit time step of length `Δt` under gravity `g` (`Dynamic`, `relax!`, `kwargs` passed on): the state accepted,
+One implicit time step of length `Δt` under gravity `g` (`Dynamic`, `relax!`; `θ₁`, `θ₂`, `predict` and the step's
+options `solver`'s, its `step` defaults; the keywords, the step's physics and state, passed on to `relax!`): what a
+dynamic stage's steps call (`run!`); called directly, a unit of the tests. The state accepted,
 the nodes moved by `Δu`, `B.v` updated; `B` unchanged if not accepted. With `predict`, the iteration starts from
 `Δu = vₙΔt` (the step at constant velocity) instead of 0: a starting iterate only, the solution is the same to the
 tolerance; it starts closer than 0 whenever the body moves (a stated choice; Newmark's predictor would add `Δt²aₙ/4`,
@@ -70,8 +71,10 @@ tolerance; it starts closer than 0 whenever the body moves (a stated choice; New
 from it fails before converging (an iterate inverted an element: which iterates do depends on the start; seen on the
 plastic slump) is solved again from 0 before it is refused.
 """
-function step!(B::Body{T2}, g::SVector{2,T2}, Δt::Real; θ₁::Real=0.5, θ₂::Real=0.5, predict::Bool=true,
-               admissible=nothing, kwargs...) where {T2}
+function step!(B::Body{T2}, g::SVector{2,T2}, Δt::Real; admissible=nothing, solver::Solver=Solver(), kwargs...) where {T2}
+    s = solver
+    o = solver_options(s, :step)
+    θ₁, θ₂, predict = o.θ₁, o.θ₂, o.predict
     fₙ  = θ₁ < 1 ? internal_force(B) : SVector{2,T2}[]
     dyn = Dynamic{T2}(T2(Δt), T2(θ₁), T2(θ₂), copy(B.v), fₙ)
     guess = predict ? dyn.v .* T2(Δt) : nothing
@@ -80,9 +83,9 @@ function step!(B::Body{T2}, g::SVector{2,T2}, Δt::Real; θ₁::Real=0.5, θ₂:
     end
     checked = Ref(false)                                     # whether the iteration converged (admissible was asked)
     adm(Δu, geo) = (checked[] = true; admissible === nothing || admissible(Δu, geo))
-    it, ok, outer = relax!(B, g; dynamic=dyn, admissible=adm, guess, kwargs...)
+    it, ok, outer = relax!(B, g; dynamic=dyn, admissible=adm, guess, solver=s, kwargs...)
     if !ok && !checked[] && guess !== nothing                # failed from the predictor: once more from 0
-        it₀, ok, outer = relax!(B, g; dynamic=dyn, admissible=adm, kwargs...)
+        it₀, ok, outer = relax!(B, g; dynamic=dyn, admissible=adm, solver=s, kwargs...)
         it += it₀
     end
     return it, ok, outer
@@ -107,19 +110,36 @@ function strain_increment(geo::Geometry{T2,NN,NQ,L}, e2n::Matrix{Int}, Δu) wher
     return big
 end
 
+# whether a time loop takes another step: more than a millionth of the step `Δt` remains to `t_end`. Summing Δt can land
+# a few rounding errors short of `t_end`; that sliver of a step (~1e-13 Δt) has a near-singular system that DR does
+# not converge (the Darcy flow spent its 1e6 iterations on one in the tests). The time loop's guard (`run!`).
+function time_left(t::T2, t_end, Δt) where {T2}
+    return T2(t_end) - t > T2(1.0e-6) * T2(Δt)
+end
+
 """
-    run!(B; t_end, Δt, θ₁=0.5, θ₂=0.5, G=9.81, tg=0, t=0, adaptive=true, limit=:displacement, β=0.1 (0.02 for :strain),
-         Δt_max=Δt, Δt_min=Δt/1024, tol=1e-6, monitor=SVector{2,Float64}[], remesh_angle=0, α=1.2, smooth=0.2,
-         after=nothing, verbose=true, stall=5, itmax=nothing, kwargs...)
-        -> NamedTuple
+    run!(B, stage; t0=0, after=nothing) -> NamedTuple
 
-Implicit dynamics from time `t` to `t_end` (`step!`, `kwargs` passed on to `relax!`): gravity `G` downwards, ramped
-linearly over `tg` as ElastoPlasm's explicit solver ramps it (`get_spacetime`: `G·t/tg` until `tg`; `tg = 0` applies it
-at once), evaluated at each step's end.
+A stage in time (`solve!` calls it for `analysis = "quasi-static"` or `"dynamic"`): the body `B` advanced over the
+stage's duration `t_end` from its first step `Δt`, the stage's solver's options (`Solver`) with the defaults of the
+kind of step its unknowns call for (`time_kind`, `get_solver_defaults`). One time loop for every physics; each step,
+by the fields solved:
+- the displacement, with the temperature or not (`run`): one implicit time step with the inertia (`step!`, dynamic)
+  or without it (`relax!` over `Δt`, quasi-static: a body heated or cooled, or loaded, slowly, its velocity the step's
+  rate); thermo-mechanical with the temperature (the body's thermal part evaluated on it at each step,
+  `thermal_points`: the porosity follows the volume change, and a remeshed body needs its own), the temperature
+  relaxed with the displacement;
+- the displacement and the pore pressure (`consolidate`, `consolidation_step`): a mixed element's three fields;
+- the temperature alone (`heat`, `heat_step!`), the pore pressure alone (`darcy`, `darcy_step!`), the two together
+  (`thermo_flow`, `thermo_flow_step!`): through the rigid body, its physics evaluated once.
+The load (the mechanics): the gravity `G` of the body's physics and the groups' forces (`node_force`), ramped
+linearly over the stage's `ramp` [s] (0: at once), the forces scaled by its `load` (a `LoadHistory`) instead if it has
+one, the gravity still ramped (Tang et al.'s cyclic test: gravity over 0.1 s, then the cyclic load).
 
-The step size: with `adaptive`, a step whose increment exceeds `β` is refused and halved, as is one the solver does not
-accept (an element inverted, no convergence); after an accepted step with an increment below `β/2`, `Δt` grows by 1.25,
-up to `Δt_max`; below `Δt_min`, an error. Without `adaptive`, `Δt` fixed and a refused step an error. The increment:
+The step size: with `adaptive` (the mechanics' default), a step whose increment exceeds `β` is refused and halved, as
+is one the solver does not accept (an element inverted, no convergence); after an accepted step with an increment
+below `β/2`, `Δt` grows by 1.25, up to `Δt_max`; below `Δt_min`, an error. Without `adaptive`, `Δt` fixed and a
+refused step an error. The increment:
 - `limit = :displacement`: the largest nodal `|Δu|` over the element size `√(2·mean area)` (Wang & Lei 2023: the
   incremental displacement smaller than the element size); `β = 0.1`, a stated choice. It also limits a rigid motion,
   so a body moving at speed `v` gets `Δt ≤ βh/v`, smaller as the mesh is refined;
@@ -127,43 +147,58 @@ up to `Δt_max`; below `Δt_min`, an error. Without `adaptive`, `Δt` fixed and 
   configuration, against which the step is solved); `β = 0.02`, a stated choice. Only the deformation, not a rigid
   translation, is limited; the accuracy in time is then `Δt_max`'s.
 
-The power iteration measuring `λmax` (`solve!`) starts from the previous step's last vector (anew after a remesh).
-A step that does not converge runs to its iteration cap before it is refused: without `itmax`, `stall` times the most
-iterations an accepted step has taken so far, at least 20,000 (a body starting at rest takes a few iterations per step
-at first; 1e6 before the first step), as `load!` does. Both numbers are stated choices. Before, the cap was 1e6: the
-capped plastic slump (`dump/popov/`) once spent over 20 min (300k+ iterations) on one step, where accepted steps took ~30.
+The power iteration measuring `λmax` (`solve!`) starts from the previous step's last vector (anew after a remesh; a
+consolidation's every step). A step that does not converge runs to its iteration cap before it is refused: without
+`itmax`, `stall` times the most iterations an accepted step has taken so far, at least 20,000 (a body starting at rest
+takes a few iterations per step at first; 1e6 before the first step), as `load!` does. Both numbers are stated
+choices. Before, the cap was 1e6: the capped plastic slump (`dump/popov/`) once spent over 20 min (300k+ iterations)
+on one step, where accepted steps took ~30.
 
-`tol` is the DR tolerance of each step (`solve!`'s, 1e-9 for a load step): 1e-6 here, a stated choice, far below the
-time discretisation's error (on the plastic slump, `dump/cost/tol.jl`: 1e-9 → 1e-6 moved the surface by 4e-5 m after
-3 s, against 1e-3 from halving Δt, and cut the iterations by 31%).
+`tol` is the DR tolerance of each step: 1e-6 for the mechanics, a stated choice, far below the time discretisation's
+error (on the plastic slump, `dump/cost/tol.jl`: 1e-9 → 1e-6 moved the surface by 4e-5 m after 3 s, against 1e-3 from
+halving Δt, and cut the iterations by 31%); 1e-9 for the others.
 
-Before each step, a remesh (`remesh!`) when the smallest element angle is below `remesh_angle` degrees (0 = never), as
-`load!`. `after(B, (; step, t))` is called on the initial state and after each step. With `verbose` (the default, as
-`load!`), one line per step (the time reached, `Δt`, iterations, wall time, the largest node speed), per refused step
-and per remesh.
+Before each step of the mechanics, a remesh (`remesh!`) when the smallest element angle is below `remesh_angle`
+degrees (0 = never), as `load!` (not yet with the pore pressure). `after(B, (; step, t))` is called on the initial
+state and after each step, `t` the problem's time (`t0` the stage's start; the stage's own time, from 0, sets its
+steps, its ramp and its load). A progress bar shows the time reached, the step, `Δt`, its DR
+iterations and wall time (`progress`, `show_progress()` by default). With `verbose`, also one line per step (the time
+reached, `Δt`, iterations, wall time, the largest node speed), per refused step and per remesh.
 
-Returns the time series `(; t, Δt, iterations, kinetic, vmax, u)`: time [s], step [s], DR iterations, kinetic energy
-[J/m], the largest node speed [m/s], and the displacement [m] of the vertex nearest each `monitor` point (one vector of
-`SVector{2}` per point, found at the start and again after a remesh).
+Returns the time series `(; t, Δt, iterations, kinetic, vmax, u)`: the problem's time [s], step [s], DR
+iterations, kinetic energy [J/m], the largest node speed [m/s] (both zero when the displacement is not solved), and the
+displacement [m] of the vertex nearest each `monitor` point (one vector of `SVector{2}` per point, found at the start
+and again after a remesh).
 """
-function run!(B::Body{T2}; t_end::Real, Δt::Real, θ₁::Real=0.5, θ₂::Real=0.5, G::Real=9.81, tg::Real=0, t::Real=0,
-              adaptive::Bool=true, limit::Symbol=:displacement, β::Real=(limit === :strain ? 0.02 : 0.1),
-              Δt_max::Real=Δt, Δt_min::Real=Δt / 1024, tol::Real=1.0e-6,
-              monitor=SVector{2,Float64}[], remesh_angle::Real=0, α::Real=1.2, smooth::Real=0.2, after=nothing,
-              verbose::Bool=true, stall::Real=5, itmax=nothing, kwargs...) where {T2}
+function run!(B::Body{T2}, st::Stage; t0::Real=0, after=nothing) where {T2}
+    B.physics isa Physics || throw(ArgumentError("run!: the body has no physics (Body(mesh, P::Physics))"))
+    kind = time_kind(st.unknowns)
+    o    = solver_options(st.solver, kind)
+    t_end, Δt = run_span(o)
+    adaptive, limit, stall, itmax = o.adaptive, o.limit, o.stall, o.itmax
+    β      = something(o.β, limit === :strain ? 0.02 : 0.1)
+    Δt_max = something(o.Δt_max, Δt)
+    Δt_min = something(o.Δt_min, Δt / 1024)
+    monitor, remesh_angle, α, smooth, verbose, progress = o.monitor, o.remesh_angle, o.α, o.smooth, o.verbose, o.progress
+    moves  = :u ∈ st.unknowns
     limit ∈ (:displacement, :strain) || throw(ArgumentError("run!: limit is :displacement or :strain, not :$limit"))
+    remesh_angle > 0 && kind !== :run &&
+        throw(ArgumentError("run!: remeshing a $(physics_name(st.unknowns.names)) stage: not yet"))
     remesh_angle > 0 && !all(isfinite, B.spacing) &&
         throw(ArgumentError("run!: remeshing needs the particles' spacing (a body from case_body)"))
+    advance! = time_step(Val(kind), B, st, o)
     nearest(p) = argmin([norm(B.mesh.x[i] - p) for i ∈ 1:B.mesh.nv])
+    kinetic()  = moves ? kinetic_energy(B) : zero(T2)
+    fastest()  = moves ? maximum(norm, B.v; init=zero(T2)) : zero(T2)
     mon  = [nearest(p) for p ∈ monitor]
     pos  = [B.mesh.x[i] for i ∈ mon]                         # the monitored vertices' positions, to find them again
-    out  = (; t=T2[t], Δt=T2[], iterations=Int[], kinetic=T2[kinetic_energy(B)],
-              vmax=T2[maximum(norm, B.v; init=zero(T2))], u=[[B.u[i]] for i ∈ mon])
-    t, dt = T2(t), T2(Δt)
+    out  = (; t=T2[t0], Δt=T2[], iterations=Int[], kinetic=T2[kinetic()], vmax=T2[fastest()], u=[[B.u[i]] for i ∈ mon])
+    t, dt = zero(T2), T2(Δt)
     hsize() = sqrt(2 * sum(Geometry(B.mesh).dΩ) / size(B.mesh.e2n, 2))
     λv   = power_start(SVector{2,T2}, length(B.mesh.x))     # the power iteration's start, kept between steps
-    isnothing(after) || after(B, (; step=0, t))
-    while t < t_end - eps(T2) * max(one(T2), abs(t_end))
+    isnothing(after) || after(B, (; step=0, t=t0 + t))
+    bar  = progress_bar("run!", progress)
+    while time_left(t, t_end, Δt)
         if remesh_angle > 0 && min_angle(B.mesh) < remesh_angle
             remesh!(B; α, smooth)
             verbose && @info "run!: remeshed at t = $(round(t, sigdigits=4)) s: $(B.mesh.nv) particles, $(size(B.mesh.e2n, 2)) elements"
@@ -174,8 +209,7 @@ function run!(B::Body{T2}; t_end::Real, Δt::Real, θ₁::Real=0.5, θ₂::Real=
         end
         dt  = min(dt, T2(t_end) - t)
         tn  = t + dt
-        g   = SVector(zero(T2), -T2(G) * (tg > 0 ? min(tn / T2(tg), one(T2)) : one(T2)))
-        h   = hsize()
+        h   = moves ? hsize() : zero(T2)
         big = Ref(zero(T2))
         function ok_size(Δu, geo)
             big[] = limit === :strain ? something(strain_increment(geo, B.mesh.e2n, Δu), T2(Inf)) : maximum(norm, Δu) / h
@@ -183,27 +217,86 @@ function run!(B::Body{T2}; t_end::Real, Δt::Real, θ₁::Real=0.5, θ₂::Real=
         end
         wall   = time()
         cap    = something(itmax, isempty(out.iterations) ? 1_000_000 : max(20_000, ceil(Int, stall * maximum(out.iterations))))
-        F      = node_force(B)                               # the groups' forces, at their full value
-        it, ok = step!(B, g, dt; θ₁, θ₂, admissible=ok_size, λstart=λv, tol, itmax=cap,
-                       force=any(!iszero, F) ? F : nothing, kwargs...)
+        it, ok, what = advance!(t, dt, cap, ok_size, λv)
         wall   = time() - wall
         if !ok
-            adaptive || error("run!: step at t = $tn not accepted with Δt = $dt (fixed)")
+            adaptive || error("run!: the step to t = $tn s not accepted with Δt = $dt s, fixed (an element inverted, " *
+                              "or $cap iterations)")
             dt /= 2
             dt < Δt_min && error("run!: Δt below Δt_min = $Δt_min at t = $t")
             verbose && @info "run!: step to t = $(round(tn, sigdigits=4)) s refused ($it iterations, $(round(wall, digits=1)) s); Δt → $(round(dt, sigdigits=3)) s"
             continue
         end
         t = tn
-        push!(out.t, t); push!(out.Δt, dt); push!(out.iterations, it)
-        push!(out.kinetic, kinetic_energy(B)); push!(out.vmax, maximum(norm, B.v; init=zero(T2)))
+        push!(out.t, t0 + t); push!(out.Δt, dt); push!(out.iterations, it)
+        push!(out.kinetic, kinetic()); push!(out.vmax, fastest())
         for (k, i) ∈ enumerate(mon)
             push!(out.u[k], B.u[i]); pos[k] = B.mesh.x[i]
         end
         verbose && @info "run!: step $(length(out.Δt)) to t = $(round(t, sigdigits=4)) of $(t_end) s, Δt = $(round(dt, sigdigits=3)) s: " *
                          "$it iterations, $(round(wall, digits=1)) s, vmax = $(round(out.vmax[end], sigdigits=3)) m/s"
-        isnothing(after) || after(B, (; step=length(out.Δt), t))
+        progress!(bar, t / T2(t_end), ["iteration" => what, "step" => length(out.Δt),
+                                       "t" => "$(round(t, sigdigits=4)) s", "Δt" => "$(round(dt, sigdigits=3)) s",
+                                       "time" => "$(round(wall, digits=1)) s"])
+        isnothing(after) || after(B, (; step=length(out.Δt), t=t0 + t))
         adaptive && big[] < β / 2 && (dt = min(dt * T2(1.25), T2(Δt_max)))
     end
+    progress_done!(bar)
     return out
+end
+
+"""
+    time_kind(unknowns) -> Symbol
+
+The kind of step a stage in time takes, by the fields it solves: `:run` (the displacement, with the temperature or
+not), `:consolidate` (with the pore pressure), `:heat`, `:darcy`, `:thermo_flow` (through the rigid body); the key of
+its defaults in `get_solver_defaults()` and of its step (`time_step`).
+"""
+function time_kind(U::Unknowns)
+    n = U.names
+    n ∈ ((:u,), (:u, :T)) && return :run
+    n == (:u, :pw) && return :consolidate
+    n == (:T,) && return :heat
+    n == (:pw,) && return :darcy
+    n == (:T, :pw) && return :thermo_flow
+    throw(ArgumentError("run!: a stage of a $(physics_name(n)) problem: not yet"))
+end
+
+# the gravity's factor at the time `t` of a stage (its `ramp`), and the groups' forces' (its `load`, else the gravity's)
+function ramp_factor(st::Stage, t::T2) where {T2}
+    return st.ramp > 0 ? min(t / T2(st.ramp), one(T2)) : one(T2)
+end
+function load_factor(st::Stage, t::T2) where {T2}
+    return st.load === nothing ? ramp_factor(st, t) : T2(st.load(t))
+end
+# the held pore pressures' and heads' factor (`hydraulic_points`' `f`): the stage's load, else 1 (held as given)
+function water_factor(st::Stage, t)
+    return st.load === nothing ? 1 : st.load(t)
+end
+# whether the hydraulic part's held values change within a stage (a load over time, a seepage face): its points then
+# evaluated at each step of a rigid body's stage, else once
+function water_varies(P, st::Stage)
+    P.hydraulic === nothing && return false
+    return st.load !== nothing || any(g -> g.kind == "seepage", P.hydraulic.groups)
+end
+
+# a step of the displacement, with the temperature or not, over `dt` from `t`: `step!` (dynamic) or `relax!`
+# (quasi-static), what `run!` advances by (`time_step` returns the function `(t, dt, cap, admissible, λv) -> (it, ok,
+# progress text)`)
+function time_step(::Val{:run}, B::Body{T2}, st::Stage, o) where {T2}
+    P       = B.physics
+    inertia = st.solver.analysis == "dynamic"
+    thermal = :T ∈ st.unknowns
+    return function (t, dt, cap, admissible, λv)
+        tn = t + dt
+        g  = SVector(zero(T2), -T2(P.G) * ramp_factor(st, tn))
+        F  = node_force(B)                                   # the groups' forces, at their full value
+        fl = load_factor(st, tn)
+        force = any(!iszero, F) ? (isone(fl) ? F : fl .* F) : nothing
+        th = thermal ? thermal_points(P, B) : nothing
+        sk = with(st.solver; tol=o.tol, itmax=cap)
+        it, ok = inertia ? step!(B, g, dt; solver=sk, admissible, λstart=λv, force, thermal=th, plastic=st.plastic) :
+                           relax!(B, g; solver=sk, admissible, λstart=λv, force, thermal=th, Δt=dt, plastic=st.plastic)
+        return it, ok, "relax $it"
+    end
 end

@@ -1,0 +1,59 @@
+# Moved from dump/th/th_check.jl (audit FX.1): references in ref/, outputs in out/ (git-ignored).
+mkpath(joinpath(@__DIR__, "out"))
+# The thermo-hydraulic step's exact checks (a stage solving T and pw): (a) no ice, no flow: the temperature as the heat
+# alone gives it;
+# (b) unfrozen soil, uniform flow from a held inlet pressure: pw linear, q = K Δp/(ρw g₀ L), and a heated inlet's front
+# advected and diffused, against Ogata & Banks's (1961) solution of 1D advection–diffusion, first order in Δt.
+# julia -t 4 --project=.. th_check.jl
+using PFEMlasm, StaticArrays, SpecialFunctions, CairoMakie
+include(joinpath(@__DIR__, "..", "..", "common", "results.jl"))
+include(joinpath(@__DIR__, "..", "..", "..", "stage.jl"))
+d = @__DIR__
+L, H = 1.0, 0.05
+n, Cs, κs, K = 0.37, 2650 * 835.0, 9.0, 7.11e-4
+mk(nx) = TriMesh(rectangle_triangles((L, H), (nx, 1))...; element=T3Element())
+# (a)
+m  = mk(40)
+th = Thermal(; n, Cs, κs, groups=[Group(Block([0.0, -1e3], [0.0, 1e3]), "temperature"; T=1.0)])
+Ba = Body(m, Physics(; G=0.0, thermal=th))                                      # rigid, a horizontal strip
+Bb = Body(m, Physics(; G=0.0, thermal=th, hydraulic=Hydraulic(; n, k=K, Kw=1e8)))
+solve_stage!(Ba, (:T,), "quasi-static"; t_end=2e4, Δt=1e3)
+solve_stage!(Bb, (:T, :pw), "quasi-static"; t_end=2e4, Δt=1e3)
+Ta, Tb = Ba.T, Bb.T
+println("(a) no flow: max |T(T + H) − T(T)| = ", maximum(abs.(Ta .- Tb)), " K")
+record_result(d, "th_check"; no_flow=maximum(abs.(Ta .- Tb)))
+# (b) the inlet at 2648.7 Pa (9 % over 3 m, Interfrost's Case 3 gradient, here over L): q = K Δp/(ρw g₀ L)
+p1  = 2648.7
+q   = K * p1 / (1000 * 9.81 * L)
+Cm  = (1 - n) * Cs + n * 1000 * 4200.0
+κm  = (1 - n) * κs + n * 0.6
+u, D = 1000 * 4200.0 * q / Cm, κm / Cm
+ob(x, t) = (erfc((x - u * t) / (2sqrt(D * t))) + exp(u * x / D) * erfc((x + u * t) / (2sqrt(D * t)))) / 2
+tend = 0.4 * L / u
+println("(b) q = $(round(q, sigdigits=4)) m/s, front speed $(round(u, sigdigits=4)) m/s, Péclet uL/D = $(round(u * L / D, sigdigits=3)), t = $(round(tend)) s")
+fig = Figure(; size=(1200, 450))
+ax  = Axis(fig[1, 1]; xlabel="x [m]", ylabel="T [K]", title="(b) advected front: Ogata–Banks (line), T + H (points)")
+axe = Axis(fig[1, 2]; xlabel="Δt [s]", ylabel="max |T − exact| [K]", xscale=log10, yscale=log10, title="(b) error against Δt (nx = 400)")
+xs = range(0, L, 300)
+lines!(ax, xs, ob.(xs, tend); color=:black)
+dts, errs = Float64[], Float64[]
+for (nx, nt) ∈ ((400, 50), (400, 100), (400, 200), (400, 400))
+    m  = mk(nx)
+    th = Thermal(; n, Cs, κs, cl=4200.0, groups=[Group(Block([0.0, -1e3], [0.0, 1e3]), "temperature"; T=1.0)])
+    hy = Hydraulic(; n, k=K, Kw=1e8, groups=[Group(Block([L, -1e3], [L, 1e3]), "drained"), Group(Block([0.0, -1e3], [0.0, 1e3]), "pressure"; p=p1)])
+    B  = Body(m, Physics(; G=0.0, thermal=th, hydraulic=hy))
+    its = solve_stage!(B, (:T, :pw), "quasi-static"; t_end=tend, Δt=tend / nt).iterations
+    T, pw = B.T, B.pw
+    x = getindex.(m.x[1:m.nv], 1)
+    ep = maximum(abs.(pw .- p1 .* (1 .- x ./ L)))
+    e  = maximum(abs.(T .- ob.(x, tend)))
+    push!(dts, tend / nt); push!(errs, e)
+    println("nx = $nx, $nt steps: max |pw − linear| = $(round(ep, sigdigits=3)) Pa, max |T − exact| = $(round(e, sigdigits=3)) K, DR its/step ≈ $(round(Int, sum(its) / length(its)))")
+    nt == 400 && record_result(d, "th_check"; ogata_banks=e, pw_linear=ep / p1)
+    nt == 400 && scatter!(ax, x[1:4:end], T[1:4:end]; markersize=5)
+end
+record_result(d, "th_check"; dt_order=log2(errs[1] / errs[end]) / 3)
+scatterlines!(axe, dts, errs); lines!(axe, dts, errs[1] .* dts ./ dts[1]; color=:gray, linestyle=:dash, label="first order")
+axislegend(axe; position=:lt)
+save(joinpath(d, "out", "th_check.png"), fig)
+println("saved th_check.png")

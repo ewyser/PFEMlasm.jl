@@ -40,6 +40,11 @@ function frame_calls()
         show_points = act((e, on) -> e.points = Bool(on)),
         load       = act((e, url) -> load!(e, localpath(url))),
         cancel     = act(cancel!),
+        # PFEM: an option row's, on whichever page shows it (Options, Physics, Boundaries)
+        set_option  = act((e, k, j) -> set_option!(e.values, k, julia_index(j))),
+        type_option = act((e, k, text) -> type_option!(e.values, k, text)),
+        tick_option = act((e, k, on) -> tick_option!(e.values, k, Bool(on))),
+        tick_value  = act((e, k, i, on) -> tick_value!(e.values, k, julia_index(i), Bool(on))),
     )
 end
 """

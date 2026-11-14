@@ -11,7 +11,7 @@ function welcome_log(; io::IO=stdout)
     bar(c) = printstyled(io, c; color=:green, bold=true)
     bar("┌ Welcome to PFEMlasm v$(pkgversion(@__MODULE__))\n")
     lines = ["New comer ? Try slumping out",
-             "  case = draw_case(slump_case())    # look, edit; Create… picks a folder (plastic: dynamic)",
+             "  case = draw_case(slump_case())    # look, edit; Create… picks a folder (plastic: static, then dynamic)",
              "  B, r = run_case(case)             # its frames recorded there, frames.jld2",
              "  using GLMakie                     # the video window's",
              "  video_window(joinpath(case.layout.folder, \"frames.jld2\"))   # fields, ranges, extent; Save video"]

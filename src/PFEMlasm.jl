@@ -15,6 +15,7 @@ import PFEMDraw
 import PFEMDraw: Layout, Settings, Case, Zone, Polygon, Block, Ball, Spot, save_case, load_case
 import Random
 import JLD2: jldopen
+import ProgressMeter
 
 # constitutive layer, in dependency order
 for f ∈ ["models.jl", "tensor.jl", "elasticity.jl", "laws.jl", "drucker_prager.jl", "capped_drucker_prager.jl", "von_mises.jl", "steps.jl"]
@@ -23,15 +24,23 @@ end
 export drucker_prager, von_mises
 
 # finite elements: FEMTools' reference elements, then the mesh and its geometry
-for f ∈ ["elements.jl", "shape_functions.jl", "integration_points.jl", "triangles.jl", "mesh.jl", "geometry.jl"]
+for f ∈ ["elements.jl", "shape_functions.jl", "integration_points.jl", "triangles.jl", "mesh.jl", "geometry.jl", "p1.jl"]
     include(joinpath(@__DIR__, "fem", f))
 end
 export LinearElement, QuadraticElement, ReferenceElement, ShapeFunctions, IntegrationPoints
 
+# the domain's sides, as data (a body's fixity)
+include(joinpath(@__DIR__, "physics", "sides.jl"))
+
 # solver
-for f ∈ ["dyrel.jl", "static.jl", "dynamic.jl", "hydro.jl"]
+for f ∈ ["progress.jl", "solver.jl", "dyrel.jl", "retention.jl", "unknowns.jl", "stage.jl", "static.jl", "dynamic.jl", "hydro.jl", "thermal.jl", "thermohydro.jl"]
     include(joinpath(@__DIR__, "solver", f))
 end
+
+# the physics, described as data (parts by field, couplings), evaluated on a body's mesh
+include(joinpath(@__DIR__, "physics", "physics.jl"))
+include(joinpath(@__DIR__, "physics", "discretization.jl"))   # how a body is meshed, as data
+include(joinpath(@__DIR__, "solver", "problem.jl"))           # a body and its stages, solved
 
 # PFEM: the particles remeshed
 include(joinpath(@__DIR__, "pfem", "remesh.jl"))

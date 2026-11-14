@@ -28,7 +28,8 @@ offers; `ids` maps each zone's name to its id in the window's geometry; `groups`
 - `defaults::Dict{String,Any}`: the settings' own defaults of the zone values, over the catalog's.
 - `sides::Dict{String,String}`: a boundary kind per side.
 - `options::Dict{String,Any}`: the options ticked, nested by the parts of their keys.
-- `run::Dict{String,Any}`: the run settings, by key.
+- `run::Dict{String,Any}`: the run settings, by key; with the catalog's stage fields (PFEM), the stages under
+  `"stage"`, a vector of each stage's values by key (a value not set: the field's default).
 - `section::String`: the options page shown.
 - `groups::Vector{Zone}`: the groups of nodes picked (PFEM), each a name and the shape picked.
 - `kinds::Dict{String,String}`: each group's kind, by name.
@@ -54,7 +55,7 @@ end
 function Values(s::Settings, catalog, ids::AbstractDict; groups=Zone[], status::Base.RefValue{String}=Ref(""))
     catalog = Catalog(catalog)                               # a Catalog, or a Dict shaped like its TOML
     sides = isempty(catalog.boundary) ? copy(s.sides) : merge(Dict(side => catalog.side for side ∈ side_names(2)), s.sides)
-    run   = merge(Dict{String,Any}(f.key => f.default for f ∈ catalog.run if !isnothing(f.default)), s.run)
+    run   = merge(Dict{String,Any}(f.key => f.default for f ∈ catalog.run if !isnothing(f.default)), deepcopy(s.run))
     zones = Dict{Int,Dict{String,Any}}(ids[name] => copy(v) for (name, v) ∈ s.zones)
     secs  = sections(catalog)
     return Values(; catalog, zones, defaults=copy(s.defaults), sides, options=deepcopy(s.options), run,
@@ -156,7 +157,7 @@ end
 
 # whether a group's value is shown: its field's `show_if` lists the group's kind under "kind" (or nothing)
 function group_field_shown(v::Values, f::Field, kind)
-    return all(((k, vs),) -> k == "kind" ? kind ∈ vs : current(v, k) ∈ vs, f.show_if)
+    return meets(f, k -> k == "kind" ? kind : current(v, k))
 end
 
 # the zone values' defaults: the catalog's, the settings' own over them
@@ -213,8 +214,10 @@ function current(v::Values, key)
     isnothing(i) && return get(v.run, key, nothing)
     return something(getoption(v.options, key_path(key)...), Some(v.catalog.options[i].default))
 end
-# whether a field is shown: each of its `show_if` keys has one of the listed values
-shown(v::Values, f::Field) = all(((k, vs),) -> current(v, k) ∈ vs, f.show_if)
+# whether a field is shown: one of its `show_if` conditions holds (each of its keys has one of the listed values)
+function shown(v::Values, f::Field)
+    return meets(f, k -> current(v, k))
+end
 
 # pick value j of a drop-down row (ticks it)
 function set_option!(v::Values, key, j)
@@ -258,6 +261,54 @@ function set_run!(v::Values, key, text)
 end
 function pick_run!(v::Values, key, j)
     v.run[key] = field(v.catalog.run, key).values[Int(j)]
+    return v
+end
+
+# ---- PFEM: the run's stages (the Workflow page), each a Dict of its values; like the run settings, not undo steps
+
+"The run's stages: each stage's values, by key (none: an empty vector)."
+stages(v::Values) = get(v.run, "stage", Dict{String,Any}[])
+# a value of stage `st`: its own, else its field's default
+stage_value(st, f::Field) = get(st, f.key, f.default)
+"Whether stage `st`'s field `f` is shown: one of its conditions holds, the stage's own values read before the options."
+function stage_shown(v::Values, st, f::Field)
+    return meets(f, k -> (i = findfirst(g -> g.key == k, v.catalog.stage); isnothing(i) ? current(v, k) : stage_value(st, v.catalog.stage[i])))
+end
+"Add a stage at the end, its drop-downs at their defaults."
+function add_stage!(v::Values)
+    st = Dict{String,Any}(f.key => f.default for f ∈ v.catalog.stage if f.kind == :menu && !isnothing(f.default))
+    v.run["stage"] = [stages(v); st]
+    return v
+end
+"Remove stage `i`."
+function remove_stage!(v::Values, i::Integer)
+    1 ≤ i ≤ length(stages(v)) || return v
+    v.run["stage"] = [st for (k, st) ∈ enumerate(stages(v)) if k != i]
+    return v
+end
+"Move stage `i` by `d` places (−1 up, 1 down), within the list."
+function move_stage!(v::Values, i::Integer, d::Integer)
+    s = copy(stages(v))
+    j = i + d
+    (1 ≤ i ≤ length(s) && 1 ≤ j ≤ length(s)) || return v
+    s[i], s[j] = s[j], s[i]
+    v.run["stage"] = s
+    return v
+end
+"Type `text` into stage `i`'s field `key`; an invalid text is ignored, a blank one restores the default."
+function set_stage!(v::Values, i::Integer, key, text)
+    1 ≤ i ≤ length(stages(v)) || return v
+    f = field(v.catalog.stage, key)
+    st = stages(v)[i]
+    isempty(strip(text)) && (delete!(st, f.key); return v)
+    x = try field_value(f, strip(text)) catch; return v end
+    st[f.key] = x
+    return v
+end
+"Pick value `j` of stage `i`'s drop-down `key`."
+function pick_stage!(v::Values, i::Integer, key, j)
+    1 ≤ i ≤ length(stages(v)) || return v
+    stages(v)[i][key] = field(v.catalog.stage, key).values[Int(j)]
     return v
 end
 
@@ -307,7 +358,7 @@ options and the run settings.
 function current_settings(v::Values, regions, D)
     zones = Dict(rg.name => copy(zone_values(v, rg.id)) for rg ∈ regions)
     return Settings(; zones=filter(((_, x),) -> !isempty(x), zones), defaults=zone_defaults(v),
-                      sides=filter(((s, _),) -> s ∈ side_names(D), v.sides), options=deepcopy(v.options), run=copy(v.run),
+                      sides=filter(((s, _),) -> s ∈ side_names(D), v.sides), options=deepcopy(v.options), run=deepcopy(v.run),
                       groups=filter(((g, _),) -> any(z -> z.name == g, v.groups), v.kinds),
                       group_values=filter(((g, x),) -> !isempty(x) && any(z -> z.name == g, v.groups), v.gvalues))
 end

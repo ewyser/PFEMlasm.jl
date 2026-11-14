@@ -1,0 +1,5 @@
+# Yu et al. (2024) Fig 10, their MPM curves (solid blue), read off page 19 at 300 dpi (axes calibrated as dump/thermal/digitize_fig10.py): the time [s] the global minimum temperature crosses 1, 2 °C and the liquid volume crosses 1.100, 1.105, 1.109 m³
+gradient,t_Tmin_1C,t_Tmin_2C,t_V_1.100,t_V_1.105,t_V_1.109
+0.09,38750,39142,25830,31251,36476
+0.03,64744,67095,41831,51497,61163
+0.00,131230,157876,66417,90814,117722

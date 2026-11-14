@@ -1,0 +1,82 @@
+# Yu et al. (2024, NAG) §5.3.1, the thaw slump (Harris et al.'s centrifuge Test 6), thermo-mechanical without pore
+# water: a 0.7 m layer, its surface (0, 2.5) → (0.5, 2.5) → (6.5, 0.75) → (7, 0.75) m read off Figs 19-20, on a fixed
+# base; the surface held at 283.15 K, 263.15 K at first; 10 g; E = 20 MPa, ν = 0.3, DP c' = 2 kPa, φ' = 20°, ice cementation
+# Δc_max = 200 kPa, Δφ_max = 15°, η_c = 0.05; conductivities ×86,400 (their scaling: 1 s is a day). Gravity in elastic
+# load steps, then 20 s of implicit dynamics (dump/thermal/slump.jl, Fig 20). SI, angles in radians.
+
+[domain]
+L = [7.0, 2.6]
+nel = [70, 26]
+ni = 1
+
+[[group]]
+name = "surface"
+shape = "polygon"
+vertices = [[-0.02, 2.52], [0.5, 2.52], [6.5, 0.77], [7.02, 0.77], [7.02, 0.73], [6.5, 0.73], [0.5, 2.48], [-0.02, 2.48]]
+[[group]]
+name = "base"
+shape = "polygon"
+vertices = [[-0.02, 1.82], [0.5, 1.82], [6.5, 0.07000000000000005], [7.02, 0.07000000000000005], [7.02, 0.030000000000000044], [6.5, 0.030000000000000044], [0.5, 1.78], [-0.02, 1.78]]
+
+[settings.group_values.surface]
+T = 283.15
+
+[settings.groups]
+base = "fixed"
+surface = "temperature"
+
+[settings.options.material]
+behaviour = "plastic"
+model = "DP"
+
+[settings.options.mesh]
+element = "T6straight"
+h = 0.1
+remesh = 20.0
+sizing = "h"
+
+[settings.options.plot]
+status = "off"
+
+[settings.options.thermal]
+kappa_c = 190080.00000000003
+kappa_l = 51840.0
+lambda = 0.4
+sfcc = "vanGenuchten"
+status = "on"
+
+[settings.run]
+G = 98.1
+
+    [[settings.run.stage]]
+    analysis = "static"
+    elastic = true
+    lstps = 10
+    [[settings.run.stage]]
+    analysis = "dynamic"
+    dt = 0.05
+    t_end = 20.0
+
+[settings.sides]
+left = "roller"
+right = "roller"
+
+[settings.zones.soil]
+E = 2.0e7
+T0 = 263.15
+c0 = 2000.0
+cs = 837.0
+dc_max = 200000.0
+dphi_max = 0.2617993877991494
+eta_c = 0.05
+kappa_s = 86400.0
+n0 = 0.4
+nu = 0.3
+phi = 0.3490658503988659
+rho0 = 1990.0
+rho_s = 2650.0
+
+[[zone]]
+name = "soil"
+shape = "polygon"
+vertices = [[0.0, 2.5], [0.5, 2.5], [6.5, 0.75], [7.0, 0.75], [7.0, 0.050000000000000044], [6.5, 0.050000000000000044], [0.5, 1.8], [0.0, 1.8]]

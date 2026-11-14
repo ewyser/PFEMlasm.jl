@@ -1,2 +1,4 @@
 dump/
 docs/report/*/build/
+test/validation/**/out/
+test/figures/

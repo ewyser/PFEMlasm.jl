@@ -1,0 +1,17 @@
+# Tang et al. (2025) Fig 19 ("This study", green), read off a 300 dpi render (±0.3 kPa): point, t [s], pore pressure [kPa]
+# P1 is the base point (1, 0) and P2 mid-height (1, 1): Fig 15 labels them the other way, but the higher curve must be
+# the base's
+P1,0.05,10.5
+P1,0.10,21.0
+P1,0.20,24.6
+P1,0.26,25.6
+P1,0.30,25.3
+P1,0.40,21.9
+P1,0.50,17.2
+P2,0.05,4.0
+P2,0.10,8.9
+P2,0.20,11.4
+P2,0.28,12.5
+P2,0.30,12.4
+P2,0.40,10.4
+P2,0.50,7.0

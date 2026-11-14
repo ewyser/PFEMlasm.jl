@@ -8,7 +8,8 @@ the quadrature points (`NQ × elements`, SI), `name` what it is, `unit` and `sca
 `unit`), `colormap` Makie's, `centred` whether its colour range is symmetric about zero (a signed quantity). As ElastoPlasm's `quantities()`, the one table of the plots, `quadrature_field` and the
 window's quantities (`video_window`).
 - `p`: the Cauchy pressure, positive in compression; `σxx`, `σzz`, `σxz`: the Cauchy stress;
-- `ϵp`: the equivalent plastic strain; `J`: `det F`;
+- `ϵp`: the equivalent plastic strain; `J`: `det F`; `T`: the temperature, `pw`: the pore pressure (positive in
+  compression), both linear in each element from the vertices, at the points;
 - `u`, `ux`, `uz`: the displacement, its magnitude and components (the nodes' interpolated to the points).
 """
 function get_quantities()
@@ -18,6 +19,8 @@ function get_quantities()
               σxz = (; data=B -> stress(B, 1, 2), name="shear stress σxz", unit="kPa", scale=1.0e-3, colormap=:balance, centred=true),
               ϵp  = (; data=B -> copy(B.ϵp), name="plastic strain ϵp", unit="-", scale=1.0, colormap=:inferno, centred=false),
               J   = (; data=B -> copy(B.J), name="volume ratio J", unit="-", scale=1.0, colormap=:viridis, centred=false),
+              T   = (; data=B -> p1_at_points(B, B.T), name="temperature", unit="K", scale=1.0, colormap=:thermal, centred=false),
+              pw  = (; data=B -> p1_at_points(B, B.pw), name="pore pressure pw", unit="kPa", scale=1.0e-3, colormap=:Blues, centred=false),
               u   = (; data=B -> norm.(displacement(B)), name="displacement", unit="m", scale=1.0, colormap=:viridis, centred=false),
               ux  = (; data=B -> getindex.(displacement(B), 1), name="horizontal displacement", unit="m", scale=1.0, colormap=:balance, centred=true),
               uz  = (; data=B -> getindex.(displacement(B), 2), name="vertical displacement", unit="m", scale=1.0, colormap=:balance, centred=true))
@@ -26,6 +29,11 @@ end
 # a component of the Cauchy stress at the quadrature points
 function stress(B, a::Int, b::Int)
     return [get_tensor(B.τ[i], Val(2))[a, b] / B.J[i] for i ∈ CartesianIndices(B.τ)]
+end
+# a vertex field (the temperature, the pore pressure) at the quadrature points, linear in each element (`point_value`)
+function p1_at_points(B, x)
+    geo = Geometry(B.mesh)
+    return [point_value(x, B.mesh.e2n, geo, e, q) for q ∈ axes(B.J, 1), e ∈ axes(B.J, 2)]
 end
 # the nodes' total displacement interpolated to the quadrature points
 function displacement(B)
@@ -38,7 +46,7 @@ end
     quadrature_field(B, name) -> Matrix{T2}
 
 A quantity of `get_quantities()` at the quadrature points, `NQ × elements`, in SI: `:p`, `:σxx`, `:σzz`, `:σxz`, `:ϵp`,
-`:J`, `:u`, `:ux`, `:uz`.
+`:J`, `:T`, `:u`, `:ux`, `:uz`.
 """
 function quadrature_field(B::Union{Body,Frame}, name::Symbol)
     q = get_quantities()
@@ -208,8 +216,8 @@ function plot_fields end
 """
     plot_steps(what=[:p, :ϵp]; folder=nothing, show=true) -> Function
 
-What `load!(B; after)` calls after each accepted load step, as ElastoPlasm plots at its checkpoints, or `run!(B; after)`
-after each time step: the quantities `what` (`get_quantities`) on the deformed mesh (`plot_fields`), titled with the
+What a `Problem`'s `after` is to plot after each accepted load step (`load!`), as ElastoPlasm plots at its
+checkpoints, or after each time step (`run!`): the quantities `what` (`get_quantities`) on the deformed mesh (`plot_fields`), titled with the
 step and the gravity or the time reached, shown (`show`, in the plot pane or window of the Makie backend) and saved as
 `<folder>/step_<k>.png` (a load step) or `<folder>/time_<k>.png` (a time step) (with a `folder`).
 Needs a Makie backend loaded (`using CairoMakie` or `GLMakie`); `run_case` uses it when the case's `plot.status` is on.
@@ -217,7 +225,7 @@ Needs a Makie backend loaded (`using CairoMakie` or `GLMakie`); `run_case` uses 
 # Examples
 ```julia
 using PFEMlasm, CairoMakie
-load!(B; G=10.0, lstps=10, after=plot_steps([:p, :ϵp]; folder="run"))
+solve!(Problem(B, [Stage((:u,), Solver(; analysis="static", lstps=10))]; after=plot_steps([:p, :ϵp]; folder="run")))
 ```
 """
 function plot_steps end

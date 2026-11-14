@@ -79,7 +79,7 @@ takes the mean of its edge's):
    longer than `lmax·h`, and the triangulation redone;
 5. new edge and bubble nodes (`TriMesh`), the fixed components from their positions (`B.fixity`) and the particles'
    groups (`B.member`, which follow the particles as the spacing does: an added one belongs to the groups both its edge's ends
-   are; `node_fixed`), and the
+   are; `node_fixed`) and temperatures (`B.T`: an added one its edge's ends' mean), and the
    quadrature-point state carried over.
 
 Steps 2 to 4 keep the particles' spacing near `h` as the body deforms: without them, Delaunay on the §4.3 block's
@@ -114,15 +114,36 @@ and take no part until a later remesh includes them.
 function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5, lmax::Real=1.5)
     T2   = eltype(eltype(B.mesh.x))
     old  = B.mesh
-    nv   = old.nv
     geo  = Geometry(old)
-    NQ   = size(geo.dΩ, 1)
-    neo  = size(old.e2n, 2)
-    # the old mesh: elements by vertex set, edge nodes by vertex pair, elements around each vertex
-    byset = Dict{NTuple{3,Int},Int}()
-    edge  = Dict{Tuple{Int,Int},Int}()
-    around = [Int[] for _ ∈ 1:nv]
-    for e ∈ 1:neo
+    ix   = old_mesh_index(old)
+    fits = Vector{Tuple{SMatrix{3,17,T2,51},SVector{2,T2}}}(undef, size(old.e2n, 2))   # 3 × 17 coefficients about
+    Threads.@threads for e ∈ axes(old.e2n, 2)                                            # the element's centroid
+        fits[e] = p1_fit(geo, e, state_fields(B, geo, e))
+    end
+    P, ids = resample_particles(B, h; smooth, rmin, lmax)   # steps 1–3
+    tri    = retriangulate!(P, ids, α, lmax)                # step 4
+    mesh, same = new_mesh(old, P.x, tri, ids, ix)           # step 5: the nodes
+    ϵ, τ, ϵp, J, ρ₀, cmp = map_state(B, geo, fits, mesh, same, ids, ix.around)
+    u = zeros(SVector{2,T2}, length(mesh.x))
+    u[1:mesh.nv] .= P.u
+    v = remesh_velocity(B, old, mesh, ids, ix.around)
+    B.mesh, B.ϵ, B.τ, B.ϵp, B.J, B.ρ₀, B.cmp = mesh, ϵ, τ, ϵp, J, ρ₀, cmp
+    B.fixed  = node_fixed(mesh, B.fixity, P.member, B.held; force=B.force)
+    B.member = P.member
+    B.T      = P.T
+    B.u     = u
+    B.v     = [v[n] .* .!B.fixed[n] for n ∈ eachindex(v)]
+    B.spacing = P.h
+    B.pw      = P.pw
+    return B
+end
+
+# the old mesh's indexes: its elements by vertex set, its edge nodes by vertex pair, the elements around each vertex
+function old_mesh_index(old::TriMesh)
+    byset  = Dict{NTuple{3,Int},Int}()
+    edge   = Dict{Tuple{Int,Int},Int}()
+    around = [Int[] for _ ∈ 1:old.nv]
+    for e ∈ axes(old.e2n, 2)
         a, b, c = old.e2n[1, e], old.e2n[2, e], old.e2n[3, e]
         byset[Tuple(sort(SVector(a, b, c)))] = e
         if size(old.e2n, 1) ≥ 6
@@ -130,65 +151,108 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
         end
         push!(around[a], e); push!(around[b], e); push!(around[c], e)
     end
-    fits = Vector{Tuple{SMatrix{3,17,T2,51},SVector{2,T2}}}(undef, neo)   # 3 × 17 coefficients about the element's centroid
-    Threads.@threads for e ∈ 1:neo
-        fits[e] = p1_fit(geo, e, state_fields(B, geo, e))
-    end
-    xv = old.x[1:nv]
-    hv = h isa Real ? fill(T2(h), nv) : T2.(h)
+    return (; byset, edge, around)
+end
+
+# what follows the particles through a remesh, one vector each: positions, displacement, spacing, groups, temperature,
+# pore pressure; the list a new particle field is added to
+function particle_fields(B, xv, hv)
+    return (; x=xv, u=B.u[1:B.mesh.nv], h=hv, member=B.member, T=B.T, pw=B.pw)
+end
+
+# a particle added at the midpoint of particles a and b: each field the mean of theirs, its groups those both are in
+@inline function midpoint_value(x::UInt64, y::UInt64)
+    return x & y
+end
+@inline function midpoint_value(x, y)
+    return (x + y) / 2
+end
+function add_midpoint!(P, ids, a::Int, b::Int)
+    foreach(f -> push!(f, midpoint_value(f[a], f[b])), P)
+    push!(ids, 0)
+    return P
+end
+
+# steps 1–3: the particles smoothed, those too close to another dropped, the old mesh's stretched edges split; the
+# particles' fields and `ids` (new particle k is old vertex ids[k], 0 for an added one)
+function resample_particles(B, h; smooth, rmin, lmax)
+    T2  = eltype(eltype(B.mesh.x))
+    old = B.mesh
+    nv  = old.nv
+    xv  = old.x[1:nv]
+    hv  = h isa Real ? fill(T2(h), nv) : T2.(h)
     length(hv) == nv && all(>(0), hv) || throw(ArgumentError("remesh!: h must be positive, one value or one per particle ($nv)"))
-    if smooth > 0
+    if smooth > 0                                         # 1.
         laplacian_smooth!(xv, old, T2(smooth) .* hv, vertex_held(B, xv))
     end
     keep = trues(nv)                                      # 2. too close: drop one
     pv   = vertex_held(B, xv)
-    for e ∈ 1:neo, (i, j) ∈ ((1, 2), (2, 3), (3, 1))
+    for e ∈ axes(old.e2n, 2), (i, j) ∈ ((1, 2), (2, 3), (3, 1))
         a, b = old.e2n[i, e], old.e2n[j, e]
         keep[a] && keep[b] && norm(xv[a] - xv[b]) < rmin * (hv[a] + hv[b]) / 2 || continue
         keep[count(pv[a]) ≥ count(pv[b]) ? b : a] = false
     end
-    ids = findall(keep)                                   # new vertex k is old vertex ids[k] (0: added)
-    xk  = xv[ids]
-    uk  = B.u[ids]
-    hk  = hv[ids]
-    mk  = B.member[ids]
+    ids = findall(keep)
+    P   = map(f -> f[ids], particle_fields(B, xv, hv))
     k   = zeros(Int, nv)                                  # old vertex → new
     k[ids] .= eachindex(ids)
     long = Set{Tuple{Int,Int}}()                          # 3. the old mesh's stretched edges: split
-    for e ∈ 1:neo, (i, j) ∈ ((1, 2), (2, 3), (3, 1))
+    for e ∈ axes(old.e2n, 2), (i, j) ∈ ((1, 2), (2, 3), (3, 1))
         a, b = k[old.e2n[i, e]], k[old.e2n[j, e]]
-        a > 0 && b > 0 && norm(xk[a] - xk[b]) > lmax * (hk[a] + hk[b]) / 2 && push!(long, minmax(a, b))
+        a > 0 && b > 0 && norm(P.x[a] - P.x[b]) > lmax * (P.h[a] + P.h[b]) / 2 && push!(long, minmax(a, b))
     end
     for (a, b) ∈ long
-        push!(xk, (xk[a] + xk[b]) / 2); push!(uk, (uk[a] + uk[b]) / 2); push!(hk, (hk[a] + hk[b]) / 2); push!(ids, 0)
-        push!(mk, mk[a] & mk[b])
+        add_midpoint!(P, ids, a, b)
     end
-    tri = alpha_triangles(xk, α, hk)                      # 4.
-    mids = Dict{Tuple{Int,Int},Nothing}()                 # still too long: split
+    return P, ids
+end
+
+# step 4: the alpha-shape triangulation of the particles, its edges still longer than `lmax·h` split and the
+# triangulation redone
+function retriangulate!(P, ids, α, lmax)
+    tri  = alpha_triangles(P.x, α, P.h)
+    mids = Dict{Tuple{Int,Int},Nothing}()
     for e ∈ axes(tri, 2), (i, j) ∈ ((1, 2), (2, 3), (3, 1))
         a, b = tri[i, e], tri[j, e]
-        norm(xk[a] - xk[b]) > lmax * (hk[a] + hk[b]) / 2 && (mids[minmax(a, b)] = nothing)
+        norm(P.x[a] - P.x[b]) > lmax * (P.h[a] + P.h[b]) / 2 && (mids[minmax(a, b)] = nothing)
     end
-    if !isempty(mids)
-        for (a, b) ∈ keys(mids)
-            push!(xk, (xk[a] + xk[b]) / 2); push!(uk, (uk[a] + uk[b]) / 2); push!(hk, (hk[a] + hk[b]) / 2); push!(ids, 0)
-            push!(mk, mk[a] & mk[b])
-        end
-        tri = alpha_triangles(xk, α, hk)
+    isempty(mids) && return tri
+    for (a, b) ∈ keys(mids)
+        add_midpoint!(P, ids, a, b)
     end
-    mesh = TriMesh(xk, tri; element=old.element)
-    curved = !is_straight(old.element)            # a straight element's nodes stay on its edges
-    NN   = nodes_per_element(old.element)
-    ne   = size(tri, 2)
-    same = zeros(Int, ne)                                 # the old element with the same vertices, or 0
-    for e ∈ 1:ne                                          # positions of the edge and bubble nodes that existed
+    return alpha_triangles(P.x, α, P.h)
+end
+
+# step 5: the new mesh, the positions of the edge and bubble nodes that existed kept (isoparametric elements), and for
+# each new element the old one with the same vertices (0 if none)
+function new_mesh(old::TriMesh, xk, tri, ids, ix)
+    mesh   = TriMesh(xk, tri; element=old.element)
+    curved = !is_straight(old.element)                    # a straight element's nodes stay on its edges
+    NN     = nodes_per_element(old.element)
+    same   = zeros(Int, size(tri, 2))
+    for e ∈ eachindex(same)
         a, b, c = ids[mesh.e2n[1, e]], ids[mesh.e2n[2, e]], ids[mesh.e2n[3, e]]
         for (k, (i, j)) ∈ enumerate(((a, b), (b, c), (c, a)))
-            NN ≥ 6 && curved && i > 0 && j > 0 && haskey(edge, minmax(i, j)) && (mesh.x[mesh.e2n[3 + k, e]] = old.x[edge[minmax(i, j)]])
+            NN ≥ 6 && curved && i > 0 && j > 0 && haskey(ix.edge, minmax(i, j)) && (mesh.x[mesh.e2n[3 + k, e]] = old.x[ix.edge[minmax(i, j)]])
         end
-        same[e] = a > 0 && b > 0 && c > 0 ? get(byset, Tuple(sort(SVector(a, b, c))), 0) : 0
+        same[e] = a > 0 && b > 0 && c > 0 ? get(ix.byset, Tuple(sort(SVector(a, b, c))), 0) : 0
         curved && NN == 7 && same[e] > 0 && (mesh.x[mesh.e2n[7, e]] = old.x[old.e2n[7, same[e]]])
     end
+    return mesh, same
+end
+
+# the old element around the new element `e`'s vertices (`around` the old ones) that the point `x` lies most inside
+function containing_element(old::TriMesh, mesh::TriMesh, ids, around, e::Int, x)
+    cand = unique(vcat((ids[k] > 0 ? around[ids[k]] : Int[] for k ∈ mesh.e2n[1:3, e])...))
+    isempty(cand) && (cand = collect(axes(old.e2n, 2)))   # vertices no old element held
+    return cand[argmax([inside(old, k, x) for k ∈ cand])]
+end
+
+# the quadrature-point state on the new mesh (UEM): an element that existed keeps its points' state, a new element's
+# points take the fit (`fits`) of the old element containing them
+function map_state(B, geo::Geometry{T2,NN0,NQ}, fits, mesh, same, ids, around) where {T2,NN0,NQ}
+    old  = B.mesh
+    ne   = size(mesh.e2n, 2)
     ngeo = Geometry(mesh)
     ϵ    = Matrix{eltype(B.ϵ)}(undef, NQ, ne)
     τ    = Matrix{KirchhoffStress{T2}}(undef, NQ, ne)
@@ -203,29 +267,18 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
             end
             continue
         end
-        cand = unique(vcat((ids[k] > 0 ? around[ids[k]] : Int[] for k ∈ mesh.e2n[1:3, e])...))
-        isempty(cand) && (cand = collect(1:neo))          # vertices no old element held
         for q ∈ 1:NQ
             x  = ngeo.xq[q, e]
-            eo = cand[argmax([inside(old, k, x) for k ∈ cand])]
+            eo = containing_element(old, mesh, ids, around, e, x)
             C, xc = fits[eo]
-            f  = C' * SVector(one(T2), x[1] - xc[1], x[2] - xc[2])   # not `v`: the function's later velocities
+            f  = C' * SVector(one(T2), x[1] - xc[1], x[2] - xc[2])
             ϵ[q, e]  = eltype(B.ϵ)(f[1], trace_free(f[SVector(2, 3, 4, 5, 6, 7)]))
             τ[q, e]  = KirchhoffStress(f[8], trace_free(f[SVector(9, 10, 11, 12, 13, 14)]))
             ϵp[q, e], J[q, e], ρ₀[q, e] = max(f[15], zero(T2)), f[16], f[17]
             cmp[q, e] = B.cmp[1, eo]
         end
     end
-    u = zeros(SVector{2,T2}, length(mesh.x))
-    u[1:mesh.nv] .= uk
-    v = remesh_velocity(B, old, mesh, ids, around)
-    B.mesh, B.ϵ, B.τ, B.ϵp, B.J, B.ρ₀, B.cmp = mesh, ϵ, τ, ϵp, J, ρ₀, cmp
-    B.fixed  = node_fixed(mesh, B.fixity, mk, B.held; force=B.force)
-    B.member = mk
-    B.u     = u
-    B.v     = [v[n] .* .!B.fixed[n] for n ∈ eachindex(v)]
-    B.spacing = hk
-    return B
+    return ϵ, τ, ϵp, J, ρ₀, cmp
 end
 
 # each new node's velocity: a particle (a kept vertex) keeps its own; an added vertex, an edge or a bubble node takes the
@@ -250,9 +303,7 @@ function remesh_velocity(B, old::TriMesh{T2}, mesh::TriMesh{T2}, ids, around) wh
         e = owner[n]
         e > 0 || continue
         x    = mesh.x[n]
-        cand = unique(vcat((ids[k] > 0 ? around[ids[k]] : Int[] for k ∈ mesh.e2n[1:3, e])...))
-        isempty(cand) && (cand = collect(axes(old.e2n, 2)))
-        eo   = cand[argmax([inside(old, c, x) for c ∈ cand])]
+        eo   = containing_element(old, mesh, ids, around, e, x)
         p, q, r = old.x[old.e2n[1, eo]], old.x[old.e2n[2, eo]], old.x[old.e2n[3, eo]]
         ξη   = SMatrix{2,2,T2}(hcat(q - p, r - p)) \ (x - p)
         N    = eval_shape_function(ref, (ξη[1], ξη[2]))

@@ -1,0 +1,50 @@
+# The report's worked example (§ "A worked example: the block in code"): Sutcliffe et al.'s §4.3 block (2026), an
+# 8 × 8 m von Mises block on a smooth base, written once as a case (`block_case`, solved by `run_case`) and once in code
+# with the objects `run_case` builds (Discretization, Physics, Body, Stage, Problem, solve!). Both runs must give the
+# same body; the figure is the plastic strain on the final mesh.
+# Usage, from the repository root: julia -t 4 --project=test/validation docs/report/pfem/example/block.jl
+using PFEMlasm, CairoMakie
+
+# --- 1. in code ----------------------------------------------------------------------------------------------------
+layout = Layout(; L=[20.0, 10.0], nel=[40, 20], zones=[Zone("block", Block([0.0, 0.0], [8.0, 8.0]))])
+D      = Discretization(layout; element=T7Element(), elements=[512])        # 2·64/h² elements at h = 0.5 m
+
+K, G   = get_elastic_moduli(1.0e6, 0.3)                                     # E = 1 MPa, ν = 0.3
+vm     = VonMises{Float64,2}(G, K, 0.0, 2.0e4, 2.0e4)                       # c₀ = cᵣ = 20 kPa, no hardening
+sides  = Sides(layout.L; left="roller", bottom="roller", tol=1.0e-9 * maximum(layout.L))
+P      = Physics(; zones=layout.zones, L=layout.L, tol=1.0e-9 * maximum(layout.L), G=10.0,
+                   mechanics=Mechanics(; model=[vm], ρ=[1000.0], sides))
+
+B      = Body(D, P)                                                          # the mesh, its state, its conditions
+stage  = Stage((:u,), Solver(; analysis="static", lstps=10); plastic=true)   # one static stage, 10 load steps
+t_code = @elapsed its = only(solve!(Problem(B, [stage])))
+
+# --- 2. as a case ----------------------------------------------------------------------------------------------------
+case = block_case(; h=0.5)
+case.settings.options["mesh"]["remesh"] = 0.0    # no remeshing, as above: remeshed (the default, below 20°), this
+                                                 # static run inverts a T7 element near g = 6 m/s² (an open bug)
+t_case = @elapsed Bc, _ = run_case(case)
+
+# --- results ---------------------------------------------------------------------------------------------------------
+nv(B)      = B.mesh.nv
+runout(B)  = maximum(x[1] for x ∈ B.mesh.x[1:nv(B)] if abs(x[2]) < 1.0e-6)  # the toe: the farthest base vertex
+height(B)  = maximum(x[2] for x ∈ B.mesh.x[1:nv(B)])
+same       = B.mesh.x == Bc.mesh.x && B.τ == Bc.τ && B.ϵp == Bc.ϵp
+println("in code: $(sum(its)) DR iterations over $(length(its)) load steps, $(round(t_code, digits=1)) s")
+println("as a case: $(round(t_case, digits=1)) s; same body (positions, stresses, plastic strain): $same")
+println("toe at $(round(runout(B), digits=3)) m (8 m at rest): run-out $(round(runout(B) - 8, digits=3)) m; height $(round(height(B), digits=3)) m, ",
+        "max plastic strain $(round(maximum(B.ϵp), digits=3))")
+
+fig = Figure(; size=(1000, 520))
+ax  = Axis(fig[1, 1]; aspect=DataAspect(), xlabel="x [m]", ylabel="z [m]",
+           title="§4.3 block under full gravity: equivalent plastic strain")
+lines!(ax, [0, 8, 8, 0, 0], [0, 0, 8, 8, 0]; color=:black, linestyle=:dash, label="at rest")
+pl  = plot_field!(ax, B, :ϵp; edges=false)
+Colorbar(fig[1, 2], pl; label="ϵp [-]")
+axislegend(ax; position=:rt)
+colsize!(fig.layout, 1, Aspect(1, 15 / 8.5))
+resize_to_layout!(fig)
+limits!(ax, 0, 15, 0, 8.5)
+out = joinpath(@__DIR__, "..", "fig", "example_block.png")
+save(out, fig)
+println("figure: ", normpath(out))

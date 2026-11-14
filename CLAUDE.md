@@ -998,6 +998,11 @@ Hencky kept as it is, the user's rule). On a branch `perf-dr` from `dev`, each c
    `../../reference/library/`; prototype on the cantilever (13,500 its/step) and th2_case2.
 3. Later: CG/Chebyshev instead of the heavy ball (≤ 15 %), not before 1–2; GPU only long term.
 
+**Open bug (found 2026-11-14, not investigated):** `run_case(block_case())` (h = 0.5, T7, static, remeshed below the
+default 20°) stops near g = 6 m/s²: after a remesh, element 566 has `det J < 0` (`fem/geometry.jl:58`). The same at
+`a15bfbc`, before the readability refactor. Without remeshing it runs (the report's worked example,
+`docs/report/pfem/example/block.jl`).
+
 ## Branches
 
 `main` (skeleton) / `dev` (work). Commit only when asked.

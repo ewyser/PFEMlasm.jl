@@ -35,7 +35,7 @@
 \title{PFEMlasm.jl: numerical implementation\\
 \large A particle finite element method with dynamic relaxation for\\ mechanical, hydraulic and thermal problems in geomaterials}
 \author{PFEMlasm.jl technical report}
-\date{14 November 2026 \quad (branch \code{refactor-problem})}
+\date{14 November 2026 \quad (branch \code{dev})}
 
 \begin{document}
 \maketitle
@@ -2124,21 +2124,6 @@ Right, how it is solved: a \code{Solver} per stage, the stages, and the problem 
 A diamond marks what holds what (at the holder); a dashed arrow, what is built from what.}\label{fig:data}
 \end{figure}
 
-\begin{table}[!htbp]\centering\small
-\caption{Before and after the restructure (branch \code{refactor-problem}).}\label{tab:restructure}
-\begin{tabular}{>{\raggedright\arraybackslash}p{40mm}>{\raggedright\arraybackslash}p{52mm}>{\raggedright\arraybackslash}p{52mm}}\toprule
- & before & after\\\midrule
-the physics of $T$, $p_w$ & \code{Thermal}, \code{Darcy} built by closures over the case, \code{thermal(B)} & \code{Thermal}, \code{Hydraulic} described as data, evaluated by \code{thermal_points}, \code{hydraulic_points}\\
-values varying in space & functions of the position (\code{x -> …}) & by zone; sides; groups\\
-the mechanics & \code{Body(mesh, model, ρ; fixed=x -> …)} & \code{Mechanics} in \code{Physics}, \code{Body(D, P)}\\
-the mesh & \code{case_mesh(case)}, the case's & \code{Discretization}, \code{discretize}\\
-the numerics & keyword lists, different per driver & one \code{Solver}, defaults in one table\\
-how to solve & eight drivers with their keywords & \code{solve!(Problem)}; \code{load!} or \code{run!}, one time loop\\
-what a stage solves & \code{B.unknowns}, set by the case's stage functions & \code{Stage(unknowns, solver)}, checked by \code{Problem}\\
-loads in time & a function \code{load(t)} & a \code{LoadHistory}; head and seepage groups\\
-the physics' names & \code{"TM"}, \code{"HM"}, \code{"TH"} & from the unknowns: M\,+\,T, M\,+\,H, T\,+\,H\\\bottomrule
-\end{tabular}
-\end{table}
 
 %----------------------------------------------------------------------------------------------------------------------
 \section{From a case to a result}\label{sec:pipeline}
@@ -2312,6 +2297,44 @@ iteration stops when every field's residual, divided by its scale, is below the 
 \end{tikzpicture}}
 \caption{One iteration of \code{dyrel!(fields, res!)}. The order at a check is a stated choice, after FEMTools.jl's
 DR: the damping is measured on the update just made, before the operator's bounds change.}\label{fig:dyrel}
+\end{figure}
+
+\subsection{A worked example: the block, as a case and in code}\label{sec:example}
+
+\citet[§4.3]{sutcliffe2026}'s block, an $8\times8$~m von Mises block ($E = 1$~MPa, $\nu = 0.3$, $\rho = 1000$~kg/m³,
+$c_0 = 20$~kPa) on a smooth base beside a symmetry plane, loaded by gravity up to 10~m/s² in 10 static load steps, is
+\code{block_case()}, a case, and is solved by \code{run_case}. The same problem written in code builds the objects
+\code{run_case} builds, one line each:
+
+{\small
+\begin{verbatim}
+using PFEMlasm
+layout = Layout(; L=[20.0, 10.0], nel=[40, 20], zones=[Zone("block", Block([0.0, 0.0], [8.0, 8.0]))])
+D      = Discretization(layout; element=T7Element(), elements=[512])    # h = 0.5 m
+K, G   = get_elastic_moduli(1.0e6, 0.3)
+vm     = VonMises{Float64,2}(G, K, 0.0, 2.0e4, 2.0e4)                   # c0 = cr = 20 kPa
+sides  = Sides(layout.L; left="roller", bottom="roller")
+P      = Physics(; zones=layout.zones, L=layout.L, G=10.0,
+                   mechanics=Mechanics(; model=[vm], ρ=[1000.0], sides))
+B      = Body(D, P)                                                     # mesh, state, conditions
+stage  = Stage((:u,), Solver(; analysis="static", lstps=10); plastic=true)
+its    = only(solve!(Problem(B, [stage])))                              # DR iterations per load step
+\end{verbatim}}
+
+\noindent What is solved is the \code{Discretization} and the \code{Physics}, both plain data; the \code{Body} is built
+from them and holds everything that evolves; the \code{Stage} says what is solved (the displacement) and how (a
+\code{Solver}); \code{solve!} runs it on the body. The script
+\code{docs/report/pfem/example/block.jl} runs both and finds the same body bit for bit (positions, stresses, plastic
+strain), each in about 63~s on four threads: 108,923 DR iterations over 16 load steps, the 10 asked for and 6 more where
+the yielding block refused a step and the increment was halved (§\ref{sec:pipeline}). The toe ends at 13.95~m, a
+run-out of 5.95~m (Fig.~\ref{fig:example}), against 5.6--5.8~m in \citet[Fig.~17a]{sutcliffe2026} and 6.03~m for the
+same block remeshed in time. Both runs here are without remeshing: remeshed (the case's default, below 20°), this static
+run inverts a T7 element near $g = 6$~m/s², an open issue (Section~\ref{sec:limits}).
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.85\textwidth]{example_block}
+\caption{The worked example: the §4.3 block under full gravity, its equivalent plastic strain on the final mesh, the
+block at rest dashed (\code{docs/report/pfem/example/block.jl}).}\label{fig:example}
 \end{figure}
 
 %----------------------------------------------------------------------------------------------------------------------
@@ -2663,7 +2686,7 @@ against \code{expected.toml}), or by the test suite:
 \end{itemize}
 
 \clearpage
-\section{Limitations and open questions}
+\section{Limitations and open questions}\label{sec:limits}
 
 \begin{itemize}
 \item THM coupling (thermal pressurisation, frost heave, thaw consolidation) is not implemented; the thaw slump of
@@ -2676,13 +2699,62 @@ against \code{expected.toml}), or by the test suite:
 \item The three plasticity models use three measures of plastic strain for the same softening modulus.
 \item At a thaw front the 273.15~K line zigzags at the element scale; suspected: the lumped latent heat, the front advancing
   vertex by vertex.
+\item Remeshing in a static stage can invert an element: the worked example's block (§\ref{sec:example}), remeshed below
+  20° (the case's default), stops near $g = 6$~m/s² on a T7 element with $\det\vec J < 0$ after a remesh; it did so
+  before the readability refactor too. Not yet investigated.
 \item Implicit dynamics is several times slower than explicit MPM on soft slopes, whose accurate time step is close to
   the explicit limit.
 \end{itemize}
 
 %======================================================================================================================
+\appendix
+\section{History of the implementation}\label{sec:history}
+
+The report describes the code as it is. What changed, and why, is gathered here rather than in the text, so that the
+text reads as a description, not as a log. Each change was verified by the seven digests of
+\code{test/validation/digest.jl} (bit for bit) and the test suite, unless stated.
+
+\paragraph{The restructure (\code{refactor-problem}).} The physics became data, read by zone, side and group; the numerics
+one \code{Solver}; the eight drivers one \code{solve!(Problem)} over stages (Table~\ref{tab:restructure}).
+
+\begin{table}[!htbp]\centering\small
+\caption{The data model and the solve, before and after (branch \code{refactor-problem}, merged 14 November 2026).}\label{tab:restructure}
+\begin{tabular}{>{\raggedright\arraybackslash}p{40mm}>{\raggedright\arraybackslash}p{52mm}>{\raggedright\arraybackslash}p{52mm}}\toprule
+ & before & after\\\midrule
+the physics of $T$, $p_w$ & \code{Thermal}, \code{Darcy} built by closures over the case, \code{thermal(B)} & \code{Thermal}, \code{Hydraulic} described as data, evaluated by \code{thermal_points}, \code{hydraulic_points}\\
+values varying in space & functions of the position (\code{x -> …}) & by zone; sides; groups\\
+the mechanics & \code{Body(mesh, model, ρ; fixed=x -> …)} & \code{Mechanics} in \code{Physics}, \code{Body(D, P)}\\
+the mesh & \code{case_mesh(case)}, the case's & \code{Discretization}, \code{discretize}\\
+the numerics & keyword lists, different per driver & one \code{Solver}, defaults in one table\\
+how to solve & eight drivers with their keywords & \code{solve!(Problem)}; \code{load!} or \code{run!}, one time loop\\
+what a stage solves & \code{B.unknowns}, set by the case's stage functions & \code{Stage(unknowns, solver)}, checked by \code{Problem}\\
+loads in time & a function \code{load(t)} & a \code{LoadHistory}; head and seepage groups\\
+the physics' names & \code{"TM"}, \code{"HM"}, \code{"TH"} & from the unknowns: M\,+\,T, M\,+\,H, T\,+\,H\\\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Readability (\code{refactor-readability}).} No change of results; three steps, each verified as above.
+\begin{itemize}
+\item \emph{Files by role.} The solver's 955-line \code{static.jl} became \code{body.jl} (the body and its state),
+  \code{step.jl} (one step of each kind), \code{relax.jl} (the relaxation of a step) and \code{load.jl} (the static
+  stage); the case's 816-line \code{case.jl} became \code{catalog.jl}, \code{read.jl}, \code{run.jl}, \code{check.jl},
+  \code{window.jl} and \code{examples.jl}, \code{case.jl} keeping the exports.
+\item \emph{A type per kind of step.} \code{MechanicsStep}, \code{ConsolidationStep}, \code{DarcyStep}, \code{HeatStep} and
+  \code{ThermoFlowStep}, each advanced by \code{advance!}: \code{run!}'s time loop asks \code{time_step} for the
+  stage's kind of step once and advances it, instead of branching on the kind at every step.
+\item \emph{A stage's physics.} \code{Stage(\ldots; physics)} sets the physics in force from that stage on (an
+  excavation, a change of water level), checked by \code{Problem} against the stages before it: a stage cannot add or
+  remove the mechanics. The parts check their values by zone (\code{by_zone}, \code{models_by_zone}): one value per
+  zone, or one for all.
+\end{itemize}
+
+\paragraph{Dynamic relaxation (\code{docs-dynamic-relaxation}).} Section~\ref{sec:dr} was rewritten as the derivation it
+is now, with the worked example of the bar (§\ref{sec:dr-example}) and its script
+(\code{test/validation/solver/dr_convergence.jl}); no code change.
+
+%======================================================================================================================
 \begin{thebibliography}{99}\small
-\item[] \hspace{-\labelsep}A dagger (†) marks the works whose PDF is in the repository's \code{reference/library/} or the author's reference library.
+\item[] \hspace{-\labelsep}A dagger (†) marks the works whose PDF is in the reference library (\code{reference/library/}, beside the repositories).
 \bibitem[Alkhimenkov \& Podladchikov(2025)]{alkhimenkov2025} † Alkhimenkov, Y., Podladchikov, Y.~Y. (2025). Accelerated pseudo-transient method for elastic, viscoelastic, and coupled hydromechanical problems with applications. \textit{Geoscientific Model Development} 18, 563--583.
 \bibitem[Belytschko et~al.(2014)]{belytschko2014} † Belytschko, T., Liu, W.~K., Moran, B., Elkhodary, K.~I. (2014). \textit{Nonlinear Finite Elements for Continua and Structures}, 2nd ed. Wiley.
 \bibitem[Biot(1941)]{biot1941} † Biot, M.~A. (1941). General theory of three-dimensional consolidation. \textit{Journal of Applied Physics} 12, 155--164.

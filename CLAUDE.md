@@ -64,7 +64,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   Mesh: `TriMesh` (vertices = particles first, then edge nodes, then bubbles, as the element has them; `e2n`
   `nodes_per_element` × elements);
   `rectangle_triangles` (checkerboard diagonals); `Geometry` (∇N, dΩ, xq per quadrature point).
-- **Updated Lagrangian static solve** (`src/solver/static.jl`). For each load step, on the step-start mesh:
+- **Updated Lagrangian static solve** (`src/solver/`: `body.jl` the body, `step.jl` the step and `residual!`, `relax.jl` the solve, `load.jl` the load steps). For each load step, on the step-start mesh:
   - `ΔF = I + ∇Δu`;
   - the elastic step (`elastic_step`): Hencky's push-forward, or the hypoelastic Jaumann update
     (`law=HypoelasticSolid()`: the stress updated, `B.ϵ` an `InfinitesimalStrain` left at zero; tested on the column,
@@ -138,8 +138,10 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   - `Stage(unknowns, solver; plastic, ramp, load)`, `Problem`, `solve!` (`src/solver/problem.jl`): static stages →
     `load!` (load steps), others → `run!(B, stage; t0, after)`, **one time loop for every physics**: each step's kind
     from the unknowns (`time_kind`: `:run` = `(:u,)`/`(:u,:T)` by `relax!`/`step!`; `:consolidate`; `:heat`,
-    `:darcy`, `:thermo_flow` through the rigid body by `heat_step!`, `darcy_step!`, `thermo_flow_step!`), each built by
-    `time_step(Val(kind), B, stage, o)` returning `(t, dt, cap, admissible, λv) -> (it, ok, text)`. `consolidate!`,
+    `:darcy`, `:thermo_flow` through the rigid body by `heat_step!`, `darcy_step!`, `thermo_flow_step!`), each a small
+    type built by `time_step(Val(kind), B, stage, o)` (`MechanicsStep`, `ConsolidationStep`, `HeatStep`, `DarcyStep`,
+    `ThermoFlowStep`: what it precomputes, field by field) and advanced by `advance!(step, t, dt, cap, admissible, λv)
+    -> (it, ok, text)` (closures until `refactor-readability`). `consolidate!`,
     `heat!`, `darcy!`, `thermo_flow!` are gone (`00d80ef`). A stage's times run from 0 (its steps, ramp, load);
     `run!`'s results and `after` get the problem's time (`t0 + t`). Every stage in time returns `run!`'s time series
     (`.iterations`, `.t`, …); a static one the iterations per load step. `ramp` ramps gravity and forces in every
@@ -156,15 +158,21 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     `Solver` options (`t_end`, `Δt`, `tol`, `θ₁`…; `dynamic=true` is `analysis = "dynamic"`) or `Stage` fields
     (`plastic`, `ramp`, `load`: a `LoadHistory` for the old `load(t)`); `G` is the physics', `force=F` a `traction` or
     `force` group.
-  - **Left:** a stage's physics changes (a group switched on or off, a zone's values) are done by replacing
-    `B.physics` (the unsaturated tests, Liakopoulos, Hidano); `Stage(…; changes)` would make them data. The
-    thermo-hydro-mechanical step does not exist. Remeshing a consolidation stage is refused (`run!`).
+  - **A stage's physics** (`refactor-readability`): `Stage(…; physics)` sets the physics in force from that stage on
+    (`solve!` assigns `B.physics`; `Problem` checks each stage against the physics in force then and refuses a stage's
+    physics that adds or removes the mechanics); the unsaturated test, Liakopoulos and Hidano use it instead of
+    assigning `B.physics` by hand. The parts check their values by zone when made (`by_zone`, `models_by_zone`).
+  - **Files by role** (`refactor-readability`): `src/solver/static.jl` split into `body.jl`, `step.jl` (`Step`,
+    `Mixed`, `residual!`), `relax.jl` (`solve!`, `relax!`, the preconditioner), `load.jl`; `src/case/case.jl` into
+    `catalog.jl`, `read.jl`, `run.jl`, `check.jl`, `window.jl`, `examples.jl` (`case.jl` the exports and includes).
+  - **Left:** the thermo-hydro-mechanical step does not exist. Remeshing a consolidation stage is refused (`run!`).
+    `Solver`'s fields stay untyped (`nothing` = the kind's default).
 - **Robustness:**
   - `residual!` flags an iterate that inverts a quadrature point (`det ΔF ≤ 0`, where Hencky has no log);
   - `relax!` refuses such a step, or one not converged within `itmax`;
   - `load!` splits a refused step (at most `split` = 8 times).
 - **Mixed P2+/P1disc** (`relax!(…; mixed=true, γ)`, `load!` passes it on; a `T7Element` or `T7StraightElement` mesh;
-  `Mixed`, `mixed_pressure`, `project_p1`, `p1_fit` in `static.jl`; `p1_fit`, the dΩ-weighted linear fit about an
+  `Mixed`, `mixed_pressure`, `project_p1`, `p1_fit` in `step.jl`; `p1_fit`, the dΩ-weighted linear fit about an
   element's centroid, also maps the state in `remesh!`): the pressure `π`, linear and discontinuous per element, is an
   unknown (Crouzeix & Raviart's stable pair: no stabilisation), in the law's measure
   (`law_pressure`: Kirchhoff for Hencky, Cauchy for the hypoelastic law). **Popov et al.'s trial-pressure scheme**

@@ -29,12 +29,11 @@ mech = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=ρ0, law
 function column(drained::Group)                              # the porosity from the volume change
     return Physics(; G=g, mechanics=mech, hydraulic=Hydraulic(; n=n0, deforming=true, k, Kw, ρw, retention=ret, groups=[drained]))
 end
-stage(t_end, Δt) = Stage((:u, :pw), Solver(; analysis="quasi-static", t_end, Δt))
+stage(t_end, Δt; physics=nothing) = Stage((:u, :pw), Solver(; analysis="quasi-static", t_end, Δt); physics)
 # the initial state: gravity on the saturated column, every vertex drained (pw = 0: the steady downward flow)
 B    = Body(mesh, column(Group(Block([-1e3, -1e3], [1e3, 1e3]), "drained"; boundary=false)))
 nv   = B.mesh.nv
 solve!(Problem(B, [stage(1.0, 1.0)]))
-B.physics = column(Group(Block([-1e3, 0.0], [1e3, 0.0]), "drained"))   # then drained through its base only
 B.u .= Ref(zero(SVector{2,Float64}))
 X    = copy(B.mesh.x[1:nv])
 col  = sort(filter(i -> X[i][1] < 1e-9, 1:nv), by=i -> X[i][2])
@@ -50,7 +49,9 @@ after = (B, s) -> begin
     end
 end
 starts = [0.0; first.(segs)[1:end-1]]                          # the segments as stages, time running on
-wall = @elapsed r = solve!(Problem(B, [stage(tend - t0, Δt * scale) for ((tend, Δt), t0) ∈ zip(segs, starts)]; after))
+base   = column(Group(Block([-1e3, 0.0], [1e3, 0.0]), "drained"))   # then drained through its base only
+stages = [stage(tend - t0, Δt * scale; physics=k == 1 ? base : nothing) for (k, ((tend, Δt), t0)) ∈ enumerate(zip(segs, starts))]
+wall = @elapsed r = solve!(Problem(B, stages; after))
 its  = reduce(vcat, [x.iterations for x ∈ r])
 zp = [X[i][2] for i ∈ col]
 writedlm("liakopoulos_nz$(nz)_s$(scale)_prof.csv", hcat(zp, [prof[tp] for tp ∈ tprof]...), ',')

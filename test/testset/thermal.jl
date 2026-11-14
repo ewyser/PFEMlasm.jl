@@ -48,7 +48,7 @@
         β, b = 1.0e-4, 1.0e-4 * 50                                   # free heating, rollers on the left and the base
         mesh() = TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...; element=T6Element())   # one per body: relax! moves it
         m  = mesh()
-        B  = Body(m, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; unknowns=(:u, :T), fixed=x -> SVector(x[1] < 1e-9, x[2] < 1e-9))
+        B  = Body(m, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; unknowns=(:u, :T), fixed=Sides(; left="roller", bottom="roller"))
         th = Physics(; thermal=Thermal(; Cs=2.0e6, κs=2.0, groups=[Group(everywhere(), "temperature"; T=50.0, boundary=false)]),
                      thermomechanics=ThermoMechanics(; β))
         _, ok, _ = relax!(B, SVector(0.0, 0.0); thermal=th, Δt=1.0)
@@ -56,11 +56,11 @@
         @test ok && isapprox(maximum(n -> n[1], B.u), exp((1 + ν) * b) - 1; rtol=1e-7) && all(==(50.0), B.T)
         @test isapprox(sum(t -> get_tensor(t)[3, 3], B.τ) / length(B.τ), -2G * (1 + ν) * b; rtol=1e-7)
         B2 = Body(mesh(), VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; unknowns=(:u, :T),    # all sides rollers: p = 3KβΔT, at rest
-                  fixed=x -> SVector(x[1] < 1e-9 || x[1] > 1 - 1e-9, x[2] < 1e-9 || x[2] > 1 - 1e-9))
+                  fixed=Sides((1, 1); left="roller", right="roller", bottom="roller", top="roller"))
         _, ok, _ = relax!(B2, SVector(0.0, 0.0); thermal=th, Δt=1.0)
         @test ok && all(t -> isapprox(t.p, 3K * b; rtol=1e-10), B2.τ)
         m4 = mesh()
-        B4 = Body(m4, vm, 1000.0; unknowns=(:u, :T), fixed=x -> SVector(x[1] < 1e-9, x[2] < 1e-9 || x[2] > 1 - 1e-9))   # adiabatic shear heating
+        B4 = Body(m4, vm, 1000.0; unknowns=(:u, :T), fixed=Sides((Inf, 1); left="roller", bottom="roller", top="roller"))   # adiabatic shear heating
         th4 = Physics(; thermal=Thermal(; Cs=2.0e6, κs=0.0), thermomechanics=ThermoMechanics(; χ=1.0))
         heating = Tuple{Float64,Float64}[]                            # (measured, expected) ΔT of each step
         for k ∈ 1:15

@@ -25,7 +25,7 @@ tprof = [300.0, 600.0, 1200.0, 1800.0, 3600.0, 7200.0]          # 5, 10, 20, 30,
 # ---- PFEMlasm
 mesh = TriMesh(rectangle_triangles((0.1, H), (2, nz))...; element=T7Element())
 B    = Body(mesh, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ0; unknowns=(:u, :pw), law=HenckySolid(),
-            fixed=x -> SVector(x[1] < 1e-9 || x[1] > 0.1 - 1e-9 || x[2] < 1e-9, x[2] < 1e-9))
+            fixed=Sides((0.1, Inf); left="roller", right="roller", bottom="fixed"))
 nv   = B.mesh.nv
 base = Group(Block([-1e3, 0.0], [1e3, 0.0]), "drained")
 function fluid_with(drained::Group)                          # the porosity from the volume change

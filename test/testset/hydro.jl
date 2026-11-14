@@ -44,7 +44,7 @@
         cv = k / (1000 * 9.81) * M
         series(ζ, T) = sum(2q / m * sin(m * ζ / H) * exp(-m^2 * T) for m ∈ (π * (2j + 1) / 2 for j ∈ 0:400))
         mesh = TriMesh(rectangle_triangles((1.0, H), (1, 10))...; element=T7Element())
-        Bt = Body(mesh, VonMises{Float64,2}(Gt, Kt, 0.0, 1e12, 1e12), 2000.0; unknowns=(:u, :pw), fixed=x -> SVector(x[1] < 1e-9 || x[1] > 1 - 1e-9, x[2] < 1e-9))
+        Bt = Body(mesh, VonMises{Float64,2}(Gt, Kt, 0.0, 1e12, 1e12), 2000.0; unknowns=(:u, :pw), fixed=Sides((1, Inf); left="roller", right="roller", bottom="roller"))
         F  = [x[2] > H - 1e-9 ? SVector(0.0, -q * (i ≤ Bt.mesh.nv ? 1 / 6 : 4 / 6)) : SVector(0.0, 0.0)
               for (i, x) ∈ enumerate(Bt.mesh.x)]                     # q on the top edge, consistent nodal forces
         d  = Physics(; hydraulic=Hydraulic(; n, k, Kw=Inf, groups=[Group(at_z(H), "drained")]))
@@ -76,7 +76,7 @@
         Kl, Gl = get_elastic_moduli(E, ν)
         Bl = Body(TriMesh(rectangle_triangles((2.0, 10.0), (2, 10))...; element=T7Element()),
                   VonMises{Float64,2}(Gl, Kl, 0.0, 1e12, 1e12), (1 - n) * 2540 + n * 1000; unknowns=(:u, :pw),
-                  fixed=x -> SVector(x[1] < 1e-9 || x[1] > 2 - 1e-9 || x[2] < 1e-9, x[2] < 1e-9))
+                  fixed=Sides((2, Inf); left="roller", right="roller", bottom="fixed"))
         top = [x[2] > 10 - 1e-9 for x ∈ Bl.mesh.x]
         F  = [top[i] ? SVector(0.0, -q * (i ≤ Bl.mesh.nv ? (Bl.mesh.x[i][1] ∈ (0.0, 2.0) ? 1 / 6 : 2 / 6) : 4 / 6)) : SVector(0.0, 0.0)
               for i ∈ eachindex(Bl.mesh.x)]                          # consistent forces, two top edges
@@ -125,7 +125,7 @@
         bad = deepcopy(tz); bad.settings.run["analysis"] = "consolidation"           # the old form: refused, not ignored
         @test any(occursin("run.analysis", e) for e ∈ check_case(bad).errors)
         Bd = Body(TriMesh(rectangle_triangles((1.0, 10.0), (1, 4))...; element=T7Element()), vm, 1000.0;   # a dry
-                  fixed=x -> SVector(false, x[2] < 1e-9), groups=(; member=zeros(UInt64, 10), held=[SVector(true, true)]))
+                  fixed=Sides(; bottom="roller"), groups=(; member=zeros(UInt64, 10), held=[SVector(true, true)]))
         @test Bd.pw == zeros(Bd.mesh.nv)
         dz = deepcopy(tz)                                           # a drained group: no member, the sides untouched
         push!(dz.layout.groups, Zone("drain", Block([-0.1, -0.1], [1.1, 0.1])))
@@ -176,7 +176,7 @@
         Ku, Gu = get_elastic_moduli(E, ν)
         mesh = TriMesh(rectangle_triangles((0.1, 1.0), (2, 5))...; element=T7Element())
         B = Body(mesh, VonMises{Float64,2}(Gu, Ku, 0.0, 1e12, 1e12), (1 - n0) * ρs + n0 * ρw; unknowns=(:u, :pw),
-                 fixed=x -> SVector(x[1] < 1e-9 || x[1] > 0.1 - 1e-9 || x[2] < 1e-9, x[2] < 1e-9))
+                 fixed=Sides((0.1, Inf); left="roller", right="roller", bottom="fixed"))
         nv = B.mesh.nv
         fluid(g) = Physics(; hydraulic=Hydraulic(; n=n0, k, retention=m, groups=[g]))
         consolidate!(B, fluid(Group(everywhere(), "drained"; boundary=false)); t_end=1.0, Δt=1.0, G=9.81)

@@ -11,7 +11,7 @@ const P = PFEMlasm
 W, l0, E, ν, ρ0, g = 2.0, 50.0, 1.0e6, 0.0, 80.0, 10.0
 K, G = get_elastic_moduli(E, ν)
 model = VonMises{Float64,2}(G, K, 0.0, 1.0e12, 1.0e12)            # elastic: never reached (load! elastic anyway)
-roll(x) = SVector(x[1] < 1e-9 || x[1] > W - 1e-9, x[2] < 1e-9)
+roll = Sides((W, Inf); left="roller", right="roller", bottom="roller")
 nzs = [1, 2, 4, 8, 16, 32, 64]
 res = Dict{String,Any}("nz" => nzs, "h" => l0 ./ nzs)
 for (name, el) ∈ pairs(get_elements())

@@ -17,7 +17,7 @@ E, ν, β = 1.0e7, 0.3, 1.0e-4
 K, G = get_elastic_moduli(E, ν)
 model = VonMises{Float64,2}(G, K, 0.0, 1.0e12, 1.0e12)
 g0 = SVector(0.0, 0.0)
-roll(x) = SVector(x[1] < 1e-9, x[2] < 1e-9)                       # left: x held, base: z held
+roll = Sides(; left="roller", bottom="roller")                     # left: x held, base: z held
 # (1)
 m  = TriMesh(rectangle_triangles((1.0, 1.0), (4, 4))...; element=T6Element())
 B  = Body(m, model, 1000.0; unknowns=(:u, :T), fixed=roll)
@@ -34,7 +34,7 @@ say("(1) free heating: accepted $ok in $it iterations; u_right ", ux, " exact ",
         " (rel. ", abs(τy / (-E * b) - 1), "); T ", extrema(B.T))
 record_result(@__DIR__, "tm_check"; free_heating=abs(ux / (exp((1 + ν) * b) - 1) - 1), plane_strain_tyy=abs(τy / (-E * b) - 1))
 # (2)
-B2 = Body(m, model, 1000.0; unknowns=(:u, :T), fixed=x -> SVector(x[1] < 1e-9 || x[1] > 1 - 1e-9, x[2] < 1e-9 || x[2] > 1 - 1e-9))
+B2 = Body(m, model, 1000.0; unknowns=(:u, :T), fixed=Sides((1, 1); left="roller", right="roller", bottom="roller", top="roller"))
 it, ok, _ = relax!(B2, g0; thermal=th, Δt=1.0)
 p2 = extrema(t -> t.p, B2.τ)
 say("(2) all rollers: max |u| ", maximum(norm, B2.u), " m; p in ", p2, " exact 3KβΔT = ", 3K * b, " (rel. ", maximum(abs.(p2 ./ (3K * b) .- 1)), ")")
@@ -52,7 +52,7 @@ ax3 = Axis(fig[1, 1]; xlabel="Dt/H²", ylabel="top displacement [mm]", title="(3
 lines!(ax3, τs, 1e3 .* utop.(τs); color=:black)
 for (el, mixed, mk) ∈ ((T6Element(), false, :circle), (T7Element(), true, :utriangle))
     mc = TriMesh(rectangle_triangles((0.1, H), (1, 20))...; element=el)
-    Bc = Body(mc, VonMises{Float64,2}(G, K, 0.0, 1.0e12, 1.0e12), 1000.0; unknowns=(:u, :T), fixed=x -> SVector(x[1] < 1e-9 || x[1] > 0.1 - 1e-9, x[2] < 1e-9))
+    Bc = Body(mc, VonMises{Float64,2}(G, K, 0.0, 1.0e12, 1.0e12), 1000.0; unknowns=(:u, :T), fixed=Sides((0.1, Inf); left="roller", right="roller", bottom="roller"))
     thc = Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[Group(Block([-1e3, H], [1e3, H]), "temperature"; T=100.0)]),
                   thermomechanics=ThermoMechanics(; β))
     top = findfirst(i -> mc.x[i][2] > H - 1e-9, 1:mc.nv)
@@ -73,7 +73,7 @@ axislegend(ax3; position=:rb)
 c0 = 2.0e4
 mv = VonMises{Float64,2}(G, K, 0.0, c0, c0)
 m4 = TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...; element=T6Element())
-B4 = Body(m4, mv, 1000.0; unknowns=(:u, :T), fixed=x -> SVector(x[1] < 1e-9, x[2] < 1e-9 || x[2] > 1 - 1e-9))
+B4 = Body(m4, mv, 1000.0; unknowns=(:u, :T), fixed=Sides((Inf, 1); left="roller", bottom="roller", top="roller"))
 th4 = Physics(; thermal=Thermal(; Cs=2.0e6, κs=0.0), thermomechanics=ThermoMechanics(; χ=1.0))
 H4, rows = 1.0, []
 for k ∈ 1:30

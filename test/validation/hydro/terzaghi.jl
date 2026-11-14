@@ -14,7 +14,7 @@ Ms = [π * (2j + 1) / 2 for j ∈ 0:600]
 series(ζ, T) = sum(2q / m * sin(m * ζ / H) * exp(-m^2 * T) for m ∈ Ms)
 degree(T) = 1 - sum(2 / m^2 * exp(-m^2 * T) for m ∈ Ms)
 mesh = TriMesh(rectangle_triangles((1.0, H), (1, nz))...; element=T7Element())
-B = Body(mesh, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 2000.0; unknowns=(:u, :pw), fixed=x -> SVector(x[1] < 1e-9 || x[1] > 1 - 1e-9, x[2] < 1e-9))
+B = Body(mesh, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 2000.0; unknowns=(:u, :pw), fixed=Sides((1, Inf); left="roller", right="roller", bottom="roller"))
 top = [i for i ∈ eachindex(B.mesh.x) if B.mesh.x[i][2] > H - 1e-9]
 F = zeros(SVector{2,Float64}, length(B.mesh.x)); for i ∈ top; F[i] = SVector(0.0, -q * (i ≤ B.mesh.nv ? 1 / 6 : 4 / 6)); end   # consistent
 d  = Physics(; hydraulic=Hydraulic(; n, k, Kw, groups=[Group(Block([-1e3, H], [1e3, H]), "drained")]))

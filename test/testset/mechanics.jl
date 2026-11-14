@@ -105,7 +105,7 @@
 
     @testset "loaded by held displacements only: pure shear of a box, free slip" begin
         xv, tri = rectangle_triangles((2.0, 1.0), (6, 3))
-        box(x) = SVector(x[1] < 1e-9 || x[1] > 2.0 - 1e-9, x[2] < 1e-9 || x[2] > 1.0 - 1e-9)
+        box = Sides((2.0, 1.0); left="roller", right="roller", bottom="roller", top="roller")
         Bp = Body(TriMesh(xv, tri), VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; fixed=box)
         ε  = 1.0e-4                                                    # held components only; the inside starts at 0
         Δu = [SVector(-ε * (x[1] - 1.0), ε * (x[2] - 0.5)) .* Bp.fixed[n] for (n, x) ∈ enumerate(Bp.mesh.x)]

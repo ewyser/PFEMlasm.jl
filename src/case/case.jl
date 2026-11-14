@@ -408,28 +408,12 @@ function case_groups(case::Case, xv, tri)
     return (; member, held, shift, force, traction)
 end
 
-# a node's fixed components from the domain's sides it lies on: a roller side fixes the normal component, a fixed one
-# both, a free one none
+# a node's fixed components from the domain's sides it lies on (`Sides`): a roller side fixes the normal component, a
+# fixed one both, a free one none
 function case_fixity(case::Case)
-    L   = case.layout.L
-    tol = case_tol(case)
     kind(side) = get(case.settings.sides, side, case_catalog().side)
-    k   = Dict(s => kind(s) for s ∈ ("left", "right", "bottom", "top"))
-    function fixed(x)
-        fx, fz = false, false
-        for (side, on, normal) ∈ (("left", x[1] < tol, 1), ("right", x[1] > L[1] - tol, 1),
-                                  ("bottom", x[2] < tol, 2), ("top", x[2] > L[2] - tol, 2))
-            on || continue
-            if k[side] == "fixed" || (k[side] == "roller" && normal == 1)
-                fx = true
-            end
-            if k[side] == "fixed" || (k[side] == "roller" && normal == 2)
-                fz = true
-            end
-        end
-        return SVector(fx, fz)
-    end
-    return fixed
+    return Sides(case.layout.L; left=kind("left"), right=kind("right"), bottom=kind("bottom"), top=kind("top"),
+                 tol=case_tol(case))
 end
 
 # the group kinds that are thermal boundary conditions only (`case_thermal`), not mechanical (`case_groups`)
@@ -495,7 +479,9 @@ function case_body(case::Case)
         return (1 - n0) * zone_value(case, k, "rho0") + n0 * ρw
     end
     isempty(zones) && throw(ArgumentError("no zone"))
-    B = Body(mesh, model, density; law, fixed=case_fixity(case), spacing=sp, groups=case_groups(case, xv, tri))
+    xq = Geometry(mesh).xq
+    B  = Body(mesh, [model(x) for x ∈ xq], [density(x) for x ∈ xq]; law, fixed=case_fixity(case), spacing=sp,
+              groups=case_groups(case, xv, tri))
     case_option(case, "thermal.status") == "on" && (B.T .= case_temperature(case, B))
     return B
 end

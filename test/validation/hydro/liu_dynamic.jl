@@ -16,7 +16,7 @@ K, G = get_elastic_moduli(E, ν)
 f1(t) = t ≤ 0.02 ? t / 0.02 : 1 + 0.25 * sin(20π * (t - 0.02))
 mesh = TriMesh(rectangle_triangles((2.0, 10.0), (2, 10))...; element=T7Element())
 B = Body(mesh, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), (1 - n) * ρs + n * ρw; unknowns=(:u, :pw),
-         fixed=x -> SVector(x[1] < 1e-9 || x[1] > 2 - 1e-9 || x[2] < 1e-9, x[2] < 1e-9))
+         fixed=Sides((2, Inf); left="roller", right="roller", bottom="fixed"))
 nv = B.mesh.nv
 F = zeros(SVector{2,Float64}, length(B.mesh.x))                 # q on the top edge, consistent nodal forces
 for e ∈ axes(B.mesh.e2n, 2), (kk, (i, j)) ∈ enumerate(((1, 2), (2, 3), (3, 1)))

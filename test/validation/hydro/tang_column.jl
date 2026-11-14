@@ -19,7 +19,7 @@ cv   = k / (ρw * 9.81) * E                                    # ν = 0: the oed
 mesh = TriMesh(rectangle_triangles((0.1, H), (2, 20))...; element=T7Element())
 B    = Body(mesh, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), (1 - n0) * ρs + n0 * ρw; unknowns=(:u, :pw),
             law=lawn == "hypo" ? HypoelasticSolid() : HenckySolid(),
-            fixed=x -> SVector(x[1] < 1e-9 || x[1] > 0.1 - 1e-9 || x[2] < 1e-9, x[2] < 1e-9))
+            fixed=Sides((0.1, Inf); left="roller", right="roller", bottom="fixed"))
 F    = top_traction(B.mesh, SVector(0.0, -q), H)
 B.pw .= q
 fluid = Physics(; hydraulic=Hydraulic(; n=n0, deforming=true, k, kJ=kλ2 ? 2 : 0, Kw=2.2e9, ρw,   # the porosity from

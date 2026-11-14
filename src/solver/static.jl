@@ -20,7 +20,8 @@ load steps (updated Lagrangian: each step's configuration is the reference of th
   the particles it is built from, else by its position (`fixity`) (`node_fixed`).
 - `u ::Vector{SVector{2,T2}}`: the total displacement of each node [m].
 - `v ::Vector{SVector{2,T2}}`: the velocity of each node [m/s] (the dynamic solve's, `step!`/`run!`; zero otherwise).
-- `fixity ::FX`: `x -> SVector{2,Bool}`, a node's fixed components from its position; applied again after a remesh.
+- `fixity ::FX`: the domain's sides (`Sides`, data): a node's fixed components from its position; applied again after
+  a remesh.
 - `spacing ::Vector{T2}`: each particle's (vertex's) spacing [m], what the remesh keeps (`remesh!`); NaN until set
   (`case_body` sets each zone's element size, `load!(B; h)` one value).
 - `member ::Vector{UInt64}`: the groups of nodes each particle (vertex) belongs to, bit `g` for group `g` (a case's
@@ -41,13 +42,12 @@ load steps (updated Lagrangian: each step's configuration is the reference of th
   `(:u,)` by default. Set per stage (`run_case`), or by hand: `B.unknowns = (:u, :T)`, checked.
 
 Mutable: a remesh (`remesh!`) replaces the mesh and the quadrature-point arrays. `T2` is the float type, `M` the mesh's
-type, `ST` the strain's, `CM` the constitutive model's, `EL` the elastic law's, `FX` the fixity function's.
+type, `ST` the strain's, `CM` the constitutive model's, `EL` the elastic law's, `FX` the fixity's (`Sides`).
 
 # Constructors
-- `Body(mesh, model, ρ₀; law=HenckySolid(), fixed=x -> SVector(false, false), spacing=nothing, groups=nothing,
-  unknowns=(:u,))`:
-  `model` and `ρ₀` are values, or functions of a quadrature point's position (zones); `fixed(x)` gives a node's fixed
-  components; `spacing` the particles' (one per vertex); `groups` a `(; member, held)` (`case_groups`; none: no
+- `Body(mesh, model, ρ₀; law=HenckySolid(), fixed=Sides(), spacing=nothing, groups=nothing, unknowns=(:u,))`:
+  `model` and `ρ₀` are one value, or one per quadrature point (`NQ × elements` matrices; data, no functions); `fixed`
+  the domain's sides (`Sides`); `spacing` the particles' (one per vertex); `groups` a `(; member, held)` (`case_groups`; none: no
   group); `unknowns` the fields solved for (`Unknowns`); the element is the mesh's (`TriMesh(…; element)`).
 """
 mutable struct Body{T2,M,ST,CM,EL,FX}
@@ -74,15 +74,17 @@ mutable struct Body{T2,M,ST,CM,EL,FX}
     unknowns ::Unknowns
 end
 
-function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed=x -> SVector(false, false), spacing=nothing,
+function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed::Sides=Sides(), spacing=nothing,
               groups=nothing, unknowns=(:u,)) where {T2}
     geo  = Geometry(mesh)
-    function at(v, x)
-        return v isa Function ? v(x) : v
-    end
-    cmp  = [at(model, x) for x ∈ geo.xq]
-    ρ    = T2[at(ρ₀, x) for x ∈ geo.xq]
     sz   = size(geo.dΩ)
+    function at(v, what)                                     # one value for every point, or one per point
+        v isa AbstractMatrix || return fill(v, sz)
+        size(v) == sz || throw(ArgumentError("Body: $what has $(size(v)) values, the quadrature points are $sz"))
+        return v
+    end
+    cmp  = collect(at(model, "the model"))
+    ρ    = T2.(at(ρ₀, "the density"))
     ϵ    = fill(zero(strain_type(law, T2)), sz)
     τ    = fill(zero(KirchhoffStress{T2}), sz)
     mb   = isnothing(groups) ? zeros(UInt64, mesh.nv) : UInt64.(groups.member)

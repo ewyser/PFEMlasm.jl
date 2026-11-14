@@ -29,6 +29,9 @@ for f ∈ ["elements.jl", "shape_functions.jl", "integration_points.jl", "triang
 end
 export LinearElement, QuadraticElement, ReferenceElement, ShapeFunctions, IntegrationPoints
 
+# the domain's sides, as data (a body's fixity)
+include(joinpath(@__DIR__, "physics", "sides.jl"))
+
 # solver
 for f ∈ ["progress.jl", "solver.jl", "dyrel.jl", "retention.jl", "unknowns.jl", "static.jl", "dynamic.jl", "hydro.jl", "thermal.jl", "thermohydro.jl"]
     include(joinpath(@__DIR__, "solver", f))

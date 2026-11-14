@@ -13,7 +13,7 @@ E, ν, n0, ρs, ρw, k, q, L = 1.0e7, 0.3, 0.3, 2700.0, 1000.0, 1.0e-4, 2.0e4, 1
 K, G = get_elastic_moduli(E, ν)
 mesh = TriMesh(rectangle_triangles((L, L), (20, 20))...; element=T7Element())
 B    = Body(mesh, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), (1 - n0) * ρs + n0 * ρw; unknowns=(:u, :pw),
-            fixed=x -> SVector(x[1] < 1e-9 || x[1] > L - 1e-9, x[2] < 1e-9))
+            fixed=Sides((L, Inf); left="roller", right="roller", bottom="roller"))
 F    = top_traction(B.mesh, SVector(0.0, -q), L; b=3.0)
 fluid = Physics(; hydraulic=Hydraulic(; n=n0, deforming=true, k, Kw=2.2e9, ρw, groups=[Group(Block([-1e3, L], [1e3, L]), "drained")]))
 X    = copy(B.mesh.x)

@@ -5,7 +5,7 @@ const K, G = get_elastic_moduli(1.0e7, 0.3)
 const vm   = VonMises{Float64,2}(G, K, 0.0, 2.0e4, 2.0e4)
 
 function roll(W)
-    return x -> SVector(x[1] < 1e-9 || x[1] > W - 1e-9, x[2] < 1e-9)
+    return Sides((W, Inf); left="roller", right="roller", bottom="roller")
 end
 
 # shapes picking nodes for a group (`Group`): the line z = c or x = c (within the physics' tolerance), and everything

@@ -407,7 +407,10 @@ function heat_scale(r::Vector{T2}, mesh::TriMesh{T2}, geo, th::Thermal{T2}, Tn::
 end
 
 """
-    heat!(T, mesh, th; t_end, Δt, tol=1e-9, itmax=1_000_000, ncheck=10, after=nothing, progress=show_progress()) -> Vector{Int}
+    heat!(T, mesh, th; solver=Solver(), options...) -> Vector{Int}
+
+The options (`t_end`, `Δt` needed; `tol`, `itmax`, `ncheck`, `after`, `progress`) are `solver`'s, its `heat`
+defaults, or given beside it.
 
 Heat transfer through the rigid body `mesh` with thermal properties `th` (`Thermal`), the temperature `T` [K] at its
 vertices advanced from its current values to `t_end` in steps of `Δt` (the last shortened to land on it), each by
@@ -421,8 +424,10 @@ changes little has a start residual near round-off, against which the tolerance 
 of the 60-month footing test stalled at 2e-9 and ran to the iteration cap).
 `after(T, (; step, t))`, if given, after each step. Returns the DR iterations of each step.
 """
-function heat!(T::Vector{T2}, mesh::TriMesh{T2}, th::Thermal{T2}; t_end::Real, Δt::Real, tol::Real=1.0e-9,
-               itmax::Int=1_000_000, ncheck::Int=10, after=nothing, progress::Bool=show_progress()) where {T2}
+function heat!(T::Vector{T2}, mesh::TriMesh{T2}, th::Thermal{T2}; solver::Solver=Solver(), options...) where {T2}
+    o = solver_options(solver, :heat, options)
+    t_end, Δt = run_span(o, "heat!")
+    tol, itmax, ncheck, after, progress = o.tol, o.itmax, o.ncheck, o.after, o.progress
     length(T) == mesh.nv || throw(ArgumentError("heat!: one temperature per vertex ($(mesh.nv)), got $(length(T))"))
     geo = Geometry(mesh)
     its = Int[]

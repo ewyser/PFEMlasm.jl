@@ -59,9 +59,10 @@ function kinetic_energy(B::Body{T2}) where {T2}
 end
 
 """
-    step!(B, g, Δt; θ₁=0.5, θ₂=0.5, predict=true, admissible=nothing, kwargs...) -> (iterations, accepted, outer)
+    step!(B, g, Δt; admissible=nothing, solver=Solver(), kwargs...) -> (iterations, accepted, outer)
 
-One implicit time step of length `Δt` under gravity `g` (`Dynamic`, `relax!`, `kwargs` passed on): the state accepted,
+One implicit time step of length `Δt` under gravity `g` (`Dynamic`, `relax!`; `θ₁`, `θ₂`, `predict` and the step's
+options `solver`'s, its `step` defaults, or keywords beside it; the other keywords passed on to `relax!`): the state accepted,
 the nodes moved by `Δu`, `B.v` updated; `B` unchanged if not accepted. With `predict`, the iteration starts from
 `Δu = vₙΔt` (the step at constant velocity) instead of 0: a starting iterate only, the solution is the same to the
 tolerance; it starts closer than 0 whenever the body moves (a stated choice; Newmark's predictor would add `Δt²aₙ/4`,
@@ -69,8 +70,11 @@ tolerance; it starts closer than 0 whenever the body moves (a stated choice; New
 from it fails before converging (an iterate inverted an element: which iterates do depends on the start; seen on the
 plastic slump) is solved again from 0 before it is refused.
 """
-function step!(B::Body{T2}, g::SVector{2,T2}, Δt::Real; θ₁::Real=0.5, θ₂::Real=0.5, predict::Bool=true,
-               admissible=nothing, kwargs...) where {T2}
+function step!(B::Body{T2}, g::SVector{2,T2}, Δt::Real; admissible=nothing, solver::Solver=Solver(), kwargs...) where {T2}
+    options, rest = split_options(kwargs)
+    s = isempty(options) ? solver : with(solver; options...)
+    o = solver_options(s, :step)
+    θ₁, θ₂, predict = o.θ₁, o.θ₂, o.predict
     fₙ  = θ₁ < 1 ? internal_force(B) : SVector{2,T2}[]
     dyn = Dynamic{T2}(T2(Δt), T2(θ₁), T2(θ₂), copy(B.v), fₙ)
     guess = predict ? dyn.v .* T2(Δt) : nothing
@@ -79,9 +83,9 @@ function step!(B::Body{T2}, g::SVector{2,T2}, Δt::Real; θ₁::Real=0.5, θ₂:
     end
     checked = Ref(false)                                     # whether the iteration converged (admissible was asked)
     adm(Δu, geo) = (checked[] = true; admissible === nothing || admissible(Δu, geo))
-    it, ok, outer = relax!(B, g; dynamic=dyn, admissible=adm, guess, kwargs...)
+    it, ok, outer = relax!(B, g; dynamic=dyn, admissible=adm, guess, solver=s, rest...)
     if !ok && !checked[] && guess !== nothing                # failed from the predictor: once more from 0
-        it₀, ok, outer = relax!(B, g; dynamic=dyn, admissible=adm, kwargs...)
+        it₀, ok, outer = relax!(B, g; dynamic=dyn, admissible=adm, solver=s, rest...)
         it += it₀
     end
     return it, ok, outer
@@ -115,11 +119,12 @@ function time_left(t::T2, t_end, Δt) where {T2}
 end
 
 """
-    run!(B; t_end, Δt, θ₁=0.5, θ₂=0.5, G=9.81, tg=0, t=0, adaptive=true, limit=:displacement, β=0.1 (0.02 for :strain),
-         Δt_max=Δt, Δt_min=Δt/1024, tol=1e-6, monitor=SVector{2,Float64}[], remesh_angle=0, α=1.2, smooth=0.2,
-         after=nothing, verbose=false, stall=5, itmax=nothing, thermal=nothing, inertia=true,
-         progress=show_progress(), kwargs...)
-        -> NamedTuple
+    run!(B; G=9.81, tg=0, thermal=nothing, solver=Solver(), kwargs...) -> NamedTuple
+
+The options (`t_end`, `Δt` needed; `θ₁`, `θ₂` 0.5, `t` 0, `adaptive`, `limit` `:displacement`, `β` 0.1 (0.02 for
+`:strain`), `Δt_max` `Δt`, `Δt_min` `Δt/1024`, `tol` 1e-6, `monitor`, `remesh_angle`, `α`, `smooth`, `after`,
+`verbose`, `stall`, `itmax`, `inertia`, `progress`) are `solver`'s (`Solver`, its `run` defaults in
+`get_solver_defaults`), or keywords beside it; the other keywords (`plastic`, …) are passed on to `relax!`.
 
 Implicit dynamics from time `t` to `t_end` (`step!`, `kwargs` passed on to `relax!`): gravity `G` downwards, ramped
 linearly over `tg` as ElastoPlasm's explicit solver ramps it (`get_spacetime`: `G·t/tg` until `tg`; `tg = 0` applies it
@@ -160,12 +165,16 @@ Returns the time series `(; t, Δt, iterations, kinetic, vmax, u)`: time [s], st
 [J/m], the largest node speed [m/s], and the displacement [m] of the vertex nearest each `monitor` point (one vector of
 `SVector{2}` per point, found at the start and again after a remesh).
 """
-function run!(B::Body{T2}; t_end::Real, Δt::Real, θ₁::Real=0.5, θ₂::Real=0.5, G::Real=9.81, tg::Real=0, t::Real=0,
-              adaptive::Bool=true, limit::Symbol=:displacement, β::Real=(limit === :strain ? 0.02 : 0.1),
-              Δt_max::Real=Δt, Δt_min::Real=Δt / 1024, tol::Real=1.0e-6,
-              monitor=SVector{2,Float64}[], remesh_angle::Real=0, α::Real=1.2, smooth::Real=0.2, after=nothing,
-              verbose::Bool=false, stall::Real=5, itmax=nothing, thermal=nothing, inertia::Bool=true,
-              progress::Bool=show_progress(), kwargs...) where {T2}
+function run!(B::Body{T2}; G::Real=9.81, tg::Real=0, thermal=nothing, solver::Solver=Solver(), kwargs...) where {T2}
+    options, rest = split_options(kwargs)
+    s = isempty(options) ? solver : with(solver; options...)
+    o = solver_options(s, :run)
+    t_end, Δt = run_span(o, "run!")
+    θ₁, θ₂, t, adaptive, limit, tol, stall, itmax, inertia = o.θ₁, o.θ₂, o.t, o.adaptive, o.limit, o.tol, o.stall, o.itmax, o.inertia
+    β      = something(o.β, limit === :strain ? 0.02 : 0.1)
+    Δt_max = something(o.Δt_max, Δt)
+    Δt_min = something(o.Δt_min, Δt / 1024)
+    monitor, remesh_angle, α, smooth, after, verbose, progress = o.monitor, o.remesh_angle, o.α, o.smooth, o.after, o.verbose, o.progress
     limit ∈ (:displacement, :strain) || throw(ArgumentError("run!: limit is :displacement or :strain, not :$limit"))
     remesh_angle > 0 && !all(isfinite, B.spacing) &&
         throw(ArgumentError("run!: remeshing needs the particles' spacing (a body from case_body)"))
@@ -201,10 +210,11 @@ function run!(B::Body{T2}; t_end::Real, Δt::Real, θ₁::Real=0.5, θ₂::Real=
         cap    = something(itmax, isempty(out.iterations) ? 1_000_000 : max(20_000, ceil(Int, stall * maximum(out.iterations))))
         F      = node_force(B)                               # the groups' forces, at their full value
         th     = thermal === nothing || thermal isa Thermal ? thermal : thermal(B)
-        it, ok = inertia ? step!(B, g, dt; θ₁, θ₂, admissible=ok_size, λstart=λv, tol, itmax=cap,
-                                 force=any(!iszero, F) ? F : nothing, thermal=th, kwargs...) :
-                           relax!(B, g; admissible=ok_size, λstart=λv, tol, itmax=cap,
-                                  force=any(!iszero, F) ? F : nothing, thermal=th, Δt=dt, kwargs...)
+        sk     = with(s; tol, itmax=cap)
+        it, ok = inertia ? step!(B, g, dt; solver=sk, admissible=ok_size, λstart=λv,
+                                 force=any(!iszero, F) ? F : nothing, thermal=th, rest...) :
+                           relax!(B, g; solver=sk, admissible=ok_size, λstart=λv,
+                                  force=any(!iszero, F) ? F : nothing, thermal=th, Δt=dt, rest...)
         wall   = time() - wall
         if !ok
             adaptive || error("run!: step at t = $tn not accepted with Δt = $dt (fixed)")

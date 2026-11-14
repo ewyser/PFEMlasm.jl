@@ -153,8 +153,10 @@ function th_flow_scale(r, mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, 
 end
 
 """
-    thermo_flow!(T, pw, mesh, th, d; impedance=0, t_end, Δt, g=(0, 0), tol=1e-9, itmax=1_000_000, ncheck=10,
-                 after=nothing, progress=show_progress()) -> Vector{Int}
+    thermo_flow!(T, pw, mesh, th, d; impedance=0, g=(0, 0), solver=Solver(), options...) -> Vector{Int}
+
+The options (`t_end`, `Δt` needed; `tol`, `itmax`, `ncheck`, `outer_max`, `after`, `progress`) are `solver`'s, its
+`thermo_flow` defaults, or given beside it.
 
 Heat and water through the rigid porous body `mesh` (Yu et al. 2024, the thermo-hydraulic part of their Eqs 7 and 17):
 the temperature `T` [K] and the pore pressure `pw` [Pa] at its vertices advanced to `t_end` in steps of `Δt` (the
@@ -173,8 +175,10 @@ flux (`th_flow_scale`). `after(T, pw, (; step, t))` after each step. Returns the
 its passes).
 """
 function thermo_flow!(T::Vector{T2}, pw::Vector{T2}, mesh::TriMesh{T2}, th::Thermal{T2}, d::Darcy{T2}; impedance::Real=0,
-                      t_end::Real, Δt::Real, g=SVector{2,T2}(0, 0), tol::Real=1.0e-9, itmax::Int=1_000_000,
-                      ncheck::Int=10, outer_max::Int=200, after=nothing, progress::Bool=show_progress()) where {T2}
+                      g=SVector{2,T2}(0, 0), solver::Solver=Solver(), options...) where {T2}
+    o = solver_options(solver, :thermo_flow, options)
+    t_end, Δt = run_span(o, "thermo_flow!")
+    tol, itmax, ncheck, outer_max, after, progress = o.tol, o.itmax, o.ncheck, o.outer_max, o.after, o.progress
     nv = mesh.nv
     (length(T) == nv && length(pw) == nv) ||
         throw(ArgumentError("thermo_flow!: one temperature and one pore pressure per vertex ($nv)"))

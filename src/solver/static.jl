@@ -717,9 +717,11 @@ function continuity_error(B::Body{T2}, geo::Geometry, mx) where {T2}
 end
 
 """
-    relax!(B, g; mixed=false, γ=nothing, tol_c=1e-9, outer_max=200, kwargs...) -> (iterations, accepted, outer)
+    relax!(B, g; dynamic, admissible, guess, thermal, fluid, Δt, plastic, force, λstart, diverged, solver=Solver(),
+           options...) -> (iterations, accepted, outer)
 
-Solve one load step under gravity `g` (`solve!`, `kwargs` passed on) and accept it: the state at the quadrature points,
+Solve one load step under gravity `g` (`solve!`) and accept it, solved as `solver` says (`Solver`, its `relax` defaults
+in `get_solver_defaults`; `options` set beside it: `relax!(B, g; mixed=true)`): the state at the quadrature points,
 the nodes moved by `Δu` (the step's end is the next step's reference; a straight element's edge and bubble nodes put
 back on its edges, `straighten!`), `B.u` accumulated. Not accepted, `B` unchanged, if an iterate inverted a quadrature
 point (the increment too large for the step's start mesh) or the iteration did not converge within `itmax`.
@@ -746,14 +748,16 @@ field not solved, is an `ArgumentError`.
 counterpart would be `15⟨G⟩`). `iterations` sums the inner DR iterations; `outer` counts the Powell–Hestenes
 iterations (1 without `mixed`).
 """
-function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, tol_c::Real=1.0e-9, outer_max::Int=200,
-                dynamic=nothing, admissible=nothing, guess=nothing, thermal=nothing, fluid=nothing, Δt=nothing,
-                plastic::Bool=false, force=nothing, kwargs...) where {T2}
+function relax!(B::Body{T2}, g::SVector{2,T2}; dynamic=nothing, admissible=nothing, guess=nothing, thermal=nothing,
+                fluid=nothing, Δt=nothing, plastic::Bool=false, force=nothing, λstart=nothing,
+                diverged::Base.RefValue{Bool}=Ref(false), solver::Solver=Solver(), options...) where {T2}
+    o       = solver_options(solver, :relax, options)
+    mixed, γ, tol_c, outer_max, itmax = o.mixed, o.γ, o.tol_c, o.outer_max, o.itmax
     geo     = Geometry(B.mesh)
     Δu      = guess === nothing ? zeros(SVector{2,T2}, length(B.mesh.x)) : copy(guess)
     others  = step_unknowns(B, geo, thermal, fluid, dynamic === nothing ? Δt : dynamic.Δt)   # besides the displacement
-    dv      = get(kwargs, :diverged, Ref(false))
-    itmax   = get(kwargs, :itmax, 1_000_000)
+    dv      = diverged
+    kernel  = kernel_options(o, others, diverged, λstart)
     r       = similar(Δu)
     if mixed && !has_pressure(B.mesh.element)
         throw(ArgumentError("relax!: the mixed formulation needs a P2+ element (T7Element, T7StraightElement), not $(B.mesh.element)"))
@@ -768,7 +772,7 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, to
     S  = Step(B; g, force, dynamic, mixed=mx, plastic, geo)
     it, outer = 0, 0
     while true
-        n   = solve!(Δu, B, S, others...; kwargs...)
+        n   = solve!(Δu, B, S, others...; kernel...)
         it += n
         (S.inverted[] || dv[] || n ≥ itmax) && return it, false, outer
         residual!(r, B, S, Δu; couplings(others)...)        # the state of Δu
@@ -783,6 +787,12 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; mixed::Bool=false, γ=nothing, to
     foreach(o -> accept!(o, B, S), others)
     accept_step!(B, Δu, S, Δt)
     return it, true, outer
+end
+
+# the options `solve!` takes, for the unknowns relaxed: the pore pressure's only its tolerance, cap and power start
+function kernel_options(o, others::Tuple, diverged, λstart)
+    any(x -> x isa PorePressure, others) && return (; o.tol, o.itmax, λstart)
+    return (; o.tol, o.itmax, o.c_cfl, o.c_damp, o.ncheck, o.nλ, o.λmax_safety, o.diverge, diverged, λstart)
 end
 
 # the unknowns a step solves besides the displacement, from `B.unknowns` and the physics given for them, over `Δt`
@@ -824,8 +834,11 @@ function accept_step!(B::Body{T2}, Δu, S::Step, Δt) where {T2}
 end
 
 """
-    load!(B; G=9.81, lstps=10, split=8, stall=5, itmax=nothing, diverge=10, soften=0.3, remesh_angle=0, α=1.2, h=0, smooth=0.2, after=nothing,
-          verbose=false, progress=show_progress(), kwargs...) -> Vector{Int}
+    load!(B; G=9.81, solver=Solver(), kwargs...) -> Vector{Int}
+
+The options (`lstps`, `split`, `stall`, `itmax`, `diverge`, `soften`, `remesh_angle`, `α`, `h`, `smooth`, `after`,
+`verbose`, `progress`, and the step's) are `solver`'s (`Solver`, its `load` defaults in `get_solver_defaults`), or
+given as keywords beside it; the other keywords (`plastic`, …) are passed on to `relax!`.
 
 Self-weight in `lstps` uniform load steps, `g = (k/lstps)·G` downwards along z, as ElastoPlasm's
 `elastoquasistatic!`; the iterations of each accepted step (`relax!`, `kwargs` passed on). The displacements held by
@@ -859,9 +872,12 @@ once its residual exceeds `diverge` times its initial one (`solve!`; `Inf` turns
 step's residual stays below its start, a refused one's jumps to ~30 times it after ~3,000 iterations. Also a stated
 choice.
 """
-function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, stall::Real=5, itmax=nothing, diverge::Real=10, soften::Real=0.3,
-               remesh_angle::Real=0, α::Real=1.2, h::Real=0, smooth::Real=0.2, after=nothing, verbose::Bool=false,
-               progress::Bool=show_progress(), kwargs...) where {T2}
+function load!(B::Body{T2}; G::Real=9.81, solver::Solver=Solver(), kwargs...) where {T2}
+    options, rest = split_options(kwargs)
+    s = isempty(options) ? solver : with(solver; options...)
+    o = solver_options(s, :load)
+    lstps, split, stall, itmax, diverge, soften = o.lstps, o.split, o.stall, o.itmax, o.diverge, o.soften
+    remesh_angle, α, h, smooth, after, verbose, progress = o.remesh_angle, o.α, o.h, o.smooth, o.after, o.verbose, o.progress
     h > 0 && fill!(B.spacing, T2(h))
     remesh_angle > 0 && !all(isfinite, B.spacing) &&
         throw(ArgumentError("load!: remeshing needs the particles' spacing: h, or a body from case_body"))
@@ -891,7 +907,8 @@ function load!(B::Body{T2}; G::Real=9.81, lstps::Int=10, split::Int=8, stall::Re
         guess = any(!iszero, U) ? (f - done) .* U : nothing
         F  = node_force(B)                                   # the groups' forces at this load
         force = any(!iszero, F) ? f .* F : nothing
-        t  = @elapsed (it, ok) = relax!(B, SVector(zero(T2), -T2(G * f)); itmax=cap, diverge, diverged=dv, guess, force, kwargs...)
+        t  = @elapsed (it, ok) = relax!(B, SVector(zero(T2), -T2(G * f)); solver=with(s; itmax=cap, diverge), diverged=dv, guess,
+                                        force, rest...)
         if ok
             push!(its, it)
             f == first(targets) && popfirst!(targets)

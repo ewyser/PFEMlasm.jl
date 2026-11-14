@@ -124,7 +124,10 @@ function flow_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, Δt
 end
 
 """
-    darcy!(pw, mesh, d; t_end, Δt, g=(0, −9.81), tol=1e-9, itmax=1_000_000, after=nothing, progress=show_progress()) -> Vector{Int}
+    darcy!(pw, mesh, d; g=(0, −9.81), solver=Solver(), options...) -> Vector{Int}
+
+The options (`t_end`, `Δt` needed; `tol`, `itmax`, `after`, `progress`) are `solver`'s, its `darcy` defaults, or
+given beside it.
 
 Transient Darcy flow through the rigid porous body `mesh` with fluid `d` (`Darcy`), the pore pressure `pw` [Pa] at its
 vertices advanced from its current values to `t_end` in steps of `Δt` (the last shortened to land on it), each by
@@ -133,9 +136,11 @@ on its spectrum (exact enough: the operator is linear and does not change within
 (zero by default); the convergence measured against the step's residual at its start. `after(pw, (; step, t))`, if given, after
 each step. Returns the DR iterations of each step.
 """
-function darcy!(pw::Vector{T2}, mesh::TriMesh{T2}, d::Darcy{T2}; t_end::Real, Δt::Real,
-                g=SVector{2,T2}(0, -9.81), tol::Real=1.0e-9, itmax::Int=1_000_000, after=nothing,
-                progress::Bool=show_progress()) where {T2}
+function darcy!(pw::Vector{T2}, mesh::TriMesh{T2}, d::Darcy{T2}; g=SVector{2,T2}(0, -9.81), solver::Solver=Solver(),
+                options...) where {T2}
+    o = solver_options(solver, :darcy, options)
+    t_end, Δt = run_span(o, "darcy!")
+    tol, itmax, after, progress = o.tol, o.itmax, o.after, o.progress
     length(pw) == mesh.nv || throw(ArgumentError("darcy!: one pore pressure per vertex ($(mesh.nv)), got $(length(pw))"))
     geo = Geometry(mesh)
     g   = SVector{2,T2}(g)
@@ -339,8 +344,12 @@ function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, S::Step, p::PorePressur
 end
 
 """
-    consolidate!(B, fluid; t_end, Δt, G=0, force=nothing, ramp=0, load=nothing, dynamic=false, θ₁=0.6, θ₂=0.6,
-                 plastic=false, γ=nothing, tol=1e-9, tol_c=1e-9, outer_max=200, itmax=1_000_000, after=nothing, progress=show_progress()) -> Vector{Int}
+    consolidate!(B, fluid; G=0, force=nothing, ramp=0, load=nothing, plastic=false, solver=Solver(), options...)
+        -> Vector{Int}
+
+The options (`t_end`, `Δt` needed; `inertia` false, `θ₁`, `θ₂` 0.6, `γ`, `tol`, `tol_c`, `outer_max`, `itmax`,
+`after`, `progress`) are `solver`'s (`Solver`, its `consolidate` defaults in `get_solver_defaults`), or given beside
+it (`dynamic` is `inertia`'s former name).
 
 Quasi-static consolidation of the saturated body `B` (a mixed element, `T7Element` or `T7StraightElement`; `B.unknowns`
 solving `:u` and `:pw`) with its
@@ -372,9 +381,13 @@ one, so the fluid's volume change `−[(P − Pₙ) − (pf − pfₙ)]/K` inclu
 step (`record_frames` is one). Returns the DR iterations of each step (summed over its
 Powell–Hestenes iterations).
 """
-function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, force=nothing, ramp::Real=0,
-                      load=nothing, dynamic::Bool=false, θ₁::Real=0.6, θ₂::Real=0.6, plastic::Bool=false, γ=nothing, tol::Real=1.0e-9, tol_c::Real=1.0e-9, outer_max::Int=200,
-                      itmax::Int=1_000_000, after=nothing, progress::Bool=show_progress()) where {T2}
+function consolidate!(B::Body{T2}, fluid; G::Real=0, force=nothing, ramp::Real=0, load=nothing, plastic::Bool=false,
+                      dynamic=nothing, solver::Solver=Solver(), options...) where {T2}
+    dynamic === nothing || (options = (; options..., inertia=dynamic))    # the keyword of before the Solver
+    o = solver_options(solver, :consolidate, options)
+    t_end, Δt = run_span(o, "consolidate!")
+    dynamic, θ₁, θ₂, γ, tol, tol_c, outer_max, itmax, after, progress =
+        o.inertia, o.θ₁, o.θ₂, o.γ, o.tol, o.tol_c, o.outer_max, o.itmax, o.after, o.progress
     has_pressure(B.mesh.element) ||
         throw(ArgumentError("consolidate!: the total pressure needs a mixed element (T7Element, T7StraightElement), not $(B.mesh.element)"))
     B.unknowns == Unknowns(:u, :pw) ||
@@ -400,8 +413,8 @@ function consolidate!(B::Body{T2}, fluid; t_end::Real, Δt::Real, G::Real=0, for
             dyn = Dynamic{T2}(dt, T2(θ₁), T2(θ₂), copy(B.v), fₙ)
         end
         λv   = power_start(SVector{2,T2}, length(B.mesh.x))   # the power iteration's start, kept over the step
-        it, ok, outer = relax!(B, g; mixed=true, γ=γm, tol_c, outer_max, dynamic=dyn, force=f .* F, plastic, Δt=dt,
-                               fluid=d, tol, itmax, λstart=λv)
+        it, ok, outer = relax!(B, g; solver=Solver(; mixed=true, γ=γm, tol_c, outer_max, tol, itmax), dynamic=dyn,
+                               force=f .* F, plastic, Δt=dt, fluid=d, λstart=λv)
         ok || error("consolidate!: the step from t = $t s did not converge (an element inverted, or $itmax iterations)")
         t += dt
         push!(its, it)

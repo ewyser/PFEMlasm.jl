@@ -588,7 +588,8 @@ end
 The case solved, stage after stage (`case_stages`), on one body (`case_body`), each stage from the state the previous
 one left: what a stage solves is the problem's physics (`case_physics`: mechanical, thermal, hydraulic) under the
 stage's analysis, through `get_stage_solvers()`; `results` holds each stage's, in order. Time runs on across the stages
-in time (a static stage takes none). `kwargs` go to every stage's solver.
+in time (a static stage takes none). `kwargs` are `Solver` options set over every stage's own (`run_case(case;
+verbose=true)`); an option a stage's driver does not use is ignored by it.
 
 - `static`: the self-weight `G` in `lstps` load steps (`load!`), the temperature and pore pressure as they are; the
   stage's result the DR iterations of each load step.
@@ -626,14 +627,15 @@ function run_case(case::Case; kwargs...)
     timed  = [Float64(stage_option(case, st, "t_end")) for st ∈ stages if stage_option(case, st, "analysis") != "static"]
     after  = record ? record_frames(frames; every=Float64(case_option(case, "plot.every")), t_end=isempty(timed) ? Inf : sum(timed)) : nothing
     ctx    = (; mixed=case_option(case, "solver.formulation") == "mixed", γ, after,
-               remesh=(; remesh_angle=Float64(case_option(case, "mesh.remesh")), α=Float64(case_option(case, "mesh.alpha"))))
+               remesh=(; remesh_angle=Float64(case_option(case, "mesh.remesh")), α=Float64(case_option(case, "mesh.alpha"))),
+               overrides=Solver(; kwargs...))
     physics = case_physics(case)
     results = Any[]
     t = 0.0
     for (k, st) ∈ enumerate(stages)
         analysis = stage_option(case, st, "analysis")
         @info "run_case: stage $k of $(length(stages)), $analysis ($(physics_name(physics)))"
-        res, t = get_stage_solvers()[(physics, analysis)](case, B, st, t, ctx; kwargs...)
+        res, t = get_stage_solvers()[(physics, analysis)](case, B, st, t, ctx)
         push!(results, res)
     end
     if record
@@ -690,7 +692,7 @@ end
     get_stage_solvers() -> Dict
 
 What solves a stage, by the problem's physics (`case_physics`) and the stage's analysis: a function `(case, B, stage,
-t, ctx; kwargs...) -> (result, t)` advancing the body from time `t`. Each sets the fields the stage solves for
+t, ctx) -> (result, t)` advancing the body from time `t`. Each sets the fields the stage solves for
 (`B.unknowns`): `(:u,)` for load steps and the mechanics, `(:u, :T)` with the temperature, `(:u, :pw)` for a
 consolidation, `(:T,)`, `(:pw,)`, `(:T, :pw)` through the rigid body. A pair not listed cannot run yet (`check_case`
 says so): the thermo-hydro-mechanical coupling, load steps with pore water, a static stage of heat or flow alone (no
@@ -715,52 +717,59 @@ function shifted(after, t)
     return (B, s) -> after(B, haskey(s, :t) ? merge(s, (; t=s.t + t)) : s)
 end
 
+# a stage's solver: its own options, then those given to `run_case` over them
+function stage_solver(ctx; options...)
+    o = ctx.overrides
+    return with(Solver(; options...); (n => getfield(o, n) for n ∈ fieldnames(Solver) if getfield(o, n) !== nothing)...)
+end
+
 # static: the self-weight in load steps (load!)
-function stage_load(case, B, st, t, ctx; kwargs...)
+function stage_load(case, B, st, t, ctx)
     B.unknowns = (:u,)
-    its = load!(B; G=Float64(case_option(case, "G")), lstps=Int(stage_option(case, st, "lstps")), plastic=stage_plastic(case, st),
-                mixed=ctx.mixed, ctx.γ, ctx.remesh..., ctx.after, kwargs...)
+    its = load!(B; G=Float64(case_option(case, "G")), plastic=stage_plastic(case, st),
+                solver=stage_solver(ctx; lstps=Int(stage_option(case, st, "lstps")), mixed=ctx.mixed, ctx.γ, ctx.remesh...,
+                                    ctx.after))
     return its, t
 end
 # in time, the mechanics (run!): with inertia when dynamic, thermo-mechanical with the temperature
-function stage_time(case, B, st, t, ctx; kwargs...)
+function stage_time(case, B, st, t, ctx)
     te, dt  = stage_time_span(case, st)
     thermal = case_option(case, "thermal.status") == "on" ? case_thermal(case) : nothing
     B.unknowns = thermal === nothing ? (:u,) : (:u, :T)
-    out = run!(B; t, t_end=t + te, Δt=dt, Δt_max=dt, G=Float64(case_option(case, "G")), plastic=stage_plastic(case, st),
-               mixed=ctx.mixed, ctx.γ, ctx.remesh..., limit=:strain, β=0.05, ctx.after, thermal,
-               inertia=stage_option(case, st, "analysis") == "dynamic", kwargs...)
+    out = run!(B; G=Float64(case_option(case, "G")), plastic=stage_plastic(case, st), thermal,
+               solver=stage_solver(ctx; t, t_end=t + te, Δt=dt, Δt_max=dt, mixed=ctx.mixed, ctx.γ, ctx.remesh...,
+                                   limit=:strain, β=0.05, ctx.after, inertia=stage_option(case, st, "analysis") == "dynamic"))
     return out, t + te
 end
 # in time, heat through the rigid body (heat!)
-function stage_heat(case, B, st, t, ctx; kwargs...)
+function stage_heat(case, B, st, t, ctx)
     B.unknowns = (:T,)
     te, dt = stage_time_span(case, st)
     after  = shifted(ctx.after, t)
     isnothing(after) || after(B, (; step=0, t=0.0))
-    its = heat!(B.T, B.mesh, case_thermal(case)(B); t_end=te, Δt=dt, after=isnothing(after) ? nothing : (T, s) -> after(B, s), kwargs...)
+    its = heat!(B.T, B.mesh, case_thermal(case)(B);
+                solver=stage_solver(ctx; t_end=te, Δt=dt, after=isnothing(after) ? nothing : (T, s) -> after(B, s)))
     return its, t + te
 end
 # in time, pore water through the rigid body (darcy!)
-function stage_flow(case, B, st, t, ctx; kwargs...)
+function stage_flow(case, B, st, t, ctx)
     B.unknowns = (:pw,)
     te, dt = stage_time_span(case, st)
     after  = shifted(ctx.after, t)
     isnothing(after) || after(B, (; step=0, t=0.0))
-    its = darcy!(B.pw, B.mesh, case_fluid(case)(B); t_end=te, Δt=dt, g=SVector(0.0, -Float64(case_option(case, "G"))),
-                 after=isnothing(after) ? nothing : (pw, s) -> after(B, s), kwargs...)
+    its = darcy!(B.pw, B.mesh, case_fluid(case)(B); g=SVector(0.0, -Float64(case_option(case, "G"))),
+                 solver=stage_solver(ctx; t_end=te, Δt=dt, after=isnothing(after) ? nothing : (pw, s) -> after(B, s)))
     return its, t + te
 end
 # in time, heat and water through the rigid body together (thermo_flow!)
-function stage_thermo_flow(case, B, st, t, ctx; kwargs...)
+function stage_thermo_flow(case, B, st, t, ctx)
     B.unknowns = (:T, :pw)
     te, dt = stage_time_span(case, st)
     after  = shifted(ctx.after, t)
     isnothing(after) || after(B, (; step=0, t=0.0))
     its = thermo_flow!(B.T, B.pw, B.mesh, case_thermal(case)(B), case_fluid(case)(B);
-                       impedance=Float64(case_option(case, "hydraulic.impedance")), t_end=te, Δt=dt,
-                       g=SVector(0.0, -Float64(case_option(case, "G"))),
-                       after=isnothing(after) ? nothing : (T, pw, s) -> after(B, s), kwargs...)
+                       impedance=Float64(case_option(case, "hydraulic.impedance")), g=SVector(0.0, -Float64(case_option(case, "G"))),
+                       solver=stage_solver(ctx; t_end=te, Δt=dt, after=isnothing(after) ? nothing : (T, pw, s) -> after(B, s)))
     return its, t + te
 end
 # in time, the saturated body's consolidation (consolidate!), with the mixture's inertia when dynamic: the load
@@ -768,12 +777,13 @@ end
 # (`hydro_penalty`, measured for consolidation), not the mixed formulation's `solver.gamma`: with `10 G` Tang et al.'s
 # soft self-weight block (E = 100 kPa, dynamic, Kw = 2.2 GPa) reached 108 kPa at its base at 0.1 s (21 kPa theirs), then
 # NaN; the default is 10⁵ times larger there
-function stage_consolidation(case, B, st, t, ctx; kwargs...)
+function stage_consolidation(case, B, st, t, ctx)
     B.unknowns = (:u, :pw)
     te, dt = stage_time_span(case, st)
-    its = consolidate!(B, case_fluid(case); t_end=te, Δt=dt, G=Float64(case_option(case, "G")),
-                       ramp=Float64(stage_option(case, st, "ramp")), plastic=stage_plastic(case, st),
-                       after=shifted(ctx.after, t), dynamic=stage_option(case, st, "analysis") == "dynamic", kwargs...)
+    its = consolidate!(B, case_fluid(case); G=Float64(case_option(case, "G")), ramp=Float64(stage_option(case, st, "ramp")),
+                       plastic=stage_plastic(case, st),
+                       solver=stage_solver(ctx; t_end=te, Δt=dt, after=shifted(ctx.after, t),
+                                           inertia=stage_option(case, st, "analysis") == "dynamic"))
     return its, t + te
 end
 

@@ -15,13 +15,13 @@
         @test all(P.element_mass(B6, g6, e) ≈ P.element_mass(B6s, g6s, e) for e ∈ axes(B6.mesh.e2n, 2))
         # Δt → ∞ with backward Euler: the static step
         Bs = Body(TriMesh(xv, tri), vm, 1000.0; fixed=roll(1.0)); Bd = deepcopy(Bs)
-        relax!(Bs, SVector(0.0, -10.0)); step!(Bd, SVector(0.0, -10.0), 1.0e6; θ₁=1, θ₂=1)
+        P.relax!(Bs, SVector(0.0, -10.0)); P.step!(Bd, SVector(0.0, -10.0), 1.0e6; solver=Solver(; θ₁=1, θ₂=1))
         @test maximum(norm.(Bs.u .- Bd.u)) < 1e-9 * maximum(norm, Bs.u)
         # free fall, average acceleration: exact for a constant acceleration (u = ½gt², v = gt), no stress
         Bf = Body(TriMesh(xv, tri), vm, 1000.0)
         fall = [(0.0, 0.0, 0.0)]                                        # (t, u, v) of a node, for the figure
         for k ∈ 1:4
-            step!(Bf, SVector(0.0, -10.0), 0.05)
+            P.step!(Bf, SVector(0.0, -10.0), 0.05)
             push!(fall, (0.05k, Bf.u[1][2], Bf.v[1][2]))
         end
         test_figure("free_fall", "Free fall with the average-acceleration scheme (θ₁ = θ₂ = ½), 4 steps of 0.05 s: u and v " *
@@ -41,21 +41,21 @@
         @test all(v -> isapprox(v, SVector(0.0, -2.0); rtol=1e-6), Bf.v)
         @test maximum(τ -> abs(τ.p), Bf.τ) < 1e-3
         # a rigid translation without gravity keeps its velocity
-        Bt = Body(TriMesh(xv, tri), vm, 1000.0); fill!(Bt.v, SVector(1.0, 0.5))
-        out = run!(Bt; t_end=0.3, Δt=0.1, G=0.0, adaptive=false)
+        Bt = body(TriMesh(xv, tri), vm, 1000.0; G=0.0); fill!(Bt.v, SVector(1.0, 0.5))
+        out = solve_stage!(Bt, (:u,), "dynamic"; t_end=0.3, Δt=0.1, adaptive=false)
         @test all(u -> isapprox(u, SVector(0.3, 0.15); rtol=1e-6), Bt.u) && out.t[end] ≈ 0.3
         @test out.kinetic[end] ≈ 0.5 * 2000.0 * 1.25 rtol = 1e-6
         # the strain limit does not limit a rigid motion, the displacement limit does
         nsteps = map((:strain, :displacement)) do limit           # 0.1 m per step, elements 0.5 m: β = 0.1 halves Δt
-            Bl = Body(TriMesh(xv, tri), vm, 1000.0); fill!(Bl.v, SVector(1.0, 0.0))
-            length(run!(Bl; t_end=0.3, Δt=0.1, G=0.0, limit).Δt)
+            Bl = body(TriMesh(xv, tri), vm, 1000.0; G=0.0); fill!(Bl.v, SVector(1.0, 0.0))
+            length(solve_stage!(Bl, (:u,), "dynamic"; t_end=0.3, Δt=0.1, limit).Δt)
         end
         @test nsteps == (3, 6)
         @test P.strain_increment(Geometry(Bt.mesh), Bt.mesh.e2n, fill(SVector(1.0, 2.0), length(Bt.mesh.x))) < 1e-12
         # the predictor changes the iteration's start, not the step's solution
         Bp = Body(TriMesh(xv, tri), vm, 1000.0; fixed=roll(1.0)); Bp.v .= [SVector(0.0, -1.0) .* .!f for f ∈ Bp.fixed]
         Bq = deepcopy(Bp)
-        step!(Bp, SVector(0.0, -10.0), 0.02; predict=true); step!(Bq, SVector(0.0, -10.0), 0.02; predict=false)
+        P.step!(Bp, SVector(0.0, -10.0), 0.02; solver=Solver(; predict=true)); P.step!(Bq, SVector(0.0, -10.0), 0.02; solver=Solver(; predict=false))
         @test maximum(norm.(Bp.u .- Bq.u)) < 1e-7 * maximum(norm, Bp.u)
         # a remesh carries a rigid motion's velocity exactly (a linear field), translation and rotation
         for el ∈ (T7Element(), T7StraightElement())
@@ -74,10 +74,10 @@
         B   = case_body(c)
         f   = joinpath(mktempdir(), "rec", "frames.jld2")
         rec = record_frames(f; every=0.1, t_end=0.3)
-        load!(B; G=10.0, lstps=2, after=rec, verbose=false)
-        run!(B; t_end=0.3, Δt=0.05, G=10.0, after=rec)
+        solve!(Problem(B, [Stage((:u,), Solver(; analysis="static", lstps=2)),
+                           Stage((:u,), Solver(; analysis="dynamic", t_end=0.3, Δt=0.05))]; after=rec))
         F = load_frames(f)
-        @test [x.step for x ∈ F[1:3]] == [0, 1, 2] && F[3].g ≈ 10.0 && isnan(F[3].t)       # the load steps
+        @test [x.step for x ∈ F[1:3]] == [0, 1, 2] && F[3].g ≈ B.physics.G && isnan(F[3].t)  # the load steps
         @test [round(x.t; digits=6) for x ∈ F[4:end]] == [0.1, 0.2, 0.3]                     # every 0.1 s, the start once
         @test quadrature_field(F[end], :p) == quadrature_field(B, :p) && F[end].mesh.x == B.mesh.x   # the last: the body's
         @test size(recover(F[end], quadrature_field(F[end], :ϵp))) == (6, size(B.mesh.e2n, 2))

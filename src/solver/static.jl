@@ -1,4 +1,4 @@
-export Body, relax!, load!, vertex_pins, node_shift, node_force
+export Body, vertex_pins, node_shift, node_force
 
 """
     Body{T2,M,ST,CM,EL,FX}
@@ -37,20 +37,21 @@ load steps (updated Lagrangian: each step's configuration is the reference of th
 - `pw ::Vector{T2}`: the pore pressure [Pa] at each vertex (particle), positive in compression, linear in each element
   (saturated hydro-mechanics, `consolidate!`); zero for a dry body. The particles keep it through a remesh.
 - `T ::Vector{T2}`: the temperature [K] at each vertex (particle), linear in each element (`thermal.jl`); it changes
-  only in a thermal solve (`relax!(…; thermal)`, `run!(…; thermal)`, `heat!`). The particles keep it through a remesh.
+  only in a stage solving it (`Stage((:u, :T), …)`, `Stage((:T,), …)`). The particles keep it through a remesh.
 - `physics`: the description the body was built from (`Physics`, `Body(mesh, P)`), which the stages read (the thermal
-  and hydraulic parts, the gravity); `nothing` for a body built from its model and density alone.
-- `unknowns ::Unknowns`: the fields a step solves for (`:u`, `:T`, `:pw`; `Unknowns`), the others read as they are;
-  `(:u,)` by default. Set per stage (`run_case`), or by hand: `B.unknowns = (:u, :T)`, checked.
+  and hydraulic parts, the gravity); `nothing` for a body built from its model and density alone, which a `Problem`
+  refuses.
 
 Mutable: a remesh (`remesh!`) replaces the mesh and the quadrature-point arrays. `T2` is the float type, `M` the mesh's
 type, `ST` the strain's, `CM` the constitutive model's, `EL` the elastic law's, `FX` the fixity's (`Sides`).
 
 # Constructors
-- `Body(mesh, model, ρ₀; law=HenckySolid(), fixed=Sides(), spacing=nothing, groups=nothing, unknowns=(:u,))`:
-  `model` and `ρ₀` are one value, or one per quadrature point (`NQ × elements` matrices; data, no functions); `fixed`
-  the domain's sides (`Sides`); `spacing` the particles' (one per vertex); `groups` a `(; member, held)` (`case_groups`; none: no
-  group); `unknowns` the fields solved for (`Unknowns`); the element is the mesh's (`TriMesh(…; element)`).
+- `Body(mesh, P::Physics; spacing=nothing)`: from a description (`physics.jl`), what a `Problem` takes.
+- `Body(mesh, model, ρ₀; law=HenckySolid(), fixed=Sides(), spacing=nothing, groups=nothing)`: what the first builds
+  through; `model` and `ρ₀` are one value, or one per quadrature point (`NQ × elements` matrices; data, no functions);
+  `fixed` the domain's sides (`Sides`); `spacing` the particles' (one per vertex); `groups` a `(; member, held)`
+  (`body_groups`; none: no group); the element is the mesh's (`TriMesh(…; element)`). A step can be taken on it
+  (`relax!`, `step!`: the unit tests'), not a stage.
 """
 mutable struct Body{T2,M,ST,CM,EL,FX}
     mesh  ::M
@@ -73,12 +74,11 @@ mutable struct Body{T2,M,ST,CM,EL,FX}
     traction ::Vector{Bool}
     pw     ::Vector{T2}
     T      ::Vector{T2}
-    unknowns ::Unknowns
     physics  ::Any
 end
 
 function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed::Sides=Sides(), spacing=nothing,
-              groups=nothing, unknowns=(:u,)) where {T2}
+              groups=nothing) where {T2}
     geo  = Geometry(mesh)
     sz   = size(geo.dΩ)
     function at(v, what)                                     # one value for every point, or one per point
@@ -105,7 +105,7 @@ function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed::Sides=S
                                                                                  zeros(SVector{2,T2}, length(mesh.x)), fixed,
                                                                                  isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing),
                                                                                  mb, hd, sh, fg, tr, zeros(T2, mesh.nv), zeros(T2, mesh.nv),
-                                                                                 convert(Unknowns, Tuple(unknowns)), nothing)
+                                                                                 nothing)
 end
 
 """
@@ -722,11 +722,12 @@ function continuity_error(B::Body{T2}, geo::Geometry, mx) where {T2}
 end
 
 """
-    relax!(B, g; dynamic, admissible, guess, thermal, fluid, Δt, plastic, force, λstart, diverged, solver=Solver(),
-           options...) -> (iterations, accepted, outer)
+    relax!(B, g; dynamic, admissible, guess, thermal, fluid, Δt, plastic, force, λstart, diverged, solver=Solver())
+        -> (iterations, accepted, outer)
 
-Solve one load step under gravity `g` (`solve!`) and accept it, solved as `solver` says (`Solver`, its `relax` defaults
-in `get_solver_defaults`; `options` set beside it: `relax!(B, g; mixed=true)`): the state at the quadrature points,
+One step: solve it under gravity `g` (`solve!`) and accept it, solved as `solver` says (`Solver`, its `relax` defaults
+in `get_solver_defaults`: `relax!(B, g; solver=Solver(; mixed=true))`). What every load or time step of the
+displacement calls (`load!`, `run!`); called directly, a unit of the tests. Accepted: the state at the quadrature points,
 the nodes moved by `Δu` (the step's end is the next step's reference; a straight element's edge and bubble nodes put
 back on its edges, `straighten!`), `B.u` accumulated. Not accepted, `B` unchanged, if an iterate inverted a quadrature
 point (the increment too large for the step's start mesh) or the iteration did not converge within `itmax`.
@@ -744,19 +745,19 @@ the steps without inertia that follow it (it did until the audit of 2026-11-11, 
 quasi-static one started from the velocities of the dynamic stage before).
 `guess`, if given, is the iteration's starting `Δu` (only the start: the solution is the same to the tolerance).
 `admissible(Δu, geo)`, if given, may refuse the converged increment (`B` unchanged; the dynamic time step's size control).
-What is solved is `B.unknowns` (`Unknowns`): the displacement, with the temperature `B.T` (`:T`, thermo-mechanics,
-the physics `thermal`, a `ThermalPoints`) or the pore pressure `B.pw` (`:pw`, hydro-mechanics, `fluid`, a `HydraulicPoints`), each
-relaxed with the displacement (`Temperature`, `PorePressure`; `solve!(Δu, B, S, x)`) and accepted with it, over the
-step's duration (`dynamic`'s, else `Δt`). The physics is given exactly for the unknowns: one missing, or given for a
-field not solved, is an `ArgumentError`.
+What is solved is the displacement, with the temperature `B.T` when its physics `thermal` is given (thermo-mechanics,
+a `ThermalPoints` or a `Physics`) or the pore pressure `B.pw` when `fluid` is (hydro-mechanics, a `HydraulicPoints` or
+a `Physics`), each relaxed with the displacement (`Temperature`, `PorePressure`; `solve!(Δu, B, S, x)`) and accepted
+with it, over the step's duration (`dynamic`'s, else `Δt`): the stage's unknowns decide which is given (`run!`). Both,
+or one without a duration, is an `ArgumentError`.
 `γ` defaults to `10 G_max`, a stated choice (Duretz et al. take 15 times the mean viscosity, §6.1.1, whose elastic
 counterpart would be `15⟨G⟩`). `iterations` sums the inner DR iterations; `outer` counts the Powell–Hestenes
 iterations (1 without `mixed`).
 """
 function relax!(B::Body{T2}, g::SVector{2,T2}; dynamic=nothing, admissible=nothing, guess=nothing, thermal=nothing,
                 fluid=nothing, Δt=nothing, plastic::Bool=false, force=nothing, λstart=nothing,
-                diverged::Base.RefValue{Bool}=Ref(false), solver::Solver=Solver(), options...) where {T2}
-    o       = solver_options(solver, :relax, options)
+                diverged::Base.RefValue{Bool}=Ref(false), solver::Solver=Solver()) where {T2}
+    o       = solver_options(solver, :relax)
     mixed, γ, tol_c, outer_max, itmax = o.mixed, o.γ, o.tol_c, o.outer_max, o.itmax
     geo     = Geometry(B.mesh)
     Δu      = guess === nothing ? zeros(SVector{2,T2}, length(B.mesh.x)) : copy(guess)
@@ -800,20 +801,16 @@ function kernel_options(o, others::Tuple, diverged, λstart)
     return (; o.tol, o.itmax, o.c_cfl, o.c_damp, o.ncheck, o.nλ, o.λmax_safety, o.diverge, diverged, λstart)
 end
 
-# the unknowns a step solves besides the displacement, from `B.unknowns` and the physics given for them, over `Δt`
+# the unknowns a step solves besides the displacement, from the physics given for them, over `Δt`
 function step_unknowns(B::Body, geo, thermal, fluid, Δt)
-    U = B.unknowns
     thermal isa Physics && (thermal = thermal_points(thermal, B))
     fluid isa Physics && (fluid = hydraulic_points(fluid, B))
-    :u ∈ U || throw(ArgumentError("relax!: a step solves the displacement, $U does not (heat!, darcy!, thermo_flow!)"))
-    for (name, physics, what) ∈ ((:T, thermal, "thermal"), (:pw, fluid, "fluid"))
-        name ∈ U && physics === nothing && throw(ArgumentError("relax!: $U solves $name, but no $what was given"))
-        name ∉ U && physics !== nothing && throw(ArgumentError("relax!: a $what was given, but $U does not solve $name"))
-    end
-    :T ∈ U && :pw ∈ U && throw(ArgumentError("relax!: $U, the temperature and pore pressure together, is not solved"))
-    (:T ∈ U || :pw ∈ U) && Δt === nothing && throw(ArgumentError("relax!: solving $U needs the step's duration Δt"))
-    :T ∈ U && return (Temperature(B, thermal, Δt),)
-    :pw ∈ U && return (PorePressure(B, geo, fluid, Δt),)
+    thermal !== nothing && fluid !== nothing &&
+        throw(ArgumentError("relax!: the temperature and the pore pressure together are not solved"))
+    (thermal !== nothing || fluid !== nothing) && Δt === nothing &&
+        throw(ArgumentError("relax!: the temperature or the pore pressure needs the step's duration Δt"))
+    thermal !== nothing && return (Temperature(B, thermal, Δt),)
+    fluid !== nothing && return (PorePressure(B, geo, fluid, Δt),)
     return ()
 end
 # what the momentum's residual reads of the other unknowns (`coupling`, one per unknown), as keyword arguments
@@ -841,14 +838,15 @@ function accept_step!(B::Body{T2}, Δu, S::Step, Δt) where {T2}
 end
 
 """
-    load!(B; G=9.81, solver=Solver(), kwargs...) -> Vector{Int}
+    load!(B, stage; after=nothing) -> Vector{Int}
 
-The options (`lstps`, `split`, `stall`, `itmax`, `diverge`, `soften`, `remesh_angle`, `α`, `h`, `smooth`, `after`,
-`verbose`, `progress`, and the step's) are `solver`'s (`Solver`, its `load` defaults in `get_solver_defaults`), or
-given as keywords beside it; the other keywords (`plastic`, …) are passed on to `relax!`.
+A static stage (`solve!` calls it for `analysis = "static"`): the options (`lstps`, `split`, `stall`, `itmax`,
+`diverge`, `soften`, `remesh_angle`, `α`, `h`, `smooth`, `verbose`, `progress`, and the step's) are the stage's
+solver's (`Solver`, its `load` defaults in `get_solver_defaults`); the gravity `G` the body's physics', plastic as the
+stage says; the displacement solved, the temperature and the pore pressure read as they are.
 
 Self-weight in `lstps` uniform load steps, `g = (k/lstps)·G` downwards along z, as ElastoPlasm's
-`elastoquasistatic!`; the iterations of each accepted step (`relax!`, `kwargs` passed on). The displacements held by
+`elastoquasistatic!`; the iterations of each accepted step (`relax!`). The displacements held by
 groups (`node_shift`: a case's `displacement` groups) are applied with the load, the same fraction of their full value
 per step, each step's share given to `relax!` as the start (`guess`), which DR keeps on the held components; with
 `G = 0` they are the only load (Duretz et al.'s pure shear, `test/case/duretz/`). The groups' forces (`node_force`: a
@@ -866,7 +864,7 @@ displacement gained, falls below `soften` (0.3) times the first step's: the body
 each step costs more (the static plastic slump: 30% at g ≈ 3.4 m/s², where its steps went from ~3,000 to ~13,000
 iterations, `dump/limit/`). A stated choice, after Bergan et al.'s current stiffness parameter, not transcribed. Near the collapse load a small load increment can slide material by more than an element within one
 step on the step's start mesh. `mixed`, `γ`, `tol_c` (the mixed formulation) and the
-solver's options pass through `kwargs` to `relax!`. `after(B, (; step, g, load))`, if given (`load`: the fraction of the full load reached), is called on the initial state
+solver's options pass on to `relax!`. `after(B, (; step, g, load))`, if given (`load`: the fraction of the full load reached), is called on the initial state
 (`step = 0`) and after each accepted step, `g` the gravity reached: `plot_steps` gives one that plots. A progress bar
 shows the load reached, the step, its DR iterations (`iteration: relax`) and time (`progress`, `show_progress()` by default). With `verbose`, also
 a line per accepted step (its gravity, iterations, time, whether it was remeshed).
@@ -879,12 +877,12 @@ once its residual exceeds `diverge` times its initial one (`solve!`; `Inf` turns
 step's residual stays below its start, a refused one's jumps to ~30 times it after ~3,000 iterations. Also a stated
 choice.
 """
-function load!(B::Body{T2}; G::Real=9.81, solver::Solver=Solver(), kwargs...) where {T2}
-    options, rest = split_options(kwargs)
-    s = isempty(options) ? solver : with(solver; options...)
+function load!(B::Body{T2}, st::Stage; after=nothing) where {T2}
+    B.physics isa Physics || throw(ArgumentError("load!: the body has no physics (Body(mesh, P::Physics))"))
+    G, plastic, s = B.physics.G, st.plastic, st.solver
     o = solver_options(s, :load)
     lstps, split, stall, itmax, diverge, soften = o.lstps, o.split, o.stall, o.itmax, o.diverge, o.soften
-    remesh_angle, α, h, smooth, after, verbose, progress = o.remesh_angle, o.α, o.h, o.smooth, o.after, o.verbose, o.progress
+    remesh_angle, α, h, smooth, verbose, progress = o.remesh_angle, o.α, o.h, o.smooth, o.verbose, o.progress
     h > 0 && fill!(B.spacing, T2(h))
     remesh_angle > 0 && !all(isfinite, B.spacing) &&
         throw(ArgumentError("load!: remeshing needs the particles' spacing: h, or a body from case_body"))
@@ -915,7 +913,7 @@ function load!(B::Body{T2}; G::Real=9.81, solver::Solver=Solver(), kwargs...) wh
         F  = node_force(B)                                   # the groups' forces at this load
         force = any(!iszero, F) ? f .* F : nothing
         t  = @elapsed (it, ok) = relax!(B, SVector(zero(T2), -T2(G * f)); solver=with(s; itmax=cap, diverge), diverged=dv, guess,
-                                        force, rest...)
+                                        force, plastic)
         if ok
             push!(its, it)
             f == first(targets) && popfirst!(targets)

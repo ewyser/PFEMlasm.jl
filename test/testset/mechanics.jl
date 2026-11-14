@@ -6,7 +6,7 @@
             xv, tri = rectangle_triangles((1.0, 8.0), (1, 8))
             B  = Body(TriMesh(xv, tri), vm, 1000.0; law=HypoelasticSolid(), fixed=roll(1.0))
             Z  = vec(getindex.(Geometry(B.mesh).xq, 2))
-            it, ok, outer = relax!(B, SVector(0.0, -10.0); mixed)
+            it, ok, outer = P.relax!(B, SVector(0.0, -10.0); solver=Solver(; mixed))
             ex = -1.0e4 .* (8.0 .- Z)
             @test ok && eltype(B.ϵ) <: InfinitesimalStrain
             @test norm(vec(quadrature_field(B, :σzz)) .- ex) / norm(ex) < 2e-5
@@ -24,9 +24,9 @@
     @testset "self-weight column, uniaxial strain: σzz = −ρ₀g(H − Z) exactly" begin
         W, H, ρ, g = 1.0, 8.0, 1000.0, 10.0
         xv, tri = rectangle_triangles((W, H), (1, 8))
-        B   = Body(TriMesh(xv, tri), vm, ρ; fixed=roll(W))
+        B   = body(TriMesh(xv, tri), vm, ρ; G=g, sides=roll(W))
         Z   = vec(getindex.(Geometry(B.mesh).xq, 2))
-        its = load!(B; G=g, lstps=1)
+        its = solve_stage!(B, (:u,), "static"; lstps=1)
         σzz = [get_tensor(B.τ[i], Val(2))[2, 2] / B.J[i] for i ∈ eachindex(B.τ)]
         @test norm(σzz .+ ρ * g .* (H .- Z)) / norm(ρ * g .* (H .- Z)) < 2e-5   # 1.2e-5 measured
         test_figure("selfweight_column", "Self-weight column, T7, uniaxial strain: the Cauchy σzz (τzz/J) against −ρ₀g(H − Z), " *
@@ -42,14 +42,14 @@
         end
         # the cap of a step: `stall` times the most an accepted step took. Elastic steps all take about as many
         # iterations, so a cap of half of that refuses every later step and its splits; a fixed `itmax` overrides it.
-        Bc = Body(TriMesh(xv, tri), vm, ρ; fixed=roll(W))
-        @test length(load!(Bc; G=g, lstps=2, verbose=false)) == 2
-        Bc = Body(TriMesh(xv, tri), vm, ρ; fixed=roll(W))
+        Bc = body(TriMesh(xv, tri), vm, ρ; G=g, sides=roll(W))
+        @test length(solve_stage!(Bc, (:u,), "static"; lstps=2)) == 2
+        Bc = body(TriMesh(xv, tri), vm, ρ; G=g, sides=roll(W))
         @test_throws ErrorException redirect_stderr(devnull) do
-            load!(Bc; G=g, lstps=2, stall=0.5, split=2, verbose=false)
+            solve_stage!(Bc, (:u,), "static"; lstps=2, stall=0.5, split=2)
         end
-        Bc = Body(TriMesh(xv, tri), vm, ρ; fixed=roll(W))
-        @test length(load!(Bc; G=g, lstps=2, stall=0.5, itmax=1_000_000, verbose=false)) == 2
+        Bc = body(TriMesh(xv, tri), vm, ρ; G=g, sides=roll(W))
+        @test length(solve_stage!(Bc, (:u,), "static"; lstps=2, stall=0.5, itmax=1_000_000)) == 2
     end
 
     @testset "Coombs et al. (2018) §4.1 elastic column: convergence rates" begin
@@ -58,21 +58,20 @@
         W, l0, ρ = 2.0, 50.0, 80.0
         Kc, Gc = get_elastic_moduli(1.0e6, 0.0)
         el_model = VonMises{Float64,2}(Gc, Kc, 0.0, 1.0e12, 1.0e12)
-        # held by its sides, or by three roller groups picked on the case (walls and base, the domain's sides free): the
-        # rollers' directions from their nodes, the corners held by two groups, the diagonals' middle nodes between the
-        # two walls' groups left free; then the same nodes held and the same stresses, bit for bit
+        # held by its sides, or by three roller groups (walls and base, the domain's sides free): the rollers' directions
+        # from their nodes, the corners held by two groups, the diagonals' middle nodes between the two walls' groups left
+        # free; then the same nodes held and the same stresses, bit for bit
         e = 1.0e-6
-        rollers = Case(Layout(; L=[W, l0], nel=[1, 8], zones=[Zone("column", Block([0, 0], [W, l0]))],
-                              groups=[Zone("left", Block([-e, -e], [e, l0 + e])), Zone("right", Block([W - e, -e], [W + e, l0 + e])),
-                                      Zone("base", Block([-e, -e], [W + e, e]))]),
-                       Settings(; groups=Dict("left" => "roller", "right" => "roller", "base" => "roller")))
+        rollers = [Group(Block([-e, -e], [e, l0 + e]), "roller"; name="left"),
+                   Group(Block([W - e, -e], [W + e, l0 + e]), "roller"; name="right"),
+                   Group(Block([-e, -e], [W + e, e]), "roller"; name="base")]
         function coombs_column(el, nz; groups=false)
             xv, tri = rectangle_triangles((W, l0), (1, nz))
             mesh = TriMesh(xv, tri; element=el)
-            B   = groups ? Body(mesh, el_model, ρ; groups=case_groups(rollers, xv, tri)) : Body(mesh, el_model, ρ; fixed=roll(W))
+            B   = groups ? body(mesh, el_model, ρ; groups=rollers) : body(mesh, el_model, ρ; sides=roll(W))
             geo = Geometry(B.mesh)
             Z, V = vec(getindex.(geo.xq, 2)), vec(geo.dΩ)
-            load!(B; G=10.0, lstps=50, verbose=false)
+            solve_stage!(B, (:u,), "static"; lstps=50)
             σzz = [get_tensor(B.τ[i], Val(2))[2, 2] / B.J[i] for i ∈ eachindex(B.τ)]
             return B, sum(abs.(σzz .+ ρ * 10.0 .* (l0 .- Z)) .* V) / (ρ * 10.0 * l0 * W * l0)
         end
@@ -109,7 +108,7 @@
         Bp = Body(TriMesh(xv, tri), VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; fixed=box)
         ε  = 1.0e-4                                                    # held components only; the inside starts at 0
         Δu = [SVector(-ε * (x[1] - 1.0), ε * (x[2] - 0.5)) .* Bp.fixed[n] for (n, x) ∈ enumerate(Bp.mesh.x)]
-        it, ok = relax!(Bp, SVector(0.0, 0.0); guess=Δu)
+        it, ok = P.relax!(Bp, SVector(0.0, 0.0); guess=Δu)
         @test ok && it > 0
         @test maximum(n -> norm(Bp.u[n] - SVector(-ε * (xv[n][1] - 1.0), ε * (xv[n][2] - 0.5))), eachindex(xv)) < 1e-6 * ε
         @test all(t -> isapprox(get_τII(t), 2G * ε; rtol=1e-3), Bp.τ)  # Hencky: log(1 ± ε) ≈ ±ε to 1e-4
@@ -131,7 +130,7 @@
         xv, tri = rectangle_triangles((1.0, 8.0), (1, 8))
         Bm = Body(TriMesh(xv, tri), VonMises{Float64,2}(Gm, Km, 0.0, 1e12, 1e12), 1000.0; fixed=roll(1.0))
         Z  = vec(getindex.(Geometry(Bm.mesh).xq, 2))
-        it, ok, outer = relax!(Bm, SVector(0.0, -10.0); mixed=true)
+        it, ok, outer = P.relax!(Bm, SVector(0.0, -10.0); solver=Solver(; mixed=true))
         σzz = [get_tensor(Bm.τ[i], Val(2))[2, 2] / Bm.J[i] for i ∈ eachindex(Bm.τ)]
         ex  = -1.0e4 .* (8.0 .- Z)
         @test ok && 1 < outer < 20
@@ -228,7 +227,7 @@
         c.settings.options["material"]["model"] = "DPC"
         B = case_body(c)
         @test B.cmp[1] isa CappedDruckerPrager && B.cmp[1].pT == -1.0e4
-        load!(B; G=10.0, lstps=10, plastic=true, verbose=false)
+        solve_stage!(B, (:u,), "static"; lstps=10, plastic=true)
         F = [first(cap_yield(cap_geometry(B.cmp[q].ϕ₀, B.cmp[q].ψ₀, B.cmp[q].c₀, B.cmp[q].pT), get_τII(B.τ[q]), B.τ[q].p)) for q ∈ eachindex(B.τ)]
         @test maximum(F) < 1e-6 * 2.0e4 && maximum(B.ϵp) > 0
         test_figure("capped_drucker_prager", "Popov et al. (2025) Fig 5 reproduced: the 0D stress integration tests on " *
@@ -285,11 +284,11 @@
         end
     end
 
-    @testset "load!: a load it cannot reach stops with a clear message" begin
+    @testset "a static stage: a load it cannot reach stops with a clear message" begin
         Bn = case_body(block_case(; h=2.0))
         err = nothing                                        # each capped attempt warns (three: the step, its two halves)
         @test_logs (:warn, r"no convergence after 5") (:warn, r"no convergence after 5") (:warn, r"no convergence after 5") min_level=Base.CoreLogging.Warn begin
-            err = try load!(Bn; G=10.0, lstps=2, itmax=5, split=2, verbose=false); nothing catch e; e end
+            err = try solve_stage!(Bn, (:u,), "static"; lstps=2, itmax=5, split=2); nothing catch e; e end
         end
         @test err isa ErrorException && occursin("no static equilibrium found beyond g = 0.0", err.msg) &&
               occursin("dynamic", err.msg)
@@ -309,38 +308,44 @@
         @test_throws PanicError PFEMlasm.dyrel!(two(grow), grow; tol=1e-9, itmax=100)
     end
 
-    @testset "the unknowns: only the body's fields, given exactly with their physics" begin
+    @testset "the unknowns: only the body's fields, each with its physics" begin
         @test Unknowns(:T, :u) == Unknowns(:u, :T) && :T ∈ Unknowns(:u, :T) && :pw ∉ Unknowns(:u, :T)
         @test_throws ArgumentError Unknowns(:u, :Temp)                # not a field
         @test_throws ArgumentError Unknowns(:u, :u)                   # twice
         @test_throws ArgumentError Unknowns()                         # none
         B  = Body(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...), vm, 1000.0; fixed=roll(1.0))
-        @test B.unknowns == Unknowns(:u)
-        @test_throws ArgumentError (B.unknowns = (:u, :p))            # assigned: checked too
         th = Physics(; thermal=Thermal(; Cs=2.0e6, κs=2.0))
-        @test_throws ArgumentError relax!(B, SVector(0.0, -10.0); thermal=th, Δt=1.0)    # physics for a field not solved
-        B.unknowns = (:u, :T)
-        @test_throws ArgumentError relax!(B, SVector(0.0, -10.0); Δt=1.0)                # T solved, no thermal
-        @test_throws ArgumentError relax!(B, SVector(0.0, -10.0); thermal=th)            # no duration
-        B.unknowns = (:T,)
-        @test_throws ArgumentError relax!(B, SVector(0.0, -10.0); thermal=th, Δt=1.0)    # a step moves the body
-        B.unknowns = (:u, :T, :pw)
-        @test_throws ArgumentError relax!(B, SVector(0.0, -10.0); thermal=th, Δt=1.0,
-                                          fluid=Physics(; hydraulic=Hydraulic(; n=0.3, k=1e-6)))            # THM: not solved
-        B7 = Body(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...; element=T7Element()), vm, 1000.0; fixed=roll(1.0))
-        @test_throws ArgumentError consolidate!(B7, Physics(; hydraulic=Hydraulic(; n=0.3, k=1e-6)); t_end=1.0, Δt=1.0)   # (:u,) only
+        fl = Physics(; hydraulic=Hydraulic(; n=0.3, k=1e-6))
+        @test_throws ArgumentError P.relax!(B, SVector(0.0, -10.0); thermal=th)                  # no duration
+        @test_throws ArgumentError P.relax!(B, SVector(0.0, -10.0); thermal=th, Δt=1.0, fluid=fl)  # THM: not solved
+        Bt = body(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...), vm, 1000.0; sides=roll(1.0),
+                  thermal=Thermal(; Cs=2.0e6, κs=2.0), hydraulic=Hydraulic(; n=0.3, k=1e-6))
+        @test_throws ArgumentError Problem(Bt, [Stage((:u, :T, :pw), Solver(; analysis="quasi-static", t_end=1.0, Δt=1.0))])
+        @test_throws ArgumentError Problem(Bt, [Stage((:T,), Solver(; analysis="static"))])   # no time: nothing evolves
+        B3 = body(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...; element=T3Element()), vm, 1000.0; sides=roll(1.0),
+                  hydraulic=Hydraulic(; n=0.3, k=1e-6))
+        @test_throws ArgumentError solve_stage!(B3, (:u, :pw), "quasi-static"; t_end=1.0, Δt=1.0)   # T3: no total pressure
     end
 
     @testset "a problem: a body from its physics, its stages, solved in order" begin
-        P  = Physics(; G=10.0, mechanics=Mechanics(; model=vm, ρ=1000.0, sides=roll(1.0)))
-        mk = () -> Body(TriMesh(rectangle_triangles((1.0, 2.0), (2, 4))...), P)
+        Pm = Physics(; G=10.0, mechanics=Mechanics(; model=vm, ρ=1000.0, sides=roll(1.0)))
+        mk = () -> Body(TriMesh(rectangle_triangles((1.0, 2.0), (2, 4))...), Pm)
         @test_throws ArgumentError Stage((:u,), Solver(; analysis="steady"))                     # no such analysis
         @test_throws ArgumentError Problem(mk(), [Stage((:u, :T), Solver(; analysis="quasi-static"))])   # no thermal part
         @test_throws ArgumentError Problem(Body(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...), vm, 1000.0),
                                            [Stage((:u,), Solver(; analysis="static"))])              # a body without physics
-        B1, B2 = mk(), mk()
-        r = solve!(Problem(B1, [Stage((:u,), Solver(; analysis="static", lstps=2))]))
-        load!(B2; G=10.0, lstps=2)                                    # the same as the driver called directly
-        @test B1.u == B2.u && length(only(r)) == 2
+        @test_throws ArgumentError Solver(; lstep=2)                                              # not an option
+        B1 = mk()
+        r  = solve!(Problem(B1, [Stage((:u,), Solver(; analysis="static", lstps=2)),
+                                 Stage((:u,), Solver(; analysis="quasi-static", t_end=0.2, Δt=0.1))]))
+        @test length(r[1]) == 2 && r[2].t ≈ [0.0, 0.1, 0.2] && maximum(norm, B1.u) > 0
+        h = LoadHistory([0.0, 1.0, 2.0], [0.0, 2.0, 2.0])                                      # data: linear, then held
+        @test h(-1.0) == 0.0 && h(0.5) == 1.0 && h(3.0) == 2.0
+        @test_throws ArgumentError LoadHistory([1.0, 0.0], [0.0, 1.0])
+        Br = Body(TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...),                          # rigid: no mechanics
+                  Physics(; thermal=Thermal(; Cs=2.0e6, κs=2.0, groups=[Group(at_z(1.0), "temperature"; T=1.0)])))
+        @test_throws ArgumentError Problem(Br, [Stage((:u,), Solver(; analysis="static"))])
+        solve_stage!(Br, (:T,), "quasi-static"; t_end=1.0e12, Δt=1.0e12)                        # one step: the steady state
+        @test all(T -> isapprox(T, 1.0; atol=1e-6), Br.T) && all(iszero, Br.u)                   # heated through, still
     end
 end

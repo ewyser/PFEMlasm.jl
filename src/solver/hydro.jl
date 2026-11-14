@@ -3,12 +3,12 @@
 # step 2); each step solved by DR, as the coupled problem will be (Duretz et al. 2026, GMD 19:5343, §7.2: the fluid
 # pressure relaxed with its own pseudo-time step and damping).
 
-export HydraulicPoints, darcy!, darcy_residual!
+export HydraulicPoints, darcy_residual!
 
 """
     HydraulicPoints{T2}
 
-A saturated porous body's fluid, for Darcy flow through it (`darcy!`): what the mass balance of the pore fluid needs at
+A saturated porous body's fluid, for Darcy flow through it (`darcy_step!`): what the mass balance of the pore fluid needs at
 the quadrature points, and its boundary conditions at the vertices.
 
 # Fields
@@ -83,7 +83,7 @@ end
 # the Jacobi diagonal of the (linear, symmetric) flow operator and a Gershgorin bound on its largest eigenvalue once
 # preconditioned: the sum of the element matrices' absolute values over the diagonal (an upper bound), free vertices.
 # Storage n/Kw and the flow; unsaturated, n (Sw/Kw + dSw/dpw) and the flow's kr, linearised at the pore pressure `pw`
-# (the step's start). With the skeleton's moduli `cmp` (coupled, `consolidate!`) its storage Sw²/K is added, and with
+# (the step's start). With the skeleton's moduli `cmp` (coupled, a consolidation) its storage Sw²/K is added, and with
 # `floor` the diagonal never falls below it
 function flow_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::HydraulicPoints{T2}, Δt::T2, pw; cmp=nothing,
                        floor=nothing) where {T2,NN,NQ}
@@ -113,47 +113,40 @@ function flow_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::HydraulicPoint
 end
 
 """
-    darcy!(pw, mesh, d; g=(0, −9.81), solver=Solver(), options...) -> Vector{Int}
+    darcy_step!(pw, mesh, geo, d, dt, g; tol, itmax) -> iterations
 
-The options (`t_end`, `Δt` needed; `tol`, `itmax`, `after`, `progress`) are `solver`'s, its `darcy` defaults, or
-given beside it.
-
-Transient Darcy flow through the rigid porous body `mesh` with fluid `d` (`HydraulicPoints`), the pore pressure `pw` [Pa] at its
-vertices advanced from its current values to `t_end` in steps of `Δt` (the last shortened to land on it), each by
-backward Euler (`darcy_residual!`) solved by DR (`dyrel!`) with the operator's Jacobi diagonal and a Gershgorin bound
-on its spectrum (exact enough: the operator is linear and does not change within a step), the drained vertices held at `d.held`
-(zero by default); the convergence measured against the step's residual at its start. `after(pw, (; step, t))`, if given, after
-each step. Returns the DR iterations of each step.
+One step of transient Darcy flow through the rigid porous body `mesh` with fluid `d` (`HydraulicPoints`): the pore
+pressure `pw` [Pa] at its vertices advanced by `dt` by backward Euler (`darcy_residual!`) solved by DR (`dyrel!`) with
+the operator's Jacobi diagonal and a Gershgorin bound on its spectrum (exact enough: the operator is linear and does
+not change within a step), the drained vertices held at `d.held` (zero by default; set by the caller, `time_step`);
+the convergence measured against the step's residual at its start. A stage solving the pore pressure alone takes these
+(`run!`, `Stage((:pw,), …)`, its `darcy` defaults; the body force `g` the physics' gravity).
 """
-function darcy!(pw::Vector{T2}, mesh::TriMesh{T2}, d::HydraulicPoints{T2}; g=SVector{2,T2}(0, -9.81), solver::Solver=Solver(),
-                options...) where {T2}
-    o = solver_options(solver, :darcy, options)
-    t_end, Δt = run_span(o, "darcy!")
-    tol, itmax, after, progress = o.tol, o.itmax, o.after, o.progress
-    length(pw) == mesh.nv || throw(ArgumentError("darcy!: one pore pressure per vertex ($(mesh.nv)), got $(length(pw))"))
-    geo = Geometry(mesh)
-    g   = SVector{2,T2}(g)
-    its = Int[]
-    t   = zero(T2)
-    hold!(pw, d.drained, d.held)
-    bar = progress_bar("darcy!", progress)
-    while time_left(t, t_end, Δt)
-        dt  = min(T2(Δt), T2(t_end) - t)
-        pwn = copy(pw)
-        r   = similar(pw)
-        res! = (r, x) -> darcy_residual!(r, mesh, geo, d, x, pwn, dt, g)
-        dg, λmax = flow_operator(mesh, geo, d, dt, pw)
-        res!(r, pw)
-        nf  = field_norm(r)
-        iszero(nf) && (nf = one(T2))
-        it  = dyrel!((Relaxing(pw, r, dg, λmax, nf),), F -> res!(r, pw); tol, itmax, name="darcy!")
-        t  += dt
-        push!(its, it)
-        progress!(bar, t / T2(t_end), ["iteration" => "relax $it", "step" => length(its), "t" => "$(round(t, sigdigits=4)) s"])
-        isnothing(after) || after(pw, (; step=length(its), t))
+function darcy_step!(pw::Vector{T2}, mesh::TriMesh{T2}, geo, d::HydraulicPoints{T2}, dt::T2, g::SVector{2,T2};
+                     tol, itmax) where {T2}
+    pwn = copy(pw)
+    r   = similar(pw)
+    res! = (r, x) -> darcy_residual!(r, mesh, geo, d, x, pwn, dt, g)
+    dg, λmax = flow_operator(mesh, geo, d, dt, pw)
+    res!(r, pw)
+    nf  = field_norm(r)
+    iszero(nf) && (nf = one(T2))
+    return dyrel!((Relaxing(pw, r, dg, λmax, nf),), F -> res!(r, pw); tol, itmax, name="darcy!")
+end
+function time_step(::Val{:darcy}, B::Body{T2}, st::Stage, o) where {T2}
+    P   = B.physics
+    d   = hydraulic_points(P, B)
+    geo = Geometry(B.mesh)
+    g   = SVector{2,T2}(0, -P.G)
+    hold!(B.pw, d.drained, d.held)
+    return function (t, dt, cap, admissible, λv)
+        if water_varies(P, st)                                # its held values at the step's end
+            d = hydraulic_points(P, B; f=water_factor(st, t + dt))
+            hold!(B.pw, d.drained, d.held)
+        end
+        it = darcy_step!(B.pw, B.mesh, geo, d, dt, g; tol=o.tol, itmax=cap)
+        return it, true, "relax $it"
     end
-    progress_done!(bar)
-    return its
 end
 
 # ---- step 2: the coupled problem (consolidation): the skeleton's displacement, the total pressure and the pore
@@ -162,7 +155,6 @@ end
 # the pore pressure alone converged for a compressible fluid (Kw ≈ M: ~300 DR iterations per step) but slowed 10× at
 # Kw = 10M and failed for an incompressible one: the pore pressure is then the multiplier of a volume constraint.
 
-export consolidate!
 
 # the pore pressure at quadrature point q of element e as the skeleton feels it (Bishop's Sw pw), in the law's pressure
 # measure (Kirchhoff for Hencky: J·Sw pw)
@@ -215,7 +207,7 @@ end
 """
     hydro_penalty(B, d, dynamic) -> γ
 
-The Powell–Hestenes penalty of `consolidate!`, measured, a stated choice (as `relax!`'s `10 G_max`). The outer loop's
+The Powell–Hestenes penalty of a consolidation, measured, a stated choice (as `relax!`'s `10 G_max`). The outer loop's
 contraction is about `K_u/(K_u + γ)`, `K_u` the stiffness resisting a step's volume change: the undrained one,
 `K + K_w/n`, when the step is short against the consolidation time. The fluid reads the augmented pressure, so a large
 `γ` also weakens its storage `1/(K + γ)`; without inertia the relaxation of both fields then diverged. Measured, not
@@ -333,29 +325,25 @@ function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, S::Step, p::PorePressur
 end
 
 """
-    consolidate!(B, fluid; G=0, force=nothing, ramp=0, load=nothing, plastic=false, solver=Solver(), options...)
-        -> Vector{Int}
+    time_step(Val(:consolidate), B, stage, o)
 
-The options (`t_end`, `Δt` needed; `inertia` false, `θ₁`, `θ₂` 0.6, `γ`, `tol`, `tol_c`, `outer_max`, `itmax`,
-`after`, `progress`) are `solver`'s (`Solver`, its `consolidate` defaults in `get_solver_defaults`), or given beside
-it (`dynamic` is `inertia`'s former name).
-
-Quasi-static consolidation of the saturated body `B` (a mixed element, `T7Element` or `T7StraightElement`; `B.unknowns`
-solving `:u` and `:pw`) with its
-pore fluid `fluid` (a `HydraulicPoints`, or a function of the body returning one, called at each step: the porosity follows the
-volume change, a remeshed body needs its own), its pore pressure `B.pw` [Pa] on the vertices, from time 0 to `t_end`
-in steps of `Δt`, each by backward Euler. Three fields, as Duretz et al. (2026, §7.2): the displacement, the total pressure (the mixed
+A step of a stage solving the displacement and the pore pressure (`run!`, `Stage((:u, :pw), …)`; the options `θ₁`, `θ₂`
+0.6, `γ`, `tol`, `tol_c`, `outer_max`, `itmax` the stage's solver's, its `consolidate` defaults in
+`get_solver_defaults`): the consolidation of the saturated body `B` (a mixed element, `T7Element` or
+`T7StraightElement`) with its physics' hydraulic part, evaluated on it at each step (`hydraulic_points`: the porosity
+follows the volume change), its pore pressure `B.pw` [Pa] on the vertices, each step by backward Euler. Three fields, as Duretz et al. (2026, §7.2): the displacement, the total pressure (the mixed
 formulation's element pressure, P1disc, a Powell–Hestenes variable with penalty `γ`, default `hydro_penalty`)
 and the pore pressure. Each step is one `relax!` with the pore pressure as an unknown (`PorePressure`, `solve!(Δu, B,
 S, p)`): within each Powell–Hestenes iteration the displacement and the pore pressure are relaxed together by `dyrel!` (the momentum with the total stress, `residual!`'s `mixed` and `pore`; the fluid mass balance with
 the skeleton's volume change written through its volumetric law at the augmented pressure `p*`, `hydro_residual!`, so
 that both see the same pressure), then the total pressure updated, until the element continuity residual
-`max|Π(pₜ − π)/K| < tol_c`. The load: gravity `G` and the nodal forces `force`
-(by default the groups', `node_force`), ramped linearly over `ramp` seconds (0: in the first step, Terzaghi's step
-load), then held; the forces scaled instead by `load(t)` if given (a function of time: a cyclic load), gravity still
-ramped (Tang et al.'s cyclic test: gravity over 0.1 s, then the cyclic load). With `dynamic`, the mixture's
+`max|Π(pₜ − π)/K| < tol_c`. The load: the physics' gravity `G` and the groups' forces
+(`node_force`, at the stage's start), ramped linearly over the stage's `ramp` seconds (0: in the first step,
+Terzaghi's step load), then held; the forces scaled instead by the stage's `load` if it has one (a `LoadHistory`: a
+cyclic load), gravity still ramped (Tang et al.'s cyclic test: gravity over 0.1 s, then the cyclic load). Dynamic
+(the stage's analysis), the mixture's
 inertia (u–p: the fluid's relative acceleration neglected, Zienkiewicz's low-frequency form): each step is one of the
-θ-scheme's (`Dynamic`, as `run!`), its internal force at the start the total one (with `B.pw`), `B.v` updated as
+θ-scheme's (`Dynamic`, as the mechanics'), its internal force at the start the total one (with `B.pw`), `B.v` updated as
 `relax!` does; the fluid's mass balance stays backward Euler. `θ = 0.6`, not `run!`'s ½: with ½ the trapezoidal
 momentum and the backward-Euler fluid balance grew a step-to-step oscillation (Liu et al.'s column, from ~0.3 s to
 1 MPa at 0.53 s under a 1 kPa load); 0.55 and 0.6 are stable and agree to 0.4% (Δt = 1 ms too), a stated choice
@@ -363,37 +351,24 @@ momentum and the backward-Euler fluid balance grew a step-to-step oscillation (L
 `retention` is not `Saturated` (`retention.jl`): Bishop's stress `σ' − Sw pw I` (the total pressure's pore part
 `Sw pw`), the fluid's storage `n ΔSw`, its conductivity `k kr(Sw)` and the skeleton's volume change weighted by `Sw`
 (Liu et al. 2024, Eq 11; Yamaguchi et al. 2023, Eq 4); the mixture's density follows the water gained (`gain_water!`).
-With `plastic`, the return map on
+With the stage `plastic`, the return map on
 the effective stress (`residual!`): Popov et al.'s trial-pressure scheme makes the total pressure `mixed.π` the trial
 one, so the fluid's volume change `−[(P − Pₙ) − (pf − pfₙ)]/K` includes the plastic part (their Eq 31). A step that does not converge (an element inverted,
-`itmax` iterations) is an error (until 2026-11-13 it was accepted after a warning). `after(B, (; step, t))` after each
-step (`record_frames` is one). Returns the DR iterations of each step (summed over its
-Powell–Hestenes iterations).
+`itmax` iterations) is an error (until 2026-11-13 it was accepted after a warning). Its iterations are the DR
+iterations summed over its Powell–Hestenes iterations.
 """
-function consolidate!(B::Body{T2}, fluid; G::Real=0, force=nothing, ramp::Real=0, load=nothing, plastic::Bool=false,
-                      dynamic=nothing, solver::Solver=Solver(), options...) where {T2}
-    dynamic === nothing || (options = (; options..., inertia=dynamic))    # the keyword of before the Solver
-    o = solver_options(solver, :consolidate, options)
-    t_end, Δt = run_span(o, "consolidate!")
-    dynamic, θ₁, θ₂, γ, tol, tol_c, outer_max, itmax, after, progress =
-        o.inertia, o.θ₁, o.θ₂, o.γ, o.tol, o.tol_c, o.outer_max, o.itmax, o.after, o.progress
+function time_step(::Val{:consolidate}, B::Body{T2}, st::Stage, o) where {T2}
     has_pressure(B.mesh.element) ||
-        throw(ArgumentError("consolidate!: the total pressure needs a mixed element (T7Element, T7StraightElement), not $(B.mesh.element)"))
-    B.unknowns == Unknowns(:u, :pw) ||
-        throw(ArgumentError("consolidate!: B.unknowns = $(B.unknowns), a consolidation solves (:u, :pw)"))
-    F   = something(force, node_force(B))
-    its = Int[]
-    t   = zero(T2)
-    isnothing(after) || after(B, (; step=0, t))
-    bar = progress_bar("consolidate!", progress)
-    while time_left(t, t_end, Δt)                           # no sliver step from a rounding remainder (its pressure
-                                                             # system has neither flow nor projection: singular)
-        d    = fluid isa HydraulicPoints ? fluid : fluid isa Physics ? hydraulic_points(fluid, B) : fluid(B)
+        throw(ArgumentError("run!: a consolidation's total pressure needs a mixed element (T7Element, T7StraightElement), not $(B.mesh.element)"))
+    P       = B.physics
+    dynamic = st.solver.analysis == "dynamic"
+    θ₁, θ₂, γ, tol, tol_c, outer_max = o.θ₁, o.θ₂, o.γ, o.tol, o.tol_c, o.outer_max
+    F       = node_force(B)                                  # the groups' forces, at the stage's start
+    return function (t, dt, cap, admissible, λv)
+        d    = hydraulic_points(P, B; f=water_factor(st, t + dt))
         γm   = γ === nothing ? hydro_penalty(B, d, dynamic) : T2(γ)
-        dt   = min(T2(Δt), T2(t_end) - t)
-        fg   = ramp > 0 ? min((t + dt) / T2(ramp), one(T2)) : one(T2)
-        f    = load !== nothing ? T2(load(t + dt)) : fg
-        g    = SVector(zero(T2), -T2(G) * fg)
+        g    = SVector(zero(T2), -T2(P.G) * ramp_factor(st, t + dt))
+        f    = load_factor(st, t + dt)
         dyn  = nothing
         if dynamic                                           # the step's start: velocities, the total internal force
             fₙ  = zeros(SVector{2,T2}, length(B.mesh.x))
@@ -401,16 +376,9 @@ function consolidate!(B::Body{T2}, fluid; G::Real=0, force=nothing, ramp::Real=0
             T2(θ₁) < 1 && (residual!(fₙ, B, Step(B), zero(fₙ); pore=pwn, retention=d.retention); fₙ .= .-fₙ)
             dyn = Dynamic{T2}(dt, T2(θ₁), T2(θ₂), copy(B.v), fₙ)
         end
-        λv   = power_start(SVector{2,T2}, length(B.mesh.x))   # the power iteration's start, kept over the step
-        it, ok, outer = relax!(B, g; solver=Solver(; mixed=true, γ=γm, tol_c, outer_max, tol, itmax), dynamic=dyn,
-                               force=f .* F, plastic, Δt=dt, fluid=d, λstart=λv)
-        ok || error("consolidate!: the step from t = $t s did not converge (an element inverted, or $itmax iterations)")
-        t += dt
-        push!(its, it)
-        progress!(bar, t / T2(t_end), ["iteration" => "relax $it, PH $outer", "step" => length(its),
-                                       "t" => "$(round(t, sigdigits=4)) s"])
-        isnothing(after) || after(B, (; step=length(its), t))
+        λs   = power_start(SVector{2,T2}, length(B.mesh.x))   # the power iteration's start, kept over the step
+        it, ok, outer = relax!(B, g; solver=Solver(; mixed=true, γ=γm, tol_c, outer_max, tol, itmax=cap), dynamic=dyn,
+                               force=f .* F, plastic=st.plastic, Δt=dt, fluid=d, λstart=λs)
+        return it, ok, "relax $it, PH $outer"
     end
-    progress_done!(bar)
-    return its
 end

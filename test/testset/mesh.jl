@@ -39,9 +39,9 @@
             @test maximum(norm, r[inner]) < 1e-6 * K * 1e-3
             @test sum(Geometry(B.mesh).dΩ) ≈ 1.0
             xv, tri = rectangle_triangles((1.0, 8.0), (1, 8))         # the column: σzz against −ρ₀g(H − Z)
-            B  = Body(TriMesh(xv, tri; element=el), vm, 1000.0; fixed=roll(1.0))
+            B  = body(TriMesh(xv, tri; element=el), vm, 1000.0; sides=roll(1.0))
             Z  = vec(getindex.(Geometry(B.mesh).xq, 2))
-            load!(B; G=10.0, lstps=1)
+            solve_stage!(B, (:u,), "static"; lstps=1)
             σ  = vec(quadrature_field(B, :σzz))
             ex = -1.0e4 .* (8.0 .- Z)
             @test norm(σ .- ex) / norm(ex) < (name === :T3 ? 0.06 : 2e-5)
@@ -49,7 +49,7 @@
             if is_straight(el) && nodes_per_element(el) > 3             # nodes back on the straight edges
                 @test all(B.mesh.x[B.mesh.e2n[4, e]] ≈ (B.mesh.x[B.mesh.e2n[1, e]] + B.mesh.x[B.mesh.e2n[2, e]]) / 2 for e ∈ axes(B.mesh.e2n, 2))
             end
-            has_pressure(el) || @test_throws ArgumentError relax!(B, SVector(0.0, -10.0); mixed=true)
+            has_pressure(el) || @test_throws ArgumentError P.relax!(B, SVector(0.0, -10.0); solver=Solver(; mixed=true))
         end
         test_figure("elements_column", "Self-weight column (1 × 8 m, 8 × 2 triangles), each element: σzz at the quadrature points " *
                                        "against −ρ₀g(H − Z). T3 is constant per element (tolerance 6 %), the others within 2e-5.") do
@@ -66,16 +66,16 @@
 
     @testset "remesh" begin
         xv, tri = rectangle_triangles((2.0, 2.0), (4, 4))
-        B  = Body(TriMesh(xv, tri), vm, 1000.0; fixed=roll(2.0))
-        load!(B; G=10.0, lstps=1)
+        B  = body(TriMesh(xv, tri), vm, 1000.0; sides=roll(2.0))
+        solve_stage!(B, (:u,), "static"; lstps=1)
         m0 = body_mass(B)
         τ0 = copy(B.τ)
         remesh!(B; h=0.5, smooth=0.0)                                         # Delaunay may flip the diagonals
         @test body_mass(B) ≈ m0 rtol=1e-8                                     # same area; flipped elements fit ρ₀, J (2e-10)
         @test size(B.mesh.e2n, 2) == 32 && B.mesh.nv == 25
         for el ∈ get_elements()                                               # every element: its own quadrature points
-            Bk = Body(TriMesh(xv, tri; element=el), vm, 1000.0; fixed=roll(2.0))
-            load!(Bk; G=10.0, lstps=1)
+            Bk = body(TriMesh(xv, tri; element=el), vm, 1000.0; sides=roll(2.0))
+            solve_stage!(Bk, (:u,), "static"; lstps=1)
             mk = body_mass(Bk)
             remesh!(Bk; h=0.5, smooth=0.0)
             @test Bk.mesh.element === el && size(Bk.τ, 1) == length(P.quadrature_rule(el, Float64).ω)
@@ -142,9 +142,9 @@
             heatmap!(ax2, range(0, 4, 81), range(0, 2, 41), f.(g); colorrange=m.colorrange[])
             fig
         end
-        steps = Int[]                                                  # load!'s `after`: the initial state, then each step
-        Bs = Body(TriMesh(xv, tri), VonMises{Float64,2}(Gr, Kr, 0.0, 1e12, 1e12), 1000.0; fixed=roll(4.0))
-        load!(Bs; G=10.0, lstps=2, after=(B, s) -> push!(steps, s.step))
+        steps = Int[]                                                  # a problem's `after`: the initial state, then each step
+        Bs = body(TriMesh(xv, tri), VonMises{Float64,2}(Gr, Kr, 0.0, 1e12, 1e12), 1000.0; sides=roll(4.0))
+        solve_stage!(Bs, (:u,), "static"; lstps=2, after=(B, s) -> push!(steps, s.step))
         @test steps == [0, 1, 2]
     end
 end

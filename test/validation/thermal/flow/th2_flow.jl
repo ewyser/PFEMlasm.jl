@@ -1,6 +1,7 @@
 # Moved from dump/th/th2_flow.jl (audit FX.1): references in ref/, outputs in out/ (git-ignored).
 mkpath(joinpath(@__DIR__, "out"))
-# Runs a TH2 case file (test/case/th2/th2_case<k>_case.toml, Yu et al. 2024 §5.1.1) with thermo_flow! (heat! for Case 1)
+# Runs a TH2 case file (test/case/th2/th2_case<k>_case.toml, Yu et al. 2024 §5.1.1) solving the temperature and the pore pressure (the
+# temperature alone for Case 1)
 # and records T_min(t) and the liquid water volume (Fig 10a–b), the axis profiles at z = 0.5 m (Fig 4), the fields at
 # Fig 5's times (×100 s: Case 2 100…1000, Case 3 60…600), and the pore pressure. `h` overrides the case's mesh.h.
 # julia -t 4 --project=.. th2_flow.jl k [h] [Δt]
@@ -32,13 +33,8 @@ function record(T, pw, s)
     end
     s.step % 50 == 0 && println("t = $(s.t) s: Tmin = $(round(minimum(T), digits=3)) K, water $(round(hist[end, 3], digits=5)) m³, $(round(time() - t0, digits=1)) s")
 end
-if k == 1
-    its = heat!(B.T, m, th; t_end, Δt, after=(T, s) -> record(T, nothing, s))
-else
-    d   = hydraulic_points(case_physics(case), B)
-    its = thermo_flow!(B.T, B.pw, m, th, d; impedance=case_option(case, "hydraulic.impedance"), t_end, Δt,
-                       after=record)
-end
+stage = Stage(k == 1 ? (:T,) : (:T, :pw), Solver(; analysis="quasi-static", t_end, Δt))   # Ω: the case's
+its   = only(solve!(Problem(B, [stage]; after=(B, s) -> s.step > 0 && record(B.T, B.pw, s)))).iterations
 hist[2:end, 4] .= its
 println("Case $k: $(m.nv) vertices; DR iterations per step: mean $(round(Int, sum(its) / length(its))), max $(maximum(its)); $(round(time() - t0, digits=1)) s")
 tag = "case$(k)_h$(h)_dt$(Int(Δt))"

@@ -34,13 +34,18 @@ hist  = [0.0 sample(m, T, AB)... depth(T)]
 marks = month .* [1, 3, 6, 12, 24, 60]
 snaps = Dict{Int,Vector{Float64}}()
 t0    = time()
-its   = heat!(T, m, th; t_end=60month, Δt, after=function (T, s)
+B.T .= T
+its   = only(solve!(Problem(B, [Stage((:T,), Solver(; analysis="quasi-static", t_end=60month, Δt))];
+                         after=function (B, s)
+    s.step > 0 || return
+    T = B.T
     global hist = vcat(hist, [s.t sample(m, T, AB)... depth(T)])
     k = findfirst(t -> abs(s.t - t) ≤ Δt / 2, marks)                # ≤: 24 months is 730.5 days
     k === nothing || haskey(snaps, [1, 3, 6, 12, 24, 60][k]) || (snaps[[1, 3, 6, 12, 24, 60][k]] = copy(T))
     s.step % 200 == 0 && println("t = $(round(s.t / month, digits=1)) months: T_A = $(round(hist[end, 2], digits=2)), ",
                                  "T_B = $(round(hist[end, 3], digits=2)) K, depth $(round(hist[end, 4], digits=3)) m, $(round(time() - t0, digits=1)) s")
-end)
+end))).iterations
+T = B.T
 println("$(m.nv) vertices, $(size(m.e2n, 2)) elements; DR iterations per step: mean $(round(Int, sum(its) / length(its))), max $(maximum(its)); ",
         "$(round(time() - t0, digits=1)) s")
 tag = "h$(h)_dt$(dd)d"

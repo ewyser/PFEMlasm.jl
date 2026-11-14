@@ -33,7 +33,7 @@ export LinearElement, QuadraticElement, ReferenceElement, ShapeFunctions, Integr
 include(joinpath(@__DIR__, "physics", "sides.jl"))
 
 # solver
-for f ∈ ["progress.jl", "solver.jl", "dyrel.jl", "retention.jl", "unknowns.jl", "static.jl", "dynamic.jl", "hydro.jl", "thermal.jl", "thermohydro.jl"]
+for f ∈ ["progress.jl", "solver.jl", "dyrel.jl", "retention.jl", "unknowns.jl", "stage.jl", "static.jl", "dynamic.jl", "hydro.jl", "thermal.jl", "thermohydro.jl"]
     include(joinpath(@__DIR__, "solver", f))
 end
 

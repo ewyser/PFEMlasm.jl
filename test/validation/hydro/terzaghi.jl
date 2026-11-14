@@ -14,10 +14,11 @@ Ms = [π * (2j + 1) / 2 for j ∈ 0:600]
 series(ζ, T) = sum(2q / m * sin(m * ζ / H) * exp(-m^2 * T) for m ∈ Ms)
 degree(T) = 1 - sum(2 / m^2 * exp(-m^2 * T) for m ∈ Ms)
 mesh = TriMesh(rectangle_triangles((1.0, H), (1, nz))...; element=T7Element())
-B = Body(mesh, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 2000.0; unknowns=(:u, :pw), fixed=Sides((1, Inf); left="roller", right="roller", bottom="roller"))
-top = [i for i ∈ eachindex(B.mesh.x) if B.mesh.x[i][2] > H - 1e-9]
-F = zeros(SVector{2,Float64}, length(B.mesh.x)); for i ∈ top; F[i] = SVector(0.0, -q * (i ≤ B.mesh.nv ? 1 / 6 : 4 / 6)); end   # consistent
-d  = Physics(; hydraulic=Hydraulic(; n, k, Kw, groups=[Group(Block([-1e3, H], [1e3, H]), "drained")]))
+top  = Block([-1e3, H], [1e3, H])
+mech = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=2000.0,
+                 sides=Sides((1, Inf); left="roller", right="roller", bottom="roller"),
+                 groups=[Group(top, "traction"; tz=-q)])         # q on the top edge, consistent nodal forces
+B = Body(mesh, Physics(; G=0.0, mechanics=mech, hydraulic=Hydraulic(; n, k, Kw, groups=[Group(top, "drained")])))
 # the pore pressure is the body's, B.pw (zero at first)
 z  = getindex.(B.mesh.x[1:B.mesh.nv], 2)
 itop = argmax(z)
@@ -26,15 +27,15 @@ snaps = Dict{Float64,Tuple{Float64,Vector{Float64}}}()
 Tser, sser, its_all = Float64[], Float64[], Int[]
 T0 = 0.0
 for (Tend, dT) ∈ ((1.0e-4, 1.0e-4), (0.02, 5.0e-4), (0.2, 2.0e-3), (1.0, 1.0e-2))
-    its = consolidate!(B, d; t_end=(Tend - T0) * H^2 / cv, Δt=dT * H^2 / cv, force=F,
-                       after=(B, s) -> begin
+    stage = Stage((:u, :pw), Solver(; analysis="quasi-static", t_end=(Tend - T0) * H^2 / cv, Δt=dT * H^2 / cv))
+    its = only(solve!(Problem(B, [stage]; after=(B, s) -> begin
                            s.step == 0 && return
                            T = T0 + s.t * cv / H^2
                            push!(Tser, T); push!(sser, -B.u[itop][2])
                            for Ts ∈ Tsnap
                                (!haskey(snaps, Ts) && abs(T - Ts) < 1e-9 + 0.5dT) && (snaps[Ts] = (T, copy(B.pw)))
                            end
-                       end)
+                       end))).iterations
     append!(its_all, its)
     global T0 = Tend
 end

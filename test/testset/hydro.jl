@@ -13,13 +13,16 @@
         series(ζ, T) = sum(2p0 / M * sin(M * ζ / H) * exp(-M^2 * T) for M ∈ (π * (2j + 1) / 2 for j ∈ 0:400))
         m  = TriMesh(rectangle_triangles((1.0, H), (1, 20))...; element=T6Element())
         top = [Group(at_z(H), "drained")]
-        pw = fill(p0, m.nv)
-        darcy!(pw, m, Physics(; hydraulic=Hydraulic(; n, k, Kw, groups=top)); t_end=0.2H^2 / c, Δt=0.002H^2 / c, g=SVector(0.0, 0.0))
+        Bw = Body(m, Physics(; G=0.0, hydraulic=Hydraulic(; n, k, Kw, groups=top)))   # rigid: no mechanics
+        Bw.pw .= p0
+        solve_stage!(Bw, (:pw,), "quasi-static"; t_end=0.2H^2 / c, Δt=0.002H^2 / c)
+        pw = Bw.pw
         z  = getindex.(m.x[1:m.nv], 2)
         @test maximum(abs.(pw .- series.(H .- z, 0.2))) < 2.0e-3 * p0       # measured 7.5e-4 (Δt's: first order)
         pd = copy(pw)
-        pw = zeros(m.nv)                                                       # gravity, incompressible: hydrostatic
-        darcy!(pw, m, Physics(; hydraulic=Hydraulic(; n, k, Kw=Inf, groups=top)); t_end=1.0, Δt=1.0)
+        Bw = Body(m, Physics(; G=9.81, hydraulic=Hydraulic(; n, k, Kw=Inf, groups=top)))   # gravity, incompressible:
+        solve_stage!(Bw, (:pw,), "quasi-static"; t_end=1.0, Δt=1.0)                       # hydrostatic
+        pw = Bw.pw
         @test maximum(abs.(pw .- 1000 * 9.81 .* (H .- z))) < 1.0e-6 * 1000 * 9.81 * H
         test_figure("darcy", "Darcy flow on a rigid column (T6, 20 elements high), left: diffusion out of a drained top at " *
                              "T = 0.2 against Terzaghi's series (within 0.2 % of p₀); right: incompressible water under " *
@@ -37,6 +40,23 @@
         end
     end
 
+    @testset "free water and a seepage face, as groups: a head held below its surface, zero where saturated" begin
+        m  = TriMesh(rectangle_triangles((1.0, 1.0), (2, 4))...; element=T3Element())
+        hy = Hydraulic(; n=0.3, k=1e-5, groups=[Group(at_x(1.0), "seepage"), Group(at_x(0.0), "head"; hw=0.6)])
+        Pw = Physics(; G=10.0, hydraulic=hy)
+        x  = m.x[1:m.nv]
+        pw = [xi[2] < 0.5 ? 1.0 : -1.0 for xi ∈ x]                     # saturated below 0.5 m
+        d  = hydraulic_points(Pw, m; pw)
+        left, right = findall(xi -> xi[1] < 1e-9, x), findall(xi -> xi[1] > 1 - 1e-9, x)
+        @test all(i -> d.drained[i] == (x[i][2] < 0.6) && (!d.drained[i] || d.held[i] ≈ 1000 * 10.0 * (0.6 - x[i][2])), left)
+        @test all(i -> d.drained[i] == (x[i][2] < 0.5) && d.held[i] == 0, right)
+        @test count(d.drained) == count(i -> x[i][2] < 0.6, left) + count(i -> x[i][2] < 0.5, right)
+        d2 = hydraulic_points(Pw, m; pw, f=0.5)                         # a stage's load scales the head: 0.3 m
+        @test all(i -> d2.drained[i] == (x[i][2] < 0.3), left)
+        @test_throws ArgumentError hydraulic_points(Pw, m)              # a seepage face needs the pore pressure
+        @test_throws ArgumentError Group(at_x(0.0), "head")             # and a head its surface
+    end
+
     @testset "consolidation: Terzaghi, undrained then draining (hydro step 2)" begin
         H, q, n, k = 10.0, 1.0e4, 0.3, 1.0e-5                       # E = 10 MPa, ν = 0: M = E; incompressible fluid
         Kt, Gt = get_elastic_moduli(1.0e7, 0.0)
@@ -44,19 +64,19 @@
         cv = k / (1000 * 9.81) * M
         series(ζ, T) = sum(2q / m * sin(m * ζ / H) * exp(-m^2 * T) for m ∈ (π * (2j + 1) / 2 for j ∈ 0:400))
         mesh = TriMesh(rectangle_triangles((1.0, H), (1, 10))...; element=T7Element())
-        Bt = Body(mesh, VonMises{Float64,2}(Gt, Kt, 0.0, 1e12, 1e12), 2000.0; unknowns=(:u, :pw), fixed=Sides((1, Inf); left="roller", right="roller", bottom="roller"))
-        F  = [x[2] > H - 1e-9 ? SVector(0.0, -q * (i ≤ Bt.mesh.nv ? 1 / 6 : 4 / 6)) : SVector(0.0, 0.0)
-              for (i, x) ∈ enumerate(Bt.mesh.x)]                     # q on the top edge, consistent nodal forces
-        d  = Physics(; hydraulic=Hydraulic(; n, k, Kw=Inf, groups=[Group(at_z(H), "drained")]))
-        pw = zeros(Bt.mesh.nv)
+        model = VonMises{Float64,2}(Gt, Kt, 0.0, 1e12, 1e12)
+        hyd   = Hydraulic(; n, k, Kw=Inf, groups=[Group(at_z(H), "drained")])
+        terzaghi(mesh) = body(mesh, model, 2000.0; G=0.0, sides=Sides((1, Inf); left="roller", right="roller", bottom="roller"),
+                              groups=[Group(at_z(H), "traction"; tz=-q)], hydraulic=hyd)   # q on the top edge
+        Bt = terzaghi(mesh)
         z  = getindex.(Bt.mesh.x[1:Bt.mesh.nv], 2)
-        @test_throws ArgumentError consolidate!(Body(TriMesh(rectangle_triangles((1.0, H), (1, 2))...; element=T6Element()),
-                                                     vm, 2000.0), d; t_end=1.0, Δt=1.0)
-        consolidate!(Bt, d; t_end=1e-4 * H^2 / cv, Δt=1e-4 * H^2 / cv, force=F)
+        @test_throws ArgumentError solve_stage!(terzaghi(TriMesh(rectangle_triangles((1.0, H), (1, 2))...; element=T6Element())),
+                                                (:u, :pw), "quasi-static"; t_end=1.0, Δt=1.0)   # no total pressure
+        solve_stage!(Bt, (:u, :pw), "quasi-static"; t_end=1e-4 * H^2 / cv, Δt=1e-4 * H^2 / cv)
         pw = Bt.pw
         @test isapprox(pw[argmin(z)], q; rtol=1e-3)                   # undrained: the water takes the load (B = 1)
         pu = copy(pw)
-        consolidate!(Bt, d; t_end=0.2 * H^2 / cv, Δt=0.02 * H^2 / cv, force=F)
+        solve_stage!(Bt, (:u, :pw), "quasi-static"; t_end=0.2 * H^2 / cv, Δt=0.02 * H^2 / cv)
         @test maximum(abs.(pw .- series.(H .- z, 0.2 + 1e-4))) < 0.02q   # coarse in space and time; ~0.15% at 20 elements, ΔT = 0.002
         test_figure("terzaghi", "Terzaghi's consolidation (T7, 10 elements, ΔT = 0.02): undrained loading, the water takes " *
                                 "the load q; then at T = 0.2 against the series (within 2 % of q on this coarse mesh).") do
@@ -74,17 +94,16 @@
     @testset "dynamic consolidation: Liu et al. (2024) §4.1 (hydro step 4)" begin
         E, ν, n, q = 1.0e7, 0.2, 0.35, 1.0e3                         # dump/hydro/liu_dynamic.jl, to 0.1 s
         Kl, Gl = get_elastic_moduli(E, ν)
-        Bl = Body(TriMesh(rectangle_triangles((2.0, 10.0), (2, 10))...; element=T7Element()),
-                  VonMises{Float64,2}(Gl, Kl, 0.0, 1e12, 1e12), (1 - n) * 2540 + n * 1000; unknowns=(:u, :pw),
-                  fixed=Sides((2, Inf); left="roller", right="roller", bottom="fixed"))
-        top = [x[2] > 10 - 1e-9 for x ∈ Bl.mesh.x]
-        F  = [top[i] ? SVector(0.0, -q * (i ≤ Bl.mesh.nv ? (Bl.mesh.x[i][1] ∈ (0.0, 2.0) ? 1 / 6 : 2 / 6) : 4 / 6)) : SVector(0.0, 0.0)
-              for i ∈ eachindex(Bl.mesh.x)]                          # consistent forces, two top edges
-        d  = Physics(; hydraulic=Hydraulic(; n, k=1.0e-2, Kw=2.2e9, groups=[Group(at_z(10.0), "drained")]))
+        Bl = body(TriMesh(rectangle_triangles((2.0, 10.0), (2, 10))...; element=T7Element()),
+                  VonMises{Float64,2}(Gl, Kl, 0.0, 1e12, 1e12), (1 - n) * 2540 + n * 1000; G=0.0,
+                  sides=Sides((2, Inf); left="roller", right="roller", bottom="fixed"),
+                  groups=[Group(at_z(10.0), "traction"; tz=-q)],             # q on the top, consistent forces
+                  hydraulic=Hydraulic(; n, k=1.0e-2, Kw=2.2e9, groups=[Group(at_z(10.0), "drained")]))
         iA = argmin([norm(x - SVector(1.0, 10.0)) for x ∈ Bl.mesh.x[1:Bl.mesh.nv]])
-        f1(t) = t ≤ 0.02 ? t / 0.02 : 1 + 0.25 * sin(20π * (t - 0.02))
+        ts = 0:1.0e-4:0.1                                             # ramped, then cyclic: the load as data, sampled
+        f1 = LoadHistory(ts, [t ≤ 0.02 ? t / 0.02 : 1 + 0.25 * sin(20π * (t - 0.02)) for t ∈ ts])
         hist = Tuple{Float64,Float64}[]
-        consolidate!(Bl, d; t_end=0.1, Δt=0.002, force=F, load=f1, dynamic=true, after=(B, s) -> push!(hist, (s.t, B.u[iA][2])))
+        solve_stage!(Bl, (:u, :pw), "dynamic"; t_end=0.1, Δt=0.002, load=f1, after=(B, s) -> push!(hist, (s.t, B.u[iA][2])))
         @test isapprox(1e3 * Bl.u[iA][2], -0.098; rtol=0.03)          # their Fig 4a at 0.1 s (PFEMlasm: −0.0983 mm)
         test_figure("liu_dynamic", "Dynamic consolidation, Liu et al. (2024) §4.1, to 0.1 s: the top's displacement under " *
                                    "the ramped, then oscillating load, and their Fig 4a's value at 0.1 s (within 3 %; the full " *
@@ -142,7 +161,7 @@
         tz.settings.run["stage"][1]["t_end"], tz.settings.run["stage"][1]["dt"] = 982.0, 98.2   # T = 0.1 in 10 steps, against the series
         tz.settings.options["plot"]["status"] = "off"
         Bt, r = run_case(tz)
-        its = only(r)
+        its = only(r).iterations
         cv = 1.0e-5 / 9810 / (0.3 / 2.2e9 + 1 / 1.0e7)
         p0 = 1.0e4 * 1.0e-7 / (0.3 / 2.2e9 + 1.0e-7)
         se(ζ) = sum(2p0 / m * sin(m * ζ / 10) * exp(-m^2 * 982 * cv / 100) for m ∈ (π * (2j + 1) / 2 for j ∈ 0:400))
@@ -176,14 +195,16 @@
         E, ν, ρs, ρw, n0, k = 1.3e6, 0.4, 2000.0, 1000.0, 0.2975, 4.5e-6
         Ku, Gu = get_elastic_moduli(E, ν)
         mesh = TriMesh(rectangle_triangles((0.1, 1.0), (2, 5))...; element=T7Element())
-        B = Body(mesh, VonMises{Float64,2}(Gu, Ku, 0.0, 1e12, 1e12), (1 - n0) * ρs + n0 * ρw; unknowns=(:u, :pw),
-                 fixed=Sides((0.1, Inf); left="roller", right="roller", bottom="fixed"))
+        column(g) = body(mesh, VonMises{Float64,2}(Gu, Ku, 0.0, 1e12, 1e12), (1 - n0) * ρs + n0 * ρw; G=9.81,
+                         sides=Sides((0.1, Inf); left="roller", right="roller", bottom="fixed"),
+                         hydraulic=Hydraulic(; n=n0, k, retention=m, groups=[g]))
+        B  = column(Group(everywhere(), "drained"; boundary=false))     # drained everywhere: the weight on the skeleton
         nv = B.mesh.nv
-        fluid(g) = Physics(; hydraulic=Hydraulic(; n=n0, k, retention=m, groups=[g]))
-        consolidate!(B, fluid(Group(everywhere(), "drained"; boundary=false)); t_end=1.0, Δt=1.0, G=9.81)
+        solve_stage!(B, (:u, :pw), "quasi-static"; t_end=1.0, Δt=1.0)
         @test maximum(abs, B.pw) == 0
         mass = body_mass(B)
-        consolidate!(B, fluid(Group(at_z(0.0), "drained")); t_end=600.0, Δt=120.0, G=9.81)
+        B.physics = column(Group(at_z(0.0), "drained")).physics          # then through its base only
+        solve_stage!(B, (:u, :pw), "quasi-static"; t_end=600.0, Δt=120.0)
         top = argmax(i -> B.mesh.x[i][2], 1:nv)
         @test -6e3 < B.pw[top] < -2e3                        # the 1D reference: −4.2 kPa at 5 min, −5.3 at 10
         @test saturation(m, B.pw[top]) < 1 && B.u[top][2] < 0

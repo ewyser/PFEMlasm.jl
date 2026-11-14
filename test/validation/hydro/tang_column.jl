@@ -17,13 +17,14 @@ n0, ρs, ρw, H = 0.3, 2650.0, 1000.0, 1.0
 K, G = get_elastic_moduli(E, 0.0)
 cv   = k / (ρw * 9.81) * E                                    # ν = 0: the oedometric modulus is E
 mesh = TriMesh(rectangle_triangles((0.1, H), (2, 20))...; element=T7Element())
-B    = Body(mesh, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), (1 - n0) * ρs + n0 * ρw; unknowns=(:u, :pw),
-            law=lawn == "hypo" ? HypoelasticSolid() : HenckySolid(),
-            fixed=Sides((0.1, Inf); left="roller", right="roller", bottom="fixed"))
-F    = top_traction(B.mesh, SVector(0.0, -q), H)
+mech = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=(1 - n0) * ρs + n0 * ρw,
+                 law=lawn == "hypo" ? HypoelasticSolid() : HenckySolid(),
+                 sides=Sides((0.1, Inf); left="roller", right="roller", bottom="fixed"),
+                 groups=[Group(Block([-1e3, H], [1e3, H]), "traction"; tz=-q)])   # q on the top, consistent forces
+hyd  = Hydraulic(; n=n0, deforming=true, k, kJ=kλ2 ? 2 : 0, Kw=2.2e9, ρw,   # the porosity from the volume change;
+                 groups=[Group(Block([-1e3, H], [1e3, H]), "drained")])     # drained: the initial top
+B    = Body(mesh, Physics(; G=0.0, mechanics=mech, hydraulic=hyd))
 B.pw .= q
-fluid = Physics(; hydraulic=Hydraulic(; n=n0, deforming=true, k, kJ=kλ2 ? 2 : 0, Kw=2.2e9, ρw,   # the porosity from
-                                        groups=[Group(Block([-1e3, H], [1e3, H]), "drained")]))   # the volume change; drained: the initial top
 X    = copy(B.mesh.x[1:B.mesh.nv])
 col  = sort(filter(i -> X[i][1] < 1e-9, 1:B.mesh.nv), by=i -> X[i][2])
 top  = nearest_vertex(B.mesh, (0.05, H))
@@ -47,13 +48,14 @@ after = (B, s) -> begin
         abs(T - Tj) < ΔTv / 2 + 1e-12 && !haskey(prof, j) && (prof[j] = B.pw[col] ./ q)
     end
 end
-t = @elapsed its = consolidate!(B, fluid; t_end=Tend * H^2 / cv, Δt, force=F, after)
+stage = Stage((:u, :pw), Solver(; analysis="quasi-static", t_end=Tend * H^2 / cv, Δt))
+t = @elapsed its = only(solve!(Problem(B, [stage]; after))).iterations
 for (j, Tj) ∈ enumerate(Tvs)                                  # a profile time between two steps: take the nearest
     haskey(prof, j) || @warn "no profile at Tv = $Tj"
 end
 z = [X[i][2] for i ∈ col]
-writedlm("column_$(case)_$(lawn)$(kλ2 ? "_klambda2" : "joinpath(@__DIR__, "out", ")_dT$(ΔTv)_hist.csv"), hist, ',')
-writedlm("column_$(case)_$(lawn)$(kλ2 ? "_klambda2" : "joinpath(@__DIR__, "out", ")_dT$(ΔTv)_prof.csv"), hcat(z, [prof[j] for j ∈ eachindex(Tvs)]...), ',')
+writedlm(joinpath(@__DIR__, "out", "column_$(case)_$(lawn)$(kλ2 ? "_klambda2" : "")_dT$(ΔTv)_hist.csv"), hist, ',')
+writedlm(joinpath(@__DIR__, "out", "column_$(case)_$(lawn)$(kλ2 ? "_klambda2" : "")_dT$(ΔTv)_prof.csv"), hcat(z, [prof[j] for j ∈ eachindex(Tvs)]...), ',')
 # the exact solutions: Terzaghi, or Xie & Leo (Eqs 35-37; z the distance to the top, Lagrangian)
 mv = 1 / E
 Σ(T, f) = sum(f(M) * exp(-M^2 * T) for M ∈ (π * (2m + 1) / 2 for m ∈ 0:400))
@@ -79,4 +81,4 @@ p2 = plot(hist[:, 1], hist[:, 2] ./ (case == "small" ? S∞ : 1.0); label="PFEMl
           legend=:bottomright)
 Ts = range(1e-4, Tend, length=400)
 plot!(p2, Ts, S_ex.(Ts) ./ (case == "small" ? S∞ : 1.0); ls=:dash, color=:black, label="exact")
-savefig(plot(p1, p2; layout=(1, 2), size=(1100, 450), margin=5Plots.mm), "column_$(case)_$(lawn)$(kλ2 ? "_klambda2" : "joinpath(@__DIR__, "out", ")_dT$(ΔTv).png"))
+savefig(plot(p1, p2; layout=(1, 2), size=(1100, 450), margin=5Plots.mm), joinpath(@__DIR__, "out", "column_$(case)_$(lawn)$(kλ2 ? "_klambda2" : "")_dT$(ΔTv).png"))

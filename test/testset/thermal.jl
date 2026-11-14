@@ -6,15 +6,17 @@
         D  = κ / C
         series(ζ, τ) = sum(2 / M * sin(M * ζ / H) * exp(-M^2 * τ) for M ∈ (π * (2j + 1) / 2 for j ∈ 0:400))
         m  = TriMesh(rectangle_triangles((0.1, H), (1, 10))...; element=T6Element())
-        T  = zeros(m.nv)
-        heat!(T, m, Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[Group(at_z(H), "temperature"; T=1.0)])); t_end=0.1H^2 / D, Δt=0.002H^2 / D)
+        Br = Body(m, Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[Group(at_z(H), "temperature"; T=1.0)])))   # rigid
+        solve_stage!(Br, (:T,), "quasi-static"; t_end=0.1H^2 / D, Δt=0.002H^2 / D)
+        T  = Br.T
         z  = getindex.(m.x[1:m.nv], 2)
         @test maximum(abs.(T .- (1 .- series.(H .- z, 0.1)))) < 6.0e-3              # measured 3.5e-3 (Δt's: first order)
         Tc = copy(T)
         th = Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[Group(at_z(0.0), "temperature"; T=0.0),
                                                     Group(at_z(H), "convection"; h=10.0, Ta=1.0)]))
-        T  = zeros(m.nv)                                             # steady state, a convective top: linear, exact
-        heat!(T, m, th; t_end=1.0e12, Δt=1.0e12)
+        Br = Body(m, th)                                             # steady state, a convective top: linear, exact
+        solve_stage!(Br, (:T,), "quasi-static"; t_end=1.0e12, Δt=1.0e12)
+        T  = Br.T
         @test maximum(abs.(T .- 10 .* z ./ 12)) < 1.0e-6
         test_figure("heat_conduction", "Heat on a rigid column (T6, 10 elements), left: conduction from a held top at " *
                                        "τ = 0.1 against the series (within 6e-3, first order in Δt); right: steady state under " *
@@ -31,11 +33,14 @@
             fig
         end
         mb  = TriMesh(rectangle_triangles((1.0, 1.0), (4, 4))...; element=T6Element())   # energy, with latent heat
-        th  = thermal_points(Physics(; thermal=Thermal(; n=0.37, Cs=2650 * 835.0, κs=9.0, sfcc=ExponentialSFCC(),
-                                                       groups=[Group(everywhere(), "convection"; h=50.0, Ta=278.15)])), mb)
+        Pb  = Physics(; thermal=Thermal(; n=0.37, Cs=2650 * 835.0, κs=9.0, sfcc=ExponentialSFCC(),
+                                        groups=[Group(everywhere(), "convection"; h=50.0, Ta=278.15)]))
+        th  = thermal_points(Pb, mb)
         geo = Geometry(mb)
-        T   = fill(268.15, mb.nv); Tn = copy(T)
-        heat!(T, mb, th; t_end=2.0e4, Δt=2.0e4)
+        Bb  = Body(mb, Pb)
+        Bb.T .= 268.15; Tn = copy(Bb.T)
+        solve_stage!(Bb, (:T,), "quasi-static"; t_end=2.0e4, Δt=2.0e4)
+        T   = Bb.T
         E   = heat_content(mb, geo, th, T, Tn)
         Q   = 2.0e4 * sum(th.h[k] * norm(mb.x[a] - mb.x[b]) * (th.Ta[k] - (T[a] + T[b]) / 2) for (k, (a, b)) ∈ enumerate(th.edges))
         @test abs(E / Q - 1) < 1.0e-8 && minimum(T) < 273.15           # still partly frozen
@@ -48,24 +53,24 @@
         β, b = 1.0e-4, 1.0e-4 * 50                                   # free heating, rollers on the left and the base
         mesh() = TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...; element=T6Element())   # one per body: relax! moves it
         m  = mesh()
-        B  = Body(m, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; unknowns=(:u, :T), fixed=Sides(; left="roller", bottom="roller"))
+        B  = Body(m, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; fixed=Sides(; left="roller", bottom="roller"))
         th = Physics(; thermal=Thermal(; Cs=2.0e6, κs=2.0, groups=[Group(everywhere(), "temperature"; T=50.0, boundary=false)]),
                      thermomechanics=ThermoMechanics(; β))
-        _, ok, _ = relax!(B, SVector(0.0, 0.0); thermal=th, Δt=1.0)
+        _, ok, _ = P.relax!(B, SVector(0.0, 0.0); thermal=th, Δt=1.0)
         ν  = (3K - 2G) / (2(3K + G))
         @test ok && isapprox(maximum(n -> n[1], B.u), exp((1 + ν) * b) - 1; rtol=1e-7) && all(==(50.0), B.T)
         @test isapprox(sum(t -> get_tensor(t)[3, 3], B.τ) / length(B.τ), -2G * (1 + ν) * b; rtol=1e-7)
-        B2 = Body(mesh(), VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; unknowns=(:u, :T),    # all sides rollers: p = 3KβΔT, at rest
+        B2 = Body(mesh(), VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0;    # all sides rollers: p = 3KβΔT, at rest
                   fixed=Sides((1, 1); left="roller", right="roller", bottom="roller", top="roller"))
-        _, ok, _ = relax!(B2, SVector(0.0, 0.0); thermal=th, Δt=1.0)
+        _, ok, _ = P.relax!(B2, SVector(0.0, 0.0); thermal=th, Δt=1.0)
         @test ok && all(t -> isapprox(t.p, 3K * b; rtol=1e-10), B2.τ)
         m4 = mesh()
-        B4 = Body(m4, vm, 1000.0; unknowns=(:u, :T), fixed=Sides((Inf, 1); left="roller", bottom="roller", top="roller"))   # adiabatic shear heating
+        B4 = Body(m4, vm, 1000.0; fixed=Sides((Inf, 1); left="roller", bottom="roller", top="roller"))   # adiabatic shear heating
         th4 = Physics(; thermal=Thermal(; Cs=2.0e6, κs=0.0), thermomechanics=ThermoMechanics(; χ=1.0))
         heating = Tuple{Float64,Float64}[]                            # (measured, expected) ΔT of each step
         for k ∈ 1:15
             Hn, Tn, Jn = 1 - (k - 1) * 0.002, copy(B4.T), sum(B4.J) / length(B4.J)
-            _, ok, _ = relax!(B4, SVector(0.0, 0.0); thermal=th4, Δt=1.0, plastic=true,
+            _, ok, _ = P.relax!(B4, SVector(0.0, 0.0); thermal=th4, Δt=1.0, plastic=true,
                               guess=[SVector(0.0, x[2] > Hn - 1e-9 ? -0.002 : 0.0) for x ∈ B4.mesh.x])
             @test ok
             τz = sum(t -> get_tensor(t)[2, 2], B4.τ) / length(B4.τ)
@@ -105,7 +110,7 @@
         @test length(Te) == 3 && Te[[1, 3]] == [268.15, 278.15] && 272.15 < Te[2] < 273.15   # in the freezing range
         @test isempty(case_groups(case, B.mesh.x[1:B.mesh.nv], B.mesh.e2n[1:3, :]).held)   # no mechanical group
         B, r = run_case(case)
-        its = only(r)
+        its = only(r).iterations
         @test length(its) == 4 && 268.15 < minimum(B.T) < 273.15 && maximum(B.T) ≤ 278.15 + 1e-9
         test_figure("frozen_inclusion", "A frozen inclusion (268.15 K) in soil at 278.15 K, heated from the left, after 2000 s " *
                                         "through run_case: the temperature at the vertices, between 268.15 and 278.15 K.") do
@@ -123,19 +128,19 @@
                   for e ∈ check_case(Case(lay, Settings(; options=merge(rigid, Dict("thermal" => Dict("status" => "on")))))).errors)
     end
 
-    @testset "thermo-hydraulic: heat carried by the water through freezing soil (thermo_flow!)" begin
+    @testset "thermo-hydraulic: heat carried by the water through freezing soil (T + H)" begin
         L, n, Cs, κs, Kh = 1.0, 0.37, 2650 * 835.0, 9.0, 7.11e-4
         m  = TriMesh(rectangle_triangles((L, 0.05), (40, 1))...; element=T3Element())
-        th = thermal_points(Physics(; thermal=Thermal(; n, Cs, κs, cl=4200.0, groups=[Group(at_x(0.0), "temperature"; T=1.0),
-                                                                          Group(at_x(L), "temperature"; T=0.0)])), m)
-        Ta, Tb = zeros(m.nv), zeros(m.nv)                      # no flow: the conduction alone, as heat!
-        heat!(Ta, m, th; t_end=2e4, Δt=1e3)
-        thermo_flow!(Tb, zeros(m.nv), m, th, hydraulic_points(Physics(; hydraulic=Hydraulic(; n, k=Kh, Kw=1e8)), m); t_end=2e4, Δt=1e3)
-        @test Ta == Tb
+        th = Thermal(; n, Cs, κs, cl=4200.0, groups=[Group(at_x(0.0), "temperature"; T=1.0), Group(at_x(L), "temperature"; T=0.0)])
+        rigid(hydraulic) = Body(m, Physics(; G=0.0, thermal=th, hydraulic))                 # a horizontal strip
+        Ba, Bb = rigid(nothing), rigid(Hydraulic(; n, k=Kh, Kw=1e8))  # no flow: the conduction alone, as the heat alone
+        solve_stage!(Ba, (:T,), "quasi-static"; t_end=2e4, Δt=1e3)
+        solve_stage!(Bb, (:T, :pw), "quasi-static"; t_end=2e4, Δt=1e3)
+        @test Ba.T == Bb.T
         p1 = 80.0                                             # uniform flow: pw linear, the steady advected profile (Pe ≈ 4.2)
-        dd = hydraulic_points(Physics(; hydraulic=Hydraulic(; n, k=Kh, Kw=1e8, groups=[Group(at_x(L), "drained"), Group(at_x(0.0), "pressure"; p=p1)])), m)
-        T, pw = zeros(m.nv), zeros(m.nv)
-        thermo_flow!(T, pw, m, th, dd; t_end=1e12, Δt=1e12)
+        Bf = rigid(Hydraulic(; n, k=Kh, Kw=1e8, groups=[Group(at_x(L), "drained"), Group(at_x(0.0), "pressure"; p=p1)]))
+        solve_stage!(Bf, (:T, :pw), "quasi-static"; t_end=1e12, Δt=1e12)
+        T, pw = Bf.T, Bf.pw
         x  = getindex.(m.x[1:m.nv], 1)
         Pe = 1000 * 4200.0 * Kh * p1 / (1000 * 9.81 * L) * L / ((1 - n) * κs + n * 0.6)
         @test maximum(abs.(pw .- p1 .* (1 .- x ./ L))) < 1e-6 * p1

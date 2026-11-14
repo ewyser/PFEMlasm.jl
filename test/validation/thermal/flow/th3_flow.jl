@@ -1,6 +1,7 @@
 # Moved from dump/th/th3_flow.jl (audit FX.1): references in ref/, outputs in out/ (git-ignored).
 mkpath(joinpath(@__DIR__, "out"))
-# Runs a TH3 case file (test/case/th3/th3_case<k>_case.toml, Yu et al. 2024 §5.1.2) with thermo_flow! (heat! for Case 1)
+# Runs a TH3 case file (test/case/th3/th3_case<k>_case.toml, Yu et al. 2024 §5.1.2) solving the temperature and the pore pressure (the
+# temperature alone for Case 1)
 # and records T at A (0.5, 0.5) (Fig 11a), the water leaving through the right side per unit time Q [m²/s] (Fig 11b:
 # k_eq, reported both as Q/(L ∇h) and as the paper's Q/(∫ n_l dS)/∇h), the axis profiles at x = 0.5 (Fig 8) and the
 # fields at Fig 9's times. `h` overrides the case's mesh.h. julia -t 4 --project=.. th3_flow.jl k [h] [Δt]
@@ -26,17 +27,21 @@ hist = [0.0 sample(m, B.T, locA)[1] 0.0 0.0 0]
 t0   = time()
 right = [i for i ∈ 1:m.nv if m.x[i][1] > 1 - 1e-9]
 if k == 1
-    its = heat!(B.T, m, th; t_end, Δt, after=function (T, s)
+    after = function (B, s)
+        s.step > 0 || return
+        T = B.T
         global hist = vcat(hist, [s.t sample(m, T, locA)[1] 0.0 0.0 0])
         any(abs.(s.t .- marks) .< Δt / 2) && (global prof = hcat(prof, sample(m, T, loc)); global maps = hcat(maps, T))
-    end)
+    end
 else
     d  = hydraulic_points(case_physics(case), B)
     Ω  = case_option(case, "hydraulic.impedance")
     p1 = maximum(d.held)
     ∇h = p1 / (1000 * 9.81 * 1.0)
     prev = (copy(B.T), copy(B.pw))
-    its = thermo_flow!(B.T, B.pw, m, th, d; impedance=Ω, t_end, Δt, after=function (T, pw, s)
+    after = function (B, s)
+        s.step > 0 || return
+        T, pw = B.T, B.pw
         Q  = side_outflow(m, th, d, pw, T, prev[2], prev[1], Δt, right; impedance=Ω)
         nl = sum(norm(m.x[a] - m.x[b]) * th.n[1] * (liquid_saturation(th.sfcc, T[a]) + liquid_saturation(th.sfcc, T[b])) / 2
                  for (a, b) ∈ boundary_edges(m) if a ∈ right && b ∈ right)
@@ -44,8 +49,10 @@ else
         global hist = vcat(hist, [s.t sample(m, T, locA)[1] Q / ∇h Q / nl / ∇h 0])
         any(abs.(s.t .- marks) .< Δt / 2) && (global prof = hcat(prof, sample(m, T, loc)); global maps = hcat(maps, T))
         s.step % 100 == 0 && println("t = $(s.t) s: T_A = $(round(hist[end, 2], digits=3)) K, Q/∇h = $(round(hist[end, 3], sigdigits=3)) m²/s, $(round(time() - t0, digits=1)) s")
-    end)
+    end
 end
+stage = Stage(k == 1 ? (:T,) : (:T, :pw), Solver(; analysis="quasi-static", t_end, Δt))   # Ω: the case's
+its   = only(solve!(Problem(B, [stage]; after))).iterations
 hist[2:end, 5] .= its
 println("TH3 Case $k: $(m.nv) vertices; DR iterations per step: mean $(round(Int, sum(its) / length(its))), max $(maximum(its)); $(round(time() - t0, digits=1)) s")
 tag = "case$(k)_h$(h)_dt$(Int(Δt))"

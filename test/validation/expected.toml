@@ -39,9 +39,9 @@ values.plane_strain_tyy = { max = 1.0e-7 }   # τyy against −EβΔT, relative 
 values.rollers          = { max = 1.0e-10 }  # p against 3KβΔT, relative (4e-16)
 values.shear_heating    = { max = 1.0e-4 }   # C ΔT against |τzz| Δln λ/Jₙ at step 30 (3.1e-10)
 
-[th_check]                               # thermo-hydraulics (thermo_flow!)
+[th_check]                               # thermo-hydraulics (T + H)
 script = "thermal/flow/th_check.jl"
-values.no_flow     = { max = 1.0e-12 }   # no flow: thermo_flow! = heat! (0, bit for bit)
+values.no_flow     = { max = 1.0e-12 }   # no flow: T + H = T alone (0, bit for bit)
 values.ogata_banks = { max = 0.01 }      # max |T − Ogata–Banks| at the finest Δt, K (8.6e-3)
 values.pw_linear   = { max = 1.0e-6 }    # max |pw − linear| / p1 (8.1e-8)
 values.dt_order    = { value = 1.0, rtol = 0.15 }   # first order in Δt (0.91)

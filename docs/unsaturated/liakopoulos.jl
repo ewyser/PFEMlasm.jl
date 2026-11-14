@@ -6,7 +6,7 @@
 # Schrefler's 4.5e-13 m², Yamaguchi et al.'s Table 2; Liu write 1e-6 then scale it by 1000) and real water, Kw = 2 GPa
 # (Liu 20 MPa); g = 9.81.
 # Reference: the same equations in 1D, small strain, on a fine finite-volume grid with the same time steps (backward
-# Euler, the density one step late as in consolidate!): the 1D momentum integrates exactly, σ(z) = −g ∫_z^H ρ,
+# Euler, the density one step late as in a consolidation): the 1D momentum integrates exactly, σ(z) = −g ∫_z^H ρ,
 # ε = (σ + Sw pw − σ'₀)/M with M the oedometric modulus, and the fluid balance is solved by Newton.
 # Usage: julia --project=../env liakopoulos.jl [nz=20] [scale=1]   (scale multiplies the time steps)
 using PFEMlasm, StaticArrays, LinearAlgebra, DelimitedFiles, CairoMakie
@@ -24,35 +24,34 @@ tprof = [300.0, 600.0, 1200.0, 1800.0, 3600.0, 7200.0]          # 5, 10, 20, 30,
 
 # ---- PFEMlasm
 mesh = TriMesh(rectangle_triangles((0.1, H), (2, nz))...; element=T7Element())
-B    = Body(mesh, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ0; unknowns=(:u, :pw), law=HenckySolid(),
-            fixed=Sides((0.1, Inf); left="roller", right="roller", bottom="fixed"))
-nv   = B.mesh.nv
-base = Group(Block([-1e3, 0.0], [1e3, 0.0]), "drained")
-function fluid_with(drained::Group)                          # the porosity from the volume change
-    return Physics(; hydraulic=Hydraulic(; n=n0, deforming=true, k, Kw, ρw, retention=ret, groups=[drained]))
+mech = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=ρ0, law=HenckySolid(),
+                 sides=Sides((0.1, Inf); left="roller", right="roller", bottom="fixed"))
+function column(drained::Group)                              # the porosity from the volume change
+    return Physics(; G=g, mechanics=mech, hydraulic=Hydraulic(; n=n0, deforming=true, k, Kw, ρw, retention=ret, groups=[drained]))
 end
+stage(t_end, Δt) = Stage((:u, :pw), Solver(; analysis="quasi-static", t_end, Δt))
 # the initial state: gravity on the saturated column, every vertex drained (pw = 0: the steady downward flow)
-consolidate!(B, fluid_with(Group(Block([-1e3, -1e3], [1e3, 1e3]), "drained"; boundary=false)); t_end=1.0, Δt=1.0, G=g)
+B    = Body(mesh, column(Group(Block([-1e3, -1e3], [1e3, 1e3]), "drained"; boundary=false)))
+nv   = B.mesh.nv
+solve!(Problem(B, [stage(1.0, 1.0)]))
+B.physics = column(Group(Block([-1e3, 0.0], [1e3, 0.0]), "drained"))   # then drained through its base only
 B.u .= Ref(zero(SVector{2,Float64}))
 X    = copy(B.mesh.x[1:nv])
 col  = sort(filter(i -> X[i][1] < 1e-9, 1:nv), by=i -> X[i][2])
 top  = col[end]
 hist = [0.0 0.0]
 prof = Dict{Float64,Vector{Float64}}()
-t0   = Ref(0.0)
 after = (B, s) -> begin
     s.step == 0 && return                                      # each segment's start: already recorded
-    t = t0[] + s.t
+    t = s.t
     global hist = vcat(hist, [t B.u[top][2]])
     for tp ∈ tprof
         abs(t - tp) < 1e-6 && (prof[tp] = B.pw[col])
     end
 end
-its  = Int[]
-wall = @elapsed for (tend, Δt) ∈ segs
-    append!(its, consolidate!(B, fluid_with(base); t_end=tend - t0[], Δt=Δt * scale, G=g, after))
-    t0[] = tend
-end
+starts = [0.0; first.(segs)[1:end-1]]                          # the segments as stages, time running on
+wall = @elapsed r = solve!(Problem(B, [stage(tend - t0, Δt * scale) for ((tend, Δt), t0) ∈ zip(segs, starts)]; after))
+its  = reduce(vcat, [x.iterations for x ∈ r])
 zp = [X[i][2] for i ∈ col]
 writedlm("liakopoulos_nz$(nz)_s$(scale)_prof.csv", hcat(zp, [prof[tp] for tp ∈ tprof]...), ',')
 println("PFEMlasm: nz = $nz, $(length(its)) steps, $(round(wall, digits=1)) s, mean DR its ",

@@ -216,8 +216,8 @@ function plot_fields end
 """
     plot_steps(what=[:p, :ϵp]; folder=nothing, show=true) -> Function
 
-What `load!(B; after)` calls after each accepted load step, as ElastoPlasm plots at its checkpoints, or `run!(B; after)`
-after each time step: the quantities `what` (`get_quantities`) on the deformed mesh (`plot_fields`), titled with the
+What a `Problem`'s `after` is to plot after each accepted load step (`load!`), as ElastoPlasm plots at its
+checkpoints, or after each time step (`run!`): the quantities `what` (`get_quantities`) on the deformed mesh (`plot_fields`), titled with the
 step and the gravity or the time reached, shown (`show`, in the plot pane or window of the Makie backend) and saved as
 `<folder>/step_<k>.png` (a load step) or `<folder>/time_<k>.png` (a time step) (with a `folder`).
 Needs a Makie backend loaded (`using CairoMakie` or `GLMakie`); `run_case` uses it when the case's `plot.status` is on.
@@ -225,7 +225,7 @@ Needs a Makie backend loaded (`using CairoMakie` or `GLMakie`); `run_case` uses 
 # Examples
 ```julia
 using PFEMlasm, CairoMakie
-load!(B; G=10.0, lstps=10, after=plot_steps([:p, :ϵp]; folder="run"))
+solve!(Problem(B, [Stage((:u,), Solver(; analysis="static", lstps=10))]; after=plot_steps([:p, :ϵp]; folder="run")))
 ```
 """
 function plot_steps end

@@ -10,7 +10,7 @@ const P = PFEMlasm
 
 W, l0, E, ν, ρ0, g = 2.0, 50.0, 1.0e6, 0.0, 80.0, 10.0
 K, G = get_elastic_moduli(E, ν)
-model = VonMises{Float64,2}(G, K, 0.0, 1.0e12, 1.0e12)            # elastic: never reached (load! elastic anyway)
+model = VonMises{Float64,2}(G, K, 0.0, 1.0e12, 1.0e12)            # elastic: never reached (the stage elastic anyway)
 roll = Sides((W, Inf); left="roller", right="roller", bottom="roller")
 nzs = [1, 2, 4, 8, 16, 32, 64]
 res = Dict{String,Any}("nz" => nzs, "h" => l0 ./ nzs)
@@ -18,11 +18,11 @@ for (name, el) ∈ pairs(get_elements())
     err, sxx, its, wall = Float64[], Float64[], Int[], Float64[]
     for nz ∈ nzs
         xv, tri = rectangle_triangles((W, l0), (1, nz))
-        B   = Body(TriMesh(xv, tri; element=el), model, ρ0; fixed=roll)
+        B   = Body(TriMesh(xv, tri; element=el), Physics(; G=g, mechanics=Mechanics(; model, ρ=ρ0, sides=roll)))
         geo = P.Geometry(B.mesh)
         Z   = getindex.(geo.xq, 2)                                 # the points' initial height
         V   = copy(geo.dΩ)                                         # and initial volume
-        t   = @elapsed it = load!(B; G=g, lstps=50, verbose=false)
+        t   = @elapsed it = only(solve!(Problem(B, [Stage((:u,), Solver(; analysis="static", lstps=50))])))
         σ   = [get_tensor(B.τ[i], Val(2)) / B.J[i] for i ∈ CartesianIndices(B.τ)]
         e   = sum(abs(σ[i][2, 2] + ρ0 * g * (l0 - Z[i])) * V[i] for i ∈ eachindex(σ)) / (ρ0 * g * l0 * W * l0)
         push!(err, e); push!(sxx, maximum(s -> abs(s[1, 1]), σ) / (ρ0 * g * l0)); push!(its, sum(it)); push!(wall, t)

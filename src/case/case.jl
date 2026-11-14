@@ -78,13 +78,15 @@ function get_catalog()
                         "show_if" => Dict("thermal.sfcc" => ["vanGenuchten"])),
                    Dict("key" => "kw", "section" => "hydraulic", "label" => "k [m/s]", "default" => 1.0e-5, "min" => 0.0)],
         "boundary" => Dict("kinds" => ["free", "roller", "fixed"], "colors" => ["#cccccc", "#4682b4", "#b22222"], "default" => "free"),
-        "group" => Dict("kinds" => get_group_kinds(), "colors" => ["#cccccc", "#4682b4", "#b22222", "#2e8b57", "#d2691e", "#8b4513", "#1e90ff", "#00008b", "#ff8c00", "#9932cc"],
+        "group" => Dict("kinds" => get_group_kinds(), "colors" => ["#cccccc", "#4682b4", "#b22222", "#2e8b57", "#d2691e", "#8b4513", "#1e90ff", "#00008b", "#00ced1", "#5f9ea0",
+                                                       "#ff8c00", "#9932cc"],
                         "fields" => [[Dict("key" => k, "label" => "$k [m]", "show_if" => Dict("kind" => ["displacement"])) for k ∈ ("ux", "uz")];
                                      [Dict("key" => k, "label" => "$k [kN/m]", "scale" => 1.0e-3, "show_if" => Dict("kind" => ["force"]))
                                       for k ∈ ("fx", "fz")];
                                      [Dict("key" => k, "label" => "$k [kPa]", "scale" => 1.0e-3, "show_if" => Dict("kind" => ["traction"]))
                                       for k ∈ ("tx", "tz")];
-                                     [Dict("key" => "p", "label" => "p [kPa]", "scale" => 1.0e-3, "show_if" => Dict("kind" => ["pressure"]))];
+                                     [Dict("key" => "p", "label" => "p [kPa]", "scale" => 1.0e-3, "show_if" => Dict("kind" => ["pressure"])),
+                                      Dict("key" => "hw", "label" => "water surface hw [m]", "show_if" => Dict("kind" => ["head"]))];
                                      [Dict("key" => "T", "label" => "T [K]", "show_if" => Dict("kind" => ["temperature"])),
                                       Dict("key" => "h", "label" => "h [W/(m² K)]", "show_if" => Dict("kind" => ["convection"])),
                                       Dict("key" => "Ta", "label" => "Tₐ [K]", "show_if" => Dict("kind" => ["convection"]))]]),
@@ -356,7 +358,7 @@ porosity following the volume change, `rho_s`·`cs`, `kappa_s`; the freezing cur
 ice's constants `thermal.*`; the `temperature` and `convection` groups) and its coupling (`ThermoMechanics`: `beta_s`,
 `dc_max`, `dphi_max`, `eta_c`, `thermal.chi`); with `hydraulic.status` the pore water's (`Hydraulic`: each zone's
 `n0`, following the volume change, and `kw`; `hydraulic.Kw`, `hydraulic.rho_w`; the drained sides
-`hydraulic.drained`, the `drained` and `pressure` groups). Sides, groups and zones are found at each point's initial
+`hydraulic.drained`, the `drained`, `pressure`, `head` and `seepage` groups). Sides, groups and zones are found at each point's initial
 position, `x − u` (the material's, as the case describes it): at the current one, a column that settled 1 cm had no
 vertex left on its drained top, which then stopped draining after the first step.
 """
@@ -399,7 +401,7 @@ function case_physics(case::Case)
     end
     hydraulic = nothing
     if on("hydraulic.status")
-        hg = [Group(g.shape, kind; name=g.name, (kind == "pressure" ? (; p=Float64(get(group_values(case, g), "p", 0.0))) : (;))...)
+        hg = [Group(g.shape, kind; name=g.name, (Symbol(k) => Float64(v) for (k, v) ∈ group_values(case, g))...)
               for g ∈ case.layout.groups for kind ∈ (group_kind(case, g),) if kind ∈ hydraulic_group_kinds()]
         hydraulic = Hydraulic(; n=byzone("n0"), deforming=true, k=byzone("kw"), Kw=Float64(case_option(case, "hydraulic.Kw")),
                               ρw, sides=String.(case_option(case, "hydraulic.drained")), groups=hg)
@@ -478,12 +480,12 @@ verbose=true)`); an option a stage's driver does not use is ignored by it.
 
 - `static`: the self-weight `G` in `lstps` load steps (`load!`), the temperature and pore pressure as they are; the
   stage's result the DR iterations of each load step.
-- `quasi-static`, `dynamic` (in time, for `t_end` seconds from `Δt = dt`, also the largest): the mechanics by `run!`
+- `quasi-static`, `dynamic` (in time, for `t_end` seconds from `Δt = dt`, also the largest; `run!`): the mechanics
   (with inertia when dynamic; adaptive, the strain increment limited to `β = 0.05`, `limit = :strain`, the plastic
-  slump's), thermo-mechanical with the temperature (`case_physics`'s thermal part); heat alone through the rigid body by `heat!`;
-  heat and water through the rigid body together by `thermo_flow!` (thermal and hydraulic, no mechanics: frozen
-  soil's flow, `hydraulic.impedance`); with pore water, `consolidate!` (`ramp`: the load ramped over it; the stage first, since it applies the load from rest);
-  the result `run!`'s time series or the DR iterations of each step.
+  slump's), thermo-mechanical with the temperature (`case_physics`'s thermal part); heat alone through the rigid body;
+  heat and water through the rigid body together (thermal and hydraulic, no mechanics: frozen soil's flow,
+  `hydraulic.impedance`); with pore water, the consolidation (`ramp`: the load ramped over it; the stage first, since
+  it applies the load from rest); the stage's result `run!`'s time series.
 
 Plastic as `material.behaviour` says, unless the stage is `elastic` (the plastic slump's start: its static state found
 elastic, a stated choice, plastic flow then happening in time); displacement or mixed (`solver.formulation`, `γ =
@@ -570,18 +572,17 @@ stage_time_span(case, st) = (Float64(stage_option(case, st, "t_end")), Float64(s
 function case_stage(case::Case, st::AbstractDict, ctx)
     U        = case_unknowns(case)
     analysis = stage_option(case, st, "analysis")
-    driver   = get_stage_solvers()[(U, analysis)]
     te, dt   = stage_time_span(case, st)
-    options  = if driver === stage_load
+    solved   = analysis == "static" ? (:u,) : U             # load steps solve the displacement, the temperature read
+    options  = if analysis == "static"
         (; lstps=Int(stage_option(case, st, "lstps")), mixed=ctx.mixed, ctx.γ, ctx.remesh...)
-    elseif driver === stage_time
+    elseif time_kind(Unknowns(solved...)) === :run
         (; t_end=te, Δt=dt, Δt_max=dt, mixed=ctx.mixed, ctx.γ, ctx.remesh..., limit=:strain, β=0.05)
     else
         (; t_end=te, Δt=dt)
     end
     o = ctx.overrides
     s = with(Solver(; analysis, options...); (n => getfield(o, n) for n ∈ fieldnames(Solver) if getfield(o, n) !== nothing)...)
-    solved = driver === stage_load ? (:u,) : U              # load steps solve the displacement, the temperature read
     return Stage(solved, s; plastic=stage_plastic(case, st), ramp=Float64(stage_option(case, st, "ramp")))
 end
 
@@ -622,7 +623,7 @@ function check_case(case::Case)
         elseif !haskey(solvers, (physics, analysis))
             why = analysis == "static" && :u ∉ physics ? ": no time elapses in a static stage, so nothing evolves" : ""
             isempty(physics) || push!(errors, "stage $k: a $analysis analysis of a $(physics_name(physics)) problem: not yet$why")
-        elseif solvers[(physics, analysis)] === stage_consolidation && k > 1
+        elseif physics == (:u, :pw) && k > 1
             push!(errors, "stage $k: a consolidation applies its load from rest, so it is the first stage (not yet after another)")
         end
         unknown = setdiff(keys(st), [f.key for f ∈ case_catalog().stage])

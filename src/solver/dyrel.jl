@@ -26,7 +26,7 @@ Stops the calculation: throws a `PanicError(msg)`. Called by the relaxations (`d
 not finite (NaN or Inf: an element inverted, a law evaluated outside its domain) and nothing upstream recovers from it,
 or when it grew `diverge` times beyond its start; without it they iterated on NaN until `itmax` (a million iterations,
 tens of minutes per step). The drivers update the body only after a step converged, so it stays at the last accepted
-step (`consolidate!`, `darcy!`), ready to be saved and inspected.
+step (`load!`, `run!`), ready to be saved and inspected.
 
 # Throws
 - `PanicError`, always

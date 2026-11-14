@@ -26,11 +26,12 @@ ax = Axis(fig[1, 1]; xlabel="pw / p0", ylabel="z [m]", title="diffusion out of a
 for (nz, el, mk) ∈ ((10, T6Element(), :circle), (20, T6Element(), :rect), (20, T7Element(), :utriangle))
     m  = TriMesh(rectangle_triangles((1.0, H), (1, nz))...; element=el)
     d  = Physics(; hydraulic=Hydraulic(; n, k, Kw, groups=[Group(Block([-1e3, H], [1e3, H]), "drained")]))
-    pw = fill(p0, m.nv)
+    B  = Body(m, Physics(; G=0.0, hydraulic=d.hydraulic))           # rigid, no gravity
+    B.pw .= p0
     Ts = [0.05, 0.2, 0.5]
     snaps = Dict{Float64,Vector{Float64}}()
-    its = darcy!(pw, m, d; t_end=0.5H^2 / c, Δt=0.002H^2 / c, g=SVector(0.0, 0.0),
-                 after=(p, s) -> for T ∈ Ts; abs(s.t - T * H^2 / c) < 1e-6 * H^2 / c && (snaps[T] = copy(p)); end)
+    stage = Stage((:pw,), Solver(; analysis="quasi-static", t_end=0.5H^2 / c, Δt=0.002H^2 / c))
+    its = only(solve!(Problem(B, [stage]; after=(B, s) -> for T ∈ Ts; abs(s.t - T * H^2 / c) < 1e-6 * H^2 / c && (snaps[T] = copy(B.pw)); end))).iterations
     z = getindex.(m.x[1:m.nv], 2)
     for T ∈ Ts
         e = maximum(abs.(snaps[T] .- series.(H .- z, T))) / p0
@@ -47,8 +48,9 @@ axislegend(ax; position=:lb)
 # (c) hydrostatic: gravity, top drained, incompressible fluid: one step is the steady state
 m  = TriMesh(rectangle_triangles((1.0, H), (1, 10))...; element=T6Element())
 d  = Physics(; hydraulic=Hydraulic(; n, k, Kw=Inf, groups=[Group(Block([-1e3, H], [1e3, H]), "drained")]))
-pw = zeros(m.nv)
-darcy!(pw, m, d; t_end=1.0, Δt=1.0)
+B  = Body(m, d)                                                     # rigid, under gravity (9.81)
+solve!(Problem(B, [Stage((:pw,), Solver(; analysis="quasi-static", t_end=1.0, Δt=1.0))]))
+pw = B.pw
 z  = getindex.(m.x[1:m.nv], 2)
 println("hydrostatic: max |pw − ρw g (H − z)| = ", maximum(abs.(pw .- 1000 * 9.81 .* (H .- z))), " Pa (of ", 1000 * 9.81 * H, ")")
 record_result(@__DIR__, "darcy_check"; hydrostatic=maximum(abs.(pw .- 1000 * 9.81 .* (H .- z))) / (1000 * 9.81 * H))

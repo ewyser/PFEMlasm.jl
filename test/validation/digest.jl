@@ -6,8 +6,9 @@
 #   julia -t 4 --project=test/validation test/validation/digest.jl save         # write the reference (a deliberate change)
 #   julia -t 4 --project=test/validation test/validation/digest.jl terzaghi     # some cases only
 #
-# The cases cover every solver: load! (oedometer), darcy! (darcy_hydrostatic), consolidate! (terzaghi), load! then
-# run! with remeshing (slump), heat!/thermo_flow! (th2_case1), run! with temperature (rock, thaw_slump).
+# The cases cover every kind of stage: static (load!: oedometer), in time (run!) with the pore pressure alone
+# (darcy_hydrostatic), consolidation (terzaghi), static then dynamic with remeshing (slump), the temperature alone
+# (th2_case1, rock), the mechanics with the temperature (thaw_slump).
 # A digest depends on the Julia version; the runs are deterministic at any thread count.
 using Serialization
 include(joinpath(@__DIR__, "cases", "cases.jl"))

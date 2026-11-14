@@ -1,6 +1,6 @@
 # Moved from dump/hydro/liu_plot.jl (audit FX.1): references in ref/, outputs in out/ (git-ignored).
 mkpath(joinpath(@__DIR__, "out"))
-# Liu et al. (2024) §4.1 against PFEMlasm's dynamic consolidate! (u–p, θ-scheme): top displacement and base pore pressure
+# Liu et al. (2024) §4.1 against PFEMlasm's dynamic consolidation (u–p, θ-scheme): top displacement and base pore pressure
 using Plots, DelimitedFiles
 ref = readdlm(joinpath(@__DIR__, "ref", "liu_fig4_digitized.csv"), ',', Any; comments=true)
 ra, rb = ref[ref[:, 1] .== "a", 2:3], ref[ref[:, 1] .== "b", 2:3]

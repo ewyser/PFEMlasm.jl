@@ -26,14 +26,19 @@ prof = [zs sample(m, T, loc)]
 hist = [0.0 sample(m, T, locA)[1]]
 snaps = Dict{Int,Vector{Float64}}()
 t0   = time()
-its  = heat!(T, m, th; t_end=3.6e5, Δt, after=function (T, s)
+B.T .= T
+its  = only(solve!(Problem(B, [Stage((:T,), Solver(; analysis="quasi-static", t_end=3.6e5, Δt))];
+                         after=function (B, s)
+    s.step > 0 || return
+    T = B.T
     global hist = vcat(hist, [s.t sample(m, T, locA)[1]])
     k = findfirst(t -> abs(s.t - t) < Δt / 2, marks)
     if k !== nothing
         global prof = hcat(prof, sample(m, T, loc)); snaps[marks[k]] = copy(T)
     end
     s.step % 500 == 0 && println("t = $(s.t) s: T_A = $(round(hist[end, 2], digits=3)) K, $(round(time() - t0, digits=1)) s")
-end)
+end))).iterations
+T = B.T
 println("$(m.nv) vertices, $(size(m.e2n, 2)) elements; DR iterations per step: mean $(round(Int, sum(its) / length(its))), max $(maximum(its)); ",
         "$(round(time() - t0, digits=1)) s")
 tag = "h$(h)_dt$(Int(Δt))"

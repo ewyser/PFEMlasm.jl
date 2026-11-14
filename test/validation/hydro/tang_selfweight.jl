@@ -12,11 +12,12 @@ mode = get(ARGS, 2, "dynamic")
 E, ν, n0, ρs, ρw, k = 1.0e5, 0.3, 0.4, 2650.0, 1000.0, 1.0e-4
 K, G = get_elastic_moduli(E, ν)
 mesh = TriMesh(rectangle_triangles((2.0, 2.0), (16, 16))...; element=T7Element())
-B    = Body(mesh, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), (1 - n0) * ρs + n0 * ρw; unknowns=(:u, :pw),
-            fixed=Sides(; left="roller", bottom="roller"))
+mech = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=(1 - n0) * ρs + n0 * ρw,
+                 sides=Sides(; left="roller", bottom="roller"))
+hyd  = Hydraulic(; n=n0, deforming=true, k, Kw=2.2e9, ρw,           # drained: the top and the right
+                 groups=[Group(Block([-1e3, 2.0], [1e3, 2.0]), "drained"), Group(Block([2.0, -1e3], [2.0, 1e3]), "drained")])
+B    = Body(mesh, Physics(; G=9.81, mechanics=mech, hydraulic=hyd))
 X    = copy(B.mesh.x)
-fluid = Physics(; hydraulic=Hydraulic(; n=n0, deforming=true, k, Kw=2.2e9, ρw,           # drained: the top and the right
-                                        groups=[Group(Block([-1e3, 2.0], [1e3, 2.0]), "drained"), Group(Block([2.0, -1e3], [2.0, 1e3]), "drained")]))
 i1, i2 = nearest_vertex(B.mesh, (1.0, 0.0)), nearest_vertex(B.mesh, (1.0, 1.0))
 out  = [0.0 0.0 0.0]
 snaps = Dict{Float64,Any}()
@@ -40,7 +41,8 @@ after = (B, s) -> s.step > 0 && begin
     s.step % 10 == 0 && (println("t $(round(s.t, digits=3)) P1 $(round(B.pw[i1] / 1e3, sigdigits=4)) kPa P2 $(round(B.pw[i2] / 1e3, sigdigits=4)) kPa, max|u| $(round(maximum(norm.(B.u)), sigdigits=3)) m, $(round(time() - t0)) s"); flush(stdout))
     writedlm(joinpath(@__DIR__, "out", "selfweight_$(mode)_dt$(Δt).csv"), out, ',')
 end
-its = consolidate!(B, fluid; t_end=0.5, Δt, G=9.81, ramp=0.1, dynamic=mode == "dynamic", after)
+stage = Stage((:u, :pw), Solver(; analysis=mode == "dynamic" ? "dynamic" : "quasi-static", t_end=0.5, Δt); ramp=0.1)
+its = only(solve!(Problem(B, [stage]; after))).iterations
 println("selfweight $mode Δt = $Δt: $(length(its)) steps, $(round(time() - t0)) s, mean DR its $(round(Int, sum(its) / length(its))); ",
         "max |u| $(round(maximum(norm.(B.u)), sigdigits=3)) m")
 # fields: pore pressure (Fig 17) and deviatoric stress (Fig 18) at 0.1, 0.3, 0.5 s, displacement at 0.5 s (Fig 20)

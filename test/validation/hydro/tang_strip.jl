@@ -12,12 +12,14 @@ mode = get(ARGS, 1, "dynamic")
 E, ν, n0, ρs, ρw, k, q, L = 1.0e7, 0.3, 0.3, 2700.0, 1000.0, 1.0e-4, 2.0e4, 10.0
 K, G = get_elastic_moduli(E, ν)
 mesh = TriMesh(rectangle_triangles((L, L), (20, 20))...; element=T7Element())
-B    = Body(mesh, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), (1 - n0) * ρs + n0 * ρw; unknowns=(:u, :pw),
-            fixed=Sides((L, Inf); left="roller", right="roller", bottom="roller"))
-F    = top_traction(B.mesh, SVector(0.0, -q), L; b=3.0)
-fluid = Physics(; hydraulic=Hydraulic(; n=n0, deforming=true, k, Kw=2.2e9, ρw, groups=[Group(Block([-1e3, L], [1e3, L]), "drained")]))
+mech = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=(1 - n0) * ρs + n0 * ρw,
+                 sides=Sides((L, Inf); left="roller", right="roller", bottom="roller"),
+                 groups=[Group(Block([-1e3, L], [3.0, L]), "traction"; tz=-q)])   # the strip, x ≤ 3 m, consistent forces
+hyd  = Hydraulic(; n=n0, deforming=true, k, Kw=2.2e9, ρw, groups=[Group(Block([-1e3, L], [1e3, L]), "drained")])
+B    = Body(mesh, Physics(; G=0.0, mechanics=mech, hydraulic=hyd))
 X    = copy(B.mesh.x)
-t = @elapsed its = consolidate!(B, fluid; t_end=0.1, Δt, force=F, dynamic=mode == "dynamic")
+stage = Stage((:u, :pw), Solver(; analysis=mode == "dynamic" ? "dynamic" : "quasi-static", t_end=0.1, Δt))
+t = @elapsed its = only(solve!(Problem(B, [stage]))).iterations
 um   = norm.(B.u)
 i    = argmax(um)
 println("$mode Δt = $Δt: $(length(its)) steps, $(round(t, digits=1)) s, mean DR its $(round(Int, sum(its) / length(its))); ",

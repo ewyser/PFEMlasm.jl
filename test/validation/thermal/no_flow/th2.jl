@@ -30,12 +30,17 @@ marks = 100 .* [20, 200, 400, 600, 800, 1000, 1200, 1320, 1500, 1700, 1900]     
 prof  = [xs sample(m, T, loc)]
 hist  = [0.0 minimum(T) water(T) 0]
 t0    = time()
-its   = heat!(T, m, th; t_end=2.0e5, Δt, after=function (T, s)
+B.T .= T
+its   = only(solve!(Problem(B, [Stage((:T,), Solver(; analysis="quasi-static", t_end=2.0e5, Δt))];
+                         after=function (B, s)
+    s.step > 0 || return
+    T = B.T
     global hist = vcat(hist, [s.t minimum(T) water(T) 0])
     any(abs.(s.t .- marks) .< Δt / 2) && (global prof = hcat(prof, sample(m, T, loc)))
     s.step % 100 == 0 && println("t = $(s.t) s: Tmin = $(round(minimum(T), digits=3)) K, water $(round(hist[end, 3], digits=4)) m³, ",
                                  "$(round(time() - t0, digits=1)) s")
-end)
+end))).iterations
+T = B.T
 hist[2:end, 4] .= its
 println("$(m.nv) vertices, $(size(m.e2n, 2)) elements; DR iterations per step: mean $(round(Int, sum(its) / length(its))), max $(maximum(its)); ",
         "$(round(time() - t0, digits=1)) s")

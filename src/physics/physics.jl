@@ -16,6 +16,10 @@ material. Plain data, as a case's groups of nodes.
   among all (a field prescribed inside the body, e.g. a temperature imposed everywhere).
 - `name ::String`: the group's name, for messages (a case's group's; empty by default).
 
+# Throws
+- `ArgumentError`: a kind not in `get_group_kinds()`, or a kind's values missing (`get_group_values`: a `temperature`
+  without `T`, a `head` without `hw`, …).
+
 # Examples
 ```julia
 Group(Block([0, 10], [20, 10]), "temperature"; T=263.15)               # the top held at −10 °C
@@ -31,7 +35,10 @@ struct Group
 end
 function Group(shape::PFEMDraw.AbstractShape, kind::AbstractString; boundary::Bool=true, name::AbstractString="", values...)
     kind ∈ get_group_kinds() || throw(ArgumentError("group \"$name\": kind \"$kind\" is not one of $(get_group_kinds())"))
-    return Group(shape, String(kind), Dict{String,Float64}(String(k) => Float64(v) for (k, v) ∈ values), boundary, String(name))
+    vals = Dict{String,Float64}(String(k) => Float64(v) for (k, v) ∈ values)
+    msg  = missing_group_values(name, kind, vals)
+    isnothing(msg) || throw(ArgumentError(msg))
+    return Group(shape, String(kind), vals, boundary, String(name))
 end
 
 """
@@ -45,15 +52,20 @@ force `fx`, `fz` [N/m, per unit thickness] (the group's values) on the group at 
 (`node_force`), applied likewise; it holds nothing, so its nodes keep what the sides give them; `traction`: a
 distributed dead load `tx`, `tz` [Pa] on the group's boundary edges, as consistent nodal forces (`node_force`), holding
 nothing either; `drained` (saturated cases, `hydraulic.status`): its nodes' pore pressure held at zero (`Hydraulic`); `pressure`
-likewise, held at its value `p` [Pa] (an inflow's head; shown in kPa); for both the
-skeleton's conditions left to the sides. A group replaces what the
+likewise, held at its value `p` [Pa] (shown in kPa); `head`, an inflow from free water whose surface is at the height
+`hw` [m]: its nodes below it held at the hydrostatic `ρw G (hw − z)` (z their current height), those above it left
+free (no flux); `seepage`, a seepage face: its nodes held at zero where saturated (`pw ≥ 0` at the step's start),
+free (no flux) where not (Hidano et al. 2024, §5.3: their free surface, impermeable while unsaturated); for all four the skeleton's
+conditions left to the sides. A stage's `load` (`LoadHistory`) scales the held values `p` and `hw` over its time, as
+the forces. A group replaces what the
 sides give its nodes (`node_fixed`), so a `free` group releases nodes on a held side. Thermal kinds (`Thermal`):
 `temperature`, the group's nodes held at the temperature `T` [K], and `convection`, the boundary edges between the
 group's nodes exchanging heat with the ambient temperature `Ta` [K] through the coefficient `h` [W/(m² K)] (Yu et al.
 2024, Eq 24); they hold no displacement and leave the sides' and other groups' conditions as they are.
 """
 function get_group_kinds()
-    return ["free", "roller", "fixed", "displacement", "force", "traction", "drained", "pressure", "temperature", "convection"]
+    return ["free", "roller", "fixed", "displacement", "force", "traction", "drained", "pressure", "head", "seepage", "temperature",
+            "convection"]
 end
 
 # the group kinds that hold or load the skeleton (`Mechanics`)
@@ -64,9 +76,9 @@ end
 function thermal_group_kinds()
     return ("temperature", "convection")
 end
-# the group kinds that are hydraulic boundary conditions (`Hydraulic`) and dead loads (`case_groups`)
+# the group kinds that are hydraulic boundary conditions (`Hydraulic`)
 function hydraulic_group_kinds()
-    return ("drained", "pressure")
+    return ("drained", "pressure", "head", "seepage")
 end
 function load_group_kinds()
     return ("force", "traction")
@@ -76,7 +88,7 @@ end
 function get_group_values()
     return (; displacement=(; keys=("ux", "uz"), need=:any), force=(; keys=("fx", "fz"), need=:any),
             traction=(; keys=("tx", "tz"), need=:any), temperature=(; keys=("T",), need=:all),
-            pressure=(; keys=("p",), need=:all), convection=(; keys=("h", "Ta"), need=:all))
+            pressure=(; keys=("p",), need=:all), head=(; keys=("hw",), need=:all), convection=(; keys=("h", "Ta"), need=:all))
 end
 
 # what a group of `kind` with the values `vals` lacks, as a message, or nothing
@@ -212,8 +224,9 @@ compressibility and density, the retention, and the drained boundaries. Evaluate
 - `retention ::R`: the soil–water retention (`retention.jl`), `Saturated()` by default.
 - `sides ::Vector{String}`: the domain's drained sides (`"left"`, `"right"`, `"bottom"`, `"top"`), the pore pressure
   held at zero there; every vertex on them (`Physics`'s `L`).
-- `groups ::Vector{Group}`: drained boundaries (`"drained"`, held at zero) and held pressures (`"pressure"`, `p`
-  [Pa]), a later group winning.
+- `groups ::Vector{Group}`: drained boundaries (`"drained"`, held at zero), held pressures (`"pressure"`, `p` [Pa]),
+  inflows from free water (`"head"`, its surface `hw` [m]) and seepage faces (`"seepage"`), a later group winning
+  (`get_group_kinds`).
 
 See also `HydraulicPoints`, `Physics`.
 """
@@ -306,8 +319,8 @@ both components, a `displacement` one those it has a value for (`ux`, `uz`). A `
 direction its nodes spread over most: wider in x than in z, z is held; otherwise x is (a stated choice).
 
 # Throws
-- `ArgumentError`: a roller group with fewer than two nodes (no direction: use `fixed`), a displacement group with
-  neither `ux` nor `uz`, a force group neither `fx` nor `fz`, a traction group neither `tx` nor `tz`, more than 64.
+- `ArgumentError`: a roller group with fewer than two nodes (no direction: use `fixed`), more than 64 (a group's
+  missing values are refused when it is made, `Group`).
 """
 function body_groups(groups::AbstractVector{Group}, xv, tri, tol)
     mech     = [g for g ∈ groups if g.kind ∈ mechanical_group_kinds()]
@@ -321,8 +334,6 @@ function body_groups(groups::AbstractVector{Group}, xv, tri, tol)
     for (j, g) ∈ enumerate(mech)
         kind = g.kind
         ks   = group_vertices(g, xv, bnd, tol)
-        msg  = missing_group_values(g.name, kind, g.values)
-        isnothing(msg) || throw(ArgumentError(msg))
         h = kind ∈ ("free", "force", "traction") ? SVector(false, false) : SVector(true, true)
         s = SVector(0.0, 0.0)
         f = SVector(0.0, 0.0)
@@ -450,20 +461,18 @@ function thermal_points(P::Physics, B::Body)
     return thermal_points(P, B.mesh; B.u, B.J)
 end
 
-# the drivers given the physics instead of its points: evaluated on the rigid mesh (`heat!`) or the body (`relax!`)
-function heat!(T::Vector{T2}, mesh::TriMesh{T2}, P::Physics; options...) where {T2}
-    return heat!(T, mesh, thermal_points(P, mesh); options...)
-end
-
 """
-    hydraulic_points(P, mesh; u=nothing, J=nothing) -> HydraulicPoints
+    hydraulic_points(P, mesh; u=nothing, J=nothing, pw=nothing, f=1) -> HydraulicPoints
 
 The pore water's physics `P.hydraulic` evaluated on `mesh`: each quadrature point's porosity and conductivity from its
 zone at its initial position (`x − u`), the porosity from `J` when `deforming`, the conductivity times `J^kJ`; the
-drained vertices those on the drained sides and those the groups pick, at the vertices' initial positions.
-`hydraulic_points(P, B)` evaluates it on a body.
+held vertices those on the drained sides and those the groups pick, at the vertices' initial positions, in order (a
+later group winning): `drained` at zero, `pressure` at `f p`, `head` at `ρw G (f hw − z)` below the water's surface
+(`z` the vertex's current height; above it, not held), `seepage` at zero where `pw ≥ 0` (the pore pressure at the
+step's start, needed then). `f` is the stage's load factor (`LoadHistory`; 1 without). `hydraulic_points(P, B; f)`
+evaluates it on a body, its pore pressure `B.pw`.
 """
-function hydraulic_points(P::Physics, mesh::TriMesh{T2}; u=nothing, J=nothing) where {T2}
+function hydraulic_points(P::Physics, mesh::TriMesh{T2}; u=nothing, J=nothing, pw=nothing, f::Real=1) where {T2}
     hy = P.hydraulic
     hy === nothing && throw(ArgumentError("hydraulic_points: the physics has no hydraulic part"))
     X, zq = initial_zones(P, mesh, u)
@@ -480,40 +489,48 @@ function hydraulic_points(P::Physics, mesh::TriMesh{T2}; u=nothing, J=nothing) w
     if !isempty(hy.groups)
         bnd = PFEMDraw.boundary_vertices(mesh.e2n[1:3, :], nv)
         for g ∈ hy.groups, i ∈ group_vertices(g, X[1:nv], bnd, P.tol)   # in order: a later group wins
-            dr[i], hp[i] = true, g.kind == "drained" ? zero(T2) : T2(g.values["p"])
+            if g.kind == "drained"
+                dr[i], hp[i] = true, zero(T2)
+            elseif g.kind == "pressure"
+                dr[i], hp[i] = true, T2(f * g.values["p"])
+            elseif g.kind == "head"
+                hw = f * g.values["hw"]
+                hw > mesh.x[i][2] && ((dr[i], hp[i]) = (true, T2(hy.ρw * P.G * (hw - mesh.x[i][2]))))
+            else                                                 # seepage: held at zero where saturated
+                pw === nothing && throw(ArgumentError("hydraulic_points: a seepage face needs the pore pressure pw"))
+                pw[i] ≥ 0 && ((dr[i], hp[i]) = (true, zero(T2)))
+            end
         end
     end
     return HydraulicPoints{T2}(n, k, hy.Kw, hy.ρw, collect(Bool, dr), hy.retention; held=hp)
 end
-function hydraulic_points(P::Physics, B::Body)
-    return hydraulic_points(P, B.mesh; B.u, B.J)
-end
-
-# the drivers given the physics instead of its points
-function darcy!(pw::Vector{T2}, mesh::TriMesh{T2}, P::Physics; options...) where {T2}
-    return darcy!(pw, mesh, hydraulic_points(P, mesh); options...)
-end
-function thermo_flow!(T::Vector{T2}, pw::Vector{T2}, mesh::TriMesh{T2}, P::Physics; options...) where {T2}
-    return thermo_flow!(T, pw, mesh, thermal_points(P, mesh), hydraulic_points(P, mesh); options...)
+function hydraulic_points(P::Physics, B::Body; f::Real=1)
+    return hydraulic_points(P, B.mesh; B.u, B.J, B.pw, f)
 end
 
 """
-    Body(mesh, P::Physics; spacing=nothing, unknowns=(:u,)) -> Body
+    Body(mesh, P::Physics; spacing=nothing) -> Body
 
 A body of the mesh `mesh` made of `P`'s mechanics: each quadrature point's model and density from its zone, the
 elastic law, the sides and the groups of nodes (`body_groups`); `spacing`, the particles' (one per vertex, for the
-remesh); `unknowns`, the fields solved for.
+remesh). Without mechanics (`P.mechanics === nothing`) the body is rigid: no model (`nothing` at every point), no
+density, nothing held; a `Problem` then refuses a stage solving its displacement, and its temperature and pore
+pressure are solved through it.
 """
-function Body(mesh::TriMesh{T2}, P::Physics; spacing=nothing, unknowns=(:u,)) where {T2}
+function Body(mesh::TriMesh{T2}, P::Physics; spacing=nothing) where {T2}
     m = P.mechanics
-    m === nothing && throw(ArgumentError("Body: the physics has no mechanics"))
+    if m === nothing
+        B = Body(mesh, nothing, zero(T2); spacing)
+        B.physics = P
+        return B
+    end
     xq = Geometry(mesh).xq
     zq = [zone_index(P.zones, x) for x ∈ xq]
     models = zone_models(m.model, P.zones)
     ρz     = zone_values(m.ρ, P.zones, "Mechanics ρ")
     nv     = mesh.nv
     groups = isempty(m.groups) ? nothing : body_groups(m.groups, mesh.x[1:nv], mesh.e2n[1:3, :], P.tol)
-    B = Body(mesh, [models[z] for z ∈ zq], [ρz[z] for z ∈ zq]; m.law, fixed=m.sides, spacing, groups, unknowns)
+    B = Body(mesh, [models[z] for z ∈ zq], [ρz[z] for z ∈ zq]; m.law, fixed=m.sides, spacing, groups)
     B.physics = P
     return B
 end

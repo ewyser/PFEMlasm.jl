@@ -44,7 +44,7 @@ end
 """
     record_frames(file; every=0, t_end=Inf) -> Function
 
-What `load!(B; after)` or `run!(B; after)` calls to record the run into `file` (JLD2, written anew), one `Frame` per
+What a `Problem`'s `after` (`Problem(B, stages; after)`) is to record the run into `file` (JLD2, written anew), one `Frame` per
 call: every load step, and of the time steps the first at or past each multiple of `every` seconds (0: every one) and
 the last (`t ≥ t_end`), so that a video's frames are about evenly spaced in time although the steps are not (they are
 not exactly: a frame's time is its step's, up to one step past the mark). A dynamic stage's initial state, the same as
@@ -54,8 +54,8 @@ the static stage's last, is not recorded twice. Read it back with `load_frames`;
 ```julia
 B   = case_body(slump_case())
 rec = record_frames("run/frames.jld2"; every=0.1, t_end=5.0)
-load!(B; G=9.81, lstps=10, after=rec)
-run!(B; t_end=5.0, Δt=0.05, G=9.81, plastic=true, after=rec)
+solve!(Problem(B, [Stage((:u,), Solver(; analysis="static", lstps=10)),
+                   Stage((:u,), Solver(; analysis="dynamic", t_end=5.0, Δt=0.05); plastic=true)]; after=rec))
 ```
 """
 function record_frames(file::AbstractString; every::Real=0, t_end::Real=Inf)

@@ -14,12 +14,12 @@ case = load_case(joinpath(@__DIR__, "..", "..", "..", "case", "rock", "rock_case
 case.settings.options["mesh"]["h"] = h
 B   = case_body(case)
 m   = B.mesh
-th  = thermal_points(case_physics(case), B)                                   # the hole convective (h = 100, Ta = 253.15 K), T0 = 295.15 K
-T   = copy(B.T)
+T   = B.T                                                                     # the hole convective (h = 100, Ta = 253.15 K), T0 = 295.15 K
 AB  = locate(m, [SVector(0.033, 0.0), SVector(0.063, 0.0)])
 hist = [0.0 sample(m, T, AB)...]
 t0   = time()
-its  = heat!(T, m, th; t_end=5.0e4, Δt, after=(T, s) -> (global hist = vcat(hist, [s.t sample(m, T, AB)...])))
+stage = Stage((:T,), Solver(; analysis="quasi-static", t_end=5.0e4, Δt))
+its  = only(solve!(Problem(B, [stage]; after=(B, s) -> s.step > 0 && (global hist = vcat(hist, [s.t sample(m, B.T, AB)...]))))).iterations
 println("$(m.nv) vertices, $(size(m.e2n, 2)) elements; DR iterations per step: mean $(round(Int, sum(its) / length(its))), ",
         "max $(maximum(its)); $(round(time() - t0, digits=1)) s; at 5e4 s: T_A = $(round(hist[end, 2], digits=2)), T_B = $(round(hist[end, 3], digits=2)) K")
 writedlm(joinpath(@__DIR__, "out", "rock_h$(h)_dt$(Int(Δt)).csv"), hist, ',')

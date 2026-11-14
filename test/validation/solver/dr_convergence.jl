@@ -33,7 +33,7 @@ function spectrum(K)
 end
 
 # one relaxation by the package's dyrel!; returns the iterations, the damping it ended with (as c/(2√λmin)) and the history
-function relax(n; c_damp=0.9, c_cfl=0.98, tol=1.0e-9)
+function relax(n; c_damp=0.9, c_cfl=0.98, tol=1.0e-9, itmax=10_000_000)
     K, f = bar(n)
     λ, λg = spectrum(K)
     x  = zeros(n)
@@ -47,7 +47,7 @@ function relax(n; c_damp=0.9, c_cfl=0.98, tol=1.0e-9)
         push!(hist, norm(r) / norm(f))
         return r
     end
-    it = PFEMlasm.dyrel!((w,), res!; tol, itmax=10_000_000, c_cfl, c_damp)
+    it = PFEMlasm.dyrel!((w,), res!; tol, itmax, c_cfl, c_damp)
     c  = 2 * (1 - w.b) / (w.Δτ * (1 + w.b))                 # b = (2 − cΔτ)/(2 + cΔτ)
     xe = [let z = i / n; z - z^2 / 2 end for i ∈ 1:n]     # the exact solution, nodally exact for linear elements
     return (; it, s=c / (2sqrt(λ[1])), err=maximum(abs, x .- xe) / maximum(xe), hist, λ, λg)
@@ -85,9 +85,10 @@ pred_s = [predicted(n0; c_damp=s)[1] for s ∈ ss]
 κ0 = predicted(n0)[3]
 asym_s = [asymptotic(κ0, s) for s ∈ ss]
 
-# 2. iterations against n, c_damp = 0.9 (the default), to a tolerance of 1e-7: the residual f − Kx cannot be computed
-# more accurately than about eps κ relative to ‖f‖ (f ~ h against terms of Kx ~ 1/h), 1e-9 at n = 800, where a
-# tolerance of 1e-9 sits on the round-off floor (16,458 iterations at n = 800, 99,502 at 1,600, accepted at the floor)
+# 2. iterations against n, c_damp = 0.9 (the default), to a tolerance of 1e-7: the residual f − Kx stagnates at a
+# round-off floor ≈ C eps κ relative to ‖f‖ (f ~ h against terms of Kx ~ 1/h), C ≈ 1.2–2.7 measured below for n = 200 to
+# 1,600 (5.5e-10 at n = 800), so a tolerance of 1e-9 is met slowly or not at all there (16,458 iterations at n = 800,
+# 99,502 at 1,600, accepted at the floor)
 tol_n  = 1.0e-7
 ns = [25, 50, 100, 200, 400, 800, 1600, 3200]
 meas_n = [relax(n; tol=tol_n) for n ∈ ns]
@@ -102,6 +103,29 @@ end
 println("n  κ  measured  predicted  asymptotic  measured/n")
 for (n, m, p, a) ∈ zip(ns, meas_n, pred_n, asym_n)
     @printf("%5d  %9.4g  %8d  %9.0f  %10.0f  %6.2f\n", n, predicted(n)[3], m.it, p, a, m.it / n)
+end
+
+# the envelope's prefactor, max (‖r‖/‖f‖)/ρᵏ over the last 70 % of the run (the prediction takes 1), and the envelope over
+# the tolerance where the iteration stopped (> 1: it stopped in a trough of the oscillating residual)
+for s ∈ (0.3, 0.9, 1.5)
+    m = relax(n0; c_damp=s)
+    ρ = predicted(n0; c_damp=s)[2]
+    k = length(m.hist)
+    A = maximum(m.hist[i] / ρ^(i - 1) for i ∈ round(Int, 0.3k):k)
+    @printf("c_damp = %.1f: envelope prefactor %.2f, envelope/tol at the stop %.1f\n", s, A, A * ρ^m.it / 1.0e-9)
+end
+
+# 3. the round-off floor against n: the median of the last quarter of a run twice the predicted length at tol = 1e-16
+using Logging
+println("n  κ  floor  eps κ  C")
+for n ∈ (100, 200, 400, 800, 1600)
+    p  = predicted(n; tol=1.0e-16)
+    m  = with_logger(NullLogger()) do
+        relax(n; tol=1.0e-16, itmax=round(Int, 2p[1]))
+    end
+    h  = sort(m.hist[end-length(m.hist)÷4:end])
+    fl = h[length(h)÷2]
+    @printf("%5d  %9.3g  %9.3g  %9.3g  %5.2f\n", n, p[3], fl, eps() * p[3], fl / (eps() * p[3]))
 end
 
 # the figure

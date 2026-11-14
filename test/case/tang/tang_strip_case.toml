@@ -1,4 +1,4 @@
-# Tang et al. (2025, GMD 18:4743, refs/benchmarks/gmd-18-4743-2025.pdf) §4.2, two-dimensional consolidation under a
+# Tang et al. (2025, GMD 18:4743, refs/articles/mpm/hydromechanical/tang-etal-2025-stabilized-two-phase-material.pdf) §4.2, two-dimensional consolidation under a
 # strip load: the half domain 10 × 10 m, rollers on the sides and base (impermeable), the top drained and free, 20 kPa on
 # x ≤ 3 m from t = 0, no gravity; ρs = 2700, E = 10 MPa, ν = 0.3, n = 0.3, Kw = 2.2 GPa, k = 1e-4 m/s; dynamic, to
 # 0.1 s. Theirs: max displacement 6.737 mm at the top-left corner (Fig 11); this file 6.60 mm (dump/cases/tang.jl; the

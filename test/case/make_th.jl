@@ -33,7 +33,7 @@ for (k, p1) ∈ ((1, 0.0), (2, 882.9), (3, 2648.7))
     mkpath(joinpath(root, "th2"))
     f = joinpath(root, "th2", "th2_case$(k)_case.toml")
     save_case(f, Case(layout, s))
-    write(f, header("""Yu et al. (2024, NAG, refs/ElastoPlasm/hydromechanical/2024-NAG-Jidu.pdf) §5.1.1, the Interfrost TH2 frozen inclusion,
+    write(f, header("""Yu et al. (2024, NAG, refs/articles/mpm/hydromechanical/yu-etal-2024-thermo-hydro-mechanical-coupled.pdf) §5.1.1, the Interfrost TH2 frozen inclusion,
     Case $k (∇h = $(round(Int, 100p1 / (1000 * 9.81 * 3))) %): a 3 × 1 m domain at 278.15 K with a 0.33 m square inclusion at 268.15 K centred 1 m from
     the left face, held at 278.15 K there, the other faces insulated$(p1 > 0 ? "; the left face's pore pressure held at p₁ = $p1 Pa, the\nright drained (0), top and base impermeable, no gravity (a horizontal plane)" : ""). n = 0.37, ρs = 2650, cs = 835, κs = 9; water and ice
     their Table 1 [1-2]; the exponential curve (Eq B15, Sres = 0.05, M = 0.5 K)$(p1 > 0 ? "; the ice's impedance Eq B16, Ω = 50; the\nconductivity Interfrost's, k = 1.3e-10 m² × ρw g/μ (μ = 1.793e-3 Pa s) = 7.11e-4 m/s, the paper's \"1.3e-10 m/s\" read as an\nintrinsic permeability (its Appendix B's word); compressibility 1e-8 /Pa (Kw = 1e8 Pa)" : ""). Measured: T_min and the liquid

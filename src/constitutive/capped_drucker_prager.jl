@@ -1,5 +1,5 @@
 # PFEM: new in PFEMlasm (not in ElastoPlasm). The return map of Popov, Berlie & Kaus (2025, Geosci. Model Dev.
-# 18:7035–7058, refs/PFEM/gmd-18-7035-2025.pdf): a Drucker–Prager cone with a circular tensile cap, joined smoothly
+# 18:7035–7058, refs/articles/plasticity/return_mapping/popov-etal-2025-dilatant-visco-elasto-viscoplasticity.pdf): a Drucker–Prager cone with a circular tensile cap, joined smoothly
 # (§2.4), returned by the local Newton iteration of §3.6 with its line search, in the rate-independent limit
 # (ηᵛᵖ = 0) and without creep (A_D = A_N = 0). Equation numbers are the paper's. Stress invariants as theirs:
 # τII = √J₂ (Eq 2), p = −tr σ/3, positive in compression (Eq 3).

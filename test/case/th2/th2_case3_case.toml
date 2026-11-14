@@ -1,4 +1,4 @@
-# Yu et al. (2024, NAG, refs/ElastoPlasm/hydromechanical/2024-NAG-Jidu.pdf) §5.1.1, the Interfrost TH2 frozen inclusion,
+# Yu et al. (2024, NAG, refs/articles/mpm/hydromechanical/yu-etal-2024-thermo-hydro-mechanical-coupled.pdf) §5.1.1, the Interfrost TH2 frozen inclusion,
 # Case 3 (∇h = 9 %): a 3 × 1 m domain at 278.15 K with a 0.33 m square inclusion at 268.15 K centred 1 m from
 # the left face, held at 278.15 K there, the other faces insulated; the left face's pore pressure held at p₁ = 2648.7 Pa, the
 # right drained (0), top and base impermeable, no gravity (a horizontal plane). n = 0.37, ρs = 2650, cs = 835, κs = 9; water and ice

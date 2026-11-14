@@ -1,5 +1,5 @@
 # PFEM: new in PFEMlasm. Thermo-hydraulic coupling on a rigid skeleton, after Yu, Zhao, Zhao & Liang (2024, NAG,
-# `refs/ElastoPlasm/hydromechanical/2024-NAG-Jidu.pdf`): the pore water flows through freezing soil (its conductivity
+# `refs/articles/mpm/hydromechanical/yu-etal-2024-thermo-hydro-mechanical-coupled.pdf`): the pore water flows through freezing soil (its conductivity
 # cut by the ice, their Eq B16), carries heat (their Eq 17's convective term) and expands as it freezes (their Eq 7's
 # ζ term). The temperature and the pore pressure live on the vertices (P1, `p1_weights`); each step's two balances are
 # relaxed in turn until both hold (`thermo_flow_step!`).

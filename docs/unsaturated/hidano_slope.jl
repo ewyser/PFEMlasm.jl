@@ -48,8 +48,7 @@ function fluid_at(t)
         xv  = B.mesh.x[1:nv]
         bnd = falses(nv)
         bnd[PFEMDraw.boundary_vertices(B.mesh.e2n[1:3, :], nv)] .= true
-        d   = Darcy(B.mesh; n=n0, k, Kw, ρw, retention=ret)
-        d.n .= 1 .- (1 - n0) ./ B.J
+        d   = hydraulic_points(Physics(; hydraulic=Hydraulic(; n=n0, deforming=true, k, Kw, ρw, retention=ret)), B)
         for i ∈ 1:nv
             if xv[i][1] < 1e-9 && xv[i][2] ≤ 0.05 + 1e-9 && head(t) > xv[i][2]
                 d.drained[i], d.held[i] = true, ρw * g * (head(t) - xv[i][2])
@@ -61,7 +60,8 @@ function fluid_at(t)
     end
 end
 # the initial state: gravity ramped over 2 s on the unsaturated sand, every vertex held at p0
-held_p0 = B -> (d = Darcy(B.mesh; n=n0, k, Kw, ρw, retention=ret, drained=x -> true, held=x -> p0); d)
+held_p0 = Physics(; hydraulic=Hydraulic(; n=n0, k, Kw, ρw, retention=ret,
+                                          groups=[Group(Block([-1e3, -1e3], [1e3, 1e3]), "pressure"; p=p0, boundary=false)]))
 init = @sprintf("hidano_init_h%.3f.jls", h)                  # cached: ~2 min
 state(B) = (B.mesh.x, B.u, B.v, B.pw, B.ϵ, B.τ, B.ϵp, B.J, B.ρ₀)   # the arrays only (a Body holds closures)
 if isfile(init)

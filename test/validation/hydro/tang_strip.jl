@@ -15,13 +15,7 @@ mesh = TriMesh(rectangle_triangles((L, L), (20, 20))...; element=T7Element())
 B    = Body(mesh, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), (1 - n0) * ρs + n0 * ρw; unknowns=(:u, :pw),
             fixed=x -> SVector(x[1] < 1e-9 || x[1] > L - 1e-9, x[2] < 1e-9))
 F    = top_traction(B.mesh, SVector(0.0, -q), L; b=3.0)
-top_vertices = [x[2] > L - 1e-9 for x ∈ B.mesh.x[1:B.mesh.nv]]
-function fluid(B)
-    d = Darcy(B.mesh; n=n0, k, Kw=2.2e9, ρw)
-    d.n .= 1 .- (1 - n0) ./ B.J
-    d.drained .= top_vertices
-    return d
-end
+fluid = Physics(; hydraulic=Hydraulic(; n=n0, deforming=true, k, Kw=2.2e9, ρw, groups=[Group(Block([-1e3, L], [1e3, L]), "drained")]))
 X    = copy(B.mesh.x)
 t = @elapsed its = consolidate!(B, fluid; t_end=0.1, Δt, force=F, dynamic=mode == "dynamic")
 um   = norm.(B.u)

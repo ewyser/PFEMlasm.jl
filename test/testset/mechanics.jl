@@ -326,8 +326,8 @@
         @test_throws ArgumentError relax!(B, SVector(0.0, -10.0); thermal=th, Δt=1.0)    # a step moves the body
         B.unknowns = (:u, :T, :pw)
         @test_throws ArgumentError relax!(B, SVector(0.0, -10.0); thermal=th, Δt=1.0,
-                                          fluid=Darcy(B.mesh; n=0.3, k=1e-6))            # THM: not solved
+                                          fluid=Physics(; hydraulic=Hydraulic(; n=0.3, k=1e-6)))            # THM: not solved
         B7 = Body(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...; element=T7Element()), vm, 1000.0; fixed=roll(1.0))
-        @test_throws ArgumentError consolidate!(B7, Darcy(B7.mesh; n=0.3, k=1e-6); t_end=1.0, Δt=1.0)   # (:u,) only
+        @test_throws ArgumentError consolidate!(B7, Physics(; hydraulic=Hydraulic(; n=0.3, k=1e-6)); t_end=1.0, Δt=1.0)   # (:u,) only
     end
 end

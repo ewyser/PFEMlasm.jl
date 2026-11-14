@@ -25,7 +25,7 @@ for e ∈ axes(B.mesh.e2n, 2), (kk, (i, j)) ∈ enumerate(((1, 2), (2, 3), (3, 1
     L = norm(B.mesh.x[a] - B.mesh.x[b])
     F[a] += SVector(0.0, -q * L / 6); F[b] += SVector(0.0, -q * L / 6); F[B.mesh.e2n[3 + kk, e]] += SVector(0.0, -4q * L / 6)
 end
-d  = Darcy(B.mesh; n, k, Kw, ρw, drained=x -> x[2] > 10 - 1e-9)
+d  = Physics(; hydraulic=Hydraulic(; n, k, Kw, ρw, groups=[Group(Block([-1e3, 10.0], [1e3, 10.0]), "drained")]))
 iA = argmin([norm(x - SVector(1.0, 10.0)) for x ∈ B.mesh.x[1:nv]])
 iB = argmin([norm(x - SVector(1.0, 0.0)) for x ∈ B.mesh.x[1:nv]])
 out = [0.0 0.0 0.0]

@@ -1,4 +1,4 @@
-export Group, Physics, Thermal, ThermoMechanics, thermal_points
+export Group, Physics, Thermal, ThermoMechanics, Hydraulic, thermal_points, hydraulic_points
 
 """
     Group(shape, kind; values...)
@@ -132,26 +132,98 @@ function ThermoMechanics(; β=0.0, dc=0.0, dφ=0.0, ηc=0.0, χ::Real=0.0)
 end
 
 """
-    Physics(; zones=Zone[], tol=1e-9, thermal=nothing, thermomechanics=nothing)
+    Hydraulic(; n, k, deforming=false, kJ=0, Kw=2.2e9, ρw=1000.0, retention=Saturated(), sides=String[], groups=Group[])
 
-What a body is made of and its boundary conditions, by part (one per field: `thermal` for the temperature) and by
-coupling (`thermomechanics`), as descriptions (plain data). The values given by zone refer to `zones` (shapes, in
-order: a point belongs to the last zone containing it, else to the first), found at each point's initial position.
+The pore water's physics, as a description (plain data): the porosity and the conductivity by zone, the water's
+compressibility and density, the retention, and the drained boundaries. Evaluated on a body's mesh by
+`hydraulic_points`.
+
+# Fields
+- `n ::Any`: the porosity by zone (a number, a `Dict` by zone name, or a vector in the zones' order); with
+  `deforming`, the initial porosity `n₀`, the porosity then `n = 1 − (1 − n₀)/J` (incompressible grains, clamped).
+- `deforming ::Bool`: whether the porosity follows the volume change.
+- `k ::Any`: the hydraulic conductivity [m/s] by zone; times `J^kJ` (`kJ = 2`: Tang et al.'s `k ∝ λ²` in one
+  dimension, large strain).
+- `kJ ::Int`: the conductivity's exponent of `J` (0: constant).
+- `Kw ::Float64`: the water's bulk modulus [Pa] (`Inf`: incompressible).
+- `ρw ::Float64`: the water's density [kg/m³].
+- `retention ::R`: the soil–water retention (`retention.jl`), `Saturated()` by default.
+- `sides ::Vector{String}`: the domain's drained sides (`"left"`, `"right"`, `"bottom"`, `"top"`), the pore pressure
+  held at zero there; every vertex on them (`Physics`'s `L`).
+- `groups ::Vector{Group}`: drained boundaries (`"drained"`, held at zero) and held pressures (`"pressure"`, `p`
+  [Pa]), a later group winning.
+
+See also `HydraulicPoints`, `Physics`.
+"""
+struct Hydraulic{R<:Retention}
+    n         ::Any
+    deforming ::Bool
+    k         ::Any
+    kJ        ::Int
+    Kw        ::Float64
+    ρw        ::Float64
+    retention ::R
+    sides     ::Vector{String}
+    groups    ::Vector{Group}
+end
+function Hydraulic(; n, k, deforming::Bool=false, kJ::Integer=0, Kw::Real=2.2e9, ρw::Real=1000.0,
+                   retention::Retention=Saturated(), sides=String[], groups=Group[])
+    for g ∈ groups
+        g.kind ∈ hydraulic_group_kinds() || throw(ArgumentError("Hydraulic: a group of kind \"$(g.kind)\" is not hydraulic ($(join(hydraulic_group_kinds(), ", ")))"))
+    end
+    for sd ∈ sides
+        sd ∈ ("left", "right", "bottom", "top") || throw(ArgumentError("Hydraulic: no side \"$sd\" (left, right, bottom, top)"))
+    end
+    return Hydraulic(n, deforming, k, Int(kJ), Float64(Kw), Float64(ρw), retention, collect(String, sides), collect(Group, groups))
+end
+
+"""
+    Physics(; zones=Zone[], L=Float64[], tol=1e-9, thermal=nothing, hydraulic=nothing, thermomechanics=nothing)
+
+What a body is made of and its boundary conditions, by part (one per field: `thermal` for the temperature,
+`hydraulic` for the pore pressure) and by coupling (`thermomechanics`), as descriptions (plain data). The values given
+by zone refer to `zones` (shapes, in order: a point belongs to the last zone containing it, else to the first), found
+at each point's initial position.
 
 # Fields
 - `zones ::Vector{Zone}`: where the values by zone apply (none: the whole body one zone).
-- `tol ::Float64`: the geometric tolerance [m] of the groups (`group_members`).
+- `L ::Vector{Float64}`: the domain's size [m], its lower corner at the origin, where its sides are (none: no side).
+- `tol ::Float64`: the geometric tolerance [m] of the groups (`group_members`) and the sides.
 - `thermal ::Union{Thermal,Nothing}`: the temperature's part.
+- `hydraulic ::Union{Hydraulic,Nothing}`: the pore pressure's part.
 - `thermomechanics ::Union{ThermoMechanics,Nothing}`: the coupling of the temperature and the mechanics.
 """
 struct Physics
     zones           ::Vector{Zone}
+    L               ::Vector{Float64}
     tol             ::Float64
     thermal         ::Union{Thermal,Nothing}
+    hydraulic       ::Union{Hydraulic,Nothing}
     thermomechanics ::Union{ThermoMechanics,Nothing}
 end
-function Physics(; zones=Zone[], tol::Real=1.0e-9, thermal=nothing, thermomechanics=nothing)
-    return Physics(collect(Zone, zones), Float64(tol), thermal, thermomechanics)
+function Physics(; zones=Zone[], L=Float64[], tol::Real=1.0e-9, thermal=nothing, hydraulic=nothing, thermomechanics=nothing)
+    if hydraulic !== nothing && !isempty(hydraulic.sides) && length(L) != 2
+        throw(ArgumentError("Physics: drained sides need the domain's size L"))
+    end
+    return Physics(collect(Zone, zones), Float64.(collect(L)), Float64(tol), thermal, hydraulic, thermomechanics)
+end
+
+# the nodes' initial positions (`x − u`; the current ones without `u`) and the zone of each quadrature point there
+function initial_zones(P::Physics, mesh::TriMesh, u)
+    geo = Geometry(mesh)
+    X   = u === nothing ? mesh.x : [mesh.x[i] - u[i] for i ∈ eachindex(mesh.x)]
+    e2n = mesh.e2n
+    NN, NQ = size(e2n, 1), size(geo.dΩ, 1)
+    Xq  = [sum(geo.N[q][a] * X[e2n[a, e]] for a ∈ 1:NN) for q ∈ 1:NQ, e ∈ axes(e2n, 2)]
+    return X, [zone_index(P.zones, x) for x ∈ Xq]
+end
+
+# the porosity at the quadrature points (zones `zq`): its values by zone, or, `deforming`, 1 − (1 − n₀)/J, clamped
+function porosity(n, deforming::Bool, P::Physics, zq, J, what)
+    n0 = zone_values(n, P.zones, "$what n")
+    deforming || return [n0[z] for z ∈ zq]
+    J === nothing && throw(ArgumentError("$what: a deforming porosity needs the body's J"))
+    return [clamp(1 - (1 - n0[zq[i]]) / J[i], 0.0, 1 - 1e-12) for i ∈ CartesianIndices(zq)]
 end
 
 """
@@ -166,21 +238,11 @@ function thermal_points(P::Physics, mesh::TriMesh{T2}; u=nothing, J=nothing) whe
     th = P.thermal
     th === nothing && throw(ArgumentError("thermal_points: the physics has no thermal part"))
     tm = something(P.thermomechanics, ThermoMechanics())
-    geo = Geometry(mesh)
+    X, zq = initial_zones(P, mesh, u)
     nv  = mesh.nv
-    X   = u === nothing ? mesh.x : [mesh.x[i] - u[i] for i ∈ eachindex(mesh.x)]
     e2n = mesh.e2n
-    NN, NQ = size(e2n, 1), size(geo.dΩ, 1)
-    Xq  = [sum(geo.N[q][a] * X[e2n[a, e]] for a ∈ 1:NN) for q ∈ 1:NQ, e ∈ axes(e2n, 2)]
-    zq  = [zone_index(P.zones, x) for x ∈ Xq]
     at(v, what) = (vals = zone_values(v, P.zones, what); [vals[z] for z ∈ zq])
-    n   = if th.deforming
-        J === nothing && throw(ArgumentError("thermal_points: a deforming porosity needs the body's J"))
-        n0 = zone_values(th.n, P.zones, "Thermal n")
-        [clamp(1 - (1 - n0[zq[i]]) / J[i], 0.0, 1 - 1e-12) for i ∈ CartesianIndices(zq)]
-    else
-        at(th.n, "Thermal n")
-    end
+    n   = porosity(th.n, th.deforming, P, zq, J, "Thermal")
     held, Tb = falses(nv), zeros(nv)
     conv = Dict{Int,NTuple{2,Float64}}()
     if !isempty(th.groups)
@@ -206,4 +268,46 @@ end
 # the drivers given the physics instead of its points: evaluated on the rigid mesh (`heat!`) or the body (`relax!`)
 function heat!(T::Vector{T2}, mesh::TriMesh{T2}, P::Physics; options...) where {T2}
     return heat!(T, mesh, thermal_points(P, mesh); options...)
+end
+
+"""
+    hydraulic_points(P, mesh; u=nothing, J=nothing) -> HydraulicPoints
+
+The pore water's physics `P.hydraulic` evaluated on `mesh`: each quadrature point's porosity and conductivity from its
+zone at its initial position (`x − u`), the porosity from `J` when `deforming`, the conductivity times `J^kJ`; the
+drained vertices those on the drained sides and those the groups pick, at the vertices' initial positions.
+`hydraulic_points(P, B)` evaluates it on a body.
+"""
+function hydraulic_points(P::Physics, mesh::TriMesh{T2}; u=nothing, J=nothing) where {T2}
+    hy = P.hydraulic
+    hy === nothing && throw(ArgumentError("hydraulic_points: the physics has no hydraulic part"))
+    X, zq = initial_zones(P, mesh, u)
+    nv  = mesh.nv
+    n   = porosity(hy.n, hy.deforming, P, zq, J, "Hydraulic")
+    kz  = zone_values(hy.k, P.zones, "Hydraulic k")
+    k   = [kz[z] for z ∈ zq]
+    if hy.kJ != 0
+        J === nothing && throw(ArgumentError("Hydraulic: a conductivity following J needs the body's J"))
+        k .*= J .^ hy.kJ
+    end
+    dr  = isempty(hy.sides) ? falses(nv) : [on_sides(X[i], hy.sides, P.L, P.tol) for i ∈ 1:nv]
+    hp  = zeros(T2, nv)
+    if !isempty(hy.groups)
+        bnd = PFEMDraw.boundary_vertices(mesh.e2n[1:3, :], nv)
+        for g ∈ hy.groups, i ∈ group_vertices(g, X[1:nv], bnd, P.tol)   # in order: a later group wins
+            dr[i], hp[i] = true, g.kind == "drained" ? zero(T2) : T2(g.values["p"])
+        end
+    end
+    return HydraulicPoints{T2}(n, k, hy.Kw, hy.ρw, collect(Bool, dr), hy.retention; held=hp)
+end
+function hydraulic_points(P::Physics, B::Body)
+    return hydraulic_points(P, B.mesh; B.u, B.J)
+end
+
+# the drivers given the physics instead of its points
+function darcy!(pw::Vector{T2}, mesh::TriMesh{T2}, P::Physics; options...) where {T2}
+    return darcy!(pw, mesh, hydraulic_points(P, mesh); options...)
+end
+function thermo_flow!(T::Vector{T2}, pw::Vector{T2}, mesh::TriMesh{T2}, P::Physics; options...) where {T2}
+    return thermo_flow!(T, pw, mesh, thermal_points(P, mesh), hydraulic_points(P, mesh); options...)
 end

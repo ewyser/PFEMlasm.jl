@@ -17,7 +17,7 @@ mesh = TriMesh(rectangle_triangles((1.0, H), (1, nz))...; element=T7Element())
 B = Body(mesh, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 2000.0; unknowns=(:u, :pw), fixed=x -> SVector(x[1] < 1e-9 || x[1] > 1 - 1e-9, x[2] < 1e-9))
 top = [i for i ∈ eachindex(B.mesh.x) if B.mesh.x[i][2] > H - 1e-9]
 F = zeros(SVector{2,Float64}, length(B.mesh.x)); for i ∈ top; F[i] = SVector(0.0, -q * (i ≤ B.mesh.nv ? 1 / 6 : 4 / 6)); end   # consistent
-d  = Darcy(B.mesh; n, k, Kw, drained=x -> x[2] > H - 1e-9)
+d  = Physics(; hydraulic=Hydraulic(; n, k, Kw, groups=[Group(Block([-1e3, H], [1e3, H]), "drained")]))
 # the pore pressure is the body's, B.pw (zero at first)
 z  = getindex.(B.mesh.x[1:B.mesh.nv], 2)
 itop = argmax(z)

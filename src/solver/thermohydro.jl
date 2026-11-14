@@ -20,7 +20,7 @@ end
 
 # the Darcy flux at quadrature point q of element e [m/s]: −λ k_r (∇p − ρw g), λ = k/(ρw g₀), k_r from the ice at the
 # point's temperature
-@inline function th_flux(d::Darcy{T2}, th::ThermalPoints{T2}, Ω::T2, Nh, Gh, P, PT, q, e, g::SVector{2,T2}) where {T2}
+@inline function th_flux(d::HydraulicPoints{T2}, th::ThermalPoints{T2}, Ω::T2, Nh, Gh, P, PT, q, e, g::SVector{2,T2}) where {T2}
     Sl = liquid_saturation(th.sfcc, dot(Nh, PT))
     λ  = d.k[q, e] / (d.ρw * T2(G0)) * ice_conductivity(Ω, d.n[q, e], Sl)
     return -λ * (Gh' * P - d.ρw * g), λ, Sl
@@ -43,7 +43,7 @@ Held vertices (`d.drained`, `th.held`) get 0, unless `keep_held` (then `rp` ther
 through the vertex over the step, `side_outflow`). `src` (`NQ × elements`) and `work` are buffers.
 """
 function th_residual!(rp::AbstractVector{T2}, rT::AbstractVector{T2}, mesh::TriMesh, geo::Geometry{T2,NN,NQ},
-                      d::Darcy{T2}, th::ThermalPoints{T2}, Ω::T2, pw, T, pwn, Tn, Δt::T2, g::SVector{2,T2};
+                      d::HydraulicPoints{T2}, th::ThermalPoints{T2}, Ω::T2, pw, T, pwn, Tn, Δt::T2, g::SVector{2,T2};
                       src=similar(geo.dΩ), work=nothing, keep_held::Bool=false) where {T2,NN,NQ}
     W = p1_weights(Val(NN), T2)
     s = isinf(d.Kw) ? zero(T2) : one(T2) / d.Kw
@@ -79,7 +79,7 @@ end
 # conductivity, the larger of its values at the temperature `T` and at the step's start `Tn` (a stated choice: a
 # larger Jacobi diagonal is only slower, a smaller one diverges): the conductivity changes 10⁶-fold across the
 # freezing range, so the operator is evaluated again at every iterate (`thermo_flow!`)
-function th_flow_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, th::ThermalPoints{T2}, Ω::T2, Δt::T2,
+function th_flow_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::HydraulicPoints{T2}, th::ThermalPoints{T2}, Ω::T2, Δt::T2,
                           T; Tn=T) where {T2,NN,NQ}
     W  = p1_weights(Val(NN), T2)
     s  = isinf(d.Kw) ? zero(T2) : one(T2) / d.Kw
@@ -107,7 +107,7 @@ end
 # the energy's operator (`heat_operator`) with the heat carried by the water: its matrix `Δt ρ_l c_l ∫ N̂ q·∇N̂ᵀ` is not
 # symmetric, so only its rows' absolute sums are added to the Gershgorin bound, over the diagonal (a bound on the sum's
 # spectrum: the conduction's plus the convection's)
-function th_heat_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, th::ThermalPoints{T2}, Ω::T2, Δt::T2, pw, T, Tn,
+function th_heat_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::HydraulicPoints{T2}, th::ThermalPoints{T2}, Ω::T2, Δt::T2, pw, T, Tn,
                           g::SVector{2,T2}) where {T2,NN,NQ}
     dg, λ = heat_operator(mesh, geo, th, T, Δt; Tn)
     W  = p1_weights(Val(NN), T2)
@@ -133,7 +133,7 @@ end
 # the water balance's scale for a step: the residual at its start, at least the size of the flux terms before they are
 # assembled (`Δt ∫ ∇N̂ q dΩ` per element; a stated choice, as `thermal_force`: in steady flow the assembled residual at
 # the start is round-off, against which the tolerance may not be reachable)
-function th_flow_scale(r, mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, th::ThermalPoints{T2}, Ω::T2, pw, T, Δt::T2,
+function th_flow_scale(r, mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::HydraulicPoints{T2}, th::ThermalPoints{T2}, Ω::T2, pw, T, Δt::T2,
                        g::SVector{2,T2}) where {T2,NN,NQ}
     W = p1_weights(Val(NN), T2)
     f = zero(T2)
@@ -174,7 +174,7 @@ benchmarks). Scales: the energy's as `heat!` (`heat_scale`), the water's its sta
 flux (`th_flow_scale`). `after(T, pw, (; step, t))` after each step. Returns the DR iterations of each step (summed over
 its passes).
 """
-function thermo_flow!(T::Vector{T2}, pw::Vector{T2}, mesh::TriMesh{T2}, th::ThermalPoints{T2}, d::Darcy{T2}; impedance::Real=0,
+function thermo_flow!(T::Vector{T2}, pw::Vector{T2}, mesh::TriMesh{T2}, th::ThermalPoints{T2}, d::HydraulicPoints{T2}; impedance::Real=0,
                       g=SVector{2,T2}(0, 0), solver::Solver=Solver(), options...) where {T2}
     o = solver_options(solver, :thermo_flow, options)
     t_end, Δt = run_span(o, "thermo_flow!")
@@ -241,7 +241,7 @@ The water leaving the body through the held `vertices` over the last step, per u
 mass balance's residual at those vertices (`th_residual!` with `keep_held`), the discrete flux, conservative (what
 the free vertices' balance does not hold leaves through the held ones). Yu et al.'s TH3 outlet (Fig 11b).
 """
-function side_outflow(mesh::TriMesh, th::ThermalPoints{T2}, d::Darcy{T2}, pw, T, pwn, Tn, Δt::Real, vertices;
+function side_outflow(mesh::TriMesh, th::ThermalPoints{T2}, d::HydraulicPoints{T2}, pw, T, pwn, Tn, Δt::Real, vertices;
                       impedance::Real=0, g=SVector{2,T2}(0, 0)) where {T2}
     geo = Geometry(mesh)
     rp, rT = similar(pw), similar(T)

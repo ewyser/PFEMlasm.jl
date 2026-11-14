@@ -17,7 +17,7 @@ abstract type Retention end
 """
     Saturated()
 
-Always saturated (`Sw = 1`, relative conductivity 1): a saturated body, what `Darcy` assumes by default.
+Always saturated (`Sw = 1`, relative conductivity 1): a saturated body, what `HydraulicPoints` assumes by default.
 """
 struct Saturated <: Retention end
 

@@ -15,13 +15,8 @@ mesh = TriMesh(rectangle_triangles((2.0, 2.0), (16, 16))...; element=T7Element()
 B    = Body(mesh, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), (1 - n0) * ρs + n0 * ρw; unknowns=(:u, :pw),
             fixed=x -> SVector(x[1] < 1e-9, x[2] < 1e-9))
 X    = copy(B.mesh.x)
-drained = [x[2] > 2 - 1e-9 || x[1] > 2 - 1e-9 for x ∈ X[1:B.mesh.nv]]
-function fluid(B)
-    d = Darcy(B.mesh; n=n0, k, Kw=2.2e9, ρw)
-    d.n .= 1 .- (1 - n0) ./ B.J
-    d.drained .= drained
-    return d
-end
+fluid = Physics(; hydraulic=Hydraulic(; n=n0, deforming=true, k, Kw=2.2e9, ρw,           # drained: the top and the right
+                                        groups=[Group(Block([-1e3, 2.0], [1e3, 2.0]), "drained"), Group(Block([2.0, -1e3], [2.0, 1e3]), "drained")]))
 i1, i2 = nearest_vertex(B.mesh, (1.0, 0.0)), nearest_vertex(B.mesh, (1.0, 1.0))
 out  = [0.0 0.0 0.0]
 snaps = Dict{Float64,Any}()

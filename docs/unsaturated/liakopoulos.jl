@@ -27,17 +27,12 @@ mesh = TriMesh(rectangle_triangles((0.1, H), (2, nz))...; element=T7Element())
 B    = Body(mesh, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ0; unknowns=(:u, :pw), law=HenckySolid(),
             fixed=x -> SVector(x[1] < 1e-9 || x[1] > 0.1 - 1e-9 || x[2] < 1e-9, x[2] < 1e-9))
 nv   = B.mesh.nv
-base = [x[2] < 1e-9 for x ∈ B.mesh.x[1:nv]]
-function fluid_with(drained)
-    return B -> begin
-        d = Darcy(B.mesh; n=n0, k, Kw, ρw, retention=ret)
-        d.n .= 1 .- (1 - n0) ./ B.J
-        d.drained .= drained
-        d
-    end
+base = Group(Block([-1e3, 0.0], [1e3, 0.0]), "drained")
+function fluid_with(drained::Group)                          # the porosity from the volume change
+    return Physics(; hydraulic=Hydraulic(; n=n0, deforming=true, k, Kw, ρw, retention=ret, groups=[drained]))
 end
 # the initial state: gravity on the saturated column, every vertex drained (pw = 0: the steady downward flow)
-consolidate!(B, fluid_with(trues(nv)); t_end=1.0, Δt=1.0, G=g)
+consolidate!(B, fluid_with(Group(Block([-1e3, -1e3], [1e3, 1e3]), "drained"; boundary=false)); t_end=1.0, Δt=1.0, G=g)
 B.u .= Ref(zero(SVector{2,Float64}))
 X    = copy(B.mesh.x[1:nv])
 col  = sort(filter(i -> X[i][1] < 1e-9, 1:nv), by=i -> X[i][2])

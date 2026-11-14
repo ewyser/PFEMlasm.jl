@@ -739,7 +739,7 @@ function stage_flow(case, B, st, t, ctx)
     te, dt = stage_time_span(case, st)
     after  = shifted(ctx.after, t)
     isnothing(after) || after(B, (; step=0, t=0.0))
-    its = darcy!(B.pw, B.mesh, case_fluid(case)(B); g=SVector(0.0, -Float64(case_option(case, "G"))),
+    its = darcy!(B.pw, B.mesh, hydraulic_points(case_fluid(case), B); g=SVector(0.0, -Float64(case_option(case, "G"))),
                  solver=stage_solver(ctx; t_end=te, Δt=dt, after=isnothing(after) ? nothing : (pw, s) -> after(B, s)))
     return its, t + te
 end
@@ -749,7 +749,7 @@ function stage_thermo_flow(case, B, st, t, ctx)
     te, dt = stage_time_span(case, st)
     after  = shifted(ctx.after, t)
     isnothing(after) || after(B, (; step=0, t=0.0))
-    its = thermo_flow!(B.T, B.pw, B.mesh, thermal_points(case_thermal(case), B), case_fluid(case)(B);
+    its = thermo_flow!(B.T, B.pw, B.mesh, thermal_points(case_thermal(case), B), hydraulic_points(case_fluid(case), B);
                        impedance=Float64(case_option(case, "hydraulic.impedance")), g=SVector(0.0, -Float64(case_option(case, "G"))),
                        solver=stage_solver(ctx; t_end=te, Δt=dt, after=isnothing(after) ? nothing : (T, pw, s) -> after(B, s)))
     return its, t + te
@@ -770,44 +770,25 @@ function stage_consolidation(case, B, st, t, ctx)
 end
 
 """
-    case_fluid(case) -> Function
+    case_fluid(case) -> Physics
 
-The case's pore fluid as `consolidate!` takes it, a function of the body returning its `Darcy`, built at each step:
-the porosity `n = 1 − (1 − n₀)/J` (incompressible grains, clamped to [0, 1)) with each point's zone's `n0`, the
-conductivity its zone's `kw` [m/s], the water's `hydraulic.Kw` and `hydraulic.rho_w`; the drained vertices those on a side
-listed in `hydraulic.drained` and those in a `drained` group of nodes (its shape on the boundary, as `case_groups` picks),
-held at zero, and those in a `pressure` group, held at its `p` [Pa] (an inflow's head; a later group wins).
-Sides, groups and zones are found at each point's **initial** position, `x − u` (the material's, as the case
-describes it): at the current one, a column that settled 1 cm had no vertex left on its drained top, which then
+The case's pore fluid, a description (`Physics` with its `Hydraulic` part) by the case's zones: the porosity following
+the volume change (`deforming`) from each zone's `n0`, the conductivity its zone's `kw` [m/s], the water's
+`hydraulic.Kw` and `hydraulic.rho_w`; the drained sides `hydraulic.drained` and the `drained` groups (held at zero)
+and `pressure` groups (held at their `p` [Pa], an inflow's head; a later group wins). Evaluated on the body at each step
+(`hydraulic_points`): sides, groups and zones at each point's **initial** position, `x − u` (the material's, as the
+case describes it): at the current one, a column that settled 1 cm had no vertex left on its drained top, which then
 stopped draining after the first step.
 """
 function case_fluid(case::Case)
-    Kw, ρw = Float64(case_option(case, "hydraulic.Kw")), Float64(case_option(case, "hydraulic.rho_w"))
-    sides  = String.(case_option(case, "hydraulic.drained"))
-    L      = case.layout.L
-    tol    = case_tol(case)
-    shapes = [(g.shape, kind == "drained" ? 0.0 : Float64(get(group_values(case, g), "p", 0.0)))
+    zones  = case.layout.zones
+    byzone(key) = [zone_value(case, k, key) for k ∈ eachindex(zones)]
+    groups = [Group(g.shape, kind; (kind == "pressure" ? (; p=Float64(get(group_values(case, g), "p", 0.0))) : (;))...)
               for g ∈ case.layout.groups for kind ∈ (group_kind(case, g),) if kind ∈ hydraulic_group_kinds()]
-    function fluid(B)
-        geo = Geometry(B.mesh)
-        nv  = B.mesh.nv
-        X   = [B.mesh.x[i] - B.u[i] for i ∈ eachindex(B.mesh.x)]   # the nodes' initial positions
-        Xq  = initial_points(B, geo, X)
-        zq  = case_zone.(Ref(case), Xq)
-        n   = case_porosity(case, zq, B.J)
-        k   = [zone_value(case, zq[i], "kw") for i ∈ CartesianIndices(B.J)]
-        dr  = [on_sides(X[i], sides, L, tol) for i ∈ 1:nv]
-        hp  = zeros(nv)
-        if !isempty(shapes)
-            xv  = X[1:nv]
-            bnd = PFEMDraw.boundary_vertices(B.mesh.e2n[1:3, :], nv)
-            for (sh, p) ∈ shapes, i ∈ PFEMDraw.group_members(sh, xv, bnd; tol)   # in order: a later group wins
-                dr[i], hp[i] = true, p
-            end
-        end
-        return Darcy{Float64}(n, k, Kw, ρw, dr; held=hp)
-    end
-    return fluid
+    hy = Hydraulic(; n=byzone("n0"), deforming=true, k=byzone("kw"), Kw=Float64(case_option(case, "hydraulic.Kw")),
+                   ρw=Float64(case_option(case, "hydraulic.rho_w")), sides=String.(case_option(case, "hydraulic.drained")),
+                   groups)
+    return Physics(; zones, L=case.layout.L, tol=case_tol(case), hydraulic=hy)
 end
 
 """

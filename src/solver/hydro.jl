@@ -3,10 +3,10 @@
 # step 2); each step solved by DR, as the coupled problem will be (Duretz et al. 2026, GMD 19:5343, §7.2: the fluid
 # pressure relaxed with its own pseudo-time step and damping).
 
-export Darcy, darcy!, darcy_residual!
+export HydraulicPoints, darcy!, darcy_residual!
 
 """
-    Darcy{T2}
+    HydraulicPoints{T2}
 
 A saturated porous body's fluid, for Darcy flow through it (`darcy!`): what the mass balance of the pore fluid needs at
 the quadrature points, and its boundary conditions at the vertices.
@@ -26,12 +26,9 @@ the quadrature points, and its boundary conditions at the vertices.
   unsaturated where the pore pressure is negative (a suction), its storage `n ΔSw`, its conductivity `k kr(Sw)` and
   Bishop's stress `σ' − Sw pw I`.
 
-# Constructors
-    Darcy(mesh; n, k, Kw=2.2e9, ρw=1000.0, drained=x -> false, held=x -> 0.0, retention=Saturated())
-
-`n` and `k` are values, or functions of a quadrature point's position; `drained(x)` and `held(x)` of a vertex's.
+Built by `hydraulic_points` from a `Physics` (its `Hydraulic` part), evaluated on a mesh.
 """
-struct Darcy{T2,R<:Retention}
+struct HydraulicPoints{T2,R<:Retention}
     n         ::Matrix{T2}
     k         ::Matrix{T2}
     Kw        ::T2
@@ -40,17 +37,9 @@ struct Darcy{T2,R<:Retention}
     held      ::Vector{T2}
     retention ::R
 end
-function Darcy{T2}(n, k, Kw, ρw, drained, retention::Retention=Saturated(); held=zeros(T2, length(drained))) where {T2}
-    return Darcy{T2,typeof(retention)}(n, k, T2(Kw), T2(ρw), drained, held, retention)
+function HydraulicPoints{T2}(n, k, Kw, ρw, drained, retention::Retention=Saturated(); held=zeros(T2, length(drained))) where {T2}
+    return HydraulicPoints{T2,typeof(retention)}(n, k, T2(Kw), T2(ρw), drained, held, retention)
 end
-function Darcy(mesh::TriMesh{T2}; n, k, Kw::Real=2.2e9, ρw::Real=1000.0, drained=x -> false, held=x -> 0.0,
-               retention::Retention=Saturated()) where {T2}
-    geo = Geometry(mesh)
-    at(v, x) = v isa Function ? T2(v(x)) : T2(v)
-    return Darcy{T2}([at(n, x) for x ∈ geo.xq], [at(k, x) for x ∈ geo.xq], T2(Kw), T2(ρw),
-                     Bool[drained(mesh.x[i]) for i ∈ 1:mesh.nv], retention; held=T2[held(mesh.x[i]) for i ∈ 1:mesh.nv])
-end
-
 const G0 = 9.81                                              # the standard gravity of a hydraulic conductivity [m/s²]
 
 """
@@ -65,7 +54,7 @@ storage is `n (Sw − Swn) + n Sw (pw − pwn)/Kw` (the saturation's change writ
 capacity: the water's mass is conserved whatever the step, as Celia et al.'s (1990) mass-conservative form of Richards's
 equation) and the mobility `λ kr(Sw)`, `Sw` at the point's pressure at the step's end (backward Euler).
 """
-function darcy_residual!(r::AbstractVector{T2}, mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, pw, pwn, Δt::T2,
+function darcy_residual!(r::AbstractVector{T2}, mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::HydraulicPoints{T2}, pw, pwn, Δt::T2,
                          g::SVector{2,T2}) where {T2,NN,NQ}
     W = p1_weights(Val(NN), T2)
     fill!(r, zero(T2))
@@ -96,7 +85,7 @@ end
 # Storage n/Kw and the flow; unsaturated, n (Sw/Kw + dSw/dpw) and the flow's kr, linearised at the pore pressure `pw`
 # (the step's start). With the skeleton's moduli `cmp` (coupled, `consolidate!`) its storage Sw²/K is added, and with
 # `floor` the diagonal never falls below it
-function flow_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, Δt::T2, pw; cmp=nothing,
+function flow_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::HydraulicPoints{T2}, Δt::T2, pw; cmp=nothing,
                        floor=nothing) where {T2,NN,NQ}
     W  = p1_weights(Val(NN), T2)
     s  = isinf(d.Kw) ? zero(T2) : one(T2) / d.Kw
@@ -129,14 +118,14 @@ end
 The options (`t_end`, `Δt` needed; `tol`, `itmax`, `after`, `progress`) are `solver`'s, its `darcy` defaults, or
 given beside it.
 
-Transient Darcy flow through the rigid porous body `mesh` with fluid `d` (`Darcy`), the pore pressure `pw` [Pa] at its
+Transient Darcy flow through the rigid porous body `mesh` with fluid `d` (`HydraulicPoints`), the pore pressure `pw` [Pa] at its
 vertices advanced from its current values to `t_end` in steps of `Δt` (the last shortened to land on it), each by
 backward Euler (`darcy_residual!`) solved by DR (`dyrel!`) with the operator's Jacobi diagonal and a Gershgorin bound
 on its spectrum (exact enough: the operator is linear and does not change within a step), the drained vertices held at `d.held`
 (zero by default); the convergence measured against the step's residual at its start. `after(pw, (; step, t))`, if given, after
 each step. Returns the DR iterations of each step.
 """
-function darcy!(pw::Vector{T2}, mesh::TriMesh{T2}, d::Darcy{T2}; g=SVector{2,T2}(0, -9.81), solver::Solver=Solver(),
+function darcy!(pw::Vector{T2}, mesh::TriMesh{T2}, d::HydraulicPoints{T2}; g=SVector{2,T2}(0, -9.81), solver::Solver=Solver(),
                 options...) where {T2}
     o = solver_options(solver, :darcy, options)
     t_end, Δt = run_span(o, "darcy!")
@@ -201,7 +190,7 @@ end
 # iterations short of 1e-9). The −pf/K part is the
 # skeleton's compressibility as a storage, which keeps the pore pressure's block well conditioned for an
 # incompressible fluid (Duretz et al.'s (P − Pf)/((1 − φ)ηφ) term, here elastic).
-function hydro_residual!(r::AbstractVector{T2}, B, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, mx, J, pw, pwn, Jn, Δt::T2,
+function hydro_residual!(r::AbstractVector{T2}, B, geo::Geometry{T2,NN,NQ}, d::HydraulicPoints{T2}, mx, J, pw, pwn, Jn, Δt::T2,
                          g::SVector{2,T2}) where {T2,NN,NQ}
     mesh = B.mesh
     darcy_residual!(r, mesh, geo, d, pw, pwn, Δt, g)
@@ -238,7 +227,7 @@ cyclic box, so inertia's stiffness alone is not why):
   1–3 M; Tang et al.'s (2025) cyclic box, strip load and self-weight block converge at it); with `K_w = ∞`, the
   quasi-static value.
 """
-function hydro_penalty(B::Body{T2}, d::Darcy{T2}, dynamic::Bool) where {T2}
+function hydro_penalty(B::Body{T2}, d::HydraulicPoints{T2}, dynamic::Bool) where {T2}
     M = maximum(c -> c.Kc + T2(4 / 3) * c.Gc, B.cmp)
     (dynamic && isfinite(d.Kw)) || return T2(2) * M
     γ = T2(10) * maximum(c -> c.Gc, B.cmp)
@@ -251,7 +240,7 @@ end
 # the water a step's saturation change brings into the mixture, ρ₀ += ρw n J (Sw − Swn) per reference volume (ρ = ρ₀/J):
 # the mixture's density (1 − n)ρs + n Sw ρw follows the saturation, one step late in the momentum (a stated choice). The
 # water a porosity change brings is not counted, as in the saturated body, whose density is constant.
-function gain_water!(B::Body{T2}, geo::Geometry{T2,NN,NQ}, d::Darcy{T2}, pwn, pw, J) where {T2,NN,NQ}
+function gain_water!(B::Body{T2}, geo::Geometry{T2,NN,NQ}, d::HydraulicPoints{T2}, pwn, pw, J) where {T2,NN,NQ}
     W = p1_weights(Val(NN), T2)
     for e ∈ axes(B.ρ₀, 2), q ∈ 1:NQ
         Nh = W * geo.N[q]
@@ -269,7 +258,7 @@ The pore pressure as an unknown of a consolidation step of the body `B` (`B.unkn
 displacement increment (`solve!(Δu, B, S, p)`) and accepted into `B.pw` with it.
 
 # Fields
-- `d ::D`: the pore fluid (`Darcy`).
+- `d ::D`: the pore fluid (`HydraulicPoints`).
 - `x ::Vector{T2}`: the iterate per vertex [Pa], the drained vertices at their values.
 - `pwn ::Vector{T2}`: the pore pressure at the step's start [Pa], the drained vertices at their values.
 - `Δt ::T2`: the step's duration [s].
@@ -285,7 +274,7 @@ struct PorePressure{T2,D}
     dg  ::Vector{T2}
     λ   ::T2
 end
-function PorePressure(B::Body{T2}, geo, d::Darcy{T2}, Δt::Real) where {T2}
+function PorePressure(B::Body{T2}, geo, d::HydraulicPoints{T2}, Δt::Real) where {T2}
     pwn = hold!(copy(B.pw), d.drained, d.held)
     dg, λ = flow_operator(B.mesh, geo, d, T2(Δt), pwn; B.cmp)
     return PorePressure(d, pwn, copy(pwn), T2(Δt), dg, λ)
@@ -353,7 +342,7 @@ it (`dynamic` is `inertia`'s former name).
 
 Quasi-static consolidation of the saturated body `B` (a mixed element, `T7Element` or `T7StraightElement`; `B.unknowns`
 solving `:u` and `:pw`) with its
-pore fluid `fluid` (a `Darcy`, or a function of the body returning one, called at each step: the porosity follows the
+pore fluid `fluid` (a `HydraulicPoints`, or a function of the body returning one, called at each step: the porosity follows the
 volume change, a remeshed body needs its own), its pore pressure `B.pw` [Pa] on the vertices, from time 0 to `t_end`
 in steps of `Δt`, each by backward Euler. Three fields, as Duretz et al. (2026, §7.2): the displacement, the total pressure (the mixed
 formulation's element pressure, P1disc, a Powell–Hestenes variable with penalty `γ`, default `hydro_penalty`)
@@ -399,7 +388,7 @@ function consolidate!(B::Body{T2}, fluid; G::Real=0, force=nothing, ramp::Real=0
     bar = progress_bar("consolidate!", progress)
     while time_left(t, t_end, Δt)                           # no sliver step from a rounding remainder (its pressure
                                                              # system has neither flow nor projection: singular)
-        d    = fluid isa Darcy ? fluid : fluid(B)
+        d    = fluid isa HydraulicPoints ? fluid : fluid isa Physics ? hydraulic_points(fluid, B) : fluid(B)
         γm   = γ === nothing ? hydro_penalty(B, d, dynamic) : T2(γ)
         dt   = min(T2(Δt), T2(t_end) - t)
         fg   = ramp > 0 ? min((t + dt) / T2(ramp), one(T2)) : one(T2)

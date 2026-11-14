@@ -22,14 +22,8 @@ B    = Body(mesh, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), (1 - n0) * ρs + n
             fixed=x -> SVector(x[1] < 1e-9 || x[1] > 0.1 - 1e-9 || x[2] < 1e-9, x[2] < 1e-9))
 F    = top_traction(B.mesh, SVector(0.0, -q), H)
 B.pw .= q
-top_vertices = [x[2] > H - 1e-9 for x ∈ B.mesh.x[1:B.mesh.nv]]  # drained: the initial top (it settles)
-function fluid(B)                                             # the porosity from the volume change, n = 1 − (1 − n0)/J
-    d = Darcy(B.mesh; n=n0, k, Kw=2.2e9, ρw)
-    d.n .= 1 .- (1 - n0) ./ B.J
-    kλ2 && (d.k .= k .* B.J .^ 2)
-    d.drained .= top_vertices
-    return d
-end
+fluid = Physics(; hydraulic=Hydraulic(; n=n0, deforming=true, k, kJ=kλ2 ? 2 : 0, Kw=2.2e9, ρw,   # the porosity from
+                                        groups=[Group(Block([-1e3, H], [1e3, H]), "drained")]))   # the volume change; drained: the initial top
 X    = copy(B.mesh.x[1:B.mesh.nv])
 col  = sort(filter(i -> X[i][1] < 1e-9, 1:B.mesh.nv), by=i -> X[i][2])
 top  = nearest_vertex(B.mesh, (0.05, H))

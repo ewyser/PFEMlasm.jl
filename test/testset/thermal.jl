@@ -130,10 +130,10 @@
                                                                           Group(at_x(L), "temperature"; T=0.0)])), m)
         Ta, Tb = zeros(m.nv), zeros(m.nv)                      # no flow: the conduction alone, as heat!
         heat!(Ta, m, th; t_end=2e4, Δt=1e3)
-        thermo_flow!(Tb, zeros(m.nv), m, th, Darcy(m; n, k=Kh, Kw=1e8); t_end=2e4, Δt=1e3)
+        thermo_flow!(Tb, zeros(m.nv), m, th, hydraulic_points(Physics(; hydraulic=Hydraulic(; n, k=Kh, Kw=1e8)), m); t_end=2e4, Δt=1e3)
         @test Ta == Tb
         p1 = 80.0                                             # uniform flow: pw linear, the steady advected profile (Pe ≈ 4.2)
-        dd = Darcy(m; n, k=Kh, Kw=1e8, drained=x -> x[1] < 1e-9 || x[1] > L - 1e-9, held=x -> x[1] < 1e-9 ? p1 : 0.0)
+        dd = hydraulic_points(Physics(; hydraulic=Hydraulic(; n, k=Kh, Kw=1e8, groups=[Group(at_x(L), "drained"), Group(at_x(0.0), "pressure"; p=p1)])), m)
         T, pw = zeros(m.nv), zeros(m.nv)
         thermo_flow!(T, pw, m, th, dd; t_end=1e12, Δt=1e12)
         x  = getindex.(m.x[1:m.nv], 1)

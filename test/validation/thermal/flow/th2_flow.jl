@@ -14,7 +14,7 @@ length(ARGS) ≥ 3 && (st["dt"] = parse(Float64, ARGS[3]))
 h, Δt, t_end = case_option(case, "mesh.h"), stage_option(case, st, "dt"), stage_option(case, st, "t_end")
 B    = case_body(case)
 m    = B.mesh
-th   = case_thermal(case)(B)
+th   = thermal_points(case_thermal(case), B)
 geo  = Geometry(m)
 xs   = collect(range(0, 3, 301))
 loc  = locate(m, [SVector(x, 0.5) for x ∈ xs])
@@ -35,7 +35,7 @@ end
 if k == 1
     its = heat!(B.T, m, th; t_end, Δt, after=(T, s) -> record(T, nothing, s))
 else
-    d   = case_fluid(case)(B)
+    d   = hydraulic_points(case_fluid(case), B)
     its = thermo_flow!(B.T, B.pw, m, th, d; impedance=case_option(case, "hydraulic.impedance"), t_end, Δt,
                        after=record)
 end

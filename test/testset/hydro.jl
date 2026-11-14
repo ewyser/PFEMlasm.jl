@@ -12,14 +12,14 @@
         c  = k * Kw / (n * 1000.0 * 9.81)
         series(ζ, T) = sum(2p0 / M * sin(M * ζ / H) * exp(-M^2 * T) for M ∈ (π * (2j + 1) / 2 for j ∈ 0:400))
         m  = TriMesh(rectangle_triangles((1.0, H), (1, 20))...; element=T6Element())
-        top(x) = x[2] > H - 1e-9
+        top = [Group(at_z(H), "drained")]
         pw = fill(p0, m.nv)
-        darcy!(pw, m, Darcy(m; n, k, Kw, drained=top); t_end=0.2H^2 / c, Δt=0.002H^2 / c, g=SVector(0.0, 0.0))
+        darcy!(pw, m, Physics(; hydraulic=Hydraulic(; n, k, Kw, groups=top)); t_end=0.2H^2 / c, Δt=0.002H^2 / c, g=SVector(0.0, 0.0))
         z  = getindex.(m.x[1:m.nv], 2)
         @test maximum(abs.(pw .- series.(H .- z, 0.2))) < 2.0e-3 * p0       # measured 7.5e-4 (Δt's: first order)
         pd = copy(pw)
         pw = zeros(m.nv)                                                       # gravity, incompressible: hydrostatic
-        darcy!(pw, m, Darcy(m; n, k, Kw=Inf, drained=top); t_end=1.0, Δt=1.0)
+        darcy!(pw, m, Physics(; hydraulic=Hydraulic(; n, k, Kw=Inf, groups=top)); t_end=1.0, Δt=1.0)
         @test maximum(abs.(pw .- 1000 * 9.81 .* (H .- z))) < 1.0e-6 * 1000 * 9.81 * H
         test_figure("darcy", "Darcy flow on a rigid column (T6, 20 elements high), left: diffusion out of a drained top at " *
                              "T = 0.2 against Terzaghi's series (within 0.2 % of p₀); right: incompressible water under " *
@@ -47,7 +47,7 @@
         Bt = Body(mesh, VonMises{Float64,2}(Gt, Kt, 0.0, 1e12, 1e12), 2000.0; unknowns=(:u, :pw), fixed=x -> SVector(x[1] < 1e-9 || x[1] > 1 - 1e-9, x[2] < 1e-9))
         F  = [x[2] > H - 1e-9 ? SVector(0.0, -q * (i ≤ Bt.mesh.nv ? 1 / 6 : 4 / 6)) : SVector(0.0, 0.0)
               for (i, x) ∈ enumerate(Bt.mesh.x)]                     # q on the top edge, consistent nodal forces
-        d  = Darcy(Bt.mesh; n, k, Kw=Inf, drained=x -> x[2] > H - 1e-9)
+        d  = Physics(; hydraulic=Hydraulic(; n, k, Kw=Inf, groups=[Group(at_z(H), "drained")]))
         pw = zeros(Bt.mesh.nv)
         z  = getindex.(Bt.mesh.x[1:Bt.mesh.nv], 2)
         @test_throws ArgumentError consolidate!(Body(TriMesh(rectangle_triangles((1.0, H), (1, 2))...; element=T6Element()),
@@ -80,7 +80,7 @@
         top = [x[2] > 10 - 1e-9 for x ∈ Bl.mesh.x]
         F  = [top[i] ? SVector(0.0, -q * (i ≤ Bl.mesh.nv ? (Bl.mesh.x[i][1] ∈ (0.0, 2.0) ? 1 / 6 : 2 / 6) : 4 / 6)) : SVector(0.0, 0.0)
               for i ∈ eachindex(Bl.mesh.x)]                          # consistent forces, two top edges
-        d  = Darcy(Bl.mesh; n, k=1.0e-2, Kw=2.2e9, drained=x -> x[2] > 10 - 1e-9)
+        d  = Physics(; hydraulic=Hydraulic(; n, k=1.0e-2, Kw=2.2e9, groups=[Group(at_z(10.0), "drained")]))
         iA = argmin([norm(x - SVector(1.0, 10.0)) for x ∈ Bl.mesh.x[1:Bl.mesh.nv]])
         f1(t) = t ≤ 0.02 ? t / 0.02 : 1 + 0.25 * sin(20π * (t - 0.02))
         hist = Tuple{Float64,Float64}[]
@@ -132,7 +132,7 @@
         dz.settings.groups["drain"] = "drained"
         Bg, gz = case_body(dz), case_groups(dz, Bz.mesh.x[1:Bz.mesh.nv], Bz.mesh.e2n[1:3, :])
         @test Bg.fixed == Bz.fixed && all(m -> m >> (length(gz.held) - 1) & 1 == 0, gz.member)
-        fl = case_fluid(dz)(Bg)
+        fl = hydraulic_points(case_fluid(dz), Bg)
         @test all(i -> fl.drained[i] == (Bg.mesh.x[i][2] > 10 - 1e-9 || Bg.mesh.x[i][2] < 1e-9), 1:Bg.mesh.nv)
         Br = case_body(tz)                                          # the remesh keeps each particle's pore pressure
         Br.pw .= [1.0e3 * x[2] for x ∈ Br.mesh.x[1:Br.mesh.nv]]
@@ -178,11 +178,11 @@
         B = Body(mesh, VonMises{Float64,2}(Gu, Ku, 0.0, 1e12, 1e12), (1 - n0) * ρs + n0 * ρw; unknowns=(:u, :pw),
                  fixed=x -> SVector(x[1] < 1e-9 || x[1] > 0.1 - 1e-9 || x[2] < 1e-9, x[2] < 1e-9))
         nv = B.mesh.nv
-        fluid(dr) = B -> (d = Darcy(B.mesh; n=n0, k, retention=m); d.drained .= dr; d)
-        consolidate!(B, fluid(trues(nv)); t_end=1.0, Δt=1.0, G=9.81)
+        fluid(g) = Physics(; hydraulic=Hydraulic(; n=n0, k, retention=m, groups=[g]))
+        consolidate!(B, fluid(Group(everywhere(), "drained"; boundary=false)); t_end=1.0, Δt=1.0, G=9.81)
         @test maximum(abs, B.pw) == 0
         mass = body_mass(B)
-        consolidate!(B, fluid([x[2] < 1e-9 for x ∈ B.mesh.x[1:nv]]); t_end=600.0, Δt=120.0, G=9.81)
+        consolidate!(B, fluid(Group(at_z(0.0), "drained")); t_end=600.0, Δt=120.0, G=9.81)
         top = argmax(i -> B.mesh.x[i][2], 1:nv)
         @test -6e3 < B.pw[top] < -2e3                        # the 1D reference: −4.2 kPa at 5 min, −5.3 at 10
         @test saturation(m, B.pw[top]) < 1 && B.u[top][2] < 0

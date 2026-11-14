@@ -25,7 +25,7 @@ fig = Figure(; size=(1300, 520))
 ax = Axis(fig[1, 1]; xlabel="pw / p0", ylabel="z [m]", title="diffusion out of a drained top: series (lines), T6 (points)")
 for (nz, el, mk) ∈ ((10, T6Element(), :circle), (20, T6Element(), :rect), (20, T7Element(), :utriangle))
     m  = TriMesh(rectangle_triangles((1.0, H), (1, nz))...; element=el)
-    d  = Darcy(m; n, k, Kw, drained=x -> x[2] > H - 1e-9)
+    d  = Physics(; hydraulic=Hydraulic(; n, k, Kw, groups=[Group(Block([-1e3, H], [1e3, H]), "drained")]))
     pw = fill(p0, m.nv)
     Ts = [0.05, 0.2, 0.5]
     snaps = Dict{Float64,Vector{Float64}}()
@@ -46,7 +46,7 @@ end
 axislegend(ax; position=:lb)
 # (c) hydrostatic: gravity, top drained, incompressible fluid: one step is the steady state
 m  = TriMesh(rectangle_triangles((1.0, H), (1, 10))...; element=T6Element())
-d  = Darcy(m; n, k, Kw=Inf, drained=x -> x[2] > H - 1e-9)
+d  = Physics(; hydraulic=Hydraulic(; n, k, Kw=Inf, groups=[Group(Block([-1e3, H], [1e3, H]), "drained")]))
 pw = zeros(m.nv)
 darcy!(pw, m, d; t_end=1.0, Δt=1.0)
 z  = getindex.(m.x[1:m.nv], 2)

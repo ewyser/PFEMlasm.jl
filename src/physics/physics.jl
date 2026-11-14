@@ -1,4 +1,4 @@
-export Group, Physics, Mechanics, Thermal, ThermoMechanics, Hydraulic, thermal_points, hydraulic_points, get_group_kinds
+export Group, Physics, Mechanics, Thermal, ThermoMechanics, ThermoHydraulic, Hydraulic, thermal_points, hydraulic_points, get_group_kinds
 
 """
     Group(shape, kind; values...)
@@ -240,6 +240,19 @@ function Hydraulic(; n, k, deforming::Bool=false, kJ::Integer=0, Kw::Real=2.2e9,
 end
 
 """
+    ThermoHydraulic(; impedance=0.0)
+
+The coupling of the temperature and the pore water: the ice's impedance `Ω` on the conductivity
+(`ice_conductivity`, Yu et al. 2024), 0 by default (none).
+"""
+struct ThermoHydraulic
+    impedance ::Float64
+end
+function ThermoHydraulic(; impedance::Real=0.0)
+    return ThermoHydraulic(Float64(impedance))
+end
+
+"""
     Mechanics(; model, ρ, law=HenckySolid(), sides=Sides(), groups=Group[])
 
 The skeleton's physics, as a description (plain data): the constitutive model and the density by zone, the elastic
@@ -341,38 +354,43 @@ function body_groups(groups::AbstractVector{Group}, xv, tri, tol)
 end
 
 """
-    Physics(; zones=Zone[], L=Float64[], tol=1e-9, mechanics=nothing, thermal=nothing, hydraulic=nothing,
-              thermomechanics=nothing)
+    Physics(; zones=Zone[], L=Float64[], tol=1e-9, G=9.81, mechanics=nothing, thermal=nothing, hydraulic=nothing,
+              thermomechanics=nothing, thermohydraulic=nothing)
 
 What a body is made of and its boundary conditions, by part (one per field: `mechanics` for the displacement,
-`thermal` for the temperature, `hydraulic` for the pore pressure) and by coupling (`thermomechanics`), as descriptions (plain data). The values given
-by zone refer to `zones` (shapes, in order: a point belongs to the last zone containing it, else to the first), found
+`thermal` for the temperature, `hydraulic` for the pore pressure) and by coupling (`thermomechanics`,
+`thermohydraulic`), as descriptions (plain data), under the gravity `G`. The values given by zone refer to `zones` (shapes, in order: a point belongs to the last zone containing it, else to the first), found
 at each point's initial position.
 
 # Fields
 - `zones ::Vector{Zone}`: where the values by zone apply (none: the whole body one zone).
 - `L ::Vector{Float64}`: the domain's size [m], its lower corner at the origin, where its sides are (none: no side).
 - `tol ::Float64`: the geometric tolerance [m] of the groups (`group_members`) and the sides.
+- `G ::Float64`: the gravity [m/s²], downwards along z.
 - `mechanics ::Union{Mechanics,Nothing}`: the displacement's part.
 - `thermal ::Union{Thermal,Nothing}`: the temperature's part.
 - `hydraulic ::Union{Hydraulic,Nothing}`: the pore pressure's part.
 - `thermomechanics ::Union{ThermoMechanics,Nothing}`: the coupling of the temperature and the mechanics.
+- `thermohydraulic ::Union{ThermoHydraulic,Nothing}`: the coupling of the temperature and the pore water.
 """
 struct Physics
     zones           ::Vector{Zone}
     L               ::Vector{Float64}
     tol             ::Float64
+    G               ::Float64
     mechanics       ::Union{Mechanics,Nothing}
     thermal         ::Union{Thermal,Nothing}
     hydraulic       ::Union{Hydraulic,Nothing}
     thermomechanics ::Union{ThermoMechanics,Nothing}
+    thermohydraulic ::Union{ThermoHydraulic,Nothing}
 end
-function Physics(; zones=Zone[], L=Float64[], tol::Real=1.0e-9, mechanics=nothing, thermal=nothing, hydraulic=nothing,
-                 thermomechanics=nothing)
+function Physics(; zones=Zone[], L=Float64[], tol::Real=1.0e-9, G::Real=9.81, mechanics=nothing, thermal=nothing,
+                 hydraulic=nothing, thermomechanics=nothing, thermohydraulic=nothing)
     if hydraulic !== nothing && !isempty(hydraulic.sides) && length(L) != 2
         throw(ArgumentError("Physics: drained sides need the domain's size L"))
     end
-    return Physics(collect(Zone, zones), Float64.(collect(L)), Float64(tol), mechanics, thermal, hydraulic, thermomechanics)
+    return Physics(collect(Zone, zones), Float64.(collect(L)), Float64(tol), Float64(G), mechanics, thermal, hydraulic,
+                   thermomechanics, thermohydraulic)
 end
 
 # the nodes' initial positions (`x − u`; the current ones without `u`) and the zone of each quadrature point there
@@ -495,5 +513,7 @@ function Body(mesh::TriMesh{T2}, P::Physics; spacing=nothing, unknowns=(:u,)) wh
     ρz     = zone_values(m.ρ, P.zones, "Mechanics ρ")
     nv     = mesh.nv
     groups = isempty(m.groups) ? nothing : body_groups(m.groups, mesh.x[1:nv], mesh.e2n[1:3, :], P.tol)
-    return Body(mesh, [models[z] for z ∈ zq], [ρz[z] for z ∈ zq]; m.law, fixed=m.sides, spacing, groups, unknowns)
+    B = Body(mesh, [models[z] for z ∈ zq], [ρz[z] for z ∈ zq]; m.law, fixed=m.sides, spacing, groups, unknowns)
+    B.physics = P
+    return B
 end

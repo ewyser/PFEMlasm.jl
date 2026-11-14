@@ -38,6 +38,8 @@ load steps (updated Lagrangian: each step's configuration is the reference of th
   (saturated hydro-mechanics, `consolidate!`); zero for a dry body. The particles keep it through a remesh.
 - `T ::Vector{T2}`: the temperature [K] at each vertex (particle), linear in each element (`thermal.jl`); it changes
   only in a thermal solve (`relax!(…; thermal)`, `run!(…; thermal)`, `heat!`). The particles keep it through a remesh.
+- `physics`: the description the body was built from (`Physics`, `Body(mesh, P)`), which the stages read (the thermal
+  and hydraulic parts, the gravity); `nothing` for a body built from its model and density alone.
 - `unknowns ::Unknowns`: the fields a step solves for (`:u`, `:T`, `:pw`; `Unknowns`), the others read as they are;
   `(:u,)` by default. Set per stage (`run_case`), or by hand: `B.unknowns = (:u, :T)`, checked.
 
@@ -72,6 +74,7 @@ mutable struct Body{T2,M,ST,CM,EL,FX}
     pw     ::Vector{T2}
     T      ::Vector{T2}
     unknowns ::Unknowns
+    physics  ::Any
 end
 
 function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed::Sides=Sides(), spacing=nothing,
@@ -102,7 +105,7 @@ function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed::Sides=S
                                                                                  zeros(SVector{2,T2}, length(mesh.x)), fixed,
                                                                                  isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing),
                                                                                  mb, hd, sh, fg, tr, zeros(T2, mesh.nv), zeros(T2, mesh.nv),
-                                                                                 convert(Unknowns, Tuple(unknowns)))
+                                                                                 convert(Unknowns, Tuple(unknowns)), nothing)
 end
 
 """

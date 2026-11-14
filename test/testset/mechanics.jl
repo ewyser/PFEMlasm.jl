@@ -330,4 +330,17 @@
         B7 = Body(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...; element=T7Element()), vm, 1000.0; fixed=roll(1.0))
         @test_throws ArgumentError consolidate!(B7, Physics(; hydraulic=Hydraulic(; n=0.3, k=1e-6)); t_end=1.0, Δt=1.0)   # (:u,) only
     end
+
+    @testset "a problem: a body from its physics, its stages, solved in order" begin
+        P  = Physics(; G=10.0, mechanics=Mechanics(; model=vm, ρ=1000.0, sides=roll(1.0)))
+        mk = () -> Body(TriMesh(rectangle_triangles((1.0, 2.0), (2, 4))...), P)
+        @test_throws ArgumentError Stage((:u,), Solver(; analysis="steady"))                     # no such analysis
+        @test_throws ArgumentError Problem(mk(), [Stage((:u, :T), Solver(; analysis="quasi-static"))])   # no thermal part
+        @test_throws ArgumentError Problem(Body(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...), vm, 1000.0),
+                                           [Stage((:u,), Solver(; analysis="static"))])              # a body without physics
+        B1, B2 = mk(), mk()
+        r = solve!(Problem(B1, [Stage((:u,), Solver(; analysis="static", lstps=2))]))
+        load!(B2; G=10.0, lstps=2)                                    # the same as the driver called directly
+        @test B1.u == B2.u && length(only(r)) == 2
+    end
 end

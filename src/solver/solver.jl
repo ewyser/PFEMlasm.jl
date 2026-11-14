@@ -9,6 +9,8 @@ each step). Plain values; a field not given is `nothing`, which each driver read
 (`get_solver_defaults`), so one `Solver` serves any driver. An option a driver does not use is ignored by it.
 
 # Fields
+- `analysis`: `"static"` (load steps, `load!`), `"quasi-static"` (in time, without inertia) or `"dynamic"` (in time,
+  with it): how a stage of a `Problem` advances.
 The dynamic relaxation (`dyrel!`, `solve!`):
 - `tol`: the residual's tolerance, relative to its scale.
 - `itmax`: the iteration cap of a solve; `nothing` in `load!`/`run!`: `stall` times the most an accepted step took.
@@ -50,6 +52,7 @@ s = with(s; lstps=20)                       # a copy, `lstps` changed
 See also `get_solver_defaults`, `solver_options`.
 """
 struct Solver
+    analysis
     tol
     itmax
     c_cfl

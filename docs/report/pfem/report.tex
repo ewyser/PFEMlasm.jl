@@ -392,8 +392,7 @@ elastic strain from the returned stress, $\vec\varepsilon^e = -\frac{p}{3K}\vec 
 
 \subsection{Yield criteria and return maps}
 
-The yield criteria, flow rules and hardening below, each with its return in brief; the algorithm common to all of them,
-its accuracy and how it is used inside a step are in Section~\ref{sec:retmap}. The cohesion softens or hardens linearly with the equivalent plastic strain $\bar\epsilon^p$,
+The cohesion softens or hardens linearly with the equivalent plastic strain $\bar\epsilon^p$,
 $c = \max(c_0 + H\bar\epsilon^p, c_r)$. The discrete Kuhn--Tucker conditions,
 $\Delta\gamma\ge0$, $f_{n+1}\le0$, $\Delta\gamma f_{n+1} = 0$, select an elastic step ($f^{tr}\le0$, $\Delta\gamma = 0$) or
 a plastic one ($f_{n+1} = 0$).
@@ -991,144 +990,6 @@ $c\,\dot\phi - \Div(\lambda\nabla\phi) = s$ then has the storage, conduction and
 again evaluated as residuals, never assembled.
 
 %======================================================================================================================
-\section{Return mapping: the stress at a quadrature point}\label{sec:retmap}
-
-The constitutive laws of Section~\ref{sec:constitutive} are rate equations; a step gives each quadrature point a finite
-increment of deformation, and the stress at its end must be computed from it. This is the \emph{return mapping}, the
-local algorithm every residual evaluation calls at every quadrature point (\code{plastic_step},
-\code{src/constitutive/}). Its accuracy bounds that of the whole solution: ``accurate finite element solutions
-\ldots\ should not be expected if inaccurate state-update procedures are used at the Gauss point level''
-\citep[§7.2.10]{desouza2008}.
-
-\subsection{The incremental problem and its two-step solution}
-
-\paragraph{Backward Euler.} Over a step $[t_n, t_{n+1}]$, with the elastic strain $\vec\varepsilon^e_n$ and the hardening
-variable $\bar\epsilon^p_n$ at its start and the strain increment $\Delta\vec\varepsilon$ given, the flow rule and the
-hardening law are integrated by the backward (fully implicit) Euler scheme, the flow direction and the yield function
-evaluated at the end \citep[Problem~7.2, Eqs.~7.10--7.12]{desouza2008}:
-\begin{equation}
-\vec\varepsilon^e_{n+1} = \vec\varepsilon^e_n + \Delta\vec\varepsilon - \Delta\gamma\,\frac{\partial g}{\partial\vec\sigma}\Big|_{n+1},\qquad
-\bar\epsilon^p_{n+1} = \bar\epsilon^p_n + \Delta\gamma\,h_{n+1},
-\end{equation}
-with the discrete Kuhn--Tucker conditions $\Delta\gamma\ge0$, $f_{n+1}\le0$, $\Delta\gamma f_{n+1} = 0$. At finite strain
-the first equation is \eqref{eq:expmap}, the exponential map, additive in the logarithmic strain
-\citep{weber1990,simo1992}: the same algebra on Kirchhoff stress and logarithmic strain.
-
-\paragraph{Elastic predictor, plastic corrector.} The complementarity condition leaves two mutually exclusive cases, a
-step without plastic flow ($\Delta\gamma = 0$) or one ending on the yield surface ($\Delta\gamma > 0$, $f_{n+1} = 0$),
-and a two-step algorithm picks between them \citep[§7.2.3]{desouza2008}: the \emph{elastic predictor} assumes the
-step elastic, $\vec\varepsilon^{e,tr} = \vec\varepsilon^e_n + \Delta\vec\varepsilon$ and its stress $\vec\sigma^{tr}$; if
-$f(\vec\sigma^{tr},\bar\epsilon^p_n)\le0$ it is the solution; otherwise the \emph{plastic corrector}, the return
-mapping proper, solves the system for $\Delta\gamma > 0$ with $f_{n+1} = 0$. The split is also an operator split: an
-elastic step, then a plastic relaxation at fixed total strain \citep[§7.2.6]{desouza2008}.
-
-\paragraph{The closest point.} With a constant elastic stiffness $\vec D^e$ the corrector reads
-$\vec\sigma_{n+1} = \vec\sigma^{tr} - \Delta\gamma\,\vec D^e:\partial g/\partial\vec\sigma|_{n+1}$: the trial stress
-projected onto the updated yield surface along $\vec D^e:\partial g/\partial\vec\sigma$. For an associated flow without
-hardening it is the closest point of the elastic domain to the trial stress in the energy norm
-$\|\vec\sigma\|_E^2 = \vec\sigma:(\vec D^e)^{-1}:\vec\sigma$ \citep[§7.2.5, Eqs.~7.28--7.29]{desouza2008}, a convex
-projection, unique and stable; a non-associated flow (the code's Drucker--Prager, $\psi = 0$) projects along the
-potential's normal instead, still well defined but no longer a projection in that norm.
-
-\paragraph{Accuracy and stability.} The backward Euler return is first-order accurate and unconditionally stable: any
-increment gives a stress on or inside the yield surface, and the error grows with the increment's size against the
-yield surface's (the iso-error maps of \citealp[§8.3.3]{desouza2008} for Drucker--Prager), largest where the surface
-is curved and the trial far from it. In this code the increment is a load step's or a time step's; the time step's
-strain-increment limit (\code{run!}'s $\beta$: 0.02 by default, 0.05 in a case's stages) keeps them small.
-
-\subsection{The families of algorithms}
-
-The algorithms differ in how they integrate the flow over the step and how they solve the corrector's equations.
-\begin{itemize}
-\item \textbf{Explicit and implicit.} An explicit (forward Euler) integration evaluates the flow at the start of the
-  increment and drifts off the yield surface; it needs substepping and a correction back to the surface, as many
-  critical-state codes did \citep{gens1988}. The implicit returns below end on the surface by construction. Between
-  the two, \citet{ortiz1985} analyse the generalised trapezoidal and midpoint rules, of which the radial return, the
-  mean normal and the closest point are members: they identify second-order members and show the generalised midpoint
-  rule far more stable than the trapezoidal one; backward Euler is the first-order, unconditionally stable member.
-\item \textbf{Closest-point projection (CPPM).} The backward Euler equations solved by Newton's method on the stress,
-  the internal variables and $\Delta\gamma$: fully implicit, quadratically convergent locally, but needing the second
-  derivatives of the potential. Its linearisation gives the \emph{consistent tangent}, which keeps a global Newton
-  iteration quadratic \citep{simotaylor1985}.
-\item \textbf{Cutting plane (CPA).} \citet{ortiz1986}'s operator split relaxes the plastic flow at fixed total strain by
-  a sequence of linearisations of the yield function at the current iterate, each a ``cut'' of the surface: only first
-  derivatives, explicit in the flow direction, converging to the surface, and accurate (their iso-error maps) for
-  increments much larger than the yield strain; its consistent tangent was derived later \citep{starman2014}. Cheaper
-  per point, it costs global iterations: in an elasto-viscoplastic Cam-clay comparison the cutting plane took at least
-  20 times the global iterations and 10 times the CPU time of Newton-based returns \citep{yin2019}, though with the
-  continuum modulus and the prediction from the last iteration it was found stable and efficient
-  \citep{huang2009}.
-\item \textbf{Equivalence on piecewise-linear surfaces.} For perfect plasticity on yield criteria linear in the stress
-  (Drucker--Prager's cone, Mohr--Coulomb's planes), associated or not, the closest point and the cutting plane give the
-  same stress, in closed form and in one step \citep{huang2008}.
-\item \textbf{Corners.} Mohr--Coulomb's planes meet along edges and at an apex, where the normal is not defined. Working
-  in principal stress space, the return goes to a plane, to an edge or to the apex, each in closed form, the region
-  of the trial stress deciding which, associated \citep{clausen2006} or not \citep{clausen2007}; in general stress
-  space the corners cause most of the failures \citep{huang2008}.
-\item \textbf{Finite strain in principal axes.} With the exponential map and Hencky's law, the return is done in the
-  principal logarithmic stretches, with the small-strain algebra and tangent unchanged \citep{simo1993}; the same
-  route carries the implicit Cam-clay returns \citep{borja1990,borja1991} to finite strain
-  \citep{borja1998,rouainia2000}.
-\item \textbf{Robust updates.} Recent work makes the corrector more robust for complex soil models: replacing the
-  Kuhn--Tucker conditions by a smoothing function and solving with a line search instead of a plain Newton step
-  \citep{zhou2022,lu2023}; derivatives by complex or hyper-dual steps instead of by hand \citep{lu2023,zhou2023};
-  sequential projections with the state variables as functions of the multiplier \citep{dharmasiri2025}; a block
-  Newton method on equilibrium and the local constraints together, with no local iterations
-  \citep{yamamoto2023}; adaptive substepping of the cutting plane for viscoplasticity \citep{liyin2020}; and yield
-  functions designed for implicit integration \citep{golchin2021}.
-\end{itemize}
-
-\paragraph{Where the code's returns sit.} The von Mises return iterates $\Delta\gamma\mathrel{+}= f/2G$ along the
-current normal: a cutting-plane iteration whose step leaves out the hardening modulus from its denominator
-$\partial f/\partial\vec\sigma:\vec D^e:\partial f/\partial\vec\sigma + H = 2G + H$, hence its linear convergence by
-$-H/2G$ per pass (exact in one without hardening, where the radial direction is fixed and the cutting plane and the
-closest point coincide). The Drucker--Prager return is the closed form of a piecewise-linear criterion in perfect
-plasticity, the case where the two methods coincide \citep{huang2008}, the cohesion held at its start value. The
-capped return is a closest-point projection solved by Newton's method with a line search \citep{popov2025}, its
-surface smooth, so with no corner to treat. None computes a consistent tangent: the global solver, DR, does not use one
-(below). Each return is predicted from the step's start, the path-independent strategy of \citet{huang2009}.
-
-\subsection{The returns in the code}
-
-All three work on the stress split into pressure and deviator (Section~\ref{sec:kinematics}), the deviator returned
-along its own direction, so each return is a problem in the meridian plane $(p, \tau_{II})$, $\tau_{II} = \sqrt{J_2}$;
-the yield functions are those of Section~\ref{sec:constitutive}.
-\begin{itemize}
-\item \textbf{von Mises} (\code{_vonmises_return_map}): radial, the pressure unchanged. The corrector iterates
-  $\Delta\gamma\mathrel{+}= f/2G$, the cohesion updated from the accumulated $\bar\epsilon^p$ at each pass, to
-  $|f| < 10^{-9}$ or 20 passes. Without hardening one pass is exact; with a linear modulus $H$ the exact
-  $\Delta\gamma = f^{tr}/(2G + H)$ is reached as a fixed point whose error shrinks by $-H/2G$ per pass (the report's
-  analysis), so for $|H|\ll G$ in two or three; the closed form of \citet[§7.3.4]{desouza2008} would take one.
-\item \textbf{Drucker--Prager} (\code{_druckerprager_return_map}): closed-form, one evaluation. The cohesion is
-  the step's start value, $c(\bar\epsilon^p_n)$, held over the step: the hardening is explicit within the step
-  (exact for perfect plasticity; for a softening soil the surface lags by one step) \stated. With $\psi = 0$ the cone
-  return moves only the deviator, so every trial state with a pressure below the apex's returns to the cone, and those
-  beyond it in tension ($p^{tr}$ at or past the apex's $-\xi/\eta$) to the apex itself, the tension cut-off sitting at
-  the apex \citep{huang2015}; the two regions meet on a vertical line in the meridian plane, there is no corner region
-  to test (the report's reading of the code: with a dilatant potential the apex region would be bounded by the
-  potential's normal, \citealp[§8.3.1]{desouza2008}).
-\item \textbf{Capped Drucker--Prager} (\code{capped_return}): Newton's method on $(\tau_{II}, p, \Delta\lambda)$, the
-  three residuals of Section~\ref{sec:constitutive} with the paper's Jacobian \citep[Eqs.~42--47]{popov2025}, from the
-  trial state, each step shortened by halving until the residual's norm falls by 10\,\% (not below a tenth of the
-  step), to $10^{-12}$ of the stresses' scale or 50 iterations; $\tau_{II}$ kept non-negative. The cone and the cap
-  join with a continuous gradient, so one Newton iteration covers both, with no case analysis.
-\end{itemize}
-At finite strain each return acts on the Kirchhoff stress and the elastic logarithmic strain is rebuilt from the
-returned stress, $\vec\varepsilon^e = -\frac{p}{3K}\vec I + \frac{1}{2G}\dev\vec\tau$ (\code{_elastic_strain}); with the
-hypoelastic law it acts on the Cauchy stress $\vec\tau/J$, the strain left as it was.
-
-\subsection{Inside the relaxation}
-
-The return is called at every residual evaluation, so thousands of times per step, and always from the step's start
-state: $\bar\epsilon^p_n$ and $\vec\varepsilon^e_n$ of the last accepted step, the trial from the current iterate
-$\Delta\vec u$ (\code{plastic_step}). No plastic state carries from one DR iteration to the next, so the stress is a
-function of the iterate alone, the step's incremental constitutive function \citep[§7.3.3]{desouza2008}, and the
-residual a function of $\Delta\vec u$ alone: what DR needs to converge to the step's solution, and, for an associated
-flow, minus the gradient of an incremental potential (§\ref{sec:dr-views}). Only an accepted step stores the returned
-state. A Newton solver would also need the derivative of this function, the consistent tangent
-\citep[§7.4]{desouza2008}, for its quadratic convergence; DR needs only the residual, and its preconditioner is the
-elastic diagonal (§\ref{sec:dr-precond}), so the code computes no tangent.
-
 \section{The variables: solved, stored and derived}\label{sec:variables}
 
 This section lists every variable of the method in one place: what it is, where on the element it lives, how long it
@@ -3294,27 +3155,6 @@ is now, with the worked example of the bar (§\ref{sec:dr-example}) and its scri
 \bibitem[Zhang et~al.(2018)]{zhang2018} † Zhang, X., et~al. (2018). Dynamic modelling of retrogressive landslides with emphasis on the role of clay sensitivity. \textit{International Journal for Numerical and Analytical Methods in Geomechanics}, doi:10.1002/nag.2815.
 \bibitem[Zhang W.\ et~al.(2024)]{zhangW2024} † Zhang, W., Liu, Y., Li, J., Yuan, W. (2024). ESPFEM2D: a MATLAB 2D explicit smoothed particle finite element method code for geotechnical large deformation analysis. \textit{Computational Mechanics} 74, 467--484.
 \bibitem[Zienkiewicz et~al.(1980)]{zienkiewicz1980} Zienkiewicz, O.~C., Chang, C.~T., Bettess, P. (1980). Drained, undrained, consolidating and dynamic behaviour assumptions in soils. \textit{Géotechnique} 30(4), 385--395.
-\bibitem[Gens \& Potts(1988)]{gens1988} † Gens, A., Potts, D.~M. (1988). Critical state models in computational geomechanics. \textit{Engineering Computations} 5, 178--197.
-\bibitem[Ortiz \& Popov(1985)]{ortiz1985} † Ortiz, M., Popov, E.~P. (1985). Accuracy and stability of integration algorithms for elastoplastic constitutive relations. \textit{International Journal for Numerical Methods in Engineering} 21, 1561--1576.
-\bibitem[Ortiz \& Simo(1986)]{ortiz1986} † Ortiz, M., Simo, J.~C. (1986). An analysis of a new class of integration algorithms for elastoplastic constitutive relations. \textit{International Journal for Numerical Methods in Engineering} 23, 353--366.
-\bibitem[Simo \& Taylor(1985)]{simotaylor1985} † Simo, J.~C., Taylor, R.~L. (1985). Consistent tangent operators for rate-independent elastoplasticity. \textit{Computer Methods in Applied Mechanics and Engineering} 48, 101--118.
-\bibitem[Starman et~al.(2014)]{starman2014} † Starman, B., Halilovič, M., Vrh, M., Štok, B. (2014). Consistent tangent operator for cutting-plane algorithm of elasto-plasticity. \textit{Computer Methods in Applied Mechanics and Engineering} 272, 214--232.
-\bibitem[Yin et~al.(2019)]{yin2019} † Yin, Z.-Y., Li, J., Jin, Y.-F., Liu, F.-Y. (2019). Estimation of robustness of time integration algorithms for elasto-viscoplastic modeling of soils. \textit{International Journal of Geomechanics} (ASCE), doi:10.1061/(ASCE)GM.1943-5622.0001351.
-\bibitem[Huang \& Griffiths(2008)]{huang2008} † Huang, J., Griffiths, D.~V. (2008). Observations on return mapping algorithms for piecewise linear yield criteria. \textit{International Journal of Geomechanics} 8(4), 253--265.
-\bibitem[Huang \& Griffiths(2009)]{huang2009} † Huang, J., Griffiths, D.~V. (2009). Return mapping algorithms and stress predictors for failure analysis in geomechanics. \textit{Journal of Engineering Mechanics} 135(4), 276--284.
-\bibitem[Clausen et~al.(2006)]{clausen2006} † Clausen, J., Damkilde, L., Andersen, L. (2006). Efficient return algorithms for associated plasticity with multiple yield planes. \textit{International Journal for Numerical Methods in Engineering} 66, 1036--1059.
-\bibitem[Clausen et~al.(2007)]{clausen2007} † Clausen, J., Damkilde, L., Andersen, L. (2007). An efficient return algorithm for non-associated plasticity with linear yield criteria in principal stress space. \textit{Computers and Structures} 85, 1795--1807.
-\bibitem[Borja \& Lee(1990)]{borja1990} † Borja, R.~I., Lee, S.~R. (1990). Cam-Clay plasticity, Part I: Implicit integration of elasto-plastic constitutive relations. \textit{Computer Methods in Applied Mechanics and Engineering} 78, 49--72.
-\bibitem[Borja(1991)]{borja1991} † Borja, R.~I. (1991). Cam-Clay plasticity, Part II: Implicit integration of constitutive equation based on a nonlinear elastic stress predictor. \textit{Computer Methods in Applied Mechanics and Engineering} 88, 225--240.
-\bibitem[Borja \& Tamagnini(1998)]{borja1998} † Borja, R.~I., Tamagnini, C. (1998). Cam-Clay plasticity, Part III: Extension of the infinitesimal model to include finite strains. \textit{Computer Methods in Applied Mechanics and Engineering} 155, 73--95.
-\bibitem[Rouainia \& Muir Wood(2000)]{rouainia2000} † Rouainia, M., Muir Wood, D. (2000). An implicit constitutive algorithm for finite strain Cam-clay elasto-plastic model. \textit{Mechanics of Cohesive-Frictional Materials} 5, 469--489.
-\bibitem[Zhou et~al.(2022)]{zhou2022} † Zhou, X., Lu, D., Su, C., Gao, Z., Du, X. (2022). An unconstrained stress updating algorithm with the line search method for elastoplastic soil models. \textit{Computers and Geotechnics} 143, 104592.
-\bibitem[Lu et~al.(2023)]{lu2023} † Lu, D., Zhang, Y., Zhou, X., Su, C., Gao, Z., Du, X. (2023). A robust stress update algorithm for elastoplastic models without analytical derivation of the consistent tangent operator and loading/unloading estimation. \textit{International Journal for Numerical and Analytical Methods in Geomechanics}, doi:10.1002/nag.3503.
-\bibitem[Zhou et~al.(2023)]{zhou2023} † Zhou, X., Shi, A., Lu, D., Chen, Y., Zhuang, X., Lu, X., Du, X. (2023). A return mapping algorithm based on the hyper dual step derivative approximation for elastoplastic models. \textit{Computer Methods in Applied Mechanics and Engineering} 417, 116418.
-\bibitem[Dharmasiri et~al.(2025)]{dharmasiri2025} † Dharmasiri, M.~A.~K.~M., Maddegedara, L., Fujita, K., Ichimura, T., Hori, M. (2025). A sequentially updated projection method for integrating the rate form of plasticity. \textit{Computational Mechanics}, doi:10.1007/s00466-024-02569-y.
-\bibitem[Yamamoto et~al.(2023)]{yamamoto2023} † Yamamoto, T., Yamada, T., Matsui, K. (2023). Introduction of pseudo-stress for local residual and algebraic derivation of consistent tangent in elastoplasticity. \textit{Computational Mechanics} 71, 1081--1091.
-\bibitem[Li \& Yin(2020)]{liyin2020} † Li, J., Yin, Z.-Y. (2020). A modified cutting-plane time integration scheme with adaptive substepping for elasto-viscoplastic models. \textit{International Journal for Numerical Methods in Engineering} 121, 3955--3978.
-\bibitem[Golchin et~al.(2021)]{golchin2021} † Golchin, A., Vardon, P.~J., Coombs, W.~M., Hicks, M.~A. (2021). A flexible and robust yield function for geomaterials. \textit{Computer Methods in Applied Mechanics and Engineering} 387, 114162.
 \end{thebibliography}
 
 \end{document}

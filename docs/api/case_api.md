@@ -7,20 +7,25 @@
 
 **Status:** `refactor-time` is merged into PFEMlasm's `dev` (15b446e, 2026-11-15), so the plan is ready to start on
 approval. Checked against the merged code:
-- **`refactor-evolves`** (after this plan was written, 2026-11-15) changed what follows, and the plan below is updated
-  to it: `Unknowns` is the continuum's, a `Period` says what evolves over it (`evolves`, derived by default,
-  `period_fields`); `Stage` is gone, a `Problem` takes one `Solver` per period or one for all; the drawing files'
-  `[[settings.run.stage]]` became `[[settings.run.steps]]`. So the `Case`'s `stages` became `solvers`.
+- **`refactor-evolves`** (after this plan was written, 2026-11-15/16) changed what follows, and the plan below is
+  updated to it: `Unknowns` is the continuum's, a `Period` says what evolves over it (`unknowns`, derived by default,
+  `period_unknowns`); `Stage` is gone, a `Problem` takes one `Solver` per period or one for all, and solves the periods
+  it was made for (`start`); the body holds the physics in force (`B.physics`), the continuum only through its
+  discretization; a period's physics keeps the same `Mechanics`; a ramp only on the first period. The drawing files'
+  periods are one list, `[[settings.sequence]]`, each period's time discretization in its table `steps`
+  (`load_steps`, `dt`), PFEMDraw's generic sequence (its catalog names an entry `"period"`). So the `Case`'s `stages`
+  became `solvers`.
 - `Period`, `Initial`, `Time`, `LoadHistory` and `Solver` are as assumed. `Initial` still accepts functions
   (`initial_value`). The only test that passes one is `test/testset/mesh.jl:180`.
-- `Discretization` also has:
+- `Discretization` is `(continuum, meshing, mixed, steps)`:
+  - `meshing`, a `Meshing` (element, elements per zone, min_angle) or a `GivenMesh` (mesh, spacing), the given-mesh
+    form `Discretization(C, mesh::TriMesh; spacing, mixed, steps)`, which many tests use (`test/period.jl`,
+    `test/testset/*.jl`). Step 4 covers it;
   - `mixed::Bool`, the P2+/P1disc formulation;
-  - `steps`, a `Vector{Union{TimeSteps,LoadSteps}}`, where `TimeSteps(Δt; Δt_min, Δt_max, θ₁, θ₂)` and `LoadSteps(n)`;
-  - a given-mesh form, `Discretization(C, mesh::TriMesh; spacing, mixed, steps)`, which many tests use (`test/period.jl`,
-    `test/testset/*.jl`). Step 4 covers it.
+  - `steps`, a `Vector{Union{TimeSteps,LoadSteps}}`, where `TimeSteps(Δt; Δt_min, Δt_max, θ₁, θ₂)` (bounds resolved,
+    `Δt/1024` and `Δt`; θ by the kind of step, `step_theta`) and `LoadSteps(n)`.
 - The drawing layer's readers are `case_continuum`/`case_discretization` (`src/case/read.jl`) and
-  `case_periods`/`case_steps`/`case_period`/`case_time_steps`/`case_solver` (`src/case/run.jl`). Drawing files
-  already pair `[[settings.time.period]]` with their `[[settings.run.steps]]`.
+  `case_periods`/`period_option`/`case_period`/`case_time_steps`/`case_solver` (`src/case/run.jl`).
 
 ## Context
 
@@ -84,7 +89,7 @@ Case(C; discretization=(; element, h | elements, min_angle, steps), solvers=[Sol
 - `discretization ::Discretization`: how it is discretized in space and time. Its `continuum` is the case's, which the
   constructor checks (`===`), and the file does not write it twice.
 - `solvers ::Vector{Solver}`: one per period (count checked), how each is solved; what each solves for is its
-  period's (`evolves`, in the continuum).
+  period's (`unknowns`, in the continuum).
 - `output ::Output`: `Output(; record=false, every=nothing)`, `record_frames`' settings. Today these come from the
   catalog's `plot.*`.
 
@@ -114,8 +119,8 @@ recorded per `output`. `run_case(d::Drawing)` is `run_case(Case(d))`.
   "output": { "record": true, "every": 491.0 } }
 ```
 
-A period's `evolves` is written only when given (`"evolves": ["T"]`); omitted, it is derived from its physics, as here
-(the displacement and the pore pressure).
+A period's `unknowns` is written only when given (`"unknowns": ["T"]`); omitted, it is derived from its physics, as
+here (the displacement and the pore pressure).
 
 Rules:
 1. **Keys are field names, ASCII-transliterated** by one fixed map (`ρ` → `rho`, `κs` → `kappa_s`, `γ` → `gamma`,

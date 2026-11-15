@@ -7,25 +7,29 @@
 
 **Status:** `refactor-time` is merged into PFEMlasm's `dev` (15b446e, 2026-11-15), so the plan is ready to start on
 approval. Checked against the merged code:
-- `Period`, `Initial`, `Time`, `LoadHistory`, `Stage` and `Solver` are as assumed. `Initial` still accepts functions
+- **`refactor-evolves`** (after this plan was written, 2026-11-15) changed what follows, and the plan below is updated
+  to it: `Unknowns` is the continuum's, a `Period` says what evolves over it (`evolves`, derived by default,
+  `period_fields`); `Stage` is gone, a `Problem` takes one `Solver` per period or one for all; the drawing files'
+  `[[settings.run.stage]]` became `[[settings.run.steps]]`. So the `Case`'s `stages` became `solvers`.
+- `Period`, `Initial`, `Time`, `LoadHistory` and `Solver` are as assumed. `Initial` still accepts functions
   (`initial_value`). The only test that passes one is `test/testset/mesh.jl:180`.
 - `Discretization` also has:
   - `mixed::Bool`, the P2+/P1disc formulation;
   - `steps`, a `Vector{Union{TimeSteps,LoadSteps}}`, where `TimeSteps(Δt; Δt_min, Δt_max, θ₁, θ₂)` and `LoadSteps(n)`;
-  - a given-mesh form, `Discretization(C, mesh::TriMesh; spacing, mixed, steps)`, which many tests use (`test/stage.jl`,
+  - a given-mesh form, `Discretization(C, mesh::TriMesh; spacing, mixed, steps)`, which many tests use (`test/period.jl`,
     `test/testset/*.jl`). Step 4 covers it.
 - The drawing layer's readers are `case_continuum`/`case_discretization` (`src/case/read.jl`) and
-  `case_periods`/`case_stages`/`case_period`/`case_steps`/`case_stage` (`src/case/run.jl`). Drawing files already
-  pair `[[settings.time.period]]` with their stages.
+  `case_periods`/`case_steps`/`case_period`/`case_time_steps`/`case_solver` (`src/case/run.jl`). Drawing files
+  already pair `[[settings.time.period]]` with their `[[settings.run.steps]]`.
 
 ## Context
 
 PFEMlasm describes a problem in two ways that have drifted apart:
 - **The types** (after `refactor-time`): `Continuum(Space, Time, Physics)` → `Discretization` (element, sizing, steps per
-  period) → `Body`; `Stage(unknowns, solver)` per period; `solve!(Problem(body, stages))`. Complete and flexible:
+  period) → `Body`; a `Solver` per period, or one for all; `solve!(Problem(body, solvers))`. Complete and flexible:
   a model per zone, couplings, retention and freezing curves, `LoadHistory`, a period's own physics.
 - **The window's case** (PFEMDraw's `Case(Layout, Settings)`): flat catalog keys (`material.model`, zone `E`, `nu`, …),
-  mapped by hand in `src/case/read.jl` (`case_continuum`) and `run.jl` (`case_stage`). It reaches only a subset of
+  mapped by hand in `src/case/read.jl` (`case_continuum`) and `run.jl` (`case_solver`). It reaches only a subset of
   the types: one model kind for every zone, no load history, no retention curve, no period physics, no `kJ`. Scripts
   and tests therefore build the types by hand, and other programs cannot describe a case.
 
@@ -38,7 +42,7 @@ Decided (2026-11-15):
   tree.
 - **Mirror the types**: the `Case` and its parts serialise themselves; the JSON Schema is generated from the same field
   tables.
-- Coverage: continuum, discretization, stages (solver), output. Not parametric families.
+- Coverage: continuum, discretization, solvers, output. Not parametric families.
 - **Written forms are what the types store; convenient forms are accepted on input** (`G`, `K` written; `E`, `nu`
   accepted).
 - **PFEMDraw's `Case` is renamed `Drawing`** (PFEMDraw is PFEMlasm's own copy, free to change).
@@ -54,14 +58,14 @@ BEFORE                                                   AFTER
 ┌─ PFEMDraw.Case ──────────────────┐                     ┌─ Case (PFEMlasm) ── everything that can be set ─────┐
 │ layout   ::Layout   geometry     │                     │ continuum      ::Continuum     space, time, physics │
 │ settings ::Settings flat keys    │                     │ discretization ::Discretization element, steps      │
-└────────────────┬─────────────────┘                     │ stages         ::Vector{Stage}  unknowns, solver    │
-                 │ case_continuum, case_stages           │ output         ::Output         recording           │
+└────────────────┬─────────────────┘                     │ solvers        ::Vector{Solver} one per period      │
+                 │ case_continuum, case_steps            │ output         ::Output         recording           │
                  │ (by hand, a subset)                   └──────┬────────────────────────────▲─────────────────┘
                  ▼                                   case_dict  │  field tables      Case(d) │
-┌─ Continuum ─┐ ┌─ Discretization ─┐ ┌─ Stage[] ─┐              ▼                            │
-│ space       │ │ continuum        │ │ unknowns  │   ┌─ Dict tree ═ TOML ═ JSON ── the API ─────────────┐
-│ time        │ │ element          │ │ solver    │   │ format, version, continuum, discretization,      │
-│ physics     │ │ elements, steps  │ └───────────┘   │ stages, output       (schema: case.schema.json)  │
+┌─ Continuum ─┐ ┌─ Discretization ─┐ ┌─ Solver[] ┐              ▼                            │
+│ space       │ │ continuum        │ │ per period│   ┌─ Dict tree ═ TOML ═ JSON ── the API ─────────────┐
+│ time        │ │ element          │ │ (how)     │   │ format, version, continuum, discretization,      │
+│ physics     │ │ elements, steps  │ └───────────┘   │ solvers, output      (schema: case.schema.json)  │
 └─────────────┘ └──────────────────┘                 └──────────────────────────────────────────────────┘
  scripts: built by hand                                          ▲ Drawing(case) / merge_drawing (step 7)
                                                      ┌─ PFEMDraw.Drawing (was Case) ┐  the window edits a view
@@ -72,18 +76,19 @@ BEFORE                                                   AFTER
 ### `Case` (`src/case/case.jl`; the top of the load stack, after the solver and post)
 
 ```
-Case(continuum, discretization, stages, output)
-Case(C; discretization=(; element, h | elements, min_angle, steps), stages, output=Output())
+Case(continuum, discretization, solvers, output)
+Case(C; discretization=(; element, h | elements, min_angle, steps), solvers=[Solver()], output=Output())
 ```
 
 - `continuum ::Continuum`: what is modelled (method-agnostic).
 - `discretization ::Discretization`: how it is discretized in space and time. Its `continuum` is the case's, which the
   constructor checks (`===`), and the file does not write it twice.
-- `stages ::Vector{Stage}`: one per period (count checked), what each solves and how (`Solver`).
+- `solvers ::Vector{Solver}`: one per period (count checked), how each is solved; what each solves for is its
+  period's (`evolves`, in the continuum).
 - `output ::Output`: `Output(; record=false, every=nothing)`, `record_frames`' settings. Today these come from the
   catalog's `plot.*`.
 
-`run_case(case::Case; folder, overrides…) -> (B, results)`: `Body(case.discretization)`, `solve!(Problem(B, stages))`,
+`run_case(case::Case; folder, overrides…) -> (B, results)`: `Body(case.discretization)`, `solve!(Problem(B, solvers))`,
 recorded per `output`. `run_case(d::Drawing)` is `run_case(Case(d))`.
 
 ## The format
@@ -105,9 +110,12 @@ recorded per `output`. `run_case(d::Drawing)` is `run_case(Case(d))`.
                                 "retention": { "type": "saturated" }, "sides": ["top"] } } },
   "discretization": { "element": "T7", "elements": 80, "min_angle": 25.0, "mixed": true,
                       "steps": [{ "type": "time_steps", "dt": 98.0 }] },
-  "stages": [{ "unknowns": ["u", "pw"], "solver": { "tol": 1e-9 } }],
+  "solvers": [{ "tol": 1e-9 }],
   "output": { "record": true, "every": 491.0 } }
 ```
+
+A period's `evolves` is written only when given (`"evolves": ["T"]`); omitted, it is derived from its physics, as here
+(the displacement and the pore pressure).
 
 Rules:
 1. **Keys are field names, ASCII-transliterated** by one fixed map (`ρ` → `rho`, `κs` → `kappa_s`, `γ` → `gamma`,
@@ -161,13 +169,13 @@ gets no new constructors.
    │                     │                        │                          │ Space, Time, Physics, │
    │                     │                        │                          │ Continuum,            │
    │                     │                        │                          │ Discretization,       │
-   │                     │                        │                          │ Stage (their checks)  │
+   │                     │                        │                          │ Solver (their checks) │
    │                     │                        │◀── ArgumentError ────────│                       │
    │◀── errors, each with its JSON path ──────────│                          │                       │
    │                     │◀──────────────────────────── Case ────────────────│                       │
    │── run_case(case) ──────────────────────────────────────────────────────────────────────────────▶│
    │                     │                        │                          │     Body(discretization)
-   │                     │                        │                          │     solve!(Problem(B, stages))
+   │                     │                        │                          │     solve!(Problem(B, solvers))
    │                     │                        │                          │     record_frames (output)
    │◀── results (iterations, time series), frames.jld2 ─────────────────────────────────────────────│
 ```
@@ -201,8 +209,8 @@ gets no new constructors.
    │── Case(drawing) ──────────────────────────────▶│                          │
    │                     │                          │── layout, settings ─────▶│ catalog keys → types
    │                     │                          │◀── Continuum, steps, ────│ (case_continuum,
-   │                     │                          │    stages, output        │  case_discretization,
-   │◀── Case ───────────────────────────────────────│                          │  case_stage)
+   │                     │                          │    solvers, output       │  case_discretization,
+   │◀── Case ───────────────────────────────────────│                          │  case_solver)
    │── save_case("case.json", c) ──▶ …diagram 2…
 ```
 
@@ -247,7 +255,7 @@ Lens laws, tested on every example:
 3. **`Case`, `Output`, the field tables, `case_dict`/`Case(d)` for the continuum**: space, shapes, time, periods,
    `LoadHistory`, physics and its parts, models, laws, SFCC, retention. Round trip: `Case(case_dict(c))` equal to `c`
    for every continuum built in `test/` and `test/validation/`.
-4. **The same for `Discretization`, `Stage`/`Solver`, `Output`**:
+4. **The same for `Discretization`, `Solver`, `Output`**:
    - `nothing` fields are omitted; `limit` is a string; `monitor` is a list of points.
    - `mixed` is written.
    - `steps` is a tagged list: `time_steps` (`dt`, `dt_min`, `dt_max`, `theta1`, `theta2`) or `load_steps` (`n`).
@@ -257,7 +265,7 @@ Lens laws, tested on every example:
      Check that the rebuilt mesh is exact: same `x`, same `e2n`.
 
    The round-trip tests are the same as in step 3, now for whole cases, including the given-mesh cases in
-   `test/stage.jl`.
+   `test/period.jl`.
 5. **I/O and schema**: `save_case`/`load_case` (`.toml`, `.json`), `to_json`/`from_json`, `Inf`, the version check,
    `validate_case(d) -> errors with paths`, `case_schema()` and the committed schema. Every example validates
    (JSONSchema.jl as a test extra).
@@ -274,8 +282,8 @@ Lens laws, tested on every example:
 - Exact round trips: types → `Case` → dict → JSON → dict → `Case`, and TOML ↔ JSON, for every example.
 - Digest-identical runs (`test/validation/digest.jl`, the 7 cases) from JSON, against the current path.
 - The schema validates every example. Invalid inputs are refused with the expected paths: an unknown key, a missing
-  zone value, an unknown tag, a group naming no group, `Inf` written as a number, a stage count not matching the
-  periods.
+  zone value, an unknown tag, a group naming no group, `Inf` written as a number, a solver count not matching
+  the periods, a period evolving a field its physics has no part for.
 - Docs: a "Case API" section in `CLAUDE.md`, a format reference in `docs/api/` generated from the tables, and the
   sequence diagrams above kept there.
 
@@ -289,7 +297,7 @@ Lens laws, tested on every example:
   `src/PFEMlasm.jl` (includes, exports), `Project.toml` (JSON; JSONSchema test extra).
 - Reused:
   - the keyword constructors and checks of `Space`, `Group`, `Physics` and its parts, `Period`, `Initial`, `Time`,
-    `Continuum`, `Discretization`, `Solver`, `Stage`;
+    `Continuum`, `Discretization`, `Solver`;
   - `zone_values`/`by_zone` (`physics.jl`);
-  - `case_continuum`, `case_discretization`, `case_stages`, `case_stage` for `Case(drawing)`;
+  - `case_continuum`, `case_discretization`, `case_steps`, `case_solver` for `Case(drawing)`;
   - `record_frames` (`src/post/record.jl`).

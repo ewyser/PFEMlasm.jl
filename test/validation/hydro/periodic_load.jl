@@ -6,9 +6,9 @@
 # twice, Δt = t0/100 and t0/200, for the error's order in Δt (backward Euler: first).
 #
 # On top of it, a constant load qc = q/2 applied at t = 0 (an undrained first step of 1e-4 t0, the periodic load
-# starting after it), its pore pressure Terzaghi's series: the solutions add up (linear poroelasticity). Without it the
-# load vanishes at t = t0, 2t0, …, and so does the scale of the step's convergence test (‖fᵉˣᵗ‖), which the step then
-# cannot meet (a known limitation, `CLAUDE.md`).
+# starting after it), its pore pressure Terzaghi's series: the solutions add up (linear poroelasticity). It was added
+# because the step where the load vanishes (t = t0, 2t0, …) did not converge, fixed since (`CLAUDE.md`); kept, as the
+# recorded numbers are this run's.
 #
 #     julia -t 4 --project=test/validation test/validation/hydro/periodic_load.jl [nz = 20]
 mkpath(joinpath(@__DIR__, "out"))

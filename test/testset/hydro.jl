@@ -80,6 +80,11 @@
         pu = copy(pw)
         solve_stage!(Bt, (:u, :pw), "quasi-static"; t_end=0.2 * H^2 / cv, Δt=0.02 * H^2 / cv)
         @test maximum(abs.(pw .- series.(H .- z, 0.2 + 1e-4))) < 0.02q   # coarse in space and time; ~0.15% at 20 elements, ΔT = 0.002
+        pl = copy(pw)                                                 # the load removed in one undrained step: with no
+        solve_stage!(Bt, (:u, :pw), "quasi-static"; t_end=1e-4 * H^2 / cv, Δt=1e-4 * H^2 / cv, itmax=50_000,
+                     load=LoadHistory([0.0], [0.0]))                  # load, the pore pressure's force is the step's scale
+        low = z .≤ H / 2                                              # below the drained top's boundary layer, the
+        @test maximum(abs.(pw[low] .- (pl[low] .- q))) < 0.01q        # water gives the load back (B = 1)
         test_figure("terzaghi", "Terzaghi's consolidation (T7, 10 elements, ΔT = 0.02): undrained loading, the water takes " *
                                 "the load q; then at T = 0.2 against the series (within 2 % of q on this coarse mesh).") do
             fig = Figure(size=(560, 440))
@@ -87,7 +92,7 @@
             ax  = Axis(fig[1, 1]; xlabel="pw/q", ylabel="z [m]")
             lines!(ax, series.(H .- zz, 0.2 + 1e-4) ./ q, zz; color=:black, label="series, T = 0.2")
             scatter!(ax, pu ./ q, z; color=:dodgerblue, markersize=6, label="undrained")
-            scatter!(ax, pw ./ q, z; color=:orangered, markersize=6, label="PFEMlasm, T = 0.2")
+            scatter!(ax, pl ./ q, z; color=:orangered, markersize=6, label="PFEMlasm, T = 0.2")
             axislegend(ax; position=:lb)
             fig
         end

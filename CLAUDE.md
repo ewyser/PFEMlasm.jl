@@ -1022,14 +1022,15 @@ default 20°) stops near g = 6 m/s²: after a remesh, element 566 has `det J < 0
 `a15bfbc`, before the readability refactor. Without remeshing it runs (the report's worked example,
 `docs/report/pfem/example/block.jl`).
 
-**Open bug (found 2026-11-15, not fixed):** a step of a stage in time whose load vanishes cannot converge: the DR
-test is `‖r‖/‖fᵉˣᵗ‖ < tol` (`external_norm`, `displacement_setup`), and with no gravity and the groups' forces at a
-`LoadHistory` factor near zero, `‖fᵉˣᵗ‖` is near zero but not zero (so the held-displacement or absolute fallback does
-not apply), while the residual keeps the round-off of the body's internal forces (the pore pressure still balancing
-the skeleton). Seen with Verruijt's periodic load `q sin²(πt/t0)`: the step ending at `t = t0` hit the iteration cap.
-`hydro/periodic_load.jl` superposes a constant load instead. A fix needs a scale that does not vanish with the load,
-e.g. the internal forces of the step's start (as a dynamic step already adds its inertia's), which changes every
-step's test (digests); not done unsupervised.
+**Fixed (2026-11-15, `fix-dr-convergence-scale`): a consolidation step whose load vanishes did not converge.** The
+coupled solve's scale (`solve!(Δu, B, S, p::PorePressure)`) was the larger of `‖fᵉˣᵗ‖` and the residual at the
+starting iterate; with the load near zero (Verruijt's periodic load at `t = t0`) both vanish, the second shrinking with
+each Powell–Hestenes iteration (173 → 8 → 0.9 → 0.12 N), while `‖r_u‖` stalls at ~5e-9 N, the round-off of the forces
+in balance (the pore pressure's ~400 N on the skeleton). The scale now also takes the pore pressure's force on the
+skeleton (`pore_force_norm`); the step then converges in ~5,000 iterations like its neighbours. The 7 digests are
+unchanged; `test/testset/hydro.jl` removes Terzaghi's load in one step (without the fix: no convergence).
+`hydro/periodic_load.jl` still superposes its constant load (its recorded numbers). The mechanics alone (`relax.jl`)
+keeps `‖fᵉˣᵗ‖`: not seen failing there.
 
 **Open bug (found 2026-11-15, not fixed): a consolidation step loaded by held displacements alone does not converge.**
 `relax!` with a pore pressure (`solve!(Δu, B, S, p::PorePressure)`), the only load a `displacement` group's values put

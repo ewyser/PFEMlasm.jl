@@ -318,9 +318,12 @@ end
 `solve!` with the pore pressure (`p.x`) relaxed together with the displacement increment by `dyrel!` (Duretz et al.
 2026, §7.2: each field its own pseudo-time step and damping): the momentum with the total stress (`residual!`'s
 `pore`), the fluid's mass balance (`hydro_residual!`). The displacement's λmax is 1.2 times a power iteration from
-`λstart` (kept over the step), measured again every 500 iterations; its scale the larger of `‖fᵉˣᵗ‖` and the residual
-at the starting iterate; the pore pressure's, the larger of its residual there and the volume change the load can
-cause, `‖f‖ h/M` [m²] (a stated choice). Unsaturated, the fluid's diagonal is rebuilt at every iterate, never below
+`λstart` (kept over the step), measured again every 500 iterations; its scale the largest of `‖fᵉˣᵗ‖`, the residual
+at the starting iterate and the pore pressure's force on the skeleton (`pore_force_norm`); the pore pressure's, the
+larger of its residual there and the volume change the load can cause, `‖f‖ h/M` [m²] (a stated choice). The pore
+pressure's force keeps the scale where the load vanishes (a periodic load at its zeros): the first two then vanish
+too, the residual at the starting iterate shrinking with each Powell–Hestenes iteration, while the residual cannot
+fall below the round-off of the forces in balance. Unsaturated, the fluid's diagonal is rebuilt at every iterate, never below
 its value at the start of this solve.
 """
 function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, S::Step, p::PorePressure{T2}; tol::Real=1.0e-9,
@@ -334,8 +337,9 @@ function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, S::Step, p::PorePressur
     dgu, _ = stiffness_estimate(B, geo; γ=S.mixed.γ, S.dynamic)
     h     = element_size(geo)
     λu    = u -> T2(1.2) * power_λmax(u, (r, y) -> resu!(r, y, p.x), dgu, h; start=λstart)
+    nw    = pore_force_norm(resu!, Δu, p.x)
     res!(ru, rp, Δu, p.x)
-    nu    = max(external_norm(B, S), field_norm(ru))
+    nu    = max(external_norm(B, S), field_norm(ru), nw)
     iszero(nu) && (nu = one(T2))
     M̄     = sum(c -> c.Kc + T2(4 / 3) * c.Gc, B.cmp) / length(B.cmp)
     np    = max(field_norm(rp), nu * h / M̄)
@@ -344,6 +348,17 @@ function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, S::Step, p::PorePressur
     fu    = Relaxing(Δu, ru, dgu, λu(Δu), nu; refresh=Remeasure(λu, 500))
     fp    = Relaxing(p.x, rp, p.dg, p.λ, np; refresh=rebuild)
     return dyrel!((fu, fp), F -> res!(ru, rp, Δu, p.x); tol=T2(tol), itmax, name="solve!")
+end
+
+# the pore pressure `pw`'s share of the momentum residual at `Δu = 0`, over the free components: the force it puts on
+# the skeleton, the scale of the forces in balance however small the load
+function pore_force_norm(resu!, Δu, pw)
+    z = zero(Δu)
+    a = similar(Δu)
+    b = similar(Δu)
+    resu!(a, z, pw)
+    resu!(b, z, zero(pw))
+    return field_norm(a .- b)
 end
 
 """

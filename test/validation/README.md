@@ -26,7 +26,8 @@ julia --project=test/validation test/validation/check.jl terzaghi   # some, by n
 Each script records its numbers with `record_result` (`common/results.jl`) into `out/<name>.toml`, its output into
 `out/<name>.log`. An expectation is an error bound (`max`, about 1.2–2× the value measured) or a value with a relative
 tolerance; change one only for an intended change of the result. Covered: the exact checks (`exact`, `darcy_check`,
-`terzaghi`, `heat_check`, `tm_check`, `th_check`) and Popov's Fig 5. The longer comparisons (TH2/TH3 with flow, the
+`terzaghi`, `periodic_load`, `heat_check`, `periodic_heat`, `tm_check`, `th_check`) and Popov's Fig 5 (`two_layers`,
+~28 min, is run by hand). The longer comparisons (TH2/TH3 with flow, the
 footing, Tang, Liu, the cantilever, Duretz) are still judged by hand.
 
 Kind: **exact** (an exact or series solution: verification), **code** (another code's published result: benchmark),
@@ -63,6 +64,8 @@ The results and figures are the report's section "Validation" (`docs/report/pfem
 | Darcy flow on a rigid column: diffusion, hydrostatics | exact | `darcy/` | `darcy_check.jl`, `exact.jl` | hydrostatic to 4.5e-7 relative |
 | Dry oedometer | exact | `oedometer/` | `exact.jl` | 0.99850 qH/M (Hencky's ε(1 − 1.5ε)) |
 | Terzaghi's 1D consolidation | exact (series) | `terzaghi/` | `terzaghi.jl` | isochrones within 0.08–0.41 % (T = 0.05 … 1), settlement 0.3 % (rerun here) |
+| Verruijt (2015) §2.6, consolidation of two layers, k₁/k₂ = 100 and 1/100 | exact (series) | — | `two_layers.jl` (series in `verruijt.jl`) | 0.14 % / 0.10 % of q at 0.3 t_slow; 5.6 % / 11 % at 0.003 t_slow (the fronts on 0.1 m elements); ~28 min at 2 threads |
+| Verruijt (2015) §2.4, periodic load (on a constant one, Terzaghi's series added) | exact (series) | — | `periodic_load.jl` | 3.1 % of q at Δt = t0/200, first order in Δt (1.11) |
 | Liu et al. (2024) §4.1, dynamic consolidation | code | — | `liu_dynamic.jl`, `liu_plot.jl` (`ref/liu_fig4_digitized.csv`) | top displacement within 0.3 % to 0.5 s |
 | Tang et al. (2025) §4.2 strip load, §4.4 self-weight | code | `tang/` | `tang_cases.jl` (from the files); `tang_strip.jl`, `tang_selfweight.jl`, `tang_selfweight_plot.jl` (structured meshes, `common.jl`) | strip 6.60 mm (theirs 6.737); self-weight P1 23.2 kPa at 0.1 s (21), 16.7 at 0.5 s (17.2) |
 | Tang et al. (2025) §4.1 column, against Xie & Leo | exact | — | `tang_column.jl` | settlement within 0.35 % (large strain, k ∝ λ²) |
@@ -73,6 +76,7 @@ The results and figures are the report's section "Validation" (`docs/report/pfem
 | Comparison | Kind | Case file | Scripts | Recorded result |
 |---|---|---|---|---|
 | Heat: conduction series, steady convection, energy with latent heat | exact | — | `heat_check.jl` | first order in Δt; steady 8e-8 K; energy 3.3e-8 (rerun here) |
+| Periodic surface temperature (Verruijt 2015 §2.4 by the heat analogy) | exact (series) | — | `periodic_heat.jl` | 0.047 K of a 10 K swing at Δt = t0/200, first order (0.90) |
 | Thermo-mechanics: free heating, rollers, heated column, shear heating | exact | — | `tm_check.jl` | exp((1+ν)βΔT) to 7e-9; p = 3KβΔT to 4e-16 |
 | TH2 frozen inclusion, Case 1 (Figs 4a, 10) | code | `th2/th2_case1` | `th2.jl`, `th2_plot.jl`, `th2_maps.jl` | thaw at 1.268e5 s from the case file (h = 0.04), 1.246e5 (0.02); theirs 1.27e5 |
 | TH3 talik, Case 1 (Figs 8a, 9a) | code | `th3/th3_case1` | `th3.jl`, `th3_plot.jl` | as their Figs 8a, 9a |

@@ -23,6 +23,16 @@ values.isochrone_T50  = { max = 0.004 }  # T = 0.5 (3.0e-3)
 values.isochrone_T100 = { max = 0.0025 } # T = 1 (2.0e-3)
 values.settlement     = { max = 0.0035 } # max |s/(qH/M) − U| for T > 0.01 (2.8e-3)
 
+[periodic_load]                          # Verruijt §2.4, a periodic load on a constant one, 20 T7, three periods
+script = "hydro/periodic_load.jl"
+values.max_error = { max = 0.04 }        # max |pw − exact|/q from t = 0.01 t0, Δt = t0/200 (measured 3.1e-2)
+values.dt_order  = { value = 1.0, rtol = 0.15 }   # backward Euler: first order in Δt (1.11)
+
+[periodic_heat]                          # a periodic surface temperature, 20 T6 (Verruijt §2.4 by the heat analogy)
+script = "thermal/no_flow/periodic_heat.jl"
+values.max_error = { max = 0.06 }        # max |T − exact| [K] of a 10 K swing, Δt = t0/200 (measured 0.047)
+values.dt_order  = { value = 1.0, rtol = 0.15 }   # first order in Δt (0.90)
+
 [heat_check]                             # heat on a rigid body
 script = "thermal/no_flow/heat_check.jl"
 values.series_tau2  = { max = 0.02 }     # max |T − series| at τ = 0.02, T6, 20 elements (1.6e-2)

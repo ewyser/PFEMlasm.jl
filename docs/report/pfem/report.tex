@@ -5,11 +5,13 @@
 \usepackage{amsmath,amssymb,bm,graphicx,booktabs,caption,subcaption,siunitx,longtable,array,xcolor,enumitem}
 \usepackage[section]{placeins}
 \usepackage{tikz}
+\usepackage{pdflscape}
 \usetikzlibrary{positioning,arrows.meta,fit,calc,shapes.misc,shapes.multipart}
 \tikzset{
   box/.style={draw, align=center, font=\small, inner sep=3pt},
   mod/.style={box, rounded corners=3pt, fill=blue!7},
   dat/.style={box, fill=orange!12},
+  fil/.style={box, fill=orange!12, double, double distance=1.2pt},
   usr/.style={box, rounded corners=6pt, fill=green!10},
   qt/.style={box, rounded corners=3pt, fill=gray!15},
   call/.style={-{Latex[length=2mm]}, semithick},
@@ -1861,8 +1863,9 @@ one of its boxes. The diagrams share one notation (Fig.~\ref{fig:legend}).
 \begin{figure}[!htbp]\centering
 \begin{tikzpicture}[node distance=4mm]
 \node[mod] (a) {code: a module,\\ a function};
-\node[dat, right=of a] (b) {data: a type,\\ a file};
-\node[usr, right=of b] (c) {the user,\\ or a host program};
+\node[dat, right=of a] (b) {data:\\ a type};
+\node[fil, right=of b] (f) {data:\\ a file};
+\node[usr, right=of f] (c) {the user,\\ or a host program};
 \node[qt, right=of c] (d) {Qt (QML)};
 \draw[call] ([xshift=6mm]d.east) -- ++(12mm,0) node[right,font=\small]{calls};
 \draw[flow] ([xshift=6mm,yshift=-5mm]d.east) -- ++(12mm,0) node[right,font=\small]{data passed};
@@ -1870,77 +1873,89 @@ one of its boxes. The diagrams share one notation (Fig.~\ref{fig:legend}).
 \caption{The notation of the diagrams.}\label{fig:legend}
 \end{figure}
 
-\begin{figure}[!p]\centering
+\begin{landscape}
+\begin{figure}[p]\centering
 \begin{tikzpicture}[x=1cm, y=1cm, every node/.style={font=\footnotesize},
   lane/.style={fill=#1, rounded corners=4pt, draw=none},
-  head/.style={font=\small\bfseries, align=center, text width=37mm},
-  sub/.style={font=\scriptsize, align=center, text width=37mm, text=black!60},
-  D/.style={dat, align=left, text width=34mm, font=\footnotesize},
-  M/.style={mod, align=left, text width=34mm, font=\footnotesize},
+  head/.style={font=\small\bfseries, align=center, text width=60mm},
+  sub/.style={font=\scriptsize, align=center, text width=60mm, text=black!60},
+  D/.style={dat, align=left, font=\footnotesize},
+  M/.style={mod, align=left, font=\footnotesize},
   lab/.style={font=\scriptsize, text=black!70, fill=white, inner sep=1pt}]
-% the four lanes
-\fill[lane=orange!6] (0,0.9)    rectangle (3.95,-17.4);
-\fill[lane=green!6]  (4.15,0.9) rectangle (8.1,-17.4);
-\fill[lane=blue!5]   (8.3,0.9)  rectangle (12.25,-17.4);
-\fill[lane=gray!9]   (12.45,0.9) rectangle (16.4,-17.4);
-\node[head] at (1.975,0.45)  {1 \;Describe};   \node[sub] at (1.975,0.0) {what is solved, as plain data};
-\node[head] at (6.125,0.45)  {2 \;Build};      \node[sub] at (6.125,0.0) {the body and its problem};
-\node[head] at (10.275,0.45) {3 \;Solve};      \node[sub] at (10.275,0.0) {how: stage by stage};
-\node[head] at (14.425,0.45) {4 \;Compute};    \node[sub] at (14.425,0.0) {the kernels of one step};
-% 1 describe
-\node[usr, text width=34mm, align=center] (case) at (2.05,-1.3) {\textbf{Case}\\ a TOML file, or drawn in the window (PFEMDraw)};
-\node[D] (stage) at (2.05,-4.0) {\textbf{Stage}, one per stage\\ \code{unknowns}: the fields solved\\ \code{Solver}: how\\ \code{plastic}, \code{ramp}, \code{load}};
-\node[D] (disc) at (2.05,-7.0) {\textbf{Discretization}\\ the zones' shapes, the element (T3 \ldots\ T7), the elements per zone};
-\node[D] (phys) at (2.05,-11.0) {\textbf{Physics}\\ zones, sides, gravity $G$\\ one part per field:\\
-  \quad \code{Mechanics}\ \ for $\vec u$\\ \quad \code{Thermal}\ \ for $T$\\ \quad \code{Hydraulic}\ \ for $p_w$\\
-  the couplings:\\ \quad \code{ThermoMechanics}\\ \quad \code{ThermoHydraulic}\\ conditions and loads: \code{Group}s};
-% 2 build
-\node[D] (prob) at (6.125,-4.0) {\textbf{Problem}\\ \code{Problem(body, stages)}\\ a part for each unknown?\\ a step that solves it?};
-\node[D] (body) at (6.125,-9.0) {\textbf{Body}\quad \code{Body(D, P)}\\[1pt] the mesh: it moves, and is remeshed\\[1pt]
+% the three lanes
+\fill[lane=orange!6] (0,0.9)     rectangle (7.8,-12.4);
+\fill[lane=green!6]  (8.0,0.9)   rectangle (15.0,-12.4);
+\fill[lane=blue!5]   (15.2,0.9)  rectangle (25.0,-12.4);
+\node[head] at (3.9,0.45)   {1 \;Describe}; \node[sub] at (3.9,0.0)   {what is solved, as plain data};
+\node[head] at (11.5,0.45)  {2 \;Build};    \node[sub] at (11.5,0.0)  {the body and its problem};
+\node[head] at (20.1,0.45)  {3 \;Solve};    \node[sub] at (20.1,0.0)  {how: stage by stage};
+% 1 describe: the file, its readers, the types they return
+\node[fil, text width=31mm, align=center] (case) at (2.0,-1.35) {\textbf{\code{Case}}\\ a TOML file, or drawn in the window (PFEMDraw)};
+\node[M, text width=31mm, align=center] (read) at (5.85,-1.35) {\code{case_unknowns}\\ \code{case_stage}\\ \code{case_discretization}\\ \code{case_physics}};
+\node[D, text width=66mm] (stage) at (4.0,-4.75) {\textbf{\code{Stage}} $S$, one per stage: a \code{Solver} (how), \code{plastic}, \code{ramp}, \code{load}\\ \rule{0pt}{14.5mm}};
+\node[dat, align=left, text width=62mm, font=\footnotesize, anchor=south] (unk) at ([yshift=1.5mm]stage.south)
+  {\textbf{\code{Unknowns}} $U$: the fields it solves, of \code{(:u, :T, :pw)}, from the physics switches; a static stage: \code{(:u,)} only};
+\node[D, text width=66mm] (disc) at (4.0,-6.9) {\textbf{\code{Discretization}} $D$: the zones' shapes, the element (T3 \ldots\ T7), the elements per zone};
+\node[D, text width=66mm] (phys) at (4.0,-9.6) {\textbf{\code{Physics}} $P$: the zones, gravity $G$\\[1pt]
+  one part per field: \code{Mechanics} ($\vec u$), \code{Thermal} ($T$), \code{Hydraulic} ($p_w$)\\[1pt]
+  the couplings: \code{ThermoMechanics}, \code{ThermoHydraulic}\\[1pt]
+  each part its sides and \code{Group}s: conditions and loads};
+% 2 build: the constructors, the types they return
+\node[D, text width=60mm] (prob) at (11.5,-1.35) {\textbf{\code{Problem}}: checked stage by stage, a part of the physics for each of $U$, a step that solves $U$};
+\node[mod, font=\footnotesize] (pnew) at (11.5,-3.3) {\code{Problem(B, S)}};
+\node[mod, font=\footnotesize] (bnew) at (9.6,-6.9) {\code{Body(D, P)}};
+\node[D, text width=60mm] (body) at (11.5,-9.2) {\textbf{\code{Body}} $B$: the mesh, which moves and is remeshed\\[1pt]
   at the nodes: $\vec u$, $\vec v$, $T$, $p_w$\\[1pt] at the quadrature points: $\vec\varepsilon^e$, $\vec\tau$, $\bar\epsilon^p$, $J$, the model\\[1pt]
-  the conditions, from the groups\\[1pt] the \code{physics} it was built from};
-\node[D] (frames) at (6.125,-15.6) {\textbf{frames.jld2}\\ the state after each step (\code{after} = \code{record_frames}); the video window reads it};
+  the conditions, from the groups; the \code{physics} it was built from};
+\node[fil, text width=60mm, align=left] (frames) at (11.5,-11.55) {\textbf{\code{frames.jld2}}: the state after each step (\code{after} = \code{record_frames}); the video window reads it};
 % 3 solve
-\node[M, align=center] (solve) at (10.275,-4.0) {\code{solve!(problem)}\\ each stage in order, on the one body};
-\node[M, text width=15mm, align=center] (load) at (9.35,-6.9) {\code{load!}\\ static:\\ load steps};
-\node[M, text width=15mm, align=center] (run) at (11.2,-6.9) {\code{run!}\\ in time:\\ time steps};
-\node[M] (kind) at (10.275,-11.0) {\textbf{one step}, by the unknowns\\[2pt]
-  \code{(:u,)}, \code{(:u,:T)}\\ \quad \code{relax!}, \code{step!}\\ \code{(:u,:pw)}\\ \quad consolidation\\ \code{(:T,)}\ \ \code{heat_step!}\\
-  \code{(:pw,)}\ \ \code{darcy_step!}\\ \code{(:T,:pw)}\\ \quad \code{thermo_flow_step!}};
-% 4 compute
-\node[M] (rem) at (14.425,-6.9) {\textbf{PFEM} \code{remesh!}\\ alpha shape, Delaunay, the state carried to the new mesh};
-\node[M] (dyrel) at (14.425,-11.0) {\code{dyrel!(fields)}\\ dynamic relaxation of all the fields solved, together};
-\node[M] (res) at (14.425,-13.4) {\textbf{residuals}, no matrix\\ momentum, water, heat};
-\node[M] (cons) at (14.425,-15.3) {\textbf{constitutive}\\ Hencky; von Mises, Drucker--Prager};
-\node[M] (fem) at (14.425,-16.8) {\textbf{elements}: shapes, quadrature};
-% arrows
-\draw[flow] (case) -- (stage);
-\draw[flow] ([xshift=-2mm]case.south west) ++(0,0.25) -- ++(-0.12,0) coordinate (bus) -- (bus |- disc.west) -- (disc.west);
-\draw[flow] (bus |- disc.west) -- (bus |- phys.west) -- (phys.west);
-\draw[flow] (stage) -- (prob);
-\draw[flow] (disc.east) -- (disc.east -| body.west);
-\draw[flow] ([yshift=12mm]phys.east) -- ([yshift=12mm]phys.east -| body.west);
-\draw[flow] (body) -- (prob);
+\node[M, align=center, text width=60mm] (solve) at (19.0,-1.35) {\code{solve!(problem)}: each stage in order, on the one body;\\ $U$ and the analysis pick \code{load!} or \code{run!}};
+\node[M, text width=15mm, align=center] (load) at (17.6,-3.6) {\code{load!}\\ static:\\ load steps};
+\node[M, text width=15mm, align=center] (run) at (20.4,-3.6) {\code{run!}\\ in time:\\ time steps};
+\node[M, text width=60mm] (kind) at (19.0,-8.2) {\textbf{one step}\\[1pt] static: \code{relax!}\\[1pt] in time, by $U$ (\code{time_kind}):\\[2pt]
+  \quad \code{(:u,)}, \code{(:u,:T)}: \code{step!}\\ \quad \code{(:u,:pw)}: consolidation\\ \quad \code{(:T,)}: \code{heat_step!}\\
+  \quad \code{(:pw,)}: \code{darcy_step!}\\ \quad \code{(:T,:pw)}: \code{thermo_flow_step!}\\[3pt]
+  each a dynamic relaxation of the fields solved, no matrix (Figs.~\ref{fig:step}, \ref{fig:dyrel})};
+\node[M, text width=32mm] (rem) at (23.2,-5.0) {\textbf{PFEM} \code{remesh!}\\ alpha shape, Delaunay, the state carried to the new mesh};
+% arrows: describe
+\draw[flow] (case) -- (read);
+\draw[flow] (read.south) -- ++(0,-0.65) -| (0.2,0 |- phys.west) -- (phys.west);
+\draw[flow] (0.2,0 |- stage.west) -- (stage.west);
+\draw[flow] (0.2,0 |- disc.west) -- (disc.west);
+% arrows: build
+\draw[flow] (stage.east) -- (7.9,0 |- stage.east) |- (pnew.west);
+\draw[flow] (disc.east) -- (bnew.west);
+\draw[flow] (phys.east) -- (7.9,0 |- phys.east) |- (bnew.west);
+\draw[flow] (bnew) -- (bnew |- body.north);
+\draw[flow] (14.7,0 |- body.north) |- (pnew.east);
+\draw[flow] (pnew) -- (prob);
+% arrows: solve
 \draw[call] (prob) -- (solve);
 \draw[call] (solve.south -| load) -- (load);
 \draw[call] (solve.south -| run) -- (run);
-\draw[call] (load) -- (load |- kind.north);
-\draw[call] (run) -- (run |- kind.north);
-\draw[call] (run) -- (rem) node[lab, pos=0.5, above=1mm, font=\tiny]{remesh};
-\draw[call] (kind.east |- dyrel) -- (dyrel);
-\draw[call] (dyrel) -- (res);
-\draw[call] (res) -- (cons);
-\draw[call] (cons) -- (fem);
+\coordinate (j) at (19.0,-5.0);
+\draw[semithick] (load.south) |- (j);
+\draw[semithick] (run.south) |- (j);
+\fill (j) circle (1.2pt);
+\draw[call] (j) -- (kind.north);
+\draw[call] (j) -- (rem.west);
+\node[lab, above=1pt, font=\tiny] at (20.95,-5.0) {remesh};
 \draw[flow] (kind.south) |- node[lab, pos=0.75, above]{after each step} (frames.east);
 \end{tikzpicture}
-\caption{The implementation at a glance. \textbf{1}: a case is read into plain descriptions (\code{case_stage},
-\code{case_discretization}, \code{case_physics}): the stages, each naming the fields it solves and the \code{Solver}
-that says how; the discretisation; the physics (one part per field, the couplings, the conditions as groups). \textbf{2}: the body is built from the discretisation and the physics and holds all
-that evolves; with the stages it makes the problem. \textbf{3}: \code{solve!} runs each stage, statically in load
-steps or in time steps, and each step is of the kind its unknowns call for. \textbf{4}: every step is a dynamic
-relaxation of the residuals, evaluated element by element, the constitutive update at each quadrature point.}
+\caption{The implementation at a glance. \textbf{1}: a \code{Case} is read into plain descriptions (\code{case_unknowns},
+\code{case_stage}, \code{case_discretization}, \code{case_physics}): the stages, each a \code{Stage} holding its
+\code{Unknowns} $U$ and the \code{Solver} that says how; the discretisation, a \code{Discretization}; the physics, a
+\code{Physics} (one part per field, each with its sides and \code{Group}s, and the couplings). \textbf{2}: the body, a
+\code{Body}, is built from the discretisation and the physics and holds all that evolves; with the stages it makes the
+\code{Problem}. \textbf{3}: \code{solve!} runs each stage, statically in load steps (\code{load!}) or in time steps
+(\code{run!}), picked by its unknowns and analysis (\code{get_stage_solvers}); a static step is always \code{relax!}, a
+time step of the kind its unknowns call for (\code{time_kind}); either remeshes when the mesh's smallest angle falls
+below \code{remesh_angle}. The \code{Problem}'s \code{after} is called on the initial state and after each step;
+\code{run_case} records the frames with it when \code{plot.status} is on. $S$, $D$, $P$, $B$: the stages, the
+discretisation, the physics, the body, as in the code's arguments; $U$, a stage's unknowns.}
 \label{fig:overview}
 \end{figure}
+\end{landscape}
 
 
 %----------------------------------------------------------------------------------------------------------------------

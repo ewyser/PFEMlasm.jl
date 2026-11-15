@@ -15,6 +15,7 @@ dd = length(ARGS) ≥ 2 ? parse(Float64, ARGS[2]) : 1.0
 month = 365.25 / 12 * 86400
 case = load_case(joinpath(@__DIR__, "..", "..", "..", "case", "footing", "footing_heat_case.toml"))   # the case file (audit: run from it)
 case.settings.options["mesh"]["h"] = h
+st = only(case_stages(case)); st["t_end"] = 60month; st["dt"] = Δt   # the run: 60 months in steps Δt
 B   = case_body(case)
 m   = B.mesh
 th  = thermal_points(case_continuum(case), B)                                   # top 293.15 K, right and base 268.15 K (they win at the corners)
@@ -35,7 +36,7 @@ marks = month .* [1, 3, 6, 12, 24, 60]
 snaps = Dict{Int,Vector{Float64}}()
 t0    = time()
 B.T .= T
-its   = only(solve!(Problem(B, [Stage((:T,), Solver(; analysis="quasi-static", t_end=60month, Δt))];
+its   = only(solve!(Problem(B, [Stage((:T,))];
                          after=function (B, s)
     s.step > 0 || return
     T = B.T

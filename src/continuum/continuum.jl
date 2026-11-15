@@ -4,13 +4,12 @@ export Continuum
 
 """
     Continuum(space, time, physics)
-    Continuum(space, physics)
 
 What is modelled: the `Space` (the domain, its zones and groups, in the reference configuration) and its `Time` (the
 initial state, the periods it goes through) governed by the `Physics` (the laws by part and coupling, the gravity, the
 conditions; a period may change it). Agnostic of the numerics: a `Discretization` discretizes it in space and time, a
 body is built from that (`Body(D)`), stages solve it. The three are checked against each other when the continuum is
-made. Without `time`, `Time()`: no initial state and no history.
+made. `Time()` is no initial state and no history yet (`extend!` adds to it once a body is built).
 
 # Fields
 - `space ::Space`: where.
@@ -39,9 +38,6 @@ struct Continuum
         check_time(space, time, physics)
         return new(space, time, physics)
     end
-end
-function Continuum(space::Space, physics::Physics)
-    return Continuum(space, Time(), physics)
 end
 
 # the initial state and the periods checked against the space and the physics

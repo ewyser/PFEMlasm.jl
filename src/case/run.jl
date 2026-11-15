@@ -44,7 +44,7 @@ function run_case(case::Case; kwargs...)
     frames = joinpath(folder, "frames.jld2")
     timed  = [Float64(stage_option(case, st, "t_end")) for st ∈ stages if stage_option(case, st, "analysis") != "static"]
     after  = record ? record_frames(frames; every=Float64(case_option(case, "plot.every")), t_end=isempty(timed) ? Inf : sum(timed)) : nothing
-    ctx    = (; mixed=case_option(case, "solver.formulation") == "mixed", γ, after,
+    ctx    = (; γ, after,
                remesh=(; remesh_angle=Float64(case_option(case, "mesh.remesh")), α=Float64(case_option(case, "mesh.alpha"))),
                overrides=Solver(; kwargs...))
     results = solve!(Problem(B, [case_stage(case, st, ctx) for st ∈ stages]; after))
@@ -97,22 +97,45 @@ function stage_plastic(case, st)
 end
 # the stage's time span and first (largest) step
 stage_time_span(case, st) = (Float64(stage_option(case, st, "t_end")), Float64(stage_option(case, st, "dt")))
-# a case's stage as a `Stage`: the fields the case's physics solves (`case_unknowns`), a `Solver` with the stage's
-# analysis and its options (the load steps; the span and step of a stage in time, `run!`'s strain-limited step control;
-# the formulation, the penalty and the remeshing from `ctx`), then those given to `run_case` over them (`ctx.overrides`)
+
+"""
+    case_period(case, st) -> Period
+
+A stage of the case's run as a period of its continuum's time (`Period`): a static stage an equilibrium, a
+quasi-static or dynamic one lasting `t_end` (with its inertia when dynamic, its load ramped over `ramp`); plastic as
+`material.behaviour` says, unless the stage is `elastic`. An analysis that is none of the three is read as static
+(`check_case` reports it).
+"""
+function case_period(case::Case, st::AbstractDict)
+    analysis = stage_option(case, st, "analysis")
+    plastic  = stage_plastic(case, st)
+    analysis ∈ ("quasi-static", "dynamic") || return Period(; plastic)
+    te, _ = stage_time_span(case, st)
+    return Period(; duration=te, inertia=analysis == "dynamic", plastic, ramp=Float64(stage_option(case, st, "ramp")))
+end
+
+# a stage's time discretization: its load steps (`lstps`) when static, its step `dt` in time
+function case_steps(case::Case, st::AbstractDict)
+    stage_option(case, st, "analysis") ∈ ("quasi-static", "dynamic") || return LoadSteps(Int(stage_option(case, st, "lstps")))
+    _, dt = stage_time_span(case, st)
+    return TimeSteps(dt)
+end
+
+# a case's stage as a `Stage`: the fields the case's physics solves (`case_unknowns`; a static stage the displacement
+# only, the temperature read), a `Solver` with the penalty and the remeshing from `ctx` and, for the mechanics in time,
+# `run!`'s strain-limited step control; then those given to `run_case` over them (`ctx.overrides`)
 function case_stage(case::Case, st::AbstractDict, ctx)
     U        = case_unknowns(case)
     analysis = stage_option(case, st, "analysis")
-    te, dt   = stage_time_span(case, st)
-    solved   = analysis == "static" ? (:u,) : U             # load steps solve the displacement, the temperature read
+    solved   = analysis == "static" ? (:u,) : U
     options  = if analysis == "static"
-        (; lstps=Int(stage_option(case, st, "lstps")), mixed=ctx.mixed, ctx.γ, ctx.remesh...)
+        (; ctx.γ, ctx.remesh...)
     elseif time_kind(Unknowns(solved...)) === :run
-        (; t_end=te, Δt=dt, Δt_max=dt, mixed=ctx.mixed, ctx.γ, ctx.remesh..., limit=:strain, β=0.05)
+        (; ctx.γ, ctx.remesh..., limit=:strain, β=0.05)
     else
-        (; t_end=te, Δt=dt)
+        (;)
     end
     o = ctx.overrides
-    s = with(Solver(; analysis, options...); (n => getfield(o, n) for n ∈ fieldnames(Solver) if getfield(o, n) !== nothing)...)
-    return Stage(solved, s; plastic=stage_plastic(case, st), ramp=Float64(stage_option(case, st, "ramp")))
+    s = with(Solver(; options...); (n => getfield(o, n) for n ∈ fieldnames(Solver) if getfield(o, n) !== nothing)...)
+    return Stage(solved, s)
 end

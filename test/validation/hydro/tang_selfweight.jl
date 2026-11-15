@@ -17,7 +17,9 @@ mech = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=(1 - n0)
 hyd  = Hydraulic(; n=n0, deforming=true, k, Kw=2.2e9, ρw,           # drained: the top and the right
                  groups=[GroupCondition("top", "drained"), GroupCondition("right", "drained")])
 space = Space(; groups=[Group("top", Block([-1e3, 2.0], [1e3, 2.0])), Group("right", Block([2.0, -1e3], [2.0, 1e3]))])
-B    = Body(mesh, Continuum(space, Physics(; G=9.81, mechanics=mech, hydraulic=hyd)))
+C    = Continuum(space, Time(; periods=[Period(; duration=0.5, inertia=mode == "dynamic", ramp=0.1)]),
+                 Physics(; G=9.81, mechanics=mech, hydraulic=hyd))
+B    = Body(Discretization(C, mesh; steps=[TimeSteps(Δt)]))
 X    = copy(B.mesh.x)
 i1, i2 = nearest_vertex(B.mesh, (1.0, 0.0)), nearest_vertex(B.mesh, (1.0, 1.0))
 out  = [0.0 0.0 0.0]
@@ -42,7 +44,7 @@ after = (B, s) -> s.step > 0 && begin
     s.step % 10 == 0 && (println("t $(round(s.t, digits=3)) P1 $(round(B.pw[i1] / 1e3, sigdigits=4)) kPa P2 $(round(B.pw[i2] / 1e3, sigdigits=4)) kPa, max|u| $(round(maximum(norm.(B.u)), sigdigits=3)) m, $(round(time() - t0)) s"); flush(stdout))
     writedlm(joinpath(@__DIR__, "out", "selfweight_$(mode)_dt$(Δt).csv"), out, ',')
 end
-stage = Stage((:u, :pw), Solver(; analysis=mode == "dynamic" ? "dynamic" : "quasi-static", t_end=0.5, Δt); ramp=0.1)
+stage = Stage((:u, :pw))
 its = only(solve!(Problem(B, [stage]; after))).iterations
 println("selfweight $mode Δt = $Δt: $(length(its)) steps, $(round(time() - t0)) s, mean DR its $(round(Int, sum(its) / length(its))); ",
         "max |u| $(round(maximum(norm.(B.u)), sigdigits=3)) m")

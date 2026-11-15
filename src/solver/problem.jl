@@ -1,22 +1,23 @@
-export Problem, solve!
+export Problem, solve!, extend!
 
 """
     Problem(body, stages; after=nothing)
 
-What is solved and how: a body (the continuum it discretizes, and its state) and the stages it goes
-through, each with the fields it solves and its solver. `solve!(problem)` runs them in order on the body, time carried
-from one stage in time to the next; `after(B, (; step, t, …))` is called on the initial state and after each step
-(`record_frames`).
+What is solved and how: a body (the continuum it discretizes in space and time, and its state) and the stages that
+solve the periods of its continuum's time it has not yet gone through, one stage per period, in order (the fields each
+solves, its solver). `solve!(problem)` runs them on the body, from the state it stands in, time running on across the
+periods with a duration; `after(B, (; step, t, …))` is called on the initial state and after each step
+(`record_frames`). To go on from there, `extend!` the body's history and make another problem.
 
 # Fields
-- `body ::Body`: the body, a discretized continuum (`Body(D)`, or `Body(mesh, C)` on a given mesh).
-- `stages ::Vector{Stage}`: the stages, in order.
+- `body ::Body`: the body, a discretized continuum (`Body(D)`).
+- `stages ::Vector{Stage}`: the stages, one per period left.
 - `after`: what is called after each step, or `nothing`.
 
 # Throws
-- `ArgumentError`: a stage solving a field the physics in force has no part for (the body's, or the last stage's
-  `physics` given), a stage's physics adding or removing the mechanics, or a combination of fields and analysis no
-  driver solves (`get_stage_solvers`).
+- `ArgumentError`: a body not built from a `Discretization`; not one stage per period left; a stage solving a field the
+  physics in force has no part for (the body's, or the last period's `physics` given), or a combination of fields and
+  period (equilibrium, quasi-static, dynamic) no driver solves (`get_stage_solvers`).
 """
 struct Problem{B<:Body}
     body   ::B
@@ -24,34 +25,68 @@ struct Problem{B<:Body}
     after  ::Any
 end
 function Problem(body::Body, stages; after=nothing)
-    C = body.continuum
-    C isa Continuum || throw(ArgumentError("Problem: the body has no continuum (build it with Body(D), Body(mesh, C::Continuum))"))
-    P = C.physics
-    for (k, st) ∈ enumerate(stages)
-        if st.physics !== nothing                           # the physics in force from this stage on
-            st.physics isa Physics || throw(ArgumentError("Problem: stage $k's physics is not a Physics"))
-            (st.physics.mechanics === nothing) == (P.mechanics === nothing) ||
-                throw(ArgumentError("Problem: stage $k's physics adds or removes the mechanics the body was built from"))
-            Continuum(C.space, st.physics)                    # checked against the body's space
-            P = st.physics
-        end
+    D = body.discretization
+    D isa Discretization || throw(ArgumentError("Problem: the body has no discretization (build it with Body(D))"))
+    left = periods_left(body)
+    length(stages) == length(left) ||
+        throw(ArgumentError("Problem: $(length(stages)) stage(s) for the $(length(left)) period(s) the body has not solved"))
+    P = body.continuum.physics
+    for (k, (p, st)) ∈ enumerate(zip(left, stages))
+        p.physics === nothing || (P = p.physics)             # the physics in force from this period on
         parts = Dict(:u => P.mechanics, :T => P.thermal, :pw => P.hydraulic)
         for n ∈ st.unknowns.names
             parts[n] === nothing && throw(ArgumentError("Problem: stage $k solves $n, but the physics has no part for it"))
         end
-        haskey(get_stage_solvers(), (st.unknowns.names, st.solver.analysis)) ||
-            throw(ArgumentError("Problem: stage $k, a $(st.solver.analysis) analysis of a $(physics_name(st.unknowns.names)) problem: not yet"))
+        haskey(get_stage_solvers(), (st.unknowns.names, period_analysis(p))) ||
+            throw(ArgumentError("Problem: stage $k, a $(period_analysis(p)) analysis of a $(physics_name(st.unknowns.names)) problem: not yet"))
     end
     return Problem(body, collect(Stage, stages), after)
+end
+
+# the periods of the body's continuum's time it has not yet gone through, and their steps
+function periods_left(B::Body)
+    return B.discretization.continuum.time.periods[B.solved + 1:end]
+end
+
+"""
+    extend!(B, periods; steps=nothing) -> B
+
+The body's history extended: `periods` appended to its continuum's time and their time discretization (`steps`, one
+`TimeSteps` or `LoadSteps` per period, as `Discretization`'s) to its discretization, checked as when they are made. The
+next `Problem` on `B` solves them, from the state the body stands in and the time it has reached (`B.t`). The initial
+state is the body's own: `Initial` is not applied again.
+
+# Throws
+- `ArgumentError`: a body not built from a `Discretization`; the periods or steps refused (`Continuum`,
+  `Discretization`).
+
+# Examples
+```julia
+solve!(Problem(B, [Stage((:u, :pw))]))                                   # its periods so far
+extend!(B, [Period(; duration=1.0, load=LoadHistory([0.0], [0.0]))]; steps=[TimeSteps(1.0)])
+solve!(Problem(B, [Stage((:u, :pw))]))                                   # the one added
+```
+"""
+function extend!(B::Body, periods; steps=nothing)
+    D = B.discretization
+    D isa Discretization || throw(ArgumentError("extend!: the body has no discretization (build it with Body(D))"))
+    C    = D.continuum
+    more = collect(Period, periods)
+    new  = time_steps(Time(; periods=more), steps)
+    time = Time(C.time.initial, [C.time.periods; more])
+    C1   = Continuum(C.space, time, C.physics)
+    B.discretization = Discretization(C1, D.element, D.elements, D.min_angle, D.mixed, [D.steps; new], D.mesh, D.spacing)
+    B.continuum = Continuum(C.space, time, B.continuum.physics)
+    return B
 end
 
 """
     get_stage_solvers() -> Dict
 
-What solves a stage, by the fields it solves (`Unknowns`' names) and its solver's analysis: `load!` (static, load
-steps) or `run!` (in time; the kind of step from the fields, `time_kind`). A pair not listed cannot run yet: the
-thermo-hydro-mechanical coupling, load steps with pore water, a static stage of heat or flow alone (no time, nothing
-evolves).
+What solves a stage, by the fields it solves (`Unknowns`' names) and its period's analysis (`period_analysis`):
+`load!` (static, an equilibrium in load steps) or `run!` (in time; the kind of step from the fields, `time_kind`). A
+pair not listed cannot run yet: the thermo-hydro-mechanical coupling, load steps with pore water, an equilibrium of
+heat or flow alone (no time, nothing evolves).
 """
 function get_stage_solvers()
     M, MT, T, MH, H, TH = (:u,), (:u, :T), (:T,), (:u, :pw), (:pw,), (:T, :pw)
@@ -79,28 +114,30 @@ end
 """
     solve!(problem) -> Vector{Any}
 
-Each stage of `problem` in order on its body (`get_stage_solvers`: `load!` or `run!`), from the state the previous one
-left, time running on across the stages in time (`run!`'s `t0`; each stage's steps, ramp and load on its own time);
-each stage's result (`load!`'s DR iterations per load step, `run!`'s time series).
+Each period the body has not yet gone through, in order, by its stage (`get_stage_solvers`: `load!` for an
+equilibrium, `run!` for a period in time), on its time or load steps (the body's discretization's), from the state the
+previous one left: the physics in force set first when the period gives one, time running on across the periods in time
+from the time the body has reached (`run!`'s `t0`; each period's steps, ramp and load on its own time). Each period
+solved is counted on the body (`B.solved`, `B.t`). Each stage's result (`load!`'s DR iterations per load step,
+`run!`'s time series).
 """
 function solve!(P::Problem)
-    B, results, t = P.body, Any[], 0.0
-    for (k, st) ∈ enumerate(P.stages)
-        @info "solve!: stage $k of $(length(P.stages)), $(st.solver.analysis) ($(physics_name(st.unknowns.names)))"
-        st.physics === nothing || (B.continuum = Continuum(B.continuum.space, B.continuum.time, st.physics))   # the physics in force from now on
-        driver = get_stage_solvers()[(st.unknowns.names, st.solver.analysis)]
+    B, results = P.body, Any[]
+    D    = B.discretization
+    left = periods_left(B)
+    for (k, (p, st)) ∈ enumerate(zip(left, P.stages))
+        j = B.solved + 1
+        @info "solve!: period $j of $(length(D.steps)), $(period_analysis(p)) ($(physics_name(st.unknowns.names)))"
+        p.physics === nothing || (B.continuum = Continuum(B.continuum.space, B.continuum.time, p.physics))   # in force from now on
+        ps     = PeriodStage(st.unknowns, st.solver, p, D.steps[j], D.mixed)
+        driver = get_stage_solvers()[(st.unknowns.names, period_analysis(p))]
         if driver === load!
-            push!(results, load!(B, st; after=P.after))
+            push!(results, load!(B, ps; after=P.after))
         else
-            push!(results, run!(B, st; t0=t, after=P.after))
-            t += stage_span(st)
+            push!(results, run!(B, ps; t0=B.t, after=P.after))
+            B.t += p.duration
         end
+        B.solved = j
     end
     return results
-end
-
-# a stage's duration (its solver's `t_end`)
-function stage_span(st::Stage)
-    st.solver.t_end === nothing && throw(ArgumentError("a stage in time needs its duration, the solver's t_end"))
-    return Float64(st.solver.t_end)
 end

@@ -49,7 +49,7 @@
             if is_straight(el) && nodes_per_element(el) > 3             # nodes back on the straight edges
                 @test all(B.mesh.x[B.mesh.e2n[4, e]] ≈ (B.mesh.x[B.mesh.e2n[1, e]] + B.mesh.x[B.mesh.e2n[2, e]]) / 2 for e ∈ axes(B.mesh.e2n, 2))
             end
-            has_pressure(el) || @test_throws ArgumentError P.relax!(B, SVector(0.0, -10.0); solver=Solver(; mixed=true))
+            has_pressure(el) || @test_throws ArgumentError P.relax!(B, SVector(0.0, -10.0); mixed=true)
         end
         test_figure("elements_column", "Self-weight column (1 × 8 m, 8 × 2 triangles), each element: σzz at the quadrature points " *
                                        "against −ρ₀g(H − Z). T3 is constant per element (tolerance 6 %), the others within 2e-5.") do
@@ -150,7 +150,7 @@
     @testset "a discretization of a continuum, as data: Body(D) as a case builds it" begin
         sp  = Space(; L=[4.0, 2.0], zones=[Zone("soil", Block([0, 0], [4, 2])), Zone("core", Block([1, 0.5], [2, 1.5]))])
         Pm  = Physics(; mechanics=Mechanics(; model=vm, ρ=Dict("soil" => 1800.0, "core" => 2400.0)))
-        C   = Continuum(sp, Pm)
+        C   = Continuum(sp, Time(), Pm)
         @test_throws ArgumentError Discretization(C)                              # neither elements nor h
         @test_throws ArgumentError Discretization(C; elements=10, h=0.5)          # both
         @test_throws ArgumentError Discretization(C; elements=Dict("soil" => 10)) # a zone without

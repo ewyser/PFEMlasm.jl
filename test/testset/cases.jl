@@ -128,7 +128,7 @@
             B   = case_body(c)
             geo = FiniteElements(B.mesh)
             Z, V = vec(getindex.(geo.xq, 2)), vec(geo.dΩ)
-            solve_stage!(B, (:u,), "static"; lstps=Int(stage_option(c, only(case_stages(c)), "lstps")))   # G: the case's
+            solve!(Problem(B, [Stage((:u,))]))                                  # the case's one period: G, its load steps
             σzz = [get_tensor(B.τ[i], Val(2))[2, 2] / B.J[i] for i ∈ eachindex(B.τ)]
             ρg, l0 = case_option(c, "G") * 80.0, c.layout.L[2]
             return B, sum(abs.(σzz .+ ρg .* (l0 .- Z)) .* V) / (ρg * l0 * prod(c.layout.L))
@@ -141,6 +141,7 @@
         dz = load_case(joinpath(cases, "duretz", "duretz_case.toml"))
         @test dz.settings.groups == Dict(n => "displacement" for n ∈ ("left", "right", "bottom", "top"))
         dz.settings.zones["matrix"]["mesh.elements"], dz.settings.zones["inclusion"]["mesh.elements"] = 400.0, 40.0
+        merge!(only(dz.settings.run["stage"]), Dict("lstps" => 2, "elastic" => true))   # its period: elastic, two load steps
         Bd = case_body(dz)
         Lx, Lz = dz.layout.L
         U, xd = node_shift(Bd), Bd.mesh.x
@@ -149,7 +150,7 @@
         @test all(n -> side(xd[n])[4] ? Bd.fixed[n][2] && U[n][2] == 1.75 : true, eachindex(xd))
         @test all(n -> any(side(xd[n])) || Bd.fixed[n] == SVector(false, false), eachindex(xd))
         @test all(n -> side(xd[n])[1] && !side(xd[n])[3] && !side(xd[n])[4] ? !Bd.fixed[n][2] : true, eachindex(xd))   # free slip
-        solve_stage!(Bd, (:u,), "static"; lstps=2)                 # G = 0: the case's
+        solve!(Problem(Bd, [Stage((:u,))]))                         # G = 0: the case's
         @test all(n -> side(xd[n] - Bd.u[n])[2] ? isapprox(Bd.u[n][1], -3.5; atol=1e-9) : true, 1:Bd.mesh.nv)
         far = [i for i ∈ CartesianIndices(Bd.τ) if norm(FiniteElements(Bd.mesh).xq[i] - SVector(Lx / 2, Lz / 2)) > 1500]
         Gd  = Bd.cmp[first(far)].Gc
@@ -160,13 +161,14 @@
         cb = load_case(joinpath(cases, "cantilever", "cantilever_case.toml"))
         cb.settings.zones["beam"]["mesh.elements"] = 80.0
         cb.settings.group_values["tip"]["fz"] = -1.0e3
+        merge!(only(cb.settings.run["stage"]), Dict("lstps" => 1, "elastic" => true))   # its period: elastic, one load step
         Bc = case_body(cb)
         xc, Fc = Bc.mesh.x, node_force(Bc)
         @test sum(Fc) ≈ SVector(0.0, -1.0e3) && all(n -> iszero(Fc[n]) || (xc[n][1] ≈ 10.0 && !any(Bc.fixed[n])), eachindex(xc))
         @test all(n -> xc[n][1] < 1e-9 ? Bc.fixed[n][1] && Bc.fixed[n][2] == (xc[n] == SVector(0.0, 10.5)) : !any(Bc.fixed[n]), eachindex(xc))
         tipc  = argmin([norm(x - SVector(10.0, 10.5)) for x ∈ xc])  # before the load: the mesh moves with it
         steps = Float64[]
-        solve_stage!(Bc, (:u,), "static"; lstps=1, after=(B, s) -> push!(steps, s.load))   # G = 0: the case's
+        solve!(Problem(Bc, [Stage((:u,))]; after=(B, s) -> push!(steps, s.load)))   # G = 0: the case's
         Ec, νc = 12.0e6 / (1 - 0.2^2), 0.2 / (1 - 0.2)                 # plane strain: E/(1−ν²), ν/(1−ν)
         δ = 1.0e3 * 10.0^3 / (3Ec / 12) + 1.0e3 * 10.0 / (5 / 6 * Ec / (2(1 + νc)))
         @test steps == [0.0, 1.0] && isapprox(-Bc.u[tipc][2], δ; rtol=0.03)
@@ -205,6 +207,7 @@
         # the elastic §4.3 block: its top centre particle fixed (a click), a roller along its free face (a box: nodes on a
         # vertical line, so x held) and a roller along part of its top (nodes on a horizontal line, so z held)
         c  = block_case(; h=1.0, plastic=false)
+        only(c.settings.run["stage"])["lstps"] = 2                  # its period in two load steps
         l, s = c.layout, c.settings
         withgroups(groups, kinds) = Case(Layout(; L=l.L, nel=l.nel, ni=l.ni, zones=l.zones, groups),
                                          Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides, options=s.options, run=s.run, groups=kinds))
@@ -218,7 +221,7 @@
         @test pv[it] == SVector(true, true) && pv[is] == SVector(false, true) && length(wall) ≥ 4
         @test all(k -> pv[k] == SVector(true, false), wall)
         n0 = count(any, pv)
-        solve_stage!(B, (:u,), "static"; lstps=2)
+        solve!(Problem(B, [Stage((:u,))]))
         @test B.u[it] == zero(B.u[it]) && B.u[ic][1] == 0 && B.u[ic][2] < 0 && B.u[is][2] == 0   # held; the rollers slide
         remesh!(B; smooth=0.2)                                                     # the pins follow the particles
         xs = B.mesh.x[1:B.mesh.nv]

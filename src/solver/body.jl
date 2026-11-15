@@ -40,17 +40,19 @@ load steps (updated Lagrangian: each step's configuration is the reference of th
   (saturated hydro-mechanics, a consolidation); zero for a dry body. The particles keep it through a remesh.
 - `T ::Vector{T2}`: the temperature [K] at each vertex (particle), linear in each element (`thermal.jl`); it changes
   only in a stage solving it (`Stage((:u, :T), …)`, `Stage((:T,), …)`). The particles keep it through a remesh.
-- `continuum`: what the body discretizes (`Continuum`, `Body(D)` or `Body(mesh, C)`), which the stages read (the
+- `continuum`: what the body discretizes (`Continuum`, `Body(D)`; the physics in force, a period may change it), which the stages read (the
   thermal and hydraulic parts, the gravity, the space); `nothing` for a body built from its model and density alone,
   which a `Problem` refuses.
 - `discretization`: the `Discretization` it was built from (`Body(D)`), whose time steps the stages take; `nothing`
   otherwise.
+- `solved ::Int`: how many periods of its continuum's time it has gone through (`solve!`; `extend!` adds periods).
+- `t ::Float64`: the time it has reached [s] (the periods solved' durations).
 
 Mutable: a remesh (`remesh!`) replaces the mesh and the quadrature-point arrays. `T2` is the float type, `M` the mesh's
 type, `ST` the strain's, `CM` the constitutive model's, `EL` the elastic law's, `FX` the fixity's (`Sides`).
 
 # Constructors
-- `Body(D::Discretization)`, `Body(mesh, C::Continuum; spacing=nothing)`: from a continuum (`evaluate.jl`), what a
+- `Body(D::Discretization)`: from a discretized continuum (`evaluate.jl`; `Discretization(C, mesh)` on a given mesh), what a
   `Problem` takes.
 - `Body(mesh, model, ρ₀; law=HenckySolid(), fixed=Sides(), spacing=nothing, groups=nothing)`: what the first builds
   through; `model` and `ρ₀` are one value, or one per quadrature point (`NQ × elements` matrices; data, no functions);
@@ -81,6 +83,8 @@ mutable struct Body{T2,M,ST,CM,EL,FX}
     T      ::Vector{T2}
     continuum ::Any
     discretization ::Any
+    solved ::Int
+    t      ::Float64
 end
 
 function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed::Sides=Sides(), spacing=nothing,
@@ -111,7 +115,7 @@ function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed::Sides=S
                                                                                  zeros(SVector{2,T2}, length(mesh.x)), fixed,
                                                                                  isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing),
                                                                                  mb, hd, sh, fg, tr, zeros(T2, mesh.nv), zeros(T2, mesh.nv),
-                                                                                 nothing, nothing)
+                                                                                 nothing, nothing, 0, 0.0)
 end
 
 """

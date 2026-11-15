@@ -16,8 +16,8 @@ mk(nx) = TriMesh(rectangle_triangles((L, H), (nx, 1))...; element=T3Element())
 m  = mk(40)
 ends = Space(; groups=[Group("left", Block([0.0, -1e3], [0.0, 1e3])), Group("right", Block([L, -1e3], [L, 1e3]))])
 th = Thermal(; n, Cs, κs, groups=[GroupCondition("left", "temperature"; T=1.0)])
-Ba = Body(m, Continuum(ends, Physics(; G=0.0, thermal=th)))                     # rigid, a horizontal strip
-Bb = Body(m, Continuum(ends, Physics(; G=0.0, thermal=th, hydraulic=Hydraulic(; n, k=K, Kw=1e8))))
+Ba = mesh_body(m, Continuum(ends, Time(), Physics(; G=0.0, thermal=th)))                     # rigid, a horizontal strip
+Bb = mesh_body(m, Continuum(ends, Time(), Physics(; G=0.0, thermal=th, hydraulic=Hydraulic(; n, k=K, Kw=1e8))))
 solve_stage!(Ba, (:T,), "quasi-static"; t_end=2e4, Δt=1e3)
 solve_stage!(Bb, (:T, :pw), "quasi-static"; t_end=2e4, Δt=1e3)
 Ta, Tb = Ba.T, Bb.T
@@ -42,7 +42,7 @@ for (nx, nt) ∈ ((400, 50), (400, 100), (400, 200), (400, 400))
     m  = mk(nx)
     th = Thermal(; n, Cs, κs, cl=4200.0, groups=[GroupCondition("left", "temperature"; T=1.0)])
     hy = Hydraulic(; n, k=K, Kw=1e8, groups=[GroupCondition("right", "drained"), GroupCondition("left", "pressure"; p=p1)])
-    B  = Body(m, Continuum(ends, Physics(; G=0.0, thermal=th, hydraulic=hy)))
+    B  = mesh_body(m, Continuum(ends, Time(), Physics(; G=0.0, thermal=th, hydraulic=hy)))
     its = solve_stage!(B, (:T, :pw), "quasi-static"; t_end=tend, Δt=tend / nt).iterations
     T, pw = B.T, B.pw
     x = getindex.(m.x[1:m.nv], 1)

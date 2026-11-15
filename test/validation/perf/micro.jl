@@ -89,7 +89,7 @@ end
 # dyrel!/solve!: a concrete Relaxing from a real solve (types as built)
 ty_solve = (typeof(Δu), typeof(B), typeof(S))
 ls = warn_lines(PF.solve!, ty_solve); println("-- solve!: $(length(ls)) lines with Any/Union"); foreach(l -> println("     ", first(l, 160)), first(ls, 12))
-st = PF.Stage((:u,), PF.Solver(; analysis="static"); plastic=true)
+st = PF.Stage((:u,))
 ls = warn_lines(PF.relax!, (typeof(B), typeof(g))); println("-- relax! (kw-less sig): $(length(ls)) lines with Any/Union")
 println("   (relax!'s keyword body: see Body type; Solver fields are untyped `Any`: struct Solver has no field types)")
 println("Solver fieldtypes all Any: ", all(==(Any), fieldtypes(PF.Solver)))

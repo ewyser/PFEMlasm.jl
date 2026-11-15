@@ -20,19 +20,18 @@ file  = joinpath(d, "out", "th2_maps_h$(h).csv")
 if isfile(file)
     F = readdlm(file, ',')
 else
-    Pt = Continuum(Space(; groups=[Group("left", Block([0.0, -1e3], [0.0, 1e3]))]),
+    Pt = Continuum(Space(; groups=[Group("left", Block([0.0, -1e3], [0.0, 1e3]))]), Time(; periods=[Period(; duration=maximum(times))]),
                    Physics(; thermal=Thermal(; n=0.37, Cs=2650 * 835.0, κs=9.0, ρl=1000.0, cl=4182.0, κl=0.6, ρc=920.0, cc=2060.0, κc=2.14,
                              sfcc=ExponentialSFCC(; Sres=0.05, Tf=273.15, M=0.5), groups=[GroupCondition("left", "temperature"; T=278.15)])))
     th = thermal_points(Pt, m)
-    B  = Body(m, Pt)                                                 # rigid: no mechanics
+    B  = Body(Discretization(Pt, m; steps=[TimeSteps(Δt)]))          # rigid: no mechanics
     inside(x) = all(lo .- 1e-9 .≤ x .≤ hi .+ 1e-9)
     onedge(x) = inside(x) && !all(lo .+ 1e-9 .< x .< hi .- 1e-9)
     Te = mean_enthalpy_temperature(th, 0.37, 2650 * 835.0, [268.15, 278.15])
     T  = [onedge(x) ? Te : inside(x) ? 268.15 : 278.15 for x ∈ m.x[1:m.nv]]
     F  = hcat(getindex.(m.x[1:m.nv], 1), getindex.(m.x[1:m.nv], 2), T)
     B.T .= T
-    stage = Stage((:T,), Solver(; analysis="quasi-static", t_end=maximum(times), Δt))
-    solve!(Problem(B, [stage]; after=(B, s) -> s.step > 0 && any(abs.(s.t .- times[2:end]) .< Δt / 2) && (global F = hcat(F, B.T))))
+    solve!(Problem(B, [Stage((:T,))]; after=(B, s) -> s.step > 0 && any(abs.(s.t .- times[2:end]) .< Δt / 2) && (global F = hcat(F, B.T))))
     writedlm(file, F, ',')
 end
 x, z = F[:, 1], F[:, 2]

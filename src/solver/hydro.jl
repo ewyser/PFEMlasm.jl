@@ -154,7 +154,7 @@ mutable struct DarcyStep{BD,ST,D,G,T2}
     g     ::SVector{2,T2}
     tol   ::T2
 end
-function time_step(::Val{:darcy}, B::Body{T2}, st::Stage, o) where {T2}
+function time_step(::Val{:darcy}, B::Body{T2}, st::PeriodStage, o) where {T2}
     C = B.continuum
     P = C.physics
     d = hydraulic_points(C, B)
@@ -163,8 +163,8 @@ function time_step(::Val{:darcy}, B::Body{T2}, st::Stage, o) where {T2}
 end
 function advance!(k::DarcyStep{<:Body{T2}}, t, dt, cap, admissible, λv) where {T2}
     B, st = k.body, k.stage
-    if water_varies(B.continuum.physics, st)                           # its held values at the step's end
-        k.d = hydraulic_points(B.continuum, B; f=water_factor(st, t + dt))
+    if water_varies(B.continuum.physics, st.period)                           # its held values at the step's end
+        k.d = hydraulic_points(B.continuum, B; f=water_factor(st.period, t + dt))
         hold!(B.pw, k.d.drained, k.d.held)
     end
     it = darcy_step!(B.pw, B.mesh, k.geo, k.d, dt, k.g; tol=k.tol, itmax=cap)
@@ -375,10 +375,10 @@ S, p)`): within each Powell–Hestenes iteration the displacement and the pore p
 the skeleton's volume change written through its volumetric law at the augmented pressure `p*`, `hydro_residual!`, so
 that both see the same pressure), then the total pressure updated, until the element continuity residual
 `max|Π(pₜ − π)/K| < tol_c`. The load: the physics' gravity `G` and the groups' forces
-(`node_force`, at the stage's start), ramped linearly over the stage's `ramp` seconds (0: in the first step,
+(`node_force`, at the period's start), ramped linearly over the period's `ramp` seconds (0: in the first step,
 Terzaghi's step load), then held; the forces scaled instead by the stage's `load` if it has one (a `LoadHistory`: a
 cyclic load), gravity still ramped (Tang et al.'s cyclic test: gravity over 0.1 s, then the cyclic load). Dynamic
-(the stage's analysis), the mixture's
+(the period's inertia), the mixture's
 inertia (u–p: the fluid's relative acceleration neglected, Zienkiewicz's low-frequency form): each step is one of the
 θ-scheme's (`Dynamic`, as the mechanics'), its internal force at the start the total one (with `B.pw`), `B.v` updated as
 `relax!` does; the fluid's mass balance stays backward Euler. `θ = 0.6`, not `run!`'s ½: with ½ the trapezoidal
@@ -388,7 +388,7 @@ momentum and the backward-Euler fluid balance grew a step-to-step oscillation (L
 `retention` is not `Saturated` (`retention.jl`): Bishop's stress `σ' − Sw pw I` (the total pressure's pore part
 `Sw pw`), the fluid's storage `n ΔSw`, its conductivity `k kr(Sw)` and the skeleton's volume change weighted by `Sw`
 (Liu et al. 2024, Eq 11; Yamaguchi et al. 2023, Eq 4); the mixture's density follows the water gained (`gain_water!`).
-With the stage `plastic`, the return map on
+With the period `plastic`, the return map on
 the effective stress (`residual!`): Popov et al.'s trial-pressure scheme makes the total pressure `mixed.π` the trial
 one, so the fluid's volume change `−[(P − Pₙ) − (pf − pfₙ)]/K` includes the plastic part (their Eq 31). A step that does not converge (an element inverted,
 `itmax` iterations) is an error (until 2026-11-13 it was accepted after a warning). Its iterations are the DR
@@ -396,7 +396,7 @@ iterations summed over its Powell–Hestenes iterations.
 
 # Fields
 - `body ::BD`, `stage ::ST`: the body and its stage.
-- `dynamic ::Bool`: with the mixture's inertia (the stage's analysis).
+- `dynamic ::Bool`: with the mixture's inertia (the period's `inertia`).
 - `θ₁`, `θ₂`, `γ`, `tol`, `tol_c`, `outer_max`: the options read (`γ` `nothing`: `hydro_penalty`).
 - `F ::Vector{SVector{2,T2}}`: the groups' forces at full value, at the stage's start (`node_force`).
 
@@ -409,21 +409,21 @@ struct ConsolidationStep{BD,ST,O,T2}
     o       ::O
     F       ::Vector{SVector{2,T2}}
 end
-function time_step(::Val{:consolidate}, B::Body{T2}, st::Stage, o) where {T2}
+function time_step(::Val{:consolidate}, B::Body{T2}, st::PeriodStage, o) where {T2}
     has_pressure(B.mesh.element) ||
         throw(ArgumentError("run!: a consolidation's total pressure needs a mixed element (T7Element, T7StraightElement), not $(B.mesh.element)"))
     o = (; o.θ₁, o.θ₂, o.γ, o.tol, o.tol_c, o.outer_max)
-    return ConsolidationStep(B, st, st.solver.analysis == "dynamic", o, node_force(B))
+    return ConsolidationStep(B, st, st.period.inertia, o, node_force(B))
 end
 function advance!(k::ConsolidationStep{<:Body{T2}}, t, dt, cap, admissible, λv) where {T2}
     B, st, dynamic, F = k.body, k.stage, k.dynamic, k.F
     C = B.continuum
     P = C.physics
     θ₁, θ₂, γ, tol, tol_c, outer_max = k.o.θ₁, k.o.θ₂, k.o.γ, k.o.tol, k.o.tol_c, k.o.outer_max
-    d    = hydraulic_points(C, B; f=water_factor(st, t + dt))
+    d    = hydraulic_points(C, B; f=water_factor(st.period, t + dt))
     γm   = γ === nothing ? hydro_penalty(B, d, dynamic) : T2(γ)
-    g    = SVector(zero(T2), -T2(P.G) * ramp_factor(st, t + dt))
-    f    = load_factor(st, t + dt)
+    g    = SVector(zero(T2), -T2(P.G) * ramp_factor(st.period, t + dt))
+    f    = load_factor(st.period, t + dt)
     dyn  = nothing
     if dynamic                                               # the step's start: velocities, the total internal force
         fₙ  = zeros(SVector{2,T2}, length(B.mesh.x))
@@ -432,8 +432,8 @@ function advance!(k::ConsolidationStep{<:Body{T2}}, t, dt, cap, admissible, λv)
         dyn = Dynamic{T2}(dt, T2(θ₁), T2(θ₂), copy(B.v), fₙ)
     end
     λs   = power_start(SVector{2,T2}, length(B.mesh.x))       # the power iteration's start, kept over the step
-    it, ok, outer = relax!(B, g; solver=Solver(; mixed=true, γ=γm, tol_c, outer_max, tol, itmax=cap), dynamic=dyn,
-                           force=f .* F, plastic=st.plastic, Δt=dt, fluid=d, λstart=λs,
-                           guess=dynamic ? nothing : held_increment(B, st, t, dt))
+    it, ok, outer = relax!(B, g; mixed=true, solver=Solver(; γ=γm, tol_c, outer_max, tol, itmax=cap), dynamic=dyn,
+                           force=f .* F, plastic=st.period.plastic, Δt=dt, fluid=d, λstart=λs,
+                           guess=dynamic ? nothing : held_increment(B, st.period, t, dt))
     return it, ok, "relax $it, PH $outer"
 end

@@ -51,7 +51,7 @@ else
         s.step % 100 == 0 && println("t = $(s.t) s: T_A = $(round(hist[end, 2], digits=3)) K, Q/∇h = $(round(hist[end, 3], sigdigits=3)) m²/s, $(round(time() - t0, digits=1)) s")
     end
 end
-stage = Stage(k == 1 ? (:T,) : (:T, :pw), Solver(; analysis="quasi-static", t_end, Δt))   # Ω: the case's
+stage = Stage(k == 1 ? (:T,) : (:T, :pw))   # the run (t_end, Δt) and Ω: the case's
 its   = only(solve!(Problem(B, [stage]; after))).iterations
 hist[2:end, 5] .= its
 println("TH3 Case $k: $(m.nv) vertices; DR iterations per step: mean $(round(Int, sum(its) / length(its))), max $(maximum(its)); $(round(time() - t0, digits=1)) s")

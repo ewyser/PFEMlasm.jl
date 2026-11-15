@@ -18,11 +18,12 @@ for (name, el) ∈ pairs(get_elements())
     err, sxx, its, wall = Float64[], Float64[], Int[], Float64[]
     for nz ∈ nzs
         xv, tri = rectangle_triangles((W, l0), (1, nz))
-        B   = Body(TriMesh(xv, tri; element=el), Continuum(Space(; L=[W, Inf]), Physics(; G=g, mechanics=Mechanics(; model, ρ=ρ0, sides=roll))))
+        C   = Continuum(Space(; L=[W, Inf]), Time(; periods=[Period()]), Physics(; G=g, mechanics=Mechanics(; model, ρ=ρ0, sides=roll)))
+        B   = Body(Discretization(C, TriMesh(xv, tri; element=el); steps=[LoadSteps(50)]))   # one equilibrium, 50 load steps
         geo = P.FiniteElements(B.mesh)
         Z   = getindex.(geo.xq, 2)                                 # the points' initial height
         V   = copy(geo.dΩ)                                         # and initial volume
-        t   = @elapsed it = only(solve!(Problem(B, [Stage((:u,), Solver(; analysis="static", lstps=50))])))
+        t   = @elapsed it = only(solve!(Problem(B, [Stage((:u,))])))
         σ   = [get_tensor(B.τ[i], Val(2)) / B.J[i] for i ∈ CartesianIndices(B.τ)]
         e   = sum(abs(σ[i][2, 2] + ρ0 * g * (l0 - Z[i])) * V[i] for i ∈ eachindex(σ)) / (ρ0 * g * l0 * W * l0)
         push!(err, e); push!(sxx, maximum(s -> abs(s[1, 1]), σ) / (ρ0 * g * l0)); push!(its, sum(it)); push!(wall, t)

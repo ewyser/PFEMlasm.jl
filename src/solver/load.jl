@@ -3,10 +3,11 @@
 """
     load!(B, stage; after=nothing) -> Vector{Int}
 
-A static stage (`solve!` calls it for `analysis = "static"`): the options (`lstps`, `split`, `stall`, `itmax`,
-`diverge`, `soften`, `remesh_angle`, `α`, `smooth`, `verbose`, `progress`, and the step's) are the stage's
-solver's (`Solver`, its `load` defaults in `get_solver_defaults`); the gravity `G` the body's physics', plastic as the
-stage says; the displacement solved, the temperature and the pore pressure read as they are.
+An equilibrium period (`solve!` calls it for a `Period` without a duration), `stage` a `PeriodStage`: its load steps
+`lstps` the discretization's (`LoadSteps`), the options (`split`, `stall`, `itmax`, `diverge`, `soften`,
+`remesh_angle`, `α`, `smooth`, `verbose`, `progress`, and the step's) the stage's solver's (`Solver`, its `load`
+defaults in `get_solver_defaults`), the mixed formulation the discretization's; the gravity `G` the body's physics',
+plastic as the period says; the displacement solved, the temperature and the pore pressure read as they are.
 
 Self-weight in `lstps` uniform load steps, `g = (k/lstps)·G` downwards along z, as ElastoPlasm's
 `elastoquasistatic!`; the iterations of each accepted step (`relax!`). The displacements held by
@@ -26,7 +27,7 @@ accepted step. Before that, a warning (once) when the secant stiffness, the grav
 displacement gained, falls below `soften` (0.3) times the first step's: the body is yielding towards a limit load, and
 each step costs more (the static plastic slump: 30% at g ≈ 3.4 m/s², where its steps went from ~3,000 to ~13,000
 iterations, `dump/limit/`). A stated choice, after Bergan et al.'s current stiffness parameter, not transcribed. Near the collapse load a small load increment can slide material by more than an element within one
-step on the step's start mesh. `mixed`, `γ`, `tol_c` (the mixed formulation) and the
+step on the step's start mesh. `mixed` (the discretization's), `γ`, `tol_c` and the
 solver's options pass on to `relax!`. `after(B, (; step, g, load))`, if given (`load`: the fraction of the full load reached), is called on the initial state
 (`step = 0`) and after each accepted step, `g` the gravity reached: `plot_steps` gives one that plots. A progress bar
 shows the load reached, the step, its DR iterations (`iteration: relax`) and time (`progress`, `show_progress()` by default). With `verbose`, also
@@ -40,10 +41,9 @@ once its residual exceeds `diverge` times its initial one (`solve!`; `Inf` turns
 step's residual stays below its start, a refused one's jumps to ~30 times it after ~3,000 iterations. Also a stated
 choice.
 """
-function load!(B::Body{T2}, st::Stage; after=nothing) where {T2}
-    B.continuum isa Continuum || throw(ArgumentError("load!: the body has no continuum (Body(D), Body(mesh, C::Continuum))"))
-    G, plastic, s = B.continuum.physics.G, st.plastic, st.solver
-    o = solver_options(s, :load)
+function load!(B::Body{T2}, st::PeriodStage; after=nothing) where {T2}
+    G, plastic, s = B.continuum.physics.G, st.period.plastic, st.solver
+    o = stage_options(st, :load)
     lstps, split, stall, itmax, diverge, soften = o.lstps, o.split, o.stall, o.itmax, o.diverge, o.soften
     remesh_angle, α, smooth, verbose, progress = o.remesh_angle, o.α, o.smooth, o.verbose, o.progress
     remesh_angle > 0 && !all(isfinite, B.spacing) &&
@@ -74,7 +74,7 @@ function load!(B::Body{T2}, st::Stage; after=nothing) where {T2}
         guess = any(!iszero, U) ? (f - done) .* U : nothing
         F  = node_force(B)                                   # the groups' forces at this load
         force = any(!iszero, F) ? f .* F : nothing
-        t  = @elapsed (it, ok) = relax!(B, SVector(zero(T2), -T2(G * f)); solver=with(s; itmax=cap, diverge), diverged=dv, guess,
+        t  = @elapsed (it, ok) = relax!(B, SVector(zero(T2), -T2(G * f)); solver=with(s; itmax=cap, diverge), mixed=o.mixed, diverged=dv, guess,
                                         force, plastic)
         if ok
             push!(its, it)

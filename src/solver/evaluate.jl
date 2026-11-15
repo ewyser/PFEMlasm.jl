@@ -142,7 +142,7 @@ zone at its initial position (`x − u`), the porosity from `J` when `deforming`
 held vertices those on the drained sides and those the groups pick, at the vertices' initial positions, in order (a
 later group winning): `drained` at zero, `pressure` at `f p`, `head` at `ρw G (f hw − z)` below the water's surface
 (`z` the vertex's current height; above it, not held), `seepage` at zero where `pw ≥ 0` (the pore pressure at the
-step's start, needed then). `f` is the stage's load factor (`LoadHistory`; 1 without). `hydraulic_points(C, B; f)`
+step's start, needed then). `f` is the period's load factor (`LoadHistory`; 1 without). `hydraulic_points(C, B; f)`
 evaluates it on a body, its pore pressure `B.pw`.
 """
 function hydraulic_points(C::Continuum, mesh::TriMesh{T2}; u=nothing, J=nothing, pw=nothing, f::Real=1) where {T2}
@@ -183,15 +183,15 @@ function hydraulic_points(C::Continuum, B::Body; f::Real=1)
 end
 
 """
-    Body(mesh, C::Continuum; spacing=nothing) -> Body
+    continuum_body(mesh, C::Continuum; spacing=nothing) -> Body
 
-A body of the mesh `mesh` made of the continuum `C`: each quadrature point's model and density from its zone, the
+What `Body(D)` builds through: a body of the mesh `mesh` made of the continuum `C`: each quadrature point's model and density from its zone, the
 elastic law, the nodes' fixity from the sides (`side_fixity`) and the group conditions (`body_groups`); `spacing`, the
 particles' (one per vertex, for the remesh). Without mechanics the body is rigid: no model (`nothing` at every point),
 no density, nothing held; a `Problem` then refuses a stage solving its displacement, and its temperature and pore
 pressure are solved through it.
 """
-function Body(mesh::TriMesh{T2}, C::Continuum; spacing=nothing) where {T2}
+function continuum_body(mesh::TriMesh{T2}, C::Continuum; spacing=nothing) where {T2}
     m, space = C.physics.mechanics, C.space
     if m === nothing
         B = Body(mesh, nothing, zero(T2); spacing)
@@ -265,13 +265,13 @@ end
 """
     Body(D::Discretization) -> Body
 
-The continuum `D` discretizes, meshed as `D` says (`discretize`): `Body(mesh, D.continuum; spacing)`, the particles'
-spacing the zones' element sizes (or the one given with a mesh); the body keeps `D` (`B.discretization`), whose time
+The continuum `D` discretizes, meshed as `D` says (`discretize`): `continuum_body(mesh, D.continuum; spacing)`, the
+particles' spacing the zones' element sizes (or the one given with a mesh); the body keeps `D` (`B.discretization`), whose time
 steps the stages take. What the stages solve.
 """
 function Body(D::Discretization)
     m = discretize(D)
-    B = Body(m.mesh, D.continuum; spacing=m.spacing)
+    B = continuum_body(m.mesh, D.continuum; spacing=m.spacing)
     B.discretization = D
     return B
 end

@@ -31,11 +31,13 @@ function column(drained)                                     # the porosity from
     return Physics(; G=g, mechanics=mech, hydraulic=Hydraulic(; n=n0, deforming=true, k, Kw, ρw, retention=ret,
                                                               groups=[GroupCondition(drained, "drained")]))
 end
-stage(t_end, Δt; physics=nothing) = Stage((:u, :pw), Solver(; analysis="quasi-static", t_end, Δt); physics)
-# the initial state: gravity on the saturated column, every vertex drained (pw = 0: the steady downward flow)
-B    = Body(mesh, Continuum(space, column("all")))
+# the initial state: gravity on the saturated column over 1 s (one step), every vertex drained (pw = 0: the steady
+# downward flow)
+C    = Continuum(space, Time(; periods=[Period(; duration=1.0)]), column("all"))
+B    = Body(Discretization(C, mesh; steps=[TimeSteps(1.0)]))
 nv   = B.mesh.nv
-solve!(Problem(B, [stage(1.0, 1.0)]))
+solve!(Problem(B, [Stage((:u, :pw))]))
+t1   = B.t                                                     # the drainage's start: its time from there
 B.u .= Ref(zero(SVector{2,Float64}))
 X    = copy(B.mesh.x[1:nv])
 col  = sort(filter(i -> X[i][1] < 1e-9, 1:nv), by=i -> X[i][2])
@@ -44,16 +46,17 @@ hist = [0.0 0.0]
 prof = Dict{Float64,Vector{Float64}}()
 after = (B, s) -> begin
     s.step == 0 && return                                      # each segment's start: already recorded
-    t = s.t
+    t = s.t - t1
     global hist = vcat(hist, [t B.u[top][2]])
     for tp ∈ tprof
         abs(t - tp) < 1e-6 && (prof[tp] = B.pw[col])
     end
 end
-starts = [0.0; first.(segs)[1:end-1]]                          # the segments as stages, time running on
+starts = [0.0; first.(segs)[1:end-1]]                          # the segments as periods, time running on
 base   = column("base")                                         # then drained through its base only
-stages = [stage(tend - t0, Δt * scale; physics=k == 1 ? base : nothing) for (k, ((tend, Δt), t0)) ∈ enumerate(zip(segs, starts))]
-wall = @elapsed r = solve!(Problem(B, stages; after))
+extend!(B, [Period(; duration=tend - t0, physics=k == 1 ? base : nothing) for (k, ((tend, _), t0)) ∈ enumerate(zip(segs, starts))];
+        steps=[TimeSteps(Δt * scale) for (_, Δt) ∈ segs])
+wall = @elapsed r = solve!(Problem(B, [Stage((:u, :pw)) for _ ∈ segs]; after))
 its  = reduce(vcat, [x.iterations for x ∈ r])
 zp = [X[i][2] for i ∈ col]
 writedlm("liakopoulos_nz$(nz)_s$(scale)_prof.csv", hcat(zp, [prof[tp] for tp ∈ tprof]...), ',')

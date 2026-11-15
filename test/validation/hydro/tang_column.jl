@@ -24,8 +24,10 @@ mech = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=(1 - n0)
 hyd  = Hydraulic(; n=n0, deforming=true, k, kJ=kλ2 ? 2 : 0, Kw=2.2e9, ρw,   # the porosity from the volume change;
                  groups=[GroupCondition("drain", "drained")])     # drained: the initial top
 space = Space(; L=[0.1, Inf], groups=[Group("load", Block([-1e3, H], [1e3, H])), Group("drain", Block([-1e3, H], [1e3, H]))])
-B    = Body(mesh, Continuum(space, Physics(; G=0.0, mechanics=mech, hydraulic=hyd)))
-B.pw .= q
+Δt   = ΔTv * H^2 / cv
+C    = Continuum(space, Time(; initial=Initial(; pw=q), periods=[Period(; duration=Tend * H^2 / cv)]),   # the load on the water
+                 Physics(; G=0.0, mechanics=mech, hydraulic=hyd))
+B    = Body(Discretization(C, mesh; steps=[TimeSteps(Δt)]))
 X    = copy(B.mesh.x[1:B.mesh.nv])
 col  = sort(filter(i -> X[i][1] < 1e-9, 1:B.mesh.nv), by=i -> X[i][2])
 top  = nearest_vertex(B.mesh, (0.05, H))
@@ -41,7 +43,6 @@ end
 Tvs  = case == "small" ? [0.1, 0.3, 0.5, 0.7, 2.0] : T_of_U.([0.1, 0.3, 0.5, 0.7, 0.9])
 hist = [0.0 0.0]
 prof = Dict{Int,Vector{Float64}}()
-Δt   = ΔTv * H^2 / cv
 after = (B, s) -> begin
     T = s.t * cv / H^2
     global hist = vcat(hist, [T -B.u[top][2]])
@@ -49,7 +50,7 @@ after = (B, s) -> begin
         abs(T - Tj) < ΔTv / 2 + 1e-12 && !haskey(prof, j) && (prof[j] = B.pw[col] ./ q)
     end
 end
-stage = Stage((:u, :pw), Solver(; analysis="quasi-static", t_end=Tend * H^2 / cv, Δt))
+stage = Stage((:u, :pw))
 t = @elapsed its = only(solve!(Problem(B, [stage]; after))).iterations
 for (j, Tj) ∈ enumerate(Tvs)                                  # a profile time between two steps: take the nearest
     haskey(prof, j) || @warn "no profile at Tv = $Tj"

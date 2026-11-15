@@ -13,14 +13,14 @@
         series(ζ, T) = sum(2p0 / M * sin(M * ζ / H) * exp(-M^2 * T) for M ∈ (π * (2j + 1) / 2 for j ∈ 0:400))
         m  = TriMesh(rectangle_triangles((1.0, H), (1, 20))...; element=T6Element())
         top = target("top", at_z(H), "drained")
-        Bw = Body(m, continuum(Physics(; G=0.0, hydraulic=Hydraulic(; n, k, Kw, groups=[top.condition])); groups=[top]))   # rigid
+        Bw = mesh_body(m, continuum(Physics(; G=0.0, hydraulic=Hydraulic(; n, k, Kw, groups=[top.condition])); groups=[top]))   # rigid
         Bw.pw .= p0
         solve_stage!(Bw, (:pw,), "quasi-static"; t_end=0.2H^2 / c, Δt=0.002H^2 / c)
         pw = Bw.pw
         z  = getindex.(m.x[1:m.nv], 2)
         @test maximum(abs.(pw .- series.(H .- z, 0.2))) < 2.0e-3 * p0       # measured 7.5e-4 (Δt's: first order)
         pd = copy(pw)
-        Bw = Body(m, continuum(Physics(; G=9.81, hydraulic=Hydraulic(; n, k, Kw=Inf, groups=[top.condition])); groups=[top]))   # gravity, incompressible:
+        Bw = mesh_body(m, continuum(Physics(; G=9.81, hydraulic=Hydraulic(; n, k, Kw=Inf, groups=[top.condition])); groups=[top]))   # gravity, incompressible:
         solve_stage!(Bw, (:pw,), "quasi-static"; t_end=1.0, Δt=1.0)                       # hydrostatic
         pw = Bw.pw
         @test maximum(abs.(pw .- 1000 * 9.81 .* (H .- z))) < 1.0e-6 * 1000 * 9.81 * H

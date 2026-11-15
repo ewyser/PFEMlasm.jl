@@ -33,7 +33,7 @@ function record(T, pw, s)
     end
     s.step % 50 == 0 && println("t = $(s.t) s: Tmin = $(round(minimum(T), digits=3)) K, water $(round(hist[end, 3], digits=5)) m³, $(round(time() - t0, digits=1)) s")
 end
-stage = Stage(k == 1 ? (:T,) : (:T, :pw), Solver(; analysis="quasi-static", t_end, Δt))   # Ω: the case's
+stage = Stage(k == 1 ? (:T,) : (:T, :pw))   # the run (t_end, Δt) and Ω: the case's
 its   = only(solve!(Problem(B, [stage]; after=(B, s) -> s.step > 0 && record(B.T, B.pw, s)))).iterations
 hist[2:end, 4] .= its
 println("Case $k: $(m.nv) vertices; DR iterations per step: mean $(round(Int, sum(its) / length(its))), max $(maximum(its)); $(round(time() - t0, digits=1)) s")

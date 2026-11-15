@@ -116,14 +116,23 @@
         Bs = case_body(sl)
         x  = Bs.mesh.x
         @test [z.name for z ∈ sl.layout.zones] == ["slope", "base"] && case_option(sl, "material.behaviour") == "plastic" && case_option(sl, "material.model") == "DP"
-        ps, st = case_periods(sl), case_steps(sl)                   # plastic, no static equilibrium: loaded elastic, then flowing
-        @test ps == slump_case().settings.time["period"] && [period_option(sl, x, "analysis") for x ∈ ps] == ["static", "dynamic"]
-        @test period_option(sl, ps[1], "elastic") && period_option(sl, ps[2], "duration") == 5.0 && steps_option(sl, st[2], "dt") == 0.05
-        old = deepcopy(sl); old.settings.run["stage"] = pop!(old.settings.run, "steps")    # the older format: refused
-        @test_throws ArgumentError case_periods(old)
-        @test any(occursin("older case format", e) for e ∈ check_case(old).errors)
-        two = deepcopy(sl); push!(two.settings.run["steps"], Dict{String,Any}())          # one entry of steps per period
-        @test any(occursin("one per period", e) for e ∈ check_case(two).errors)
+        ps = case_periods(sl)                                       # plastic, no static equilibrium: loaded elastic, then flowing
+        @test ps == slump_case().settings.sequence && [period_option(sl, x, "analysis") for x ∈ ps] == ["static", "dynamic"]
+        @test period_option(sl, ps[1], "elastic") && period_option(sl, ps[2], "duration") == 5.0 && period_option(sl, ps[2], "steps.dt") == 0.05
+        @test period_option(sl, ps[1], "steps.load_steps") == 10 && period_option(sl, Dict{String,Any}(), "steps.dt") == 0.05   # a default
+        for key ∈ ("stage", "steps")                                # the older formats: refused
+            old = deepcopy(sl); old.settings.run[key] = [Dict{String,Any}("lstps" => 10)]
+            @test_throws ArgumentError case_periods(old)
+            @test any(occursin("older case format", e) for e ∈ check_case(old).errors)
+        end
+        f = joinpath(mktempdir(), "old.toml"); write(f, "[settings.time]\nperiod = [{analysis = \"static\"}]\n")
+        @test_throws ArgumentError P.PFEMDraw.load_settings(f)      # PFEMDraw's own older format
+        bad = deepcopy(sl); bad.settings.sequence[2]["steps"]["dt"] = 0.0   # what the constructors refuse, check_case lists
+        @test any(occursin("TimeSteps", e) for e ∈ check_case(bad).errors)
+        bad = deepcopy(sl); bad.settings.sequence[2]["ramp"] = 1.0         # a ramp after the first period
+        @test any(occursin("ramp", e) for e ∈ check_case(bad).errors)
+        bad = deepcopy(sl); bad.settings.sequence[2]["steps"]["lstps"] = 3     # a key nothing reads: a warning
+        @test any(occursin("steps.lstps not read", w) for w ∈ check_case(bad).warnings)
         @test sl.settings.options == slump_case().settings.options                    # the file is slump_case()'s
         @test all(i -> Bs.fixed[i] == SVector(x[i][1] < 1e-9 || x[i][1] > sl.layout.L[1] - 1e-9, x[i][2] < 1e-9), eachindex(x))
         # Coombs' column (2018 §4.1) from its files: the error of Eq 44 (measured 1.74e-6, 128 T6), and the same held nodes
@@ -146,7 +155,7 @@
         dz = load_case(joinpath(cases, "duretz", "duretz_case.toml"))
         @test dz.settings.groups == Dict(n => "displacement" for n ∈ ("left", "right", "bottom", "top"))
         dz.settings.zones["matrix"]["mesh.elements"], dz.settings.zones["inclusion"]["mesh.elements"] = 400.0, 40.0
-        only(dz.settings.run["steps"])["lstps"] = 2; only(dz.settings.time["period"])["elastic"] = true   # its period: elastic, two load steps
+        only(dz.settings.sequence)["steps"]["load_steps"] = 2; only(dz.settings.sequence)["elastic"] = true   # its period: elastic, two load steps
         Bd = case_body(dz)
         Lx, Lz = dz.layout.L
         U, xd = node_shift(Bd), Bd.mesh.x
@@ -166,7 +175,7 @@
         cb = load_case(joinpath(cases, "cantilever", "cantilever_case.toml"))
         cb.settings.zones["beam"]["mesh.elements"] = 80.0
         cb.settings.group_values["tip"]["fz"] = -1.0e3
-        only(cb.settings.run["steps"])["lstps"] = 1; only(cb.settings.time["period"])["elastic"] = true   # its period: elastic, one load step
+        only(cb.settings.sequence)["steps"]["load_steps"] = 1; only(cb.settings.sequence)["elastic"] = true   # its period: elastic, one load step
         Bc = case_body(cb)
         xc, Fc = Bc.mesh.x, node_force(Bc)
         @test sum(Fc) ≈ SVector(0.0, -1.0e3) && all(n -> iszero(Fc[n]) || (xc[n][1] ≈ 10.0 && !any(Bc.fixed[n])), eachindex(xc))
@@ -212,10 +221,10 @@
         # the elastic §4.3 block: its top centre particle fixed (a click), a roller along its free face (a box: nodes on a
         # vertical line, so x held) and a roller along part of its top (nodes on a horizontal line, so z held)
         c  = block_case(; h=1.0, plastic=false)
-        only(c.settings.run["steps"])["lstps"] = 2                  # its period in two load steps
+        only(c.settings.sequence)["steps"]["load_steps"] = 2        # its period in two load steps
         l, s = c.layout, c.settings
         withgroups(groups, kinds) = Case(Layout(; L=l.L, nel=l.nel, ni=l.ni, zones=l.zones, groups),
-                                         Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides, options=s.options, run=s.run, time=s.time, groups=kinds))
+                                         Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides, options=s.options, run=s.run, sequence=s.sequence, groups=kinds))
         gc = withgroups([Zone("top", Spot([4.1, 8.2])), Zone("wall", Block([7.9, 4.9], [8.1, 8.1])), Zone("strip", Block([0.9, 7.9], [2.1, 8.1]))],
                         Dict("top" => "fixed", "wall" => "roller", "strip" => "roller"))
         B  = case_body(gc)
@@ -269,7 +278,7 @@
         # on one node add up (the corner in the wall's and the base's rollers)
         sides = Dict("left" => "roller", "bottom" => "fixed")
         withsides(groups, kinds) = Case(Layout(; L=l.L, nel=l.nel, ni=l.ni, zones=l.zones, groups),
-                                        Settings(; zones=s.zones, defaults=s.defaults, sides, options=s.options, run=s.run, time=s.time, groups=kinds))
+                                        Settings(; zones=s.zones, defaults=s.defaults, sides, options=s.options, run=s.run, sequence=s.sequence, groups=kinds))
         fc = withsides([Zone("slip", Block([4.9, -0.1], [6.1, 0.1])), Zone("gap", Block([2.9, -0.1], [4.1, 0.1])),   # the base's
                         Zone("base", Block([-0.1, -0.1], [2.1, 0.1])), Zone("wall", Block([-0.1, -0.1], [0.1, 2.1]))],  # nodes: x = 0,
                                                                                                                       # 2, 3, … 8
@@ -306,10 +315,10 @@
         l, s = c.layout, c.settings
         period(a; kw...) = Dict{String,Any}("analysis" => a, (String(k) => v for (k, v) ∈ kw)...)
         steps(; kw...) = Dict{String,Any}((String(k) => v for (k, v) ∈ kw)...)
-        three = merge(s.run, Dict("steps" => [steps(; lstps=2), steps(; dt=0.05), steps(; dt=0.05)]))
+        three = [period("static"; steps=steps(; load_steps=2)), period("dynamic"; duration=0.1, steps=steps(; dt=0.05)),
+                 period("quasi-static"; duration=0.1, steps=steps(; dt=0.05))]
         dc = Case(l, Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides,
-                                options=merge(s.options, Dict("plot" => Dict("status" => "off"))), run=three,
-                                time=Dict("period" => [period("static"), period("dynamic"; duration=0.1), period("quasi-static"; duration=0.1)])))
+                                options=merge(s.options, Dict("plot" => Dict("status" => "off"))), run=s.run, sequence=three))
         B, r = run_case(dc)
         @test length(r) == 3 && length(r[1]) == 2 && r[2].t[end] ≈ 0.1 && all(isfinite, r[2].kinetic)
         @test r[3].t[1] ≈ 0.1 && r[3].t[end] ≈ 0.2 && all(iszero, r[3].kinetic)    # time runs on; no inertia: at rest
@@ -330,14 +339,14 @@
         Bm.v .= [SVector(1.0, 0.0) .* .!Bm.fixed[n] for n ∈ eachindex(Bm.v)]
         P.relax!(Bm, SVector(0.0, -10.0))
         @test all(iszero, Bm.v)                              # a load step: at rest
-        run = merge(s.run, Dict("steps" => [steps(; lstps=2)]))
-        sc = Case(l, Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides, options=dc.settings.options, run, time=s.time))
+        one = [period("static"; steps=steps(; load_steps=2))]
+        sc = Case(l, Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides, options=dc.settings.options, run=s.run, sequence=one))
         Bs, rs = run_case(sc)
         @test only(rs) isa AbstractVector && length(only(rs)) == 2
         # recorded: the frames only, no video (what is shown is chosen after the run, video_window); the case asks
         # only what must be decided before it
         @test [f["key"] for f ∈ get_catalog()["options"] if startswith(f["key"], "plot.")] == ["plot.status", "plot.every"]
-        rc = Case(l, Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides, options=s.options, run, time=s.time))
+        rc = Case(l, Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides, options=s.options, run=s.run, sequence=one))
         dir = mktempdir()
         cd(() -> run_case(rc), dir)
         @test readdir(joinpath(dir, "run")) == ["frames.jld2"] && length(load_frames(joinpath(dir, "run", "frames.jld2"))) == 3
@@ -359,7 +368,7 @@
         c = load_case(joinpath(@__DIR__, "..", "case", "th2", "th2_case3_case.toml"))      # TH: two steps on a coarse mesh
         @test case_unknowns(c) == (:T, :pw) && "pressure" ∈ values(c.settings.groups)
         c.settings.options["mesh"]["h"] = 0.04                # cell Péclet ≈ 0.9: plain Galerkin overshoots a little
-        c.settings.time["period"][1]["duration"], c.settings.run["steps"][1]["dt"] = 400.0, 200.0   # (278.4 K at h = 0.1 m)
+        c.settings.sequence[1]["duration"], c.settings.sequence[1]["steps"]["dt"] = 400.0, 200.0   # (278.4 K at h = 0.1 m)
         B, r = run_case(c)
         left = [i for i ∈ 1:B.mesh.nv if B.mesh.x[i][1] < 1e-9]
         @test length(only(r).iterations) == 2 && all(B.pw[left] .== 2648.7) && 268.15 ≤ minimum(B.T) < 273.15 && maximum(B.T) ≤ 278.2

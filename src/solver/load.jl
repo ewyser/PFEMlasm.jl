@@ -3,13 +3,14 @@
 """
     load!(B, r; after=nothing) -> Vector{Int}
 
-An equilibrium period (`solve!` calls it for a `Period` without a duration), `period` a `PeriodRun`: its load steps
-`lstps` the discretization's (`LoadSteps`), the options (`split`, `stall`, `itmax`, `diverge`, `soften`,
+An equilibrium period (`solve!` calls it for a `Period` without a duration), `r` a `PeriodRun`: its `n` load steps
+the discretization's (`LoadSteps`), the options (`split`, `stall`, `itmax`, `diverge`, `soften`,
 `remesh_angle`, `α`, `smooth`, `verbose`, `progress`, and the step's) the period's solver's (`Solver`, its `load`
 defaults in `get_solver_defaults`), the mixed formulation the discretization's; the gravity `G` the body's physics',
-plastic as the period says; the displacement solved, the temperature and the pore pressure read as they are.
+plastic as the period says; the displacement solved, the temperature and the pore pressure held (and not read by the
+step: the skeleton's equilibrium at its strength without the temperature's softening, a dry or drained skeleton).
 
-Self-weight in `lstps` uniform load steps, `g = (k/lstps)·G` downwards along z, as ElastoPlasm's
+Self-weight in `n` uniform load steps, `g = (k/n)·G` downwards along z, as ElastoPlasm's
 `elastoquasistatic!`; the iterations of each accepted step (`relax!`). The displacements held by
 groups (`node_shift`: a case's `displacement` groups) are applied with the load, the same fraction of their full value
 per step, each step's share given to `relax!` as the start (`guess`), which DR keeps on the held components; with
@@ -19,7 +20,7 @@ case's `force` groups) likewise, `f` times their full value at load fraction `f`
 remesh (`remesh!`, with `α`, `smooth` and the particles' spacing `B.spacing`, the discretization's) when the smallest element angle is below
 `remesh_angle` degrees (ESPFEM2D's criterion, 20° there; 0 = never, 90 = every step). A step that `relax!` does not
 accept (an iterate inverted an element, or no convergence within `itmax`) is discarded and the load increment halved;
-after an accepted step it doubles again, up to the nominal `G/lstps` (it used to jump back to the next target at once,
+after an accepted step it doubles again, up to the nominal `G/n` (it used to jump back to the next target at once,
 which near a limit load retried a step too large, stalled, and crept on for minutes). Once the increment falls below
 the nominal one over `2^split`, an `ErrorException`: no static equilibrium is found beyond the gravity reached, a limit
 load (the slope fails; its collapse is a dynamic analysis, `run!`, `analysis = "dynamic"`). `B` stays at the last
@@ -41,16 +42,16 @@ once its residual exceeds `diverge` times its initial one (`solve!`; `Inf` turns
 step's residual stays below its start, a refused one's jumps to ~30 times it after ~3,000 iterations. Also a stated
 choice.
 """
-function load!(B::Body{T2}, st::PeriodRun; after=nothing) where {T2}
-    G, plastic, s = B.continuum.physics.G, st.period.plastic, st.solver
-    o = run_options(st, :load)
-    lstps, split, stall, itmax, diverge, soften = o.lstps, o.split, o.stall, o.itmax, o.diverge, o.soften
+function load!(B::Body{T2}, r::PeriodRun; after=nothing) where {T2}
+    G, plastic, s = B.physics.G, r.period.plastic, r.solver
+    o = run_options(r, :load)
+    n, split, stall, itmax, diverge, soften = o.load_steps, o.split, o.stall, o.itmax, o.diverge, o.soften
     remesh_angle, α, smooth, verbose, progress = o.remesh_angle, o.α, o.smooth, o.verbose, o.progress
     remesh_angle > 0 && !all(isfinite, B.spacing) &&
         throw(ArgumentError("load!: remeshing needs the particles' spacing: a body from a Discretization (Body(D)), or spacing given"))
-    targets = collect(T2, (1:lstps) ./ lstps)
+    targets = collect(T2, (1:n) ./ n)
     its     = Int[]
-    Δ       = one(T2) / lstps                                # the nominal increment (a fraction of G)
+    Δ       = one(T2) / n                             # the nominal increment (a fraction of G)
     inc     = Δ                                              # the increment tried
     done    = zero(T2)
     umax()  = maximum(u -> sqrt(sum(abs2, u)), B.u; init=zero(T2))

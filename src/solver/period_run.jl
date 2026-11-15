@@ -3,7 +3,7 @@
 """
     PeriodRun
 
-A period of the body's continuum with what solves it: the fields that evolve over it (`period_fields`, the continuum's:
+A period of the body's continuum with what solves it: the fields that evolve over it (`period_unknowns`, the continuum's:
 the unknowns of its steps), its `Solver` (the problem's), the period (`Period`), its time or load steps (the
 discretization's) and whether the mixed formulation is on (the discretization's). What the drivers (`load!`, `run!`)
 and the kinds of step in time take; built by `solve!`.
@@ -24,21 +24,19 @@ struct PeriodRun
 end
 
 """
-    run_options(st, kind) -> NamedTuple
+    run_options(r, kind) -> NamedTuple
 
-The options of a period run for the kind of step `kind` (`solver_options`), with the period's duration
-(`t_end`) and its steps': `Δt`, `Δt_min`, `Δt_max` and the θ-scheme (`θ₁`, `θ₂`; the kind's default,
-`get_solver_defaults`, when the steps leave it) for a period in time, `lstps` for an equilibrium; and `mixed`.
+The options of a period run for the kind of step `kind` (`solver_options`), with the period's `duration` and its
+steps': `Δt`, `Δt_min`, `Δt_max` and the θ-scheme (`θ₁`, `θ₂`, `step_theta`) for a period in time, `load_steps` for an
+equilibrium; and `mixed`.
 """
-function run_options(st::PeriodRun, kind::Symbol)
-    o = solver_options(st.solver, kind)
-    d = getfield(get_solver_defaults(), kind)
-    s = st.steps
+function run_options(r::PeriodRun, kind::Symbol)
+    o = solver_options(r.solver, kind)
+    s = r.steps
     time = if s isa TimeSteps
-        (; t_end=st.period.duration, Δt=s.Δt, Δt_min=s.Δt_min, Δt_max=s.Δt_max,
-           θ₁=something(s.θ₁, get(d, :θ₁, nothing), Some(nothing)), θ₂=something(s.θ₂, get(d, :θ₂, nothing), Some(nothing)))
+        (; duration=r.period.duration, s.Δt, s.Δt_min, s.Δt_max, step_theta(s, kind)...)
     else
-        (; lstps=s.n)
+        (; load_steps=s.n)
     end
-    return merge(o, time, (; mixed=st.mixed))
+    return merge(o, time, (; r.mixed))
 end

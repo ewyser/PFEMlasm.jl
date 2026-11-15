@@ -1,24 +1,24 @@
-# A case's periods and their steps, and its run (`run_case`): the periods as the continuum's time, their steps as its
-# time discretization, each period's `Solver`, solved as a `Problem`.
+# A case's periods, and its run (`run_case`): the periods as the continuum's time, their steps as its time
+# discretization, each period's `Solver`, solved as a `Problem`.
 
 """
     run_case(case; kwargs...) -> (B, results)
 
-The case solved, period after period (`case_periods`, each with its steps, `case_steps`), on one body (`case_body`),
+The case solved, period after period (`case_periods`, each with its steps), on one body (`case_body`),
 each from the state the previous one left: what evolves over a period is the problem's physics (`case_unknowns`:
-mechanical, thermal, hydraulic; the displacement alone in an equilibrium, `period_fields`) under its analysis, through
+mechanical, thermal, hydraulic; the displacement alone in an equilibrium, `derived_unknowns`) under its analysis, through
 `get_period_drivers()`; `results` holds each period's, in order. Time runs on across the periods in time (an equilibrium
 takes none). `kwargs` are `Solver` options set over every period's own (`case_solver`; `run_case(case; verbose=true)`);
 an option a period's driver does not use is ignored by it.
 
-- `static`: an equilibrium, the self-weight `G` in its `lstps` load steps (`load!`), the temperature and pore
+- `static`: an equilibrium, the self-weight `G` in its `load_steps` (`load!`), the temperature and pore
   pressure as they are; the period's result the DR iterations of each load step.
 - `quasi-static`, `dynamic` (in time, for the period's `duration` from its step `Δt = dt`, also the largest;
   `run!`): the mechanics (with inertia when dynamic; adaptive, the strain increment limited to `β = 0.05`, `limit =
   :strain`, the plastic slump's), thermo-mechanical with the temperature (`case_continuum`'s thermal part); heat alone
   through the rigid body; heat and water through the rigid body together (thermal and hydraulic, no mechanics: frozen
-  soil's flow, `hydraulic.impedance`); with pore water, the consolidation (`ramp`: the load ramped over it; the first
-  period, since it applies the load from rest); the period's result `run!`'s time series.
+  soil's flow, `hydraulic.impedance`); with pore water, the consolidation (`ramp`: the load ramped over it, on the
+  first period only); the period's result `run!`'s time series.
 
 Plastic as `material.behaviour` says, unless the period is `elastic` (the plastic slump's start: its static state found
 elastic, a stated choice, plastic flow then happening in time); displacement or mixed (`solver.formulation`, `γ =
@@ -39,18 +39,18 @@ function run_case(case::Case; kwargs...)
     errors = check_case(case).errors
     isempty(errors) || throw(ArgumentError("run_case: " * join(errors, "; ")))
     B      = case_body(case)
-    flow   = case_workflow(case)
-    γ      = B.continuum.physics.mechanics === nothing ? nothing :          # the mixed penalty; none for a rigid body
+    flow   = case_periods(case)
+    γ      = B.physics.mechanics === nothing ? nothing :          # the mixed penalty; none for a rigid body
              Float64(case_option(case, "solver.gamma")) * maximum(c -> c.Gc, B.cmp)
     record = case_option(case, "plot.status") == "on"
     folder = isempty(case.layout.folder) ? joinpath(pwd(), "run") : case.layout.folder
     frames = joinpath(folder, "frames.jld2")
-    timed  = [Float64(period_option(case, p, "duration")) for (p, _) ∈ flow if period_in_time(case, p)]
+    timed  = [Float64(period_option(case, p, "duration")) for p ∈ flow if period_in_time(case, p)]
     after  = record ? record_frames(frames; every=Float64(case_option(case, "plot.every")), t_end=isempty(timed) ? Inf : sum(timed)) : nothing
     ctx    = (; γ, after,
                remesh=(; remesh_angle=Float64(case_option(case, "mesh.remesh")), α=Float64(case_option(case, "mesh.alpha"))),
                overrides=Solver(; kwargs...))
-    results = solve!(Problem(B, [case_solver(case, p, ctx) for (p, _) ∈ flow]; after))
+    results = solve!(Problem(B, [case_solver(case, p, ctx) for p ∈ flow]; after))
     if record
         @info "run_case: frames recorded in $frames; to look at them, using GLMakie and video_window(\"$frames\") " *
               "(quantities, colour scales, extent, Save video), or animate_frames(\"$frames\"; what, logscale) from code"
@@ -82,49 +82,34 @@ end
 """
     case_periods(case) -> Vector{Dict{String,Any}}
 
-The model's periods (`settings.time["period"]`, each its values by key, those not set taking the catalog's period
-defaults: `period_option`), in order; none written: one static period (an equilibrium). A case file with
-`[[settings.run.stage]]` (the formats before the continuum had a time, and before a period's time steps were named
-so) is refused.
+The model's periods (`settings.sequence`, each its values by key, those not set taking the catalog's defaults:
+`period_option`; its time discretization in its table `steps`), in order; none written: one static period (an
+equilibrium). A case file of an older format is refused.
 
 # Throws
-- `ArgumentError`: `run.stage` in the settings (an older format).
+- `ArgumentError`: `run.stage` or `run.steps` in the settings (the formats before a period held its steps).
 """
 function case_periods(case::Case)
-    haskey(case.settings.run, "stage") &&
-        throw(ArgumentError("[[settings.run.stage]] is an older case format: a period's settings are [[settings.time.period]] " *
-                            "(analysis, elastic, duration, ramp), its time discretization [[settings.run.steps]] (lstps, " *
-                            "dt), paired in order; write the case again"))
-    return collect(get(case.settings.time, "period", [Dict{String,Any}("analysis" => "static")]))
+    for old ∈ ("stage", "steps")
+        haskey(case.settings.run, old) &&
+            throw(ArgumentError("[[settings.run.$old]] is an older case format: each period is a [[settings.sequence]] " *
+                                "entry (analysis, elastic, duration, ramp) with its time discretization in its table " *
+                                "[settings.sequence.steps] (load_steps, dt); write the case again"))
+    end
+    isempty(case.settings.sequence) && return [Dict{String,Any}("analysis" => "static")]
+    return collect(case.settings.sequence)
 end
 """
-    case_steps(case) -> Vector{Dict{String,Any}}
+    period_option(case, p, key) -> value
 
-Each period's time discretization (`settings.run["steps"]`, each its values by key, those not set taking the catalog's
-defaults: `steps_option`), in order, one per period (`case_periods`): an equilibrium's load steps `lstps`, a period in
-time's step `dt`; none written: one with the defaults.
+A period's setting `key` (a key of the catalog's `sequence`; its steps' as `"steps.load_steps"`, `"steps.dt"`): the
+period's value, else the catalog's default.
 """
-function case_steps(case::Case)
-    return collect(get(case.settings.run, "steps", [Dict{String,Any}()]))
-end
-"A period's setting `key`: the period's value, else the catalog's period default."
 function period_option(case::Case, p::AbstractDict, key::AbstractString)
-    haskey(p, key) && return p[key]
-    return PFEMDraw.field(case_catalog().period, key).default
-end
-"A period's time-discretization setting `key`: its value, else the catalog's steps default."
-function steps_option(case::Case, st::AbstractDict, key::AbstractString)
-    haskey(st, key) && return st[key]
-    return PFEMDraw.field(case_catalog().steps, key).default
+    x = PFEMDraw.getoption(p, PFEMDraw.key_path(key)...)
+    return isnothing(x) ? PFEMDraw.field(case_catalog().sequence, key).default : x
 end
 
-# the case's periods and their steps, paired in order (`case_periods`, `case_steps`)
-function case_workflow(case::Case)
-    ps, sts = case_periods(case), case_steps(case)
-    length(ps) == length(sts) ||
-        throw(ArgumentError("$(length(ps)) period(s) and $(length(sts)) entries of steps: one per period, in order"))
-    return collect(zip(ps, sts))
-end
 # whether the period is plastic: the material's behaviour, unless the period is elastic
 function period_plastic(case, p)
     return case_option(case, "material.behaviour") == "plastic" && !period_option(case, p, "elastic")
@@ -150,11 +135,10 @@ function case_period(case::Case, p::AbstractDict)
                   plastic, ramp=Float64(period_option(case, p, "ramp")))
 end
 
-# a period's time discretization (`case_steps`' entry `st`): the load steps `lstps` of an equilibrium, the step `dt` in
-# time
-function case_time_steps(case::Case, p::AbstractDict, st::AbstractDict)
-    period_in_time(case, p) || return LoadSteps(Int(steps_option(case, st, "lstps")))
-    return TimeSteps(Float64(steps_option(case, st, "dt")))
+# a period's time discretization (its `steps`): the load steps `load_steps` of an equilibrium, the step `dt` in time
+function case_time_steps(case::Case, p::AbstractDict)
+    period_in_time(case, p) || return LoadSteps(Int(period_option(case, p, "steps.load_steps")))
+    return TimeSteps(Float64(period_option(case, p, "steps.dt")))
 end
 
 # a case's period's solver: a `Solver` with the penalty and the remeshing from `ctx` and, for the mechanics in time (the

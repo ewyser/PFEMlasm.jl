@@ -120,7 +120,7 @@ pressure `pw` [Pa] at its vertices advanced by `dt` by backward Euler (`darcy_re
 the operator's Jacobi diagonal and a Gershgorin bound on its spectrum (exact enough: the operator is linear and does
 not change within a step), the drained vertices held at `d.held` (zero by default; set by the caller, `DarcyStep`);
 the convergence measured against the step's residual at its start. A period solving the pore pressure alone takes these
-(`run!`, `evolves = (:pw,)`, its `darcy` defaults; the body force `g` the physics' gravity).
+(`run!`, `unknowns = (:pw,)`, its `darcy` defaults; the body force `g` the physics' gravity).
 """
 function darcy_step!(pw::Vector{T2}, mesh::TriMesh{T2}, geo, d::HydraulicPoints{T2}, dt::T2, g::SVector{2,T2};
                      tol, itmax) where {T2}
@@ -140,31 +140,30 @@ A time step of a period solving the pore pressure alone, through the rigid body 
 once, or at each step when its held values change in time (`water_varies`), the drained vertices held.
 
 # Fields
-- `body ::BD`, `run ::ST`: the body and its period run (a `PeriodRun`).
+- `body ::BD`, `run ::R`: the body and its period run (a `PeriodRun`).
 - `d ::D`: the hydraulic part evaluated on the body (`hydraulic_points`), replaced when it varies.
 - `geo ::G`: the rigid mesh's geometry.
 - `g ::SVector{2,T2}`: the body force, the physics' gravity.
 - `tol`: the DR tolerance.
 """
-mutable struct DarcyStep{BD,ST,D,G,T2}
+mutable struct DarcyStep{BD,R,D,G,T2}
     body  ::BD
-    run ::ST
+    run ::R
     d     ::D
     geo   ::G
     g     ::SVector{2,T2}
     tol   ::T2
 end
-function time_step(::Val{:darcy}, B::Body{T2}, st::PeriodRun, o) where {T2}
-    C = B.continuum
-    P = C.physics
-    d = hydraulic_points(C, B)
+function time_step(::Val{:darcy}, B::Body{T2}, r::PeriodRun, o) where {T2}
+    P = B.physics
+    d = hydraulic_points(B)
     hold!(B.pw, d.drained, d.held)
-    return DarcyStep(B, st, d, FiniteElements(B.mesh), SVector{2,T2}(0, -P.G), T2(o.tol))
+    return DarcyStep(B, r, d, FiniteElements(B.mesh), SVector{2,T2}(0, -P.G), T2(o.tol))
 end
 function advance!(k::DarcyStep{<:Body{T2}}, t, dt, cap, admissible, λv) where {T2}
-    B, st = k.body, k.run
-    if water_varies(B.continuum.physics, st.period)                           # its held values at the step's end
-        k.d = hydraulic_points(B.continuum, B; f=water_factor(st.period, t + dt))
+    B, r = k.body, k.run
+    if water_varies(B.physics, r.period)                                     # its held values at the step's end
+        k.d = hydraulic_points(B; f=water_factor(r.period, t + dt))
         hold!(B.pw, k.d.drained, k.d.held)
     end
     it = darcy_step!(B.pw, B.mesh, k.geo, k.d, dt, k.g; tol=k.tol, itmax=cap)
@@ -364,7 +363,7 @@ end
 """
     ConsolidationStep
 
-A time step of a period evolving the displacement and the pore pressure (`run!`, `evolves = (:u, :pw)`; the options `θ₁`, `θ₂`
+A time step of a period evolving the displacement and the pore pressure (`run!`, `unknowns = (:u, :pw)`; the options `θ₁`, `θ₂`
 0.6, `γ`, `tol`, `tol_c`, `outer_max`, `itmax` the period's solver's, its `consolidate` defaults in
 `get_solver_defaults`): the consolidation of the saturated body `B` (a mixed element, `T7Element` or
 `T7StraightElement`) with its physics' hydraulic part, evaluated on it at each step (`hydraulic_points`: the porosity
@@ -395,35 +394,34 @@ one, so the fluid's volume change `−[(P − Pₙ) − (pf − pfₙ)]/K` inclu
 iterations summed over its Powell–Hestenes iterations.
 
 # Fields
-- `body ::BD`, `run ::ST`: the body and its period run (a `PeriodRun`).
+- `body ::BD`, `run ::R`: the body and its period run (a `PeriodRun`).
 - `dynamic ::Bool`: with the mixture's inertia (the period's `inertia`).
 - `θ₁`, `θ₂`, `γ`, `tol`, `tol_c`, `outer_max`: the options read (`γ` `nothing`: `hydro_penalty`).
 - `F ::Vector{SVector{2,T2}}`: the groups' forces at full value, at the period's start (`node_force`).
 
-`BD`, `ST`, `O` (the options' NamedTuple) and `T2` are the types.
+`BD`, `R`, `O` (the options' NamedTuple) and `T2` are the types.
 """
-struct ConsolidationStep{BD,ST,O,T2}
+struct ConsolidationStep{BD,R,O,T2}
     body    ::BD
-    run   ::ST
+    run   ::R
     dynamic ::Bool
     o       ::O
     F       ::Vector{SVector{2,T2}}
 end
-function time_step(::Val{:consolidate}, B::Body{T2}, st::PeriodRun, o) where {T2}
+function time_step(::Val{:consolidate}, B::Body{T2}, r::PeriodRun, o) where {T2}
     has_pressure(B.mesh.element) ||
         throw(ArgumentError("run!: a consolidation's total pressure needs a mixed element (T7Element, T7StraightElement), not $(B.mesh.element)"))
     o = (; o.θ₁, o.θ₂, o.γ, o.tol, o.tol_c, o.outer_max)
-    return ConsolidationStep(B, st, st.period.inertia, o, node_force(B))
+    return ConsolidationStep(B, r, r.period.inertia, o, node_force(B))
 end
 function advance!(k::ConsolidationStep{<:Body{T2}}, t, dt, cap, admissible, λv) where {T2}
-    B, st, dynamic, F = k.body, k.run, k.dynamic, k.F
-    C = B.continuum
-    P = C.physics
+    B, r, dynamic, F = k.body, k.run, k.dynamic, k.F
+    P = B.physics
     θ₁, θ₂, γ, tol, tol_c, outer_max = k.o.θ₁, k.o.θ₂, k.o.γ, k.o.tol, k.o.tol_c, k.o.outer_max
-    d    = hydraulic_points(C, B; f=water_factor(st.period, t + dt))
+    d    = hydraulic_points(B; f=water_factor(r.period, t + dt))
     γm   = γ === nothing ? hydro_penalty(B, d, dynamic) : T2(γ)
-    g    = SVector(zero(T2), -T2(P.G) * ramp_factor(st.period, t + dt))
-    f    = load_factor(st.period, t + dt)
+    g    = SVector(zero(T2), -T2(P.G) * ramp_factor(r.period, t + dt))
+    f    = load_factor(r.period, t + dt)
     dyn  = nothing
     if dynamic                                               # the step's start: velocities, the total internal force
         fₙ  = zeros(SVector{2,T2}, length(B.mesh.x))
@@ -433,7 +431,7 @@ function advance!(k::ConsolidationStep{<:Body{T2}}, t, dt, cap, admissible, λv)
     end
     λs   = power_start(SVector{2,T2}, length(B.mesh.x))       # the power iteration's start, kept over the step
     it, ok, outer = relax!(B, g; mixed=true, solver=Solver(; γ=γm, tol_c, outer_max, tol, itmax=cap), dynamic=dyn,
-                           force=f .* F, plastic=st.period.plastic, Δt=dt, fluid=d, λstart=λs,
-                           guess=dynamic ? nothing : held_increment(B, st.period, t, dt))
+                           force=f .* F, plastic=r.period.plastic, Δt=dt, fluid=d, λstart=λs,
+                           guess=dynamic ? nothing : held_increment(B, r.period, t, dt))
     return it, ok, "relax $it, PH $outer"
 end

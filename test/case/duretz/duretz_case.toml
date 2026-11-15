@@ -63,17 +63,17 @@ sizing = "elements"
 [settings.run]
 G = 0.0
 
-    [[settings.run.steps]]
-    lstps = 35
+[[settings.sequence]]
+analysis = "static"
+
+    [settings.sequence.steps]
+    load_steps = 35
 
 [settings.sides]
 bottom = "free"
 left = "free"
 right = "free"
 top = "free"
-
-[[settings.time.period]]
-analysis = "static"
 
 [settings.zones.inclusion]
 E = 7.2e9

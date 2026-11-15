@@ -27,15 +27,15 @@ function mesh_body(mesh, C; spacing=nothing, mixed=false)
 end
 
 # one period solved on `B`: its history extended by one period (`extend!`), an equilibrium (`analysis = "static"`,
-# `lstps` load steps) or one in time (`t_end`, the steps `Δt` and their bounds `Δt_min`, `Δt_max`, θ-scheme `θ₁`, `θ₂`;
-# with inertia when `"dynamic"`), the fields `U` evolving over it (`evolves`), `plastic`, its `ramp`, `load` and
+# `load_steps`) or one in time (`duration`, the steps `Δt` and their bounds `Δt_min`, `Δt_max`, θ-scheme `θ₁`, `θ₂`;
+# with inertia when `"dynamic"`), the fields `U` evolving over it (`unknowns`), `plastic`, its `ramp`, `load` and
 # `physics`; then solved with the other options the solver's (`solve!(Problem(B, Solver(; options…)))`); its result
-function solve_period!(B, U, analysis; plastic=false, ramp=0.0, load=nothing, physics=nothing, after=nothing, lstps=10,
-                      t_end=nothing, Δt=nothing, Δt_min=nothing, Δt_max=nothing, θ₁=nothing, θ₂=nothing, options...)
+function solve_period!(B, U, analysis; plastic=false, ramp=0.0, load=nothing, physics=nothing, after=nothing, load_steps=10,
+                      duration=nothing, Δt=nothing, Δt_min=nothing, Δt_max=nothing, θ₁=nothing, θ₂=nothing, options...)
     if analysis == "static"
-        period, steps = Period(; plastic, physics, evolves=U), LoadSteps(lstps)
+        period, steps = Period(; plastic, physics, unknowns=U), LoadSteps(load_steps)
     else
-        period = Period(; duration=t_end, inertia=analysis == "dynamic", plastic, ramp, load, physics, evolves=U)
+        period = Period(; duration, inertia=analysis == "dynamic", plastic, ramp, load, physics, unknowns=U)
         steps  = TimeSteps(Δt; Δt_min, Δt_max, θ₁, θ₂)
     end
     extend!(B, [period]; steps=[steps])

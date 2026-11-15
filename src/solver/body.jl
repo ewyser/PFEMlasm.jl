@@ -39,12 +39,12 @@ load steps (updated Lagrangian: each step's configuration is the reference of th
 - `pw ::Vector{T2}`: the pore pressure [Pa] at each vertex (particle), positive in compression, linear in each element
   (saturated hydro-mechanics, a consolidation); zero for a dry body. The particles keep it through a remesh.
 - `T ::Vector{T2}`: the temperature [K] at each vertex (particle), linear in each element (`thermal.jl`); it changes
-  only in a period it evolves over (`evolves = (:u, :T)`, `(:T,)`). The particles keep it through a remesh.
-- `continuum`: what the body discretizes (`Continuum`, `Body(D)`; the physics in force, a period may change it), which the periods read (the
-  thermal and hydraulic parts, the gravity, the space); `nothing` for a body built from its model and density alone,
-  which a `Problem` refuses.
-- `discretization`: the `Discretization` it was built from (`Body(D)`), whose time steps the periods take; `nothing`
-  otherwise.
+  only in a period it evolves over (`unknowns = (:u, :T)`, `(:T,)`). The particles keep it through a remesh.
+- `physics ::Union{Physics,Nothing}`: the physics in force (`Body(D)`: the continuum's; `solve!` sets a period's,
+  which the periods read: the thermal and hydraulic parts, the gravity); `nothing` for a body built from its model and
+  density alone, which a `Problem` refuses.
+- `discretization ::Union{Discretization,Nothing}`: the `Discretization` it was built from (`Body(D)`): the continuum
+  (its space, its history), the periods' time steps; `nothing` otherwise.
 - `solved ::Int`: how many periods of its continuum's time it has gone through (`solve!`; `extend!` adds periods).
 - `t ::Float64`: the time it has reached [s] (the periods solved' durations).
 
@@ -81,8 +81,8 @@ mutable struct Body{T2,M,ST,CM,EL,FX}
     traction ::Vector{Bool}
     pw     ::Vector{T2}
     T      ::Vector{T2}
-    continuum ::Any
-    discretization ::Any
+    physics ::Union{Physics,Nothing}
+    discretization ::Union{Discretization,Nothing}
     solved ::Int
     t      ::Float64
 end

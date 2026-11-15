@@ -112,18 +112,18 @@ function strain_increment(geo::FiniteElements{T2,NN,NQ,L}, e2n::Matrix{Int}, Δu
     return big
 end
 
-# whether a time loop takes another step: more than a millionth of the step `Δt` remains to `t_end`. Summing Δt can land
-# a few rounding errors short of `t_end`; that sliver of a step (~1e-13 Δt) has a near-singular system that DR does
+# whether a time loop takes another step: more than a millionth of the step `Δt` remains to `duration`. Summing Δt can land
+# a few rounding errors short of `duration`; that sliver of a step (~1e-13 Δt) has a near-singular system that DR does
 # not converge (the Darcy flow spent its 1e6 iterations on one in the tests). The time loop's guard (`run!`).
-function time_left(t::T2, t_end, Δt) where {T2}
-    return T2(t_end) - t > T2(1.0e-6) * T2(Δt)
+function time_left(t::T2, duration, Δt) where {T2}
+    return T2(duration) - t > T2(1.0e-6) * T2(Δt)
 end
 
 """
     run!(B, r; t0=0, after=nothing) -> NamedTuple
 
-A period in time (`solve!` calls it for a `Period` with a duration), `period` a `PeriodRun`: the body `B` advanced
-over the period's duration `t_end` from the first step `Δt` of its `TimeSteps` (and within their bounds), with or
+A period in time (`solve!` calls it for a `Period` with a duration), `r` a `PeriodRun`: the body `B` advanced
+over the period's `duration` from the first step `Δt` of its `TimeSteps` (and within their bounds), with or
 without its inertia, the period's solver's options (`Solver`) with the defaults of the kind of step its unknowns call
 for (`time_kind`, `get_solver_defaults`). One time loop for every physics; each step, by the fields solved:
 - the displacement, with the temperature or not (`run`): one implicit time step with the inertia (`step!`, the
@@ -172,22 +172,21 @@ iterations, kinetic energy [J/m], the largest node speed [m/s] (both zero when t
 displacement [m] of the vertex nearest each `monitor` point (one vector of `SVector{2}` per point, found at the start
 and again after a remesh).
 """
-function run!(B::Body{T2}, st::PeriodRun; t0::Real=0, after=nothing) where {T2}
-    kind = time_kind(st.unknowns)
-    o    = run_options(st, kind)
-    t_end, Δt = run_span(o)
+function run!(B::Body{T2}, r::PeriodRun; t0::Real=0, after=nothing) where {T2}
+    kind = time_kind(r.unknowns)
+    o    = run_options(r, kind)
+    duration, Δt = run_span(o)
     adaptive, limit, stall, itmax = o.adaptive, o.limit, o.stall, o.itmax
     β      = something(o.β, limit === :strain ? 0.02 : 0.1)
-    Δt_max = something(o.Δt_max, Δt)
-    Δt_min = something(o.Δt_min, Δt / 1024)
+    Δt_max, Δt_min = o.Δt_max, o.Δt_min
     monitor, remesh_angle, α, smooth, verbose, progress = o.monitor, o.remesh_angle, o.α, o.smooth, o.verbose, o.progress
-    moves  = :u ∈ st.unknowns
+    moves  = :u ∈ r.unknowns
     limit ∈ (:displacement, :strain) || throw(ArgumentError("run!: limit is :displacement or :strain, not :$limit"))
     remesh_angle > 0 && kind !== :run &&
-        throw(ArgumentError("run!: remeshing a $(physics_name(st.unknowns.names)) period: not yet"))
+        throw(ArgumentError("run!: remeshing a $(physics_name(r.unknowns.names)) period: not yet"))
     remesh_angle > 0 && !all(isfinite, B.spacing) &&
         throw(ArgumentError("run!: remeshing needs the particles' spacing (a body from case_body)"))
-    stepper = time_step(Val(kind), B, st, o)
+    stepper = time_step(Val(kind), B, r, o)
     nearest(p) = argmin([norm(B.mesh.x[i] - p) for i ∈ 1:B.mesh.nv])
     kinetic()  = moves ? kinetic_energy(B) : zero(T2)
     fastest()  = moves ? maximum(norm, B.v; init=zero(T2)) : zero(T2)
@@ -199,7 +198,7 @@ function run!(B::Body{T2}, st::PeriodRun; t0::Real=0, after=nothing) where {T2}
     λv   = power_start(SVector{2,T2}, length(B.mesh.x))     # the power iteration's start, kept between steps
     isnothing(after) || after(B, (; step=0, t=t0 + t))
     bar  = progress_bar("run!", progress)
-    while time_left(t, t_end, Δt)
+    while time_left(t, duration, Δt)
         if remesh_angle > 0 && min_angle(B.mesh) < remesh_angle
             remesh!(B; α, smooth)
             verbose && @info "run!: remeshed at t = $(round(t, sigdigits=4)) s: $(B.mesh.nv) particles, $(size(B.mesh.e2n, 2)) elements"
@@ -208,7 +207,7 @@ function run!(B::Body{T2}, st::PeriodRun; t0::Real=0, after=nothing) where {T2}
                                                                     # smooth, and the measure then came out low (the
                                                                     # plastic slump took twice as long)
         end
-        dt  = min(dt, T2(t_end) - t)
+        dt  = min(dt, T2(duration) - t)
         tn  = t + dt
         h   = moves ? hsize() : zero(T2)
         big = Ref(zero(T2))
@@ -234,9 +233,9 @@ function run!(B::Body{T2}, st::PeriodRun; t0::Real=0, after=nothing) where {T2}
         for (k, i) ∈ enumerate(mon)
             push!(out.u[k], B.u[i]); pos[k] = B.mesh.x[i]
         end
-        verbose && @info "run!: step $(length(out.Δt)) to t = $(round(t, sigdigits=4)) of $(t_end) s, Δt = $(round(dt, sigdigits=3)) s: " *
+        verbose && @info "run!: step $(length(out.Δt)) to t = $(round(t, sigdigits=4)) of $(duration) s, Δt = $(round(dt, sigdigits=3)) s: " *
                          "$it iterations, $(round(wall, digits=1)) s, vmax = $(round(out.vmax[end], sigdigits=3)) m/s"
-        progress!(bar, t / T2(t_end), ["iteration" => what, "step" => length(out.Δt),
+        progress!(bar, t / T2(duration), ["iteration" => what, "step" => length(out.Δt),
                                        "t" => "$(round(t, sigdigits=4)) s", "Δt" => "$(round(dt, sigdigits=3)) s",
                                        "time" => "$(round(wall, digits=1)) s"])
         isnothing(after) || after(B, (; step=length(out.Δt), t=t0 + t))
@@ -304,25 +303,25 @@ period), `relax!` over `Δt` without it; the gravity ramped and the groups' forc
 
 # Fields
 - `body ::BD`: the body.
-- `run ::ST`: its period run (a `PeriodRun`).
+- `run ::R`: its period run (a `PeriodRun`).
 - `tol ::TL`: the step's DR tolerance (the period's `run` defaults: 1e-6).
 - `inertia ::Bool`: the period dynamic.
 - `thermal ::Bool`: the temperature solved with the displacement.
 - `θ₁`, `θ₂`: the θ-scheme's parameters (the steps', `run_options`).
 
-`BD`, `ST`, `TL` are the fields' types.
+`BD`, `R`, `TL` are the fields' types.
 """
-struct MechanicsStep{BD,ST,TL}
+struct MechanicsStep{BD,R,TL}
     body    ::BD
-    run   ::ST
+    run   ::R
     tol     ::TL
     inertia ::Bool
     thermal ::Bool
     θ₁      ::Float64
     θ₂      ::Float64
 end
-function time_step(::Val{:run}, B::Body, st::PeriodRun, o)
-    return MechanicsStep(B, st, o.tol, st.period.inertia, :T ∈ st.unknowns, Float64(o.θ₁), Float64(o.θ₂))
+function time_step(::Val{:run}, B::Body, r::PeriodRun, o)
+    return MechanicsStep(B, r, o.tol, r.period.inertia, :T ∈ r.unknowns, Float64(o.θ₁), Float64(o.θ₂))
 end
 
 """
@@ -334,20 +333,19 @@ bar shows. A method per kind of step (`MechanicsStep`, `ConsolidationStep`, `Hea
 `ThermoFlowStep`).
 """
 function advance!(k::MechanicsStep{<:Body{T2}}, t, dt, cap, admissible, λv) where {T2}
-    B, st = k.body, k.run
-    C  = B.continuum
-    P  = C.physics
+    B, r = k.body, k.run
+    P  = B.physics
     tn = t + dt
-    p  = st.period
+    p  = r.period
     g  = SVector(zero(T2), -T2(P.G) * ramp_factor(p, tn))
     F  = node_force(B)                                       # the groups' forces, at their full value
     fl = load_factor(p, tn)
     force = any(!iszero, F) ? (isone(fl) ? F : fl .* F) : nothing
-    th = k.thermal ? thermal_points(C, B) : nothing
-    sk = with(st.solver; tol=k.tol, itmax=cap)
+    th = k.thermal ? thermal_points(B) : nothing
+    sk = with(r.solver; tol=k.tol, itmax=cap)
     it, ok = k.inertia ? step!(B, g, dt; k.θ₁, k.θ₂, solver=sk, admissible, λstart=λv, force, thermal=th,
-                               plastic=p.plastic, mixed=st.mixed) :
+                               plastic=p.plastic, mixed=r.mixed) :
                          relax!(B, g; solver=sk, admissible, λstart=λv, force, thermal=th, Δt=dt, plastic=p.plastic,
-                                mixed=st.mixed, guess=held_increment(B, p, t, dt))
+                                mixed=r.mixed, guess=held_increment(B, p, t, dt))
     return it, ok, "relax $it"
 end

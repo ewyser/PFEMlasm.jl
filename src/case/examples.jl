@@ -15,8 +15,8 @@ function block_case(; h::Real=0.5, element::AbstractString="T7", plastic::Bool=t
                           sides=Dict("left" => "roller", "bottom" => "roller"),
                           options=Dict("mesh" => Dict("element" => element),
                                        "material" => Dict("behaviour" => plastic ? "plastic" : "elastic")),
-                          time=Dict("period" => [Dict{String,Any}("analysis" => "static")]),
-                          run=Dict("G" => 10.0, "steps" => [Dict{String,Any}("lstps" => 10)]))
+                          sequence=[Dict{String,Any}("analysis" => "static", "steps" => Dict{String,Any}("load_steps" => 10))],
+                          run=Dict("G" => 10.0))
     return Case(layout, settings)
 end
 
@@ -52,13 +52,13 @@ function slump_case(; L=[64.1584, 16.0396], nel=[40, 10], ni::Integer=2, lz::Rea
                                     "c0" => Float64(c0), "phi" => Float64(φ))
     layout = Layout(; L=Float64.(L), nel, ni, zones=[Zone("slope", Polygon(slope)), Zone("base", Polygon(base))])
     behaviour = plastic ? Dict("behaviour" => "plastic", "model" => "DP") : Dict("behaviour" => "elastic")
+    period(values...; steps...) = Dict{String,Any}(values..., "steps" => Dict{String,Any}(String(k) => v for (k, v) ∈ steps))
     settings = Settings(; zones=Dict("slope" => values(N(area(slope) - area(base)), phi), "base" => values(N(area(base)), phi_base)),
                           sides=Dict("left" => "roller", "right" => "roller", "bottom" => "roller", "top" => "free"),
                           options=Dict("mesh" => Dict("element" => element, "remesh" => Float64(remesh)), "material" => behaviour),
-                          time=Dict("period" => plastic ? [Dict{String,Any}("analysis" => "static", "elastic" => true),
-                                                           Dict{String,Any}("analysis" => "dynamic", "duration" => 5.0)] :
-                                                          [Dict{String,Any}("analysis" => "static")]),
-                          run=Dict("G" => 9.81, "steps" => plastic ? [Dict{String,Any}("lstps" => 10), Dict{String,Any}("dt" => 0.05)] :
-                                                                     [Dict{String,Any}("lstps" => 10)]))
+                          sequence=plastic ? [period("analysis" => "static", "elastic" => true; load_steps=10),
+                                              period("analysis" => "dynamic", "duration" => 5.0; dt=0.05)] :
+                                             [period("analysis" => "static"; load_steps=10)],
+                          run=Dict("G" => 9.81))
     return Case(layout, settings)
 end

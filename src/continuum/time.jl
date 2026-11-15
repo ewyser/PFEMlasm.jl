@@ -38,7 +38,7 @@ function (h::LoadHistory)(t::Real)
 end
 
 """
-    Period(; duration=nothing, inertia=false, plastic=false, ramp=0.0, load=nothing, physics=nothing, evolves=nothing)
+    Period(; duration=nothing, inertia=false, plastic=false, ramp=0.0, load=nothing, physics=nothing, unknowns=nothing)
 
 One period of the continuum's history: how long it lasts, which fields evolve over it, what of the physics holds during
 it and what changes when it starts. Without a `duration` it is an **equilibrium**: no time passes, the body is brought to equilibrium under its
@@ -51,17 +51,21 @@ time steps, the load steps) is the discretization's.
 - `inertia ::Bool`: the inertia accounted for (in time only).
 - `plastic ::Bool`: whether the material yields (its return map; `false`: elastic, e.g. a slope's initial state found
   elastic before it flows).
-- `ramp ::Float64`: the time over which the gravity and the groups' forces rise to their value [s] (0: at once).
+- `ramp ::Float64`: the time over which the gravity and the groups' forces rise from zero to their value [s] (0: at
+  once); only on the first period, the load being in full once one has been gone through.
 - `load ::Union{LoadHistory,Nothing}`: the groups' forces' factor over the period's time (`nothing`: as the gravity).
-- `physics ::Union{Physics,Nothing}`: the physics in force from this period on (a drained boundary opened, a zone's
-  values changed; the mechanics neither added nor removed), or `nothing` (unchanged).
-- `evolves ::Union{Unknowns,Nothing}`: the fields that evolve over it, the others held (a modelling assumption: the
+- `physics ::Union{Physics,Nothing}`: the physics in force from this period on (a drained boundary opened, the
+  thermal or hydraulic values changed, the gravity), or `nothing` (unchanged). Its mechanics holds the same values as
+  before (the same `Mechanics`, or one made again from them): the body's model, density, sides and groups are built
+  from it once.
+- `unknowns ::Union{Unknowns,Nothing}`: the fields that evolve over it, the others held (a modelling assumption: the
   skeleton held still while heat diffuses), each needing its part in the physics in force; `nothing`: derived
-  (`period_fields`), every field the physics has a part for, the displacement alone in an equilibrium.
+  (`period_unknowns`).
 
 # Throws
 - `ArgumentError`: a duration that is not positive; inertia, a ramp or a load history in an equilibrium; a field
-  that is not one (`Unknowns`).
+  that is not one (`Unknowns`). What depends on the history (the ramp, the physics, the unknowns) is checked by
+  `Continuum`.
 
 # Examples
 ```julia
@@ -77,10 +81,10 @@ struct Period
     ramp     ::Float64
     load     ::Union{LoadHistory,Nothing}
     physics  ::Union{Physics,Nothing}
-    evolves  ::Union{Unknowns,Nothing}
+    unknowns ::Union{Unknowns,Nothing}
 end
 function Period(; duration=nothing, inertia::Bool=false, plastic::Bool=false, ramp::Real=0.0, load=nothing, physics=nothing,
-                evolves=nothing)
+                unknowns=nothing)
     if duration === nothing
         inertia && throw(ArgumentError("Period: inertia in an equilibrium (no duration)"))
         (ramp > 0 || load !== nothing) && throw(ArgumentError("Period: a ramp or a load history in an equilibrium (no duration)"))
@@ -89,24 +93,38 @@ function Period(; duration=nothing, inertia::Bool=false, plastic::Bool=false, ra
     end
     load === nothing || load isa LoadHistory || throw(ArgumentError("Period: the load is a LoadHistory, not $(typeof(load))"))
     physics === nothing || physics isa Physics || throw(ArgumentError("Period: the physics is a Physics, not $(typeof(physics))"))
-    fields = evolves === nothing || evolves isa Unknowns ? evolves : convert(Unknowns, Tuple(evolves))
+    fields = unknowns === nothing || unknowns isa Unknowns ? unknowns : convert(Unknowns, Tuple(unknowns))
     return Period(duration === nothing ? nothing : Float64(duration), inertia, plastic, Float64(ramp), load, physics, fields)
 end
 
 """
-    period_fields(p, P) -> Unknowns
+    period_unknowns(p, P) -> Unknowns
 
-The fields that evolve over period `p` under the physics in force `P`: its `evolves` if given, else derived: in an
-equilibrium the displacement alone (no time passes, so nothing diffuses: the temperature and the pore pressure held),
-in time every field `P` has a part for (`Mechanics` the displacement, `Thermal` the temperature, `Hydraulic` the pore
-pressure).
+The fields that evolve over period `p` under the physics in force `P`: its `unknowns` if given, else derived from the
+fields `P` has a part for (`physics_fields`, `derived_unknowns`).
+
+# Throws
+- `ArgumentError`: a physics with no part.
 """
-function period_fields(p::Period, P::Physics)
-    p.evolves === nothing || return p.evolves
-    p.duration === nothing && return Unknowns(:u)
-    names = [n for (n, part) ∈ ((:u, P.mechanics), (:T, P.thermal), (:pw, P.hydraulic)) if part !== nothing]
+function period_unknowns(p::Period, P::Physics)
+    p.unknowns === nothing || return p.unknowns
+    names = derived_unknowns(physics_fields(P), p.duration !== nothing)
     isempty(names) && throw(ArgumentError("a period with nothing to evolve: the physics has no part"))
     return Unknowns(names...)
+end
+
+"""
+    derived_unknowns(names, in_time) -> Tuple{Vararg{Symbol}}
+
+What evolves over a period whose physics has parts for the fields `names`, when not given: in time (`in_time`) every
+one; in an equilibrium the displacement alone, the temperature held (no time passes, so nothing diffuses), unless the
+body holds pore water: its equilibrium is not separated from the flow (an undrained or a drained one is a modelling
+choice not made), so all its fields, which no driver solves (`get_period_drivers`). The rule `period_unknowns` and the case layer
+(`check_case`) both follow.
+"""
+function derived_unknowns(names::Tuple, in_time::Bool)
+    (in_time || :pw ∈ names || :u ∉ names) && return names
+    return (:u,)
 end
 
 """

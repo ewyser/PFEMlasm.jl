@@ -9,7 +9,7 @@ a field not given is `nothing`, which is read as the default of the kind of step
 (`get_solver_defaults`), so one `Solver` serves any period. An option a kind of step does not use is ignored by it. What
 a period is (its duration, inertia, plasticity, load) is the continuum's (`Period`), its time or load steps, the
 θ-scheme and the mixed formulation the discretization's (`TimeSteps`, `LoadSteps`, `Discretization`), the fields that
-evolve the period's (`evolves`). A `Problem` takes one per period, or one for all (`Problem(body, solver)`), and
+evolve the period's (`unknowns`, `period_unknowns`). A `Problem` takes one per period, or one for all (`Problem(body, solver)`), and
 `solve!` runs it: there is no other way to pass these
 options.
 
@@ -106,13 +106,12 @@ The defaults of the `Solver`'s options by the kind of step they are read for: `r
 temperature and the pore pressure). They differ where the physics does (stated where each is): a step in time of the
 mechanics converged to 1e-6 and its size adapted, the others to 1e-9 at a fixed step; `load!`'s `diverge` 10; a
 consolidation's penalty. `nothing` is the step's own rule (`itmax` in `load!` and the mechanics in time, `β`,
-`progress`). Also, by kind, the θ-scheme's parameters `θ₁`, `θ₂` the discretization's `TimeSteps` leave to it (not
-`Solver` options): ½ for the mechanics, 0.6 for a consolidation.
+`progress`). The θ-scheme's parameters are the discretization's (`TimeSteps`, `step_theta`).
 """
 function get_solver_defaults()
     kernel = (; tol=1.0e-9, itmax=1_000_000, c_cfl=0.98, c_damp=0.9, ncheck=10, nλ=500, λmax_safety=1.2, diverge=Inf)
     relax  = (; kernel..., γ=nothing, tol_c=1.0e-9, outer_max=200)
-    step   = (; relax..., θ₁=0.5, θ₂=0.5, predict=true)
+    step   = (; relax..., predict=true)
     remesh = (; remesh_angle=0.0, α=1.2, smooth=0.2)
     time   = (; remesh..., adaptive=false, limit=:displacement, β=nothing, stall=5, monitor=SVector{2,Float64}[],
               verbose=false, progress=nothing)
@@ -120,7 +119,7 @@ function get_solver_defaults()
               load=(; relax..., remesh..., itmax=nothing, diverge=10.0, split=8, stall=5, soften=0.3, verbose=false,
                       progress=nothing),
               run=(; step..., time..., tol=1.0e-6, itmax=nothing, adaptive=true),
-              consolidate=(; time..., tol=1.0e-9, itmax=1_000_000, γ=nothing, tol_c=1.0e-9, outer_max=200, θ₁=0.6, θ₂=0.6),
+              consolidate=(; time..., tol=1.0e-9, itmax=1_000_000, γ=nothing, tol_c=1.0e-9, outer_max=200),
               heat=(; time..., tol=1.0e-9, itmax=1_000_000, ncheck=10),
               darcy=(; time..., tol=1.0e-9, itmax=1_000_000),
               thermo_flow=(; time..., tol=1.0e-9, itmax=1_000_000, ncheck=10, outer_max=200))
@@ -145,5 +144,5 @@ end
 
 # a period in time: its period's duration and its first step (`run_options`)
 function run_span(o)
-    return o.t_end, o.Δt
+    return o.duration, o.Δt
 end

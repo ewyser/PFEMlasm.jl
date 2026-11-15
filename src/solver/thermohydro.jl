@@ -169,7 +169,7 @@ temperatures and convective edges, `d`'s held pore pressures (`drained`, at `hel
 impedance (`ice_conductivity`, the physics' `ThermoHydraulic`); `g` the body force [m/s²] (the physics' gravity; none
 on a horizontal plane, as the Interfrost benchmarks). Scales: the energy's as `heat_step!` (`heat_scale`), the
 water's its start residual at least its unassembled flux (`th_flow_scale`). Returns the DR iterations (summed over its
-passes). A period evolving the temperature and the pore pressure takes these (`run!`, `evolves = (:T, :pw)`, its
+passes). A period evolving the temperature and the pore pressure takes these (`run!`, `unknowns = (:T, :pw)`, its
 `thermo_flow` defaults).
 """
 function thermo_flow_step!(T::Vector{T2}, pw::Vector{T2}, mesh::TriMesh{T2}, geo, th::ThermalPoints{T2},
@@ -206,7 +206,7 @@ the physics evaluated once, the hydraulic part again at each step when its held 
 (`water_varies`).
 
 # Fields
-- `body ::BD`, `run ::ST`: the body and its period run (a `PeriodRun`).
+- `body ::BD`, `run ::R`: the body and its period run (a `PeriodRun`).
 - `th ::TH`, `d ::D`: the thermal and hydraulic parts evaluated on the body (`d` replaced when it varies).
 - `geo ::G`: the rigid mesh's geometry.
 - `Ω ::T2`: the ice's impedance (`ThermoHydraulic`, 0 without).
@@ -214,9 +214,9 @@ the physics evaluated once, the hydraulic part again at each step when its held 
 - `src`, `work`: `th_residual!`'s buffers.
 - `tol`, `ncheck`, `outer_max`: the DR tolerance, the refresh interval, the passes' cap.
 """
-mutable struct ThermoFlowStep{BD,ST,TH,D,G,T2,SR,W}
+mutable struct ThermoFlowStep{BD,R,TH,D,G,T2,SR,W}
     body      ::BD
-    run     ::ST
+    run     ::R
     th        ::TH
     d         ::D
     geo       ::G
@@ -228,18 +228,17 @@ mutable struct ThermoFlowStep{BD,ST,TH,D,G,T2,SR,W}
     ncheck    ::Int
     outer_max ::Int
 end
-function time_step(::Val{:thermo_flow}, B::Body{T2}, st::PeriodRun, o) where {T2}
-    C   = B.continuum
-    P   = C.physics
+function time_step(::Val{:thermo_flow}, B::Body{T2}, r::PeriodRun, o) where {T2}
+    P   = B.physics
     geo = FiniteElements(B.mesh)
     Ω   = T2(something(P.thermohydraulic, ThermoHydraulic()).impedance)
-    return ThermoFlowStep(B, st, thermal_points(C, B), hydraulic_points(C, B), geo, Ω, SVector{2,T2}(0, -P.G),
+    return ThermoFlowStep(B, r, thermal_points(B), hydraulic_points(B), geo, Ω, SVector{2,T2}(0, -P.G),
                           similar(geo.dΩ), Vector{SVector{3,T2}}(undef, size(B.mesh.e2n, 2)), T2(o.tol), Int(o.ncheck),
                           Int(o.outer_max))
 end
 function advance!(k::ThermoFlowStep, t, dt, cap, admissible, λv)
-    B, st = k.body, k.run
-    water_varies(B.continuum.physics, st.period) && (k.d = hydraulic_points(B.continuum, B; f=water_factor(st.period, t + dt)))   # at the step's end
+    B, r = k.body, k.run
+    water_varies(B.physics, r.period) && (k.d = hydraulic_points(B; f=water_factor(r.period, t + dt)))   # at the step's end
     it = thermo_flow_step!(B.T, B.pw, B.mesh, k.geo, k.th, k.d, k.Ω, dt, k.g; tol=k.tol, itmax=cap, k.ncheck, k.outer_max,
                            k.src, k.work)
     return it, true, "relax $it"

@@ -7,10 +7,10 @@ What the drawing window's Create page lists, without meshing (the Mesh page mesh
 mixed formulation on an element without a pressure (T3, T6), for a 3D layout, for nothing to mesh, for a group of nodes
 of an unknown kind and for a roller group picked by a click (one node: no direction; a box or lasso holding one node is
 found only once meshed, by `case_groups`); for no physics, for a period whose analysis the problem's physics cannot
-run yet (`get_period_drivers`; an equilibrium of heat or flow alone: nothing evolves), a consolidation after another
-period, no period, not one entry of steps per period, `run.stage` (an older format, `case_periods`),
+run yet (`get_period_drivers`, for what evolves over it as the problem derives it, `derived_unknowns`; an equilibrium
+of heat or flow alone: nothing evolves; with pore water: not separated from the flow), no period, not one entry of steps per period, `run.stage` (an older format, `case_periods`),
 and the old keys `run.analysis`, `options.hydro` and `options.mechanics` (now `hydraulic`, `mechanical`); a warning
-for a period's or its steps' settings nothing reads; each zone's number of elements asked and its element size.
+for a period's settings nothing reads; each zone's number of elements asked and its element size.
 """
 function check_case(case::Case)
     errors, warnings, info = String[], String[], String[]
@@ -26,32 +26,30 @@ function check_case(case::Case)
         haskey(case.settings.options, was) && push!(errors, "options.$was is now options.$now")
     end
     haskey(case.settings.run, "analysis") &&
-        push!(errors, "run.analysis is no longer read: the run is its periods, [[settings.time.period]] (analysis = static, quasi-static or dynamic)")
+        push!(errors, "run.analysis is no longer read: the run is its periods, [[settings.sequence]] (analysis = static, quasi-static or dynamic)")
     periods = try case_periods(case) catch err
         err isa ArgumentError || rethrow()
         push!(errors, err.msg); Dict{String,Any}[]
     end
-    steps  = case_steps(case)
-    isempty(periods) || length(steps) == length(periods) ||
-        push!(errors, "$(length(periods)) period(s) and $(length(steps)) entries of steps: one per period, in order (Workflow page)")
     isempty(periods) && isempty(errors) && push!(errors, "no period: add one (Workflow page)")
     solvers = get_period_drivers()
     for (k, p) ∈ enumerate(periods)
         analysis = period_option(case, p, "analysis")
         if analysis ∉ ("static", "quasi-static", "dynamic")
             push!(errors, "period $k: analysis \"$analysis\" is not static, quasi-static or dynamic")
-        elseif !haskey(solvers, (physics, analysis))
+        elseif !haskey(solvers, (derived_unknowns(physics, analysis != "static"), analysis))
+            U   = derived_unknowns(physics, analysis != "static")    # what the problem derives (`period_unknowns`)
             why = analysis == "static" && :u ∉ physics ? ": no time elapses in an equilibrium, so nothing evolves" : ""
-            isempty(physics) || push!(errors, "period $k: a $analysis analysis of a $(physics_name(physics)) problem: not yet$why")
-        elseif physics == (:u, :pw) && k > 1
-            push!(errors, "period $k: a consolidation applies its load from rest, so it is the first period (not yet after another)")
+            isempty(physics) || push!(errors, "period $k: a $analysis analysis of a $(physics_name(U)) problem: not yet$why")
         end
-        unknown = setdiff(keys(p), [f.key for f ∈ case_catalog().period])
+        unknown = setdiff(dotted_keys(p), [f.key for f ∈ case_catalog().sequence])
         isempty(unknown) || push!(warnings, "period $k: $(join(sort(collect(unknown)), ", ")) not read")
     end
-    for (k, st) ∈ enumerate(steps)
-        unknown = setdiff(keys(st), [f.key for f ∈ case_catalog().steps])
-        isempty(unknown) || push!(warnings, "period $k's steps: $(join(sort(collect(unknown)), ", ")) not read")
+    if isempty(errors) && !isempty(physics) && !isempty(case.layout.zones) && length(case.layout.L) == 2   # the history as built
+        try case_discretization(case) catch err
+            err isa ArgumentError || rethrow()
+            push!(errors, err.msg)
+        end
     end
     for g ∈ case.layout.groups                                # what case_groups refuses, as far as known without the mesh
         kind = group_kind(case, g)
@@ -86,4 +84,13 @@ function check_case(case::Case)
         push!(errors, sprint(showerror, err))
     end
     return (; errors, warnings, info)
+end
+
+# an entry's keys, a nested table's as `table.key` (the catalog's form)
+function dotted_keys(d::AbstractDict, prefix="")
+    keys_ = String[]
+    for (k, v) ∈ d
+        v isa AbstractDict ? append!(keys_, dotted_keys(v, prefix * k * ".")) : push!(keys_, prefix * k)
+    end
+    return keys_
 end

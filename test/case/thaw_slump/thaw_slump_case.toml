@@ -48,21 +48,22 @@ status = "on"
 [settings.run]
 G = 98.1
 
-    [[settings.run.steps]]
-    lstps = 10
-    [[settings.run.steps]]
+[[settings.sequence]]
+analysis = "static"
+elastic = true
+
+    [settings.sequence.steps]
+    load_steps = 10
+[[settings.sequence]]
+analysis = "dynamic"
+duration = 20.0
+
+    [settings.sequence.steps]
     dt = 0.05
 
 [settings.sides]
 left = "roller"
 right = "roller"
-
-[[settings.time.period]]
-analysis = "static"
-elastic = true
-[[settings.time.period]]
-analysis = "dynamic"
-duration = 20.0
 
 [settings.zones.soil]
 E = 2.0e7

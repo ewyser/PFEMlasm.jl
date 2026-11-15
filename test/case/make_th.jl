@@ -17,8 +17,8 @@ function settings(zones, groups, values, p1, h, t_end, dt)
                                                     "drained" => ["right"]))
     wet || (groups = filter(((k, v),) -> v != "pressure", groups))
     return Settings(; zones, groups, group_values=filter(((k, _),) -> haskey(groups, k), values), options,
-                      time=Dict{String,Any}("period" => [Dict{String,Any}("analysis" => "quasi-static", "duration" => t_end)]),
-                      run=Dict{String,Any}("G" => 0.0, "steps" => [Dict{String,Any}("dt" => dt)]))
+                      sequence=[Dict{String,Any}("analysis" => "quasi-static", "duration" => t_end, "steps" => Dict{String,Any}("dt" => dt))],
+                      run=Dict{String,Any}("G" => 0.0))
 end
 band(lo, hi) = Block(lo, hi)
 header(text) = join("# " .* split(text, "\n"), "\n") * "\n\n"

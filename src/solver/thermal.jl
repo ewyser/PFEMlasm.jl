@@ -257,7 +257,7 @@ stated choice: with a steep freezing curve the apparent capacity changes by orde
 moves within the step). The convergence is measured against `heat_scale`: the step's residual at its start, at least
 the heat of 1 K over the free vertices (a stated choice: a step that changes little has a start residual near
 round-off, against which the tolerance may not be reachable: one daily step of the 60-month footing test stalled at
-2e-9 and ran to the iteration cap). A period evolving the temperature alone takes these (`run!`, `evolves = (:T,)`, its
+2e-9 and ran to the iteration cap). A period evolving the temperature alone takes these (`run!`, `unknowns = (:T,)`, its
 `heat` defaults).
 """
 function heat_step!(T::Vector{T2}, mesh::TriMesh{T2}, geo, th::ThermalPoints{T2}, dt::T2; tol, itmax, ncheck) where {T2}
@@ -289,8 +289,8 @@ struct HeatStep{BD,TH,G,T2}
     tol    ::T2
     ncheck ::Int
 end
-function time_step(::Val{:heat}, B::Body{T2}, st::PeriodRun, o) where {T2}
-    return HeatStep(B, thermal_points(B.continuum, B), FiniteElements(B.mesh), T2(o.tol), Int(o.ncheck))
+function time_step(::Val{:heat}, B::Body{T2}, r::PeriodRun, o) where {T2}
+    return HeatStep(B, thermal_points(B), FiniteElements(B.mesh), T2(o.tol), Int(o.ncheck))
 end
 function advance!(k::HeatStep, t, dt, cap, admissible, λv)
     B  = k.body

@@ -59,12 +59,12 @@ status = "on"
 [settings.run]
 G = 0.0
 
-    [[settings.run.steps]]
-    dt = 86400.0
-
-[[settings.time.period]]
+[[settings.sequence]]
 analysis = "quasi-static"
 duration = 1.57788e8
+
+    [settings.sequence.steps]
+    dt = 86400.0
 
 [settings.zones.soil]
 T0 = 268.15

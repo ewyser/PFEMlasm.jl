@@ -100,10 +100,13 @@ end
 The continuum `C`'s temperature physics (`thermal`, with `thermomechanics`) evaluated on `mesh`: each quadrature point's zone
 values found at its initial position (`x − u`, the nodes' displacement `u`; the current one without), the porosity
 from `J` when `deforming`, the held vertices and convective edges from the groups at the vertices' initial positions.
-`thermal_points(C, B)` evaluates it on a body.
+`thermal_points(C, B)` evaluates it on a body; `thermal_points(B)` the body's physics in force (`B.physics`) on its
+space.
 """
-function thermal_points(C::Continuum, mesh::TriMesh{T2}; u=nothing, J=nothing) where {T2}
-    P, space = C.physics, C.space
+function thermal_points(C::Continuum, mesh::TriMesh; u=nothing, J=nothing)
+    return thermal_points(C.space, C.physics, mesh; u, J)
+end
+function thermal_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing, J=nothing) where {T2}
     th = P.thermal
     th === nothing && throw(ArgumentError("thermal_points: the physics has no thermal part"))
     tm = something(P.thermomechanics, ThermoMechanics())
@@ -131,7 +134,10 @@ function thermal_points(C::Continuum, mesh::TriMesh{T2}; u=nothing, J=nothing) w
                          at(tm.dφ, "ThermoMechanics dφ"), at(tm.ηc, "ThermoMechanics ηc"), tm.χ)
 end
 function thermal_points(C::Continuum, B::Body)
-    return thermal_points(C, B.mesh; B.u, B.J)
+    return thermal_points(C.space, C.physics, B.mesh; B.u, B.J)
+end
+function thermal_points(B::Body)
+    return thermal_points(body_space(B), B.physics, B.mesh; B.u, B.J)
 end
 
 """
@@ -143,10 +149,12 @@ held vertices those on the drained sides and those the groups pick, at the verti
 later group winning): `drained` at zero, `pressure` at `f p`, `head` at `ρw G (f hw − z)` below the water's surface
 (`z` the vertex's current height; above it, not held), `seepage` at zero where `pw ≥ 0` (the pore pressure at the
 step's start, needed then). `f` is the period's load factor (`LoadHistory`; 1 without). `hydraulic_points(C, B; f)`
-evaluates it on a body, its pore pressure `B.pw`.
+evaluates it on a body, its pore pressure `B.pw`; `hydraulic_points(B; f)` the body's physics in force (`B.physics`).
 """
-function hydraulic_points(C::Continuum, mesh::TriMesh{T2}; u=nothing, J=nothing, pw=nothing, f::Real=1) where {T2}
-    P, space = C.physics, C.space
+function hydraulic_points(C::Continuum, mesh::TriMesh; u=nothing, J=nothing, pw=nothing, f::Real=1)
+    return hydraulic_points(C.space, C.physics, mesh; u, J, pw, f)
+end
+function hydraulic_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing, J=nothing, pw=nothing, f::Real=1) where {T2}
     hy = P.hydraulic
     hy === nothing && throw(ArgumentError("hydraulic_points: the physics has no hydraulic part"))
     X, zq = initial_zones(space, mesh, u)
@@ -179,34 +187,42 @@ function hydraulic_points(C::Continuum, mesh::TriMesh{T2}; u=nothing, J=nothing,
     return HydraulicPoints{T2}(n, k, hy.Kw, hy.ρw, collect(Bool, dr), hy.retention; held=hp)
 end
 function hydraulic_points(C::Continuum, B::Body; f::Real=1)
-    return hydraulic_points(C, B.mesh; B.u, B.J, B.pw, f)
+    return hydraulic_points(C.space, C.physics, B.mesh; B.u, B.J, B.pw, f)
+end
+function hydraulic_points(B::Body; f::Real=1)
+    return hydraulic_points(body_space(B), B.physics, B.mesh; B.u, B.J, B.pw, f)
+end
+
+# the space of the continuum the body discretizes
+function body_space(B::Body)
+    B.discretization === nothing && throw(ArgumentError("the body has no continuum (build it with Body(D))"))
+    return B.discretization.continuum.space
 end
 
 """
     continuum_body(mesh, C::Continuum; spacing=nothing) -> Body
 
-What `Body(D)` builds through: a body of the mesh `mesh` made of the continuum `C`: each quadrature point's model and density from its zone, the
-elastic law, the nodes' fixity from the sides (`side_fixity`) and the group conditions (`body_groups`); `spacing`, the
-particles' (one per vertex, for the remesh). Without mechanics the body is rigid: no model (`nothing` at every point),
-no density, nothing held; a `Problem` then refuses a period solving its displacement, and its temperature and pore
-pressure are solved through it.
+What `Body(D)` builds through: a body of the mesh `mesh` made of the continuum `C`: each quadrature point's model and
+density from its zone, the elastic law, the nodes' fixity from the sides (`side_fixity`) and the group conditions
+(`body_groups`); `spacing`, the particles' (one per vertex, for the remesh); its physics in force `C.physics`, its
+initial state `C.time.initial` (`initial_state!`). Without mechanics the body is rigid: no model (`nothing` at every
+point), no density, nothing held; a `Problem` then refuses a period solving its displacement, and its temperature and
+pore pressure are solved through it.
 """
 function continuum_body(mesh::TriMesh{T2}, C::Continuum; spacing=nothing) where {T2}
     m, space = C.physics.mechanics, C.space
-    if m === nothing
-        B = Body(mesh, nothing, zero(T2); spacing)
-        B.continuum = C
-        initial_state!(B, C)
-        return B
+    B = if m === nothing
+        Body(mesh, nothing, zero(T2); spacing)
+    else
+        xq = FiniteElements(mesh).xq
+        zq = [zone_index(space.zones, x) for x ∈ xq]
+        models = zone_models(m.model, space.zones)
+        ρz     = zone_values(m.ρ, space.zones, "Mechanics ρ")
+        nv     = mesh.nv
+        groups = isempty(m.groups) ? nothing : body_groups(m.groups, space, mesh.x[1:nv], mesh.e2n[1:3, :])
+        Body(mesh, [models[z] for z ∈ zq], [ρz[z] for z ∈ zq]; m.law, fixed=side_fixity(space, m), spacing, groups)
     end
-    xq = FiniteElements(mesh).xq
-    zq = [zone_index(space.zones, x) for x ∈ xq]
-    models = zone_models(m.model, space.zones)
-    ρz     = zone_values(m.ρ, space.zones, "Mechanics ρ")
-    nv     = mesh.nv
-    groups = isempty(m.groups) ? nothing : body_groups(m.groups, space, mesh.x[1:nv], mesh.e2n[1:3, :])
-    B = Body(mesh, [models[z] for z ∈ zq], [ρz[z] for z ∈ zq]; m.law, fixed=side_fixity(space, m), spacing, groups)
-    B.continuum = C
+    B.physics = C.physics
     initial_state!(B, C)
     return B
 end
@@ -266,8 +282,9 @@ end
     Body(D::Discretization) -> Body
 
 The continuum `D` discretizes, meshed as `D` says (`discretize`): `continuum_body(mesh, D.continuum; spacing)`, the
-particles' spacing the zones' element sizes (or the one given with a mesh); the body keeps `D` (`B.discretization`), whose time
-steps the periods take. What the periods solve.
+particles' spacing the zones' element sizes (or the one given with a mesh); the body keeps `D` (`B.discretization`: the
+continuum, its space and its history, and their time steps) and the physics in force (`B.physics`, the continuum's
+until a period gives another). What the periods solve.
 """
 function Body(D::Discretization)
     m = discretize(D)

@@ -4,13 +4,17 @@ using PFEMlasm
 root = @__DIR__
 band(lo, hi) = Block(lo, hi)
 period(a; kw...) = Dict{String,Any}("analysis" => a, (String(k) => v for (k, v) ∈ kw)...)
-# the run's gravity and its periods, as settings: each one's period settings (analysis, elastic, duration, ramp) the
-# time's periods, its time discretization (lstps, dt) the run's steps, paired in order
+# the run's gravity and its periods, as settings: each period an entry of the sequence, its settings (analysis,
+# elastic, duration, ramp) and its time discretization (load_steps, dt) in its table `steps`
 function workflow(G, all)
     period = ("analysis", "elastic", "duration", "ramp")
-    periods = [Dict{String,Any}(k => v for (k, v) ∈ st if k ∈ period) for st ∈ all]
-    steps   = [Dict{String,Any}(k => v for (k, v) ∈ st if k ∉ period) for st ∈ all]
-    return (; time=Dict{String,Any}("period" => periods), run=Dict{String,Any}("G" => G, "steps" => steps))
+    function entry(st)
+        e = Dict{String,Any}(k => v for (k, v) ∈ st if k ∈ period)
+        steps = Dict{String,Any}(k => v for (k, v) ∈ st if k ∉ period)
+        isempty(steps) || (e["steps"] = steps)
+        return e
+    end
+    return (; sequence=entry.(all), run=Dict{String,Any}("G" => G))
 end
 off = Dict{String,Any}("status" => "off")
 # the case file, with a header of comments: what it reproduces, its source, the values not obvious from the file
@@ -65,7 +69,7 @@ write("thaw_slump", "thaw_slump_case.toml",
                                  "material" => Dict("behaviour" => "plastic", "model" => "DP"),
                                  "thermal" => Dict("status" => "on", "sfcc" => "vanGenuchten", "lambda" => 0.4,
                                                    "kappa_l" => 0.6 * 86400, "kappa_c" => 2.2 * 86400)),
-                    workflow(98.1, [period("static"; elastic=true, lstps=10), period("dynamic"; duration=20.0, dt=0.05)])...)), "Yu et al. (2024, NAG) §5.3.1, the thaw slump (Harris et al.'s centrifuge Test 6), thermo-mechanical without pore\nwater: a 0.7 m layer, its surface (0, 2.5) → (0.5, 2.5) → (6.5, 0.75) → (7, 0.75) m read off Figs 19-20, on a fixed\nbase; the surface held at 283.15 K, 263.15 K at first; 10 g; E = 20 MPa, ν = 0.3, DP c' = 2 kPa, φ' = 20°, ice cementation\nΔc_max = 200 kPa, Δφ_max = 15°, η_c = 0.05; conductivities ×86,400 (their scaling: 1 s is a day). Gravity in elastic\nload steps, then 20 s of implicit dynamics (dump/thermal/slump.jl, Fig 20). SI, angles in radians.")
+                    workflow(98.1, [period("static"; elastic=true, load_steps=10), period("dynamic"; duration=20.0, dt=0.05)])...)), "Yu et al. (2024, NAG) §5.3.1, the thaw slump (Harris et al.'s centrifuge Test 6), thermo-mechanical without pore\nwater: a 0.7 m layer, its surface (0, 2.5) → (0.5, 2.5) → (6.5, 0.75) → (7, 0.75) m read off Figs 19-20, on a fixed\nbase; the surface held at 283.15 K, 263.15 K at first; 10 g; E = 20 MPa, ν = 0.3, DP c' = 2 kPa, φ' = 20°, ice cementation\nΔc_max = 200 kPa, Δφ_max = 15°, η_c = 0.05; conductivities ×86,400 (their scaling: 1 s is a day). Gravity in elastic\nload steps, then 20 s of implicit dynamics (dump/thermal/slump.jl, Fig 20). SI, angles in radians.")
 # hydrostatic pore pressure in a rigid column, exact (dump/hydro/darcy_check.jl (c)): one long step to steady state
 write("darcy", "darcy_hydrostatic_case.toml",
       Case(Layout(; L=[1.0, 10.0], nel=[1, 10], ni=1, zones=[Zone("soil", Block([0.0, 0.0], [1.0, 10.0]))]),
@@ -81,7 +85,7 @@ write("oedometer", "oedometer_case.toml",
                     sides=Dict("left" => "roller", "right" => "roller", "bottom" => "roller"),
                     groups=Dict("load" => "traction"), group_values=Dict("load" => Dict("tz" => -1.0e4)),
                     options=Dict("plot" => off, "mesh" => Dict("element" => "T6", "sizing" => "h", "h" => 0.5)),
-                    workflow(0.0, [period("static"; lstps=1)])...)), "The dry oedometer: a column 1 × 10 m, E = 10 MPa, ν = 0, laterally confined (side rollers), on a roller base, under a\ntop traction q = 10 kPa, no gravity: settlement qH/M = 1 cm (M = E), Hencky with Kirchhoff stress giving ε(1 − 1.5ε)\n(dump/hydro/oedometer.jl; dump/cases/exact.jl: 0.99850 qH/M). SI.")
+                    workflow(0.0, [period("static"; load_steps=1)])...)), "The dry oedometer: a column 1 × 10 m, E = 10 MPa, ν = 0, laterally confined (side rollers), on a roller base, under a\ntop traction q = 10 kPa, no gravity: settlement qH/M = 1 cm (M = E), Hencky with Kirchhoff stress giving ε(1 − 1.5ε)\n(dump/hydro/oedometer.jl; dump/cases/exact.jl: 0.99850 qH/M). SI.")
 # Tang et al. (2025) §4.2, consolidation under a strip load (dump/tang/strip.jl)
 write("tang", "tang_strip_case.toml",
       Case(Layout(; L=[10.0, 10.0], nel=[20, 20], ni=1, zones=[Zone("soil", Block([0.0, 0.0], [10.0, 10.0]))],

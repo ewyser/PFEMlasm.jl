@@ -26,7 +26,7 @@ end
 """
     case_option(case, key) -> value
 
-An option (`"mesh.element"`, …) or a run setting (`"G"`, `"lstps"`) of the case: its value, else the catalog's default.
+An option (`"mesh.element"`, …) or a run setting (`"G"`) of the case: its value, else the catalog's default.
 """
 function case_option(case::Case, key::AbstractString)
     cat = case_catalog()
@@ -59,13 +59,13 @@ How the case's continuum `C` is discretized (`Discretization`). In space: its sp
 (`mesh.element`), and each zone's number of elements by the option `mesh.sizing`: `elements`, the zone value
 `mesh.elements`; `h`, from one element size `mesh.h` (each zone's count from its area); the mixed formulation with
 `solver.formulation = "mixed"` (on a P2+ element; on another, `check_case` reports it). In time, one entry per period
-of `C` (`case_steps`, `case_time_steps`). Meshing reads the space only: `case_mesh` and `zone_sizes` give it the case's space with no
+of `C` (each period's `steps`, `case_time_steps`). Meshing reads the space only: `case_mesh` and `zone_sizes` give it the case's space with no
 physics and no time, so that a case whose physics is not complete yet (in the window) meshes.
 """
 function case_discretization(case::Case, C::Continuum=case_continuum(case))
     el    = case_element(case)
     mixed = case_option(case, "solver.formulation") == "mixed" && has_pressure(el)
-    steps = isempty(C.time.periods) ? nothing : [case_time_steps(case, p, st) for (p, st) ∈ case_workflow(case)]
+    steps = isempty(C.time.periods) ? nothing : [case_time_steps(case, p) for p ∈ case_periods(case)]
     if case_option(case, "mesh.sizing") == "h"
         return Discretization(C; element=el, h=Float64(case_option(case, "mesh.h")), mixed, steps)
     end
@@ -214,7 +214,7 @@ function case_continuum(case::Case)
     physics = Physics(; G=Float64(case_option(case, "G")), mechanics, thermal, hydraulic, thermomechanics=tm,
                       thermohydraulic=th)
     initial = thermal === nothing ? Initial() : Initial(; T=byzone("T0"))
-    periods = [case_period(case, p) for (p, _) ∈ case_workflow(case)]
+    periods = [case_period(case, p) for p ∈ case_periods(case)]
     return Continuum(case_space(case), Time(; initial, periods), physics)
 end
 

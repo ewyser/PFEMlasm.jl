@@ -150,8 +150,9 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     (default 10), and `mixed` (an element pair); `Discretization(C, mesh; spacing, mixed, steps)` on a given mesh
     replaced `Body(mesh, C)`. The **adaptive control stays the `Solver`'s** (`adaptive`, `β`, `limit`, `split`,
     `stall`), as remeshing is (the user's choice: "split like remeshing"). `Solver` lost `analysis`, `t_end`, `Δt`,
-    `Δt_min`, `Δt_max`, `lstps`, `θ₁`, `θ₂`, `mixed`; `relax!(…; mixed)`, `step!(…; θ₁, θ₂)`. `Stage(unknowns,
-    solver)`. The body counts its periods (`B.solved`, `B.t`); `Problem(B, stages)` pairs stages with the periods left;
+    `Δt_min`, `Δt_max`, `lstps`, `θ₁`, `θ₂`, `mixed`; `relax!(…; mixed)`, `step!(…; θ₁, θ₂)`. (Then `Stage(unknowns,
+    solver)`, removed by `refactor-evolves`, below.) The body counts its periods (`B.solved`, `B.t`); `Problem` pairs
+    solvers with the periods left;
     `extend!(B, periods; steps)` appends to its history (the user chose it over declaring every history up front),
     time running on across solves (a script's `after` wanting a period's own time subtracts `B.t`). Internally
     `solve!` builds a `PeriodStage` (stage + period + steps + mixed) and the drivers read `stage_options(st, kind)`
@@ -160,6 +161,23 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     `dt`); PFEMDraw's `Settings.time`, `Catalog.period`, the Workflow page shows a period and its stage per box; a file
     whose stages hold period keys is refused (`case_periods`). Everything bit-identical: the 7 digests, every
     validation script's recorded values (two_layers' `upper_slower` within 1e-15: the local time `s.t − B.t`).
+  - **What evolves, and no more "stage"** (`refactor-evolves`, 2026-11-15; the user: the unknowns "say what evolves in
+    Time", and "Everything has to be consistent with these data structures"). `Unknowns` is the continuum's
+    (`src/continuum/unknowns.jl`); `Period(; evolves)` says which fields evolve over it, derived by default
+    (`period_fields`: every field the physics in force has a part for, `(:u,)` in an equilibrium); `Continuum` checks
+    an explicit one against the period's physics. **`Stage` is gone**: `Problem(B, solver=Solver(); after)` (one for
+    every period left) or `Problem(B, solvers; after)` (one each). Internally `PeriodRun` (fields, solver, period, steps,
+    mixed; was `PeriodStage`), `run_options` (was `stage_options`), `get_period_drivers` (was `get_stage_solvers`),
+    `src/solver/period_run.jl` (was `stage.jl`). A case's `mechanical.status = "off"` now builds no `Mechanics` (a rigid
+    body, as the code defines it; before, a `Mechanics` the stages left out, which the derived fields exposed: two tests
+    then solved `u` of a thermal-only case). Case files: `[[settings.run.steps]]` (was `[[settings.run.stage]]`: a
+    period's time discretization, `lstps` or `dt`); `case_steps`/`steps_option` (was `case_stages`/`stage_option`),
+    `case_time_steps` (the `TimeSteps`/`LoadSteps` of one), `case_solver` (was `case_stage`); a file with `run.stage`
+    is refused. PFEMDraw: `Catalog.steps` (was `stage`), the Workflow page's `add_period!`, `remove_period!`,
+    `move_period!`, `set_period!`, `pick_period!`, `period_shown`, `period_steps(v)`. Tests: `test/period.jl`,
+    `solve_period!(B, U, analysis; …)` (was `test/stage.jl`, `solve_stage!`). **Reading older notes:** a "stage" is a
+    period with its solver; `Stage(U, Solver(; o…))` is `Period(; evolves=U)` (usually derived) and a `Solver(; o…)`;
+    `[[settings.run.stage]]` is a period plus its steps.
   - **Hydraulic groups** (2026-11-14): `drained`, `pressure` (`p`), `head` (free water at the level `hw`: held at
     `ρw G (hw − z)` below it, at the current z, free above), `seepage` (held at zero where `pw ≥ 0` at the step's start,
     impermeable where not; Hidano et al. 2024 §5.3). A stage's `load` scales the held `p` and `hw` (and the forces);
@@ -173,9 +191,8 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     `refactor-time` no `analysis`, `t_end`, `Δt`, `lstps`, θ, `mixed`); an option not given is the default of the kind
     of step (`get_solver_defaults` keys `relax`, `step`, `load`, `run`,
     `consolidate`, `heat`, `darcy`, `thermo_flow`). No `t`, `after`, `inertia` (the analysis decides).
-  - `Stage(unknowns, solver)` (until `refactor-time` also `plastic`, `ramp`, `load`), `Problem`, `solve!`
-    (`src/solver/problem.jl`): equilibria →
-    `load!` (load steps), others → `run!(B, stage; t0, after)`, **one time loop for every physics**: each step's kind
+  - `Problem(B, solvers)`, `solve!` (`src/solver/problem.jl`; until `refactor-evolves` with `Stage(unknowns, solver)`):
+    equilibria → `load!` (load steps), others → `run!(B, r::PeriodRun; t0, after)`, **one time loop for every physics**: each step's kind
     from the unknowns (`time_kind`: `:run` = `(:u,)`/`(:u,:T)` by `relax!`/`step!`; `:consolidate`; `:heat`,
     `:darcy`, `:thermo_flow` through the rigid body by `heat_step!`, `darcy_step!`, `thermo_flow_step!`), each a small
     type built by `time_step(Val(kind), B, stage, o)` (`MechanicsStep`, `ConsolidationStep`, `HeatStep`, `DarcyStep`,
@@ -1218,15 +1235,15 @@ is, where needed.
     `physics_combinations()` derives them from `get_stage_solvers()`, the catalog carries them (`combinations`), the
     page refuses a switch to another set with a message (THM today). `hydraulic.drained` on the **Boundaries page**.
     Options keeps the numerics (`mesh.*`, `solver.*`, `plot.*`).
-  - **Periods and stages** (since `refactor-time`: `settings.time["period"]`, TOML `[[settings.time.period]]`,
-    `case_periods`, `period_option`; paired in order with `settings.run["stage"]`, `[[settings.run.stage]]`,
-    `case_stages`, `stage_option`), run in order on one body, time running on across periods in time; each period an
-    `analysis`: `static` (an equilibrium: load steps, no time: T and `pw` unchanged), `quasi-static` (in time, every
-    physics evolves, no inertia), `dynamic` (with inertia); `elastic` (plasticity off over it, the slump's start),
-    `duration` (was `t_end`), `ramp`; its stage `lstps` or `dt`. None written: one static period. `run.G` stays
-    case-wide. Edited on the window's **Workflow page** (a period and its stage per box; add, remove, move). Before
-    `refactor-time` every key was the stage's; such a file is refused.
-  - **`get_stage_solvers()`**, `(physics, analysis)` → a runner `(case, B, stage, t, ctx; kwargs…) -> (result, t)`:
+  - **Periods and their steps** (`settings.time["period"]`, TOML `[[settings.time.period]]`, `case_periods`,
+    `period_option`; paired in order with `settings.run["steps"]`, `[[settings.run.steps]]`, `case_steps`,
+    `steps_option`), run in order on one body, time running on across periods in time; each period an `analysis`:
+    `static` (an equilibrium: load steps, no time: T and `pw` unchanged), `quasi-static` (in time, every physics
+    evolves, no inertia), `dynamic` (with inertia); `elastic` (plasticity off over it, the slump's start), `duration`
+    (was `t_end`), `ramp`; its steps `lstps` or `dt`. None written: one static period. `run.G` stays case-wide. Edited
+    on the window's **Workflow page** (a period and its steps per box; add, remove, move). Older files (`run.stage`) are
+    refused.
+  - **`get_period_drivers()`** (was `get_stage_solvers`; the notes below are of its time), `(physics, analysis)` → a runner `(case, B, stage, t, ctx; kwargs…) -> (result, t)`:
     M static `load!`, quasi-static/dynamic `run!(inertia)`; TM the same (static with T frozen, in time
     `run!(thermal)`); T quasi-static `heat!`; HM quasi-static/dynamic `consolidate!(dynamic)` (first stage only: it
     applies its load from rest; not checked from a loaded state); H quasi-static `darcy!` (wired, untested). Anything

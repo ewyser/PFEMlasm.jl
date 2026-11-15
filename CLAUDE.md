@@ -933,8 +933,12 @@ packages' layers, the data model, `run_case`'s pipeline, a step, the unknowns an
 catalog, as TikZ diagrams in one notation; update them when the structure changes), each scheme traced to its paper, stated choices marked,
 and the validation: every case file, coarse, grouped by physics (M; H and M + H; T; T + H; M + T), each group a table
 with the literature's values and PFEMlasm's side by side and a figure per case (`fig/cases/`, from
-`test/validation/cases/`), then the comparisons without a case file, listed with their references (the user asked for
-the fine-resolution results of the old "Comparisons" section to be removed). Physics combinations are written M + T,
+`test/validation/cases/`), then the comparisons without a case file, a table with their references, results and
+figures (`fig/validation/` and the Part II figures, refreshed). The fine-resolution results of the old "Comparisons"
+section were removed (the user's request). **Whole validation rerun on 2026-11-15** (branch `docs-validation-run`, at
+`a335170`): every case file (57 min at 4 threads), `check.jl` (all passed), and every comparison without a case file
+(two layers, Liu, Tang's large-strain column at ΔT and ΔT/4, Coombs, the block, Liakopoulos): every recorded number
+reproduced (the scripts and their order: `dump/validation/run_all.sh`, git-ignored). Physics combinations are written M + T,
 M + H, T + H in the report (the user: "TM or HM are confusing"; THM stays); the code's `"TM"`/`"HM"`/`"TH"` are to be
 renamed with the Body/Problem restructure. Update it when a method changes.
 

@@ -269,6 +269,19 @@ end
 function load_factor(st::Stage, t::T2) where {T2}
     return st.load === nothing ? ramp_factor(st, t) : T2(st.load(t))
 end
+# the held displacements' increment over a step from the stage's time `t` to `t + dt`: the displacement groups' values at
+# full load (`node_shift`) times the change of the groups' forces' factor (`load_factor`) over it, so that they follow
+# the stage's `load` (or its `ramp`) as the forces do; `nothing` when nothing moves. At once (no ramp, no load) the
+# factor does not change within the stage: a held displacement is then applied by a static stage (`load!`), as before.
+# Applied by a quasi-static stage of the mechanics (`MechanicsStep`) only: in a consolidation step, loaded by held
+# displacements alone, the coupled relaxation does not converge (found with Mandel's problem, `CLAUDE.md`).
+function held_increment(B::Body{T2}, st::Stage, t, dt) where {T2}
+    df = load_factor(st, T2(t + dt)) - load_factor(st, T2(t))
+    iszero(df) && return nothing
+    U  = node_shift(B)
+    any(!iszero, U) || return nothing
+    return df .* U
+end
 # the held pore pressures' and heads' factor (`hydraulic_points`' `f`): the stage's load, else 1 (held as given)
 function water_factor(st::Stage, t)
     return st.load === nothing ? 1 : st.load(t)
@@ -328,6 +341,7 @@ function advance!(k::MechanicsStep{<:Body{T2}}, t, dt, cap, admissible, λv) whe
     th = k.thermal ? thermal_points(C, B) : nothing
     sk = with(st.solver; tol=k.tol, itmax=cap)
     it, ok = k.inertia ? step!(B, g, dt; solver=sk, admissible, λstart=λv, force, thermal=th, plastic=st.plastic) :
-                         relax!(B, g; solver=sk, admissible, λstart=λv, force, thermal=th, Δt=dt, plastic=st.plastic)
+                         relax!(B, g; solver=sk, admissible, λstart=λv, force, thermal=th, Δt=dt, plastic=st.plastic,
+                                guess=held_increment(B, st, t, dt))
     return it, ok, "relax $it"
 end

@@ -353,6 +353,15 @@
         h = LoadHistory([0.0, 1.0, 2.0], [0.0, 2.0, 2.0])                                      # data: linear, then held
         @test h(-1.0) == 0.0 && h(0.5) == 1.0 && h(3.0) == 2.0
         @test_throws ArgumentError LoadHistory([1.0, 0.0], [0.0, 1.0])
+        press = target("press", at_z(2.0), "displacement"; uz=-0.01)                             # a held displacement
+        mkd   = () -> body(TriMesh(rectangle_triangles((1.0, 2.0), (1, 2))...), vm, 1000.0; G=0.0, rollers(1.0)..., groups=[press])
+        Bd    = mkd()
+        itop  = findall(x -> x[2] > 2.0 - 1e-9, Bd.mesh.x)
+        solve_stage!(Bd, (:u,), "quasi-static"; t_end=1.0, Δt=0.25, load=LoadHistory([0.0, 1.0], [0.0, 0.5]))
+        @test all(i -> Bd.u[i][2] ≈ -0.005, itop)                                                # follows the load: half
+        Bd    = mkd()
+        solve_stage!(Bd, (:u,), "quasi-static"; t_end=1.0, Δt=0.5)                                # at once: not applied
+        @test all(iszero, Bd.u)
         top = target("top", at_z(1.0), "temperature"; T=1.0)
         Br = Body(TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...),                          # rigid: no mechanics
                   continuum(Physics(; thermal=Thermal(; Cs=2.0e6, κs=2.0, groups=[top.condition])); groups=[top]))

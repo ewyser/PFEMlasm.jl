@@ -49,7 +49,7 @@
             if is_straight(el) && nodes_per_element(el) > 3             # nodes back on the straight edges
                 @test all(B.mesh.x[B.mesh.e2n[4, e]] ≈ (B.mesh.x[B.mesh.e2n[1, e]] + B.mesh.x[B.mesh.e2n[2, e]]) / 2 for e ∈ axes(B.mesh.e2n, 2))
             end
-            has_pressure(el) || @test_throws ArgumentError P.relax!(B, SVector(0.0, -10.0); solver=Solver(; mixed=true))
+            has_pressure(el) || @test_throws ArgumentError P.relax!(B, SVector(0.0, -10.0); mixed=true)
         end
         test_figure("elements_column", "Self-weight column (1 × 8 m, 8 × 2 triangles), each element: σzz at the quadrature points " *
                                        "against −ρ₀g(H − Z). T3 is constant per element (tolerance 6 %), the others within 2e-5.") do
@@ -150,7 +150,7 @@
     @testset "a discretization of a continuum, as data: Body(D) as a case builds it" begin
         sp  = Space(; L=[4.0, 2.0], zones=[Zone("soil", Block([0, 0], [4, 2])), Zone("core", Block([1, 0.5], [2, 1.5]))])
         Pm  = Physics(; mechanics=Mechanics(; model=vm, ρ=Dict("soil" => 1800.0, "core" => 2400.0)))
-        C   = Continuum(sp, Pm)
+        C   = Continuum(sp, Time(), Pm)
         @test_throws ArgumentError Discretization(C)                              # neither elements nor h
         @test_throws ArgumentError Discretization(C; elements=10, h=0.5)          # both
         @test_throws ArgumentError Discretization(C; elements=Dict("soil" => 10)) # a zone without
@@ -161,5 +161,41 @@
         @test m.mesh.element === T7Element() && length(m.spacing) == m.mesh.nv && sort(unique(m.zone)) == [1, 2]
         B  = Body(De)
         @test B.mesh.x == m.mesh.x && B.spacing == m.spacing && extrema(B.ρ₀) == (1800.0, 2400.0)
+    end
+    @testset "a continuum's time: its periods and initial state, checked; the body's initial state" begin
+        @test_throws ArgumentError Period(; inertia=true)                         # inertia in an equilibrium
+        @test_throws ArgumentError Period(; ramp=0.1)                             # a ramp in an equilibrium
+        @test_throws ArgumentError Period(; duration=0.0)
+        sp  = Space(; L=[4.0, 2.0], zones=[Zone("soil", Block([0, 0], [4, 2])), Zone("core", Block([1, 0.5], [2, 1.5]))])
+        Pm  = Physics(; mechanics=Mechanics(; model=vm, ρ=2000.0))
+        @test_throws ArgumentError Continuum(sp, Time(; initial=Initial(; T=263.15)), Pm)     # no thermal part
+        Ph  = Physics(; mechanics=Mechanics(; model=vm, ρ=2000.0), hydraulic=Hydraulic(; n=0.3, k=1e-8))
+        @test_throws ArgumentError Continuum(sp, Time(; initial=Initial(; pw=Dict("rock" => 1.0))), Ph)   # no such zone
+        @test_throws ArgumentError Continuum(sp, Time(; periods=[Period(; duration=1.0, physics=Physics())]), Ph)  # mechanics removed
+        C   = Continuum(sp, Time(; initial=Initial(; pw=Dict("soil" => 10.0, "core" => 30.0))), Ph)
+        B   = Body(Discretization(C; h=0.5))
+        X   = B.mesh.x[1:B.mesh.nv]
+        @test all(B.pw[i] == 30.0 for i ∈ eachindex(X) if 1.01 < X[i][1] < 1.99 && 0.51 < X[i][2] < 1.49)  # inside the core
+        @test all(B.pw[i] == 10.0 for i ∈ eachindex(X) if X[i][1] > 2.01 || X[i][2] > 1.51)             # in the soil only
+        Cf  = Continuum(sp, Time(; initial=Initial(; pw=x -> 1.0e4 * (2 - x[2]))), Ph)       # hydrostatic, a function
+        Bf  = Body(Discretization(Cf; h=0.5))
+        @test Bf.pw[1:Bf.mesh.nv] ≈ [1.0e4 * (2 - x[2]) for x ∈ Bf.mesh.x[1:Bf.mesh.nv]]
+    end
+    @testset "a discretization in time: one entry of steps per period, of its kind; on a given mesh" begin
+        sp = Space(; L=[4.0, 2.0], zones=[Zone("soil", Block([0, 0], [4, 2]))])
+        Pm = Physics(; mechanics=Mechanics(; model=vm, ρ=2000.0))
+        C  = Continuum(sp, Time(; periods=[Period(), Period(; duration=1.0)]), Pm)
+        @test_throws ArgumentError Discretization(C; h=0.5)                                       # the period in time has no steps
+        @test_throws ArgumentError Discretization(C; h=0.5, steps=[TimeSteps(0.1)])               # one entry for two periods
+        @test_throws ArgumentError Discretization(C; h=0.5, steps=[TimeSteps(0.1), TimeSteps(0.1)])   # an equilibrium in time steps
+        @test_throws ArgumentError Discretization(C; h=0.5, element=T6Element(), mixed=true, steps=[LoadSteps(), TimeSteps(0.1)])
+        @test_throws ArgumentError TimeSteps(0.0)
+        @test_throws ArgumentError LoadSteps(0)
+        D  = Discretization(C; h=0.5, mixed=true, steps=[LoadSteps(5), TimeSteps(0.1; Δt_max=0.2)])
+        @test D.steps[1].n == 5 && D.steps[2].Δt_max == 0.2 && D.mixed
+        @test Discretization(Continuum(sp, Time(; periods=[Period()]), Pm); h=0.5).steps[1].n == 10   # an equilibrium's default
+        mesh = TriMesh(rectangle_triangles((4.0, 2.0), (4, 2))...)
+        Bm = Body(Discretization(C, mesh; steps=[LoadSteps(), TimeSteps(0.1)]))
+        @test Bm.mesh === mesh && Bm.discretization.steps[2].Δt == 0.1 && all(isnan, Bm.spacing)
     end
 end

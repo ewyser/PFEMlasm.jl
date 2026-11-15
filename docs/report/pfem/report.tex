@@ -1135,7 +1135,8 @@ $\vec g$, $\vec f$ & gravity [m/s²], nodal forces [N/m] & \code{S.g}, \code{S.f
 \multicolumn{6}{l}{\emph{Discretisation and solver}}\\
 $N_a$, $\nabla N_a$, $\dd\Omega$, $\vec x_q$ & shape functions, gradients, weights, point positions at the step's start & \code{FiniteElements} (\code{S.geo}) & q.p. & step & derived\\
 $h$ & each particle's target spacing [m] & \code{B.spacing} & vertices & kept & given (per zone)\\
---- & the fields solved for & \code{Stage}'s \code{unknowns} & --- & per stage & given\\
+--- & the fields solved for & \code{Stage}'s \code{unknowns} & --- & per period & given\\
+$\Delta t$, $n$ & a period's first time step, or an equilibrium's load steps & \code{TimeSteps}, \code{LoadSteps} (\code{D.steps}) & --- & per period & given\\
 $\vec r$, $\vec r_0$, $\vec p$ & residual, its last value, DR momentum & \code{Relaxing} & as the field & solve & derived\\
 $\vec d$, $n_f$, $\Delta\tilde t$, $\alpha$, $\beta$ & Jacobi diagonal, scale, pseudo-time step, coefficients & \code{Relaxing} & as the field & solve & derived\\
 \end{longtable}}
@@ -1791,7 +1792,7 @@ tolerance: measured $5.5\times10^{-10}$ at $n = 800$, $2.5\times10^{-9}$ at 1,60
 
 \subsection{Static loading}
 
-A static stage applies the load (gravity, tractions, point loads, prescribed displacements) in increments; each solves
+An equilibrium period applies the load (gravity, tractions, point loads, prescribed displacements) in increments; each solves
 $\vec f^{int}(\Delta\vec u) = \vec f^{ext}_{n+1}$ by DR, with remeshing between increments. Prescribed displacements
 enter as the held components of the iterate. Boundary conditions are the domain's sides (free, roller, fixed) and
 \emph{groups of nodes} picked on the problem (fixed, roller with its direction from the nodes' line, free,
@@ -1823,7 +1824,7 @@ strongly dissipative. The time step adapts: a step whose largest nodal increment
 \citep[after][below the element size]{wang2023}, and grows by 1.25 after easy steps \stated. DR starts from the
 predictor $\Delta\vec u = \vec v_n\Delta t$. A free fall is exact, a rigid motion keeps its momentum and kinetic energy,
 and a column released under gravity converges at second order in $\Delta t$ to its series solution
-(Fig.~\ref{fig:dynamics}). A quasi-static stage in time (no inertia) sets each step's velocity to $\Delta\vec u/\Delta t$.
+(Fig.~\ref{fig:dynamics}). A quasi-static period (in time, no inertia) sets each step's velocity to $\Delta\vec u/\Delta t$.
 
 \begin{figure}[!htbp]\centering
 \includegraphics[width=0.52\textwidth]{free_fall}\hfill
@@ -1985,16 +1986,17 @@ against $\Delta t$.}\label{fig:th}
 \section{Problems, physics and stages}
 
 A problem is described as a \emph{case}: the geometry (domain, zones, groups of nodes) and its settings (zone
-properties, boundary conditions, options, stages), plain data stored as TOML and edited in a drawing window (PFEMDraw).
-The physics on (M, T, H: the fields solved, \code{case_unknowns}) and each stage's analysis select how the stage
-advances (Table~\ref{tab:stages}): a static stage in load steps (\code{load!}), any other in time steps
-(\code{run!}), each step of the kind its fields call for; which combinations exist is derived from this table, so the
-interface offers only what can be solved. In code a problem is a body built from its physics and its stages
-(\code{Problem}, Section~\ref{sec:arch}).
+properties, boundary conditions, options, the periods of its time and the stages solving them), plain data stored as
+TOML and edited in a drawing window (PFEMDraw). The physics on (M, T, H: the fields solved, \code{case_unknowns}) and
+each period's analysis select how its stage advances (Table~\ref{tab:stages}): an equilibrium (static) in load steps
+(\code{load!}), a period in time in time steps (\code{run!}), each step of the kind its fields call for; which
+combinations exist is derived from this table, so the interface offers only what can be solved. In code a problem is a
+body built from its continuum, discretised in space and time, and the stages solving its periods (\code{Problem},
+Section~\ref{sec:arch}).
 
 \begin{table}[!htbp]\centering\small
-\caption{How a stage advances, by physics and analysis. Static: load steps, no time (\code{load!}); quasi-static: in
-time, no inertia; dynamic: with inertia; both in time by \code{run!}, its steps of the kind named.}\label{tab:stages}
+\caption{How a period advances, by physics and analysis. Static: an equilibrium, load steps, no time (\code{load!});
+quasi-static: in time, no inertia; dynamic: with inertia; both in time by \code{run!}, its steps of the kind named.}\label{tab:stages}
 \begin{tabular}{llll}\toprule
 Physics & static & quasi-static & dynamic\\\midrule
 M & load steps (\code{load!}) & time steps, no inertia & $\theta$-scheme\\
@@ -2039,41 +2041,43 @@ one of its boxes. The diagrams share one notation (Fig.~\ref{fig:legend}).
   lab/.style={font=\scriptsize, text=black!70, fill=white, inner sep=1pt}]
 % the three lanes, behind everything (the continuum's frame is drawn behind its parts, above the lanes)
 \begin{scope}[on background layer]
-\fill[lane=orange!6] (0,0.9)     rectangle (7.8,-12.4);
-\fill[lane=green!6]  (8.0,0.9)   rectangle (15.0,-12.4);
-\fill[lane=blue!5]   (15.2,0.9)  rectangle (25.0,-12.4);
+\fill[lane=orange!6] (0,0.9)     rectangle (7.8,-14.0);
+\fill[lane=green!6]  (8.0,0.9)   rectangle (15.0,-14.0);
+\fill[lane=blue!5]   (15.2,0.9)  rectangle (25.0,-14.0);
 \end{scope}
 \node[head] at (3.9,0.45)   {1 \;Describe}; \node[sub] at (3.9,0.0)   {what is solved, as plain data};
 \node[head] at (11.5,0.45)  {2 \;Build};    \node[sub] at (11.5,0.0)  {the body and its problem};
-\node[head] at (20.1,0.45)  {3 \;Solve};    \node[sub] at (20.1,0.0)  {how: stage by stage};
+\node[head] at (20.1,0.45)  {3 \;Solve};    \node[sub] at (20.1,0.0)  {how: period by period};
 % 1 describe: the file, its readers, the types they return
 \node[fil, text width=31mm, align=center] (case) at (2.0,-1.35) {\textbf{\code{Case}}\\ a TOML file, or drawn in the window (PFEMDraw)};
 \node[M, text width=31mm, align=center] (read) at (5.85,-1.35) {\code{case_unknowns}\\ \code{case_stage}\\ \code{case_continuum}\\ \code{case_discretization}};
-\node[D, text width=66mm] (stage) at (4.0,-4.75) {\textbf{\code{Stage}} $S$, one per stage: a \code{Solver} (how), \code{plastic}, \code{ramp}, \code{load}\\ \rule{0pt}{14.5mm}};
+\node[D, text width=66mm] (stage) at (4.0,-4.6) {\textbf{\code{Stage}} $S$, one per period: a \code{Solver} (how)\\ \rule{0pt}{14.5mm}};
 \node[dat, align=left, text width=62mm, font=\footnotesize, anchor=south] (unk) at ([yshift=1.5mm]stage.south)
-  {\textbf{\code{Unknowns}} $U$: the fields it solves, of \code{(:u, :T, :pw)}, from the physics switches; a static stage: \code{(:u,)} only};
-\node[D, text width=66mm] (disc) at (4.0,-6.9) {\textbf{\code{Discretization}} $D$ of $C$: the element (T3 \ldots\ T7), the elements per zone};
-\node[align=left, text width=66mm, font=\footnotesize, inner sep=1pt] (ctitle) at (4.0,-8.15) {\textbf{\code{Continuum}} $C$: a space governed by physics, any method};
-\node[dat, align=left, text width=27mm, font=\footnotesize, anchor=north west, minimum height=30mm] (space) at (0.85,-8.55)
+  {\textbf{\code{Unknowns}} $U$: the fields it solves, of \code{(:u, :T, :pw)}, from the physics switches; an equilibrium: \code{(:u,)} only};
+\node[D, text width=66mm] (disc) at (4.0,-6.95) {\textbf{\code{Discretization}} $D$ of $C$: in space the element, the elements per zone, \code{mixed}; in time each period's \code{TimeSteps} or \code{LoadSteps}};
+\node[align=left, text width=66mm, font=\footnotesize, inner sep=1pt] (ctitle) at (4.0,-8.15) {\textbf{\code{Continuum}} $C$: a space and its time governed by physics, any method};
+\node[dat, align=left, text width=27mm, font=\footnotesize, anchor=north west, minimum height=33mm] (space) at (0.85,-8.55)
   {\textbf{\code{Space}}: where\\[1pt] the domain $L$\\ named zones\\ named groups:\\ \quad material targets\\ the sides:\\ \quad spatial targets};
-\node[dat, align=left, text width=29mm, font=\footnotesize, anchor=north east, minimum height=30mm] (phys) at (7.15,-8.55)
+\node[dat, align=left, text width=29mm, font=\footnotesize, anchor=north east, minimum height=33mm] (phys) at (7.15,-8.55)
   {\textbf{\code{Physics}}: what laws\\[1pt] gravity $G$\\ \code{Mechanics} $\vec u$\\ \code{Thermal} $T$\\ \code{Hydraulic} $p_w$\\ the couplings\\ values by zone, conditions by group or side name};
+\node[dat, align=left, text width=62mm, font=\footnotesize, anchor=north] (time) at (4.0,-12.4)
+  {\textbf{\code{Time}}: when\quad \code{Initial}: $T$, $p_w$ by zone\\ \code{Period}s: a duration or an equilibrium, inertia, plasticity, ramp, load, the physics from then on};
 \begin{scope}[on background layer]
-\node[dat, fit=(ctitle)(space)(phys), inner sep=1.5mm] (cont) {};
+\node[dat, fit=(ctitle)(space)(phys)(time), inner sep=1.5mm] (cont) {};
 \end{scope}
 % 2 build: the constructors, the types they return
-\node[D, text width=60mm] (prob) at (11.5,-1.35) {\textbf{\code{Problem}}: checked stage by stage, a part of the physics for each of $U$, a step that solves $U$};
+\node[D, text width=60mm] (prob) at (11.5,-1.35) {\textbf{\code{Problem}}: a stage for each period left, checked: a part of the physics for each of $U$, a step that solves $U$};
 \node[mod, font=\footnotesize] (pnew) at (11.5,-3.3) {\code{Problem(B, S)}};
 \node[mod, font=\footnotesize] (bnew) at (9.6,-6.9) {\code{Body(D)}};
 \node[D, text width=60mm] (body) at (11.5,-9.2) {\textbf{\code{Body}} $B$: the mesh, which moves and is remeshed\\[1pt]
   at the nodes: $\vec u$, $\vec v$, $T$, $p_w$\\[1pt] at the quadrature points: $\vec\varepsilon^e$, $\vec\tau$, $\bar\epsilon^p$, $J$, the model\\[1pt]
-  the conditions, from the groups and sides; the \code{continuum} it discretizes};
-\node[fil, text width=60mm, align=left] (frames) at (11.5,-11.55) {\textbf{\code{frames.jld2}}: the state after each step (\code{after} = \code{record_frames}); the video window reads it};
+  the conditions, from the groups and sides; the \code{continuum} and the \code{discretization}; the periods solved, the time reached (\code{extend!} adds periods)};
+\node[fil, text width=60mm, align=left] (frames) at (11.5,-12.2) {\textbf{\code{frames.jld2}}: the state after each step (\code{after} = \code{record_frames}); the video window reads it};
 % 3 solve
-\node[M, align=center, text width=60mm] (solve) at (19.0,-1.35) {\code{solve!(problem)}: each stage in order, on the one body;\\ $U$ and the analysis pick \code{load!} or \code{run!}};
-\node[M, text width=15mm, align=center] (load) at (17.6,-3.6) {\code{load!}\\ static:\\ load steps};
+\node[M, align=center, text width=60mm] (solve) at (19.0,-1.35) {\code{solve!(problem)}: each period left in order with its stage, on the one body;\\ $U$ and the period pick \code{load!} or \code{run!}};
+\node[M, text width=15mm, align=center] (load) at (17.6,-3.6) {\code{load!}\\ equilibrium:\\ load steps};
 \node[M, text width=15mm, align=center] (run) at (20.4,-3.6) {\code{run!}\\ in time:\\ time steps};
-\node[M, text width=60mm] (kind) at (19.0,-8.2) {\textbf{one step}\\[1pt] static: \code{relax!}\\[1pt] in time, by $U$ (\code{time_kind}):\\[2pt]
+\node[M, text width=60mm] (kind) at (19.0,-8.2) {\textbf{one step}\\[1pt] equilibrium: \code{relax!}\\[1pt] in time, by $U$ (\code{time_kind}):\\[2pt]
   \quad \code{(:u,)}, \code{(:u,:T)}: \code{step!}\\ \quad \code{(:u,:pw)}: consolidation\\ \quad \code{(:T,)}: \code{heat_step!}\\
   \quad \code{(:pw,)}: \code{darcy_step!}\\ \quad \code{(:T,:pw)}: \code{thermo_flow_step!}\\[3pt]
   each a dynamic relaxation of the fields solved, no matrix (Figs.~\ref{fig:step}, \ref{fig:dyrel})};
@@ -2103,18 +2107,15 @@ one of its boxes. The diagrams share one notation (Fig.~\ref{fig:legend}).
 \node[lab, above=1pt, font=\tiny] at (20.95,-5.0) {remesh};
 \draw[flow] (kind.south) |- node[lab, pos=0.75, above]{after each step} (frames.east);
 \end{tikzpicture}
-\caption{The implementation at a glance. \textbf{1}: a \code{Case} is read into plain descriptions (\code{case_unknowns},
-\code{case_stage}, \code{case_continuum}, \code{case_discretization}): the stages, each a \code{Stage} holding its
-\code{Unknowns} $U$ and the \code{Solver} that says how; the continuum, a \code{Continuum}, what is modelled whatever
-the method: its \code{Space} (the domain, named zones and groups) governed by its \code{Physics} (one part per field,
-the couplings, conditions by zone, group or side name); and its discretisation, a \code{Discretization}. \textbf{2}:
-the body, a \code{Body}, is the discretised continuum and holds all that evolves; with the stages it makes the
-\code{Problem}. \textbf{3}: \code{solve!} runs each stage, statically in load steps (\code{load!}) or in time steps
-(\code{run!}), picked by its unknowns and analysis (\code{get_stage_solvers}); a static step is always \code{relax!}, a
-time step of the kind its unknowns call for (\code{time_kind}); either remeshes when the mesh's smallest angle falls
-below \code{remesh_angle}. The \code{Problem}'s \code{after} is called on the initial state and after each step;
-\code{run_case} records the frames with it when \code{plot.status} is on. $S$, $C$, $D$, $B$: the stages, the
-continuum, the discretisation, the body, as in the code's arguments; $U$, a stage's unknowns.}
+\caption{The implementation at a glance. \textbf{1}: a \code{Case} is read into plain descriptions: the
+\code{Continuum}, what is modelled whatever the method (its \code{Space}, its \code{Time}: the initial state and the
+periods, each a duration or an equilibrium; its \code{Physics}), its \code{Discretization} in space and in time, and one
+\code{Stage} per period (the \code{Unknowns} $U$ it solves, the \code{Solver} that says how). \textbf{2}: the body,
+the discretised continuum, holds all that evolves and the periods it has gone through; with the stages for the periods
+left it makes the \code{Problem}. \textbf{3}: \code{solve!} runs each period with its stage, an equilibrium in load
+steps (\code{load!}), a period in time in time steps (\code{run!}), each step of the kind its unknowns call for
+(\code{time_kind}), remeshing below \code{remesh_angle}; \code{after} is called after each step (\code{run_case}
+records the frames with it). $S$, $C$, $D$, $B$: as in the code's arguments.}
 \label{fig:overview}
 \end{figure}
 \end{landscape}
@@ -2131,21 +2132,22 @@ drawing window; it gives no meaning to a value. \textbf{PFEMlasm} gives the valu
 Within PFEMlasm each layer knows only those below it, and the continuum, what is modelled, knows nothing of how it is
 solved:
 \begin{itemize}
-\item \textbf{case} (\code{src/case/}): reads a case into the continuum, the discretisation and the stages
-  (\code{case_continuum}, \code{case_discretization}, \code{case_stage}), checks it, runs it (\code{run_case}), and
-  opens the window with PFEMlasm's catalog;
+\item \textbf{case} (\code{src/case/}): reads a case into the continuum (its periods among it), the discretisation (in
+  space and time) and the stages (\code{case_continuum}, \code{case_discretization}, \code{case_stage}), checks it, runs
+  it (\code{run_case}), and opens the window with PFEMlasm's catalog;
 \item \textbf{solvers} (\code{src/solver/}): the continuum evaluated on a mesh (\code{thermal_points},
   \code{hydraulic_points}, the groups' nodes, the sides' fixity \code{Sides}) and the body built from it
-  (\code{Body(D)}); \code{Solver}, \code{Stage}, \code{Problem} and \code{solve!}; the stages' loops (\code{load!},
-  \code{run!}); the steps of each kind; dynamic relaxation (\code{dyrel!}); with \textbf{PFEM} (\code{src/pfem/}): the
+  (\code{Body(D)}); \code{Solver}, \code{Stage}, \code{Problem}, \code{solve!} and \code{extend!}; the periods' loops
+  (\code{load!}, \code{run!}); the steps of each kind; dynamic relaxation (\code{dyrel!}); with \textbf{PFEM} (\code{src/pfem/}): the
   remesh, and \textbf{post} (\code{src/post/}): fields and recorded frames, drawn by the Makie extension;
 \item \textbf{finite elements} (\code{src/fem/}): reference elements, shape functions and quadrature (copied from
   FEMTools.jl), the triangle mesh and its elements' quadrature data (\code{FiniteElements}), and the
-  \code{Discretization} of a continuum (its zones meshed);
+  \code{Discretization} of a continuum, in space (its zones meshed, the mixed formulation) and in time (each period's
+  \code{TimeSteps} or \code{LoadSteps});
 \item \textbf{continuum} (\code{src/continuum/}): what is modelled, plain data and agnostic of the method: the
-  \code{Space} (the domain, its named zones and groups), the \code{Physics} (one part per field, the couplings, the
-  gravity, the conditions by name) and the materials' laws (freezing and retention curves), together a
-  \code{Continuum}; no mesh, no element, no body;
+  \code{Space} (the domain, its named zones and groups), the \code{Time} (the initial state, the \code{Period}s), the
+  \code{Physics} (one part per field, the couplings, the gravity, the conditions by name) and the materials' laws
+  (freezing and retention curves), together a \code{Continuum}; no mesh, no element, no time step, no body;
 \item \textbf{constitutive} (\code{src/constitutive/}): stresses, strains, elastic laws and return maps (copied from
   SPHlasm.jl, itself from ElastoPlasm.jl).
 \end{itemize}
@@ -2165,8 +2167,8 @@ and window.
 \node[mod, text width=62mm] (sol) at (9,-3.2) {\textbf{solvers} \code{src/solver/}\\ \code{Body(D)}; \code{solve!}: \code{load!}, \code{run!}; the steps; \code{dyrel!}};
 \node[mod, text width=26mm] (pfem) at (7.6,-4.9) {\textbf{PFEM}\\ \code{remesh!}};
 \node[mod, text width=28mm] (post) at (10.7,-4.9) {\textbf{post}\\ fields, frames};
-\node[mod, text width=62mm] (fem) at (9,-6.6) {\textbf{finite elements} \code{src/fem/}\\ elements, \code{TriMesh}, \code{FiniteElements}, \code{Discretization}};
-\node[mod, text width=62mm] (cont) at (9,-8.3) {\textbf{continuum} \code{src/continuum/}: what is modelled\\ \code{Space}, \code{Physics}, \code{Continuum}; no mesh};
+\node[mod, text width=62mm] (fem) at (9,-6.6) {\textbf{finite elements} \code{src/fem/}\\ elements, \code{TriMesh}, \code{FiniteElements}, \code{Discretization} (space, time)};
+\node[mod, text width=62mm] (cont) at (9,-8.3) {\textbf{continuum} \code{src/continuum/}: what is modelled\\ \code{Space}, \code{Time}, \code{Physics}, \code{Continuum}; no mesh};
 \node[mod, text width=62mm] (con) at (9,-10.0) {\textbf{constitutive} \code{src/constitutive/}\\ Hencky, VM, DP, DPC};
 \node[fil, text width=26mm] (frames) at (14.3,-4.9) {\code{frames.jld2}};
 \node[mod, text width=26mm] (makie) at (14.3,-6.6) {Makie extension:\\ plots, videos};
@@ -2196,14 +2198,19 @@ which the case layer gives (\code{record_frames}).}\label{fig:layers}
 \subsection{The data model}
 
 What is modelled, how it is discretised and how it is solved are kept apart (Fig.~\ref{fig:data}). The
-\emph{continuum} is a space governed by physics, plain data agnostic of the method; a \emph{discretisation} of it makes a
-\code{Body} (the discretised continuum, and its state); the body with its \emph{stages}, each a set of fields and a
-\code{Solver} (how), makes a \code{Problem}:
+\emph{continuum} is a space and its time governed by physics, plain data agnostic of the method: the time is the initial
+state and the periods the continuum goes through (an equilibrium, or a duration with or without inertia; plastic or
+not; its load; the physics from then on). A \emph{discretisation} of it, in space (the mesh, the element, the mixed
+formulation) and in time (each period's time steps or load steps), makes a \code{Body} (the discretised continuum, and
+its state, with the periods it has gone through); the body with its \emph{stages}, one per period left, each a set of
+fields and a \code{Solver} (how: the iterations, the step-size control, the remeshing), makes a \code{Problem}:
 \[
-\text{Space} + \text{Physics} \;\to\; \text{Continuum} \;\to\; \text{Discretization} \;\to\; \text{Body},\qquad
+\text{Space} + \text{Time} + \text{Physics} \;\to\; \text{Continuum} \;\to\; \text{Discretization} \;\to\; \text{Body},\qquad
 \text{Body} + \text{Stages}(\text{unknowns}, \text{Solver}) \;\to\; \text{Problem} \;\xrightarrow{\ \code{solve!}\ }\;
 \text{the solved body}.
 \]
+A body's history can be extended once it is built (\code{extend!}: periods appended to its time and their steps to its
+discretisation), so that a problem continues from where the last one stopped, time running on.
 The descriptions are plain data, no function, so that a body can be saved and a case written to a file: values that vary
 in space are given by zone name, conditions by the name of a group or a side, what varies in time by tables
 (\code{LoadHistory}).
@@ -2223,33 +2230,45 @@ in space are given by zone name, conditions by the name of a group or a side, wh
   expansivity, ice cementation, the plastic work turned into heat), \code{ThermoHydraulic} (the ice's impedance). A
   condition on a group is a \code{GroupCondition(group, kind; values)}, the group by name. The fields a body can solve
   are its parts; a physics without \code{Mechanics} makes a rigid body.
-\item \code{Continuum(space, physics)}: the two, checked against each other when made (every zone, group and side the
-  physics names exists in the space; one value per zone).
-\item \code{Discretization(C; element, elements | h)}: how the continuum is discretised: the element, the number of
-  elements asked of each zone (or one element size), the smallest angle. \code{discretize(D)} meshes its space's zones
-  (\code{triangulate_zones}: constrained Delaunay, refined zone by zone).
+\item \code{Time(; initial, periods)}: when. \code{Initial(; T, pw)}: the initial temperature and pore pressure, by zone
+  or as a function of the point (the initial stress is found by an equilibrium period). \code{Period(; duration,
+  inertia, plastic, ramp, load, physics)}: one period of the history: a duration, or none for an \emph{equilibrium} (the
+  body brought to equilibrium under its load, no time passing: a static analysis); with or without its inertia (dynamic,
+  quasi-static); the return map on or off; gravity and loads ramped over \code{ramp}, or the loads and held water
+  levels scaled by a \code{LoadHistory}; a \code{Physics} in force from then on (on the same space). How finely a period
+  is followed is not the continuum's but the discretisation's.
+\item \code{Continuum(space, time, physics)}: the three, checked against each other when made (every zone, group and side
+  the physics names exists in the space; one value per zone; an initial temperature or pore pressure only with its
+  part; a period's physics on the same space, with the mechanics neither added nor removed).
+\item \code{Discretization(C; element, elements | h, mixed, steps)}: how the continuum is discretised, in space: the
+  element, the number of elements asked of each zone (or one element size), the smallest angle, the mixed formulation
+  (an element pair); or a mesh given, \code{Discretization(C, mesh)}; and in time: one entry of \code{steps} per period,
+  \code{TimeSteps(Δt; Δt_min, Δt_max, θ₁, θ₂)} for a period in time (the first step, its bounds, the $\theta$-scheme)
+  or \code{LoadSteps(n)} for an equilibrium. \code{discretize(D)} meshes its space's zones (\code{triangulate_zones}:
+  constrained Delaunay, refined zone by zone).
 \item \code{Body(D)}: the discretised continuum: the mesh (in PFEM the mesh is state: it moves with the displacement and
   is remeshed, so the body owns it), the state at the quadrature points (elastic strain, Kirchhoff stress, plastic
   strain, $J$, density, constitutive model) and at the nodes (displacement, velocity, temperature, pore pressure), the
   conditions derived from the groups and the sides (held components, group membership, prescribed shifts and forces,
-  the sides' fixity \code{Sides}), and the continuum it discretises.
+  the sides' fixity \code{Sides}), the continuum it discretises (with the physics in force) and the discretisation,
+  and how far it has gone through its time (the periods solved, the time reached). \code{extend!(B, periods; steps)}
+  appends periods to its history.
 \item \code{ThermalPoints}, \code{HydraulicPoints}: the continuum's thermal and hydraulic parts evaluated on the body's
   mesh at the initial positions $\vec x - \vec u$ (\code{thermal_points}, \code{hydraulic_points}): at each step of a
   moving body, since the porosity follows the volume change and a remesh changes the points; once for a rigid one.
-\item \code{Solver}: every numerical option (the dynamic relaxation's, the mixed formulation's, the time scheme and its
-  step control, the load steps, the remeshing) and the stage's span and first step, with its \code{analysis}: static,
-  quasi-static or dynamic. An option not given takes the default of the kind of step (\code{get_solver_defaults}, one
-  table for all).
-\item \code{Stage(unknowns, solver; plastic, ramp, load, physics)}: which of the body's fields it solves (the others
-  read as they are), how, and what changes over it (the return map on or off; gravity and loads ramped over
-  \code{ramp}; the loads and held water levels scaled by a \code{LoadHistory}; a \code{Physics} in force from then on,
-  on the same space). \code{Problem(body, stages; after)} checks every stage against the body's continuum;
-  \code{solve!(problem)} runs them in order, and is the one way to solve.
+\item \code{Solver}: the iterative method's options (the dynamic relaxation's, the mixed formulation's penalty and outer
+  iterations, a step's predictor), the step-size control within the discretisation's bounds (adaptive, by displacement
+  or strain), the splitting of a refused load step, and the remeshing. An option not given takes the default of the kind
+  of step (\code{get_solver_defaults}, one table for all).
+\item \code{Stage(unknowns, solver)}: which of the body's fields a period is solved for (the others read as they are)
+  and how. \code{Problem(body, stages; after)} pairs the stages with the periods the body has not yet gone through and
+  checks each pair against the physics in force; \code{solve!(problem)} runs them in order, and is the one way to
+  solve.
 \end{itemize}
 
 \begin{landscape}
 \begin{figure}[p]\centering
-\begin{tikzpicture}[x=1cm, y=1cm,
+\resizebox{\linewidth}{!}{\begin{tikzpicture}[x=1cm, y=1cm,
   cls/.style={rectangle split, rectangle split parts=2, draw, rectangle split part fill={#1!28, white},
               font=\footnotesize, align=left, text width=50mm, inner sep=2.5pt, rounded corners=1pt},
   cls/.default=orange,
@@ -2258,18 +2277,20 @@ in space are given by zone name, conditions by the name of a group or a side, wh
   has/.style={-{Diamond[open, length=2.4mm, width=1.8mm]}, semithick},
   lab/.style={font=\scriptsize, text=black!70, fill=white, inner sep=1pt}]
 \begin{scope}[on background layer]
-\fill[lane=orange!6] (0,0.9)     rectangle (6.0,-12.6);
-\fill[lane=orange!6] (6.2,0.9)   rectangle (12.6,-12.6);
-\fill[lane=green!6]  (12.8,0.9)  rectangle (18.8,-12.6);
-\fill[lane=blue!5]   (19.0,0.9)  rectangle (25.0,-12.6);
+\fill[lane=orange!6] (0,0.9)     rectangle (6.0,-13.0);
+\fill[lane=orange!6] (6.2,0.9)   rectangle (12.2,-13.0);
+\fill[lane=orange!6] (12.4,0.9)  rectangle (18.8,-13.0);
+\fill[lane=green!6]  (19.0,0.9)  rectangle (25.0,-13.0);
+\fill[lane=blue!5]   (25.2,0.9)  rectangle (31.2,-13.0);
 \end{scope}
 \node[head] at (3.0,0.5)   {continuum: where};
-\node[head] at (9.4,0.5)   {physics: what laws};
-\node[head] at (15.8,0.5)  {discretised, evolving};
-\node[head] at (22.0,0.5)  {how; the problem};
+\node[head] at (9.2,0.5)   {continuum: when};
+\node[head] at (15.6,0.5)  {physics: what laws};
+\node[head] at (22.0,0.5)  {discretised, evolving};
+\node[head] at (28.2,0.5)  {how; the problem};
 % the continuum and its space
 \node[cls] (cont) at (3.0,-1.3) {\code{Continuum}\nodepart{two}
-  \code{space}, \code{physics}: checked against each other};
+  \code{space}, \code{time}, \code{physics}: checked against each other};
 \node[cls] (space) at (3.0,-4.0) {\code{Space}\nodepart{two}
   \code{L}: the domain [m]\\ \code{zones}: named shapes\\ \code{groups}: named targets (material)\\ \code{tol}: geometric [m]\\
   sides \code{left}, \code{right}, \code{bottom}, \code{top}: spatial targets};
@@ -2279,69 +2300,89 @@ in space are given by zone name, conditions by the name of a group or a side, wh
 \node[cls] (gc) at (3.0,-10.7) {\code{GroupCondition}\nodepart{two}
   \code{group}: a \code{Group}'s name\\ \code{kind}: roller, fixed, displacement, force, traction; drained, pressure,
   head, seepage; temperature, convection\\ \code{values}: \code{ux}, \code{fz}, \code{p}, \code{hw}, \code{T} \ldots};
+% its time
+\node[cls] (time) at (9.2,-1.3) {\code{Time}\nodepart{two}
+  \code{initial}, \code{periods}: the history, in order};
+\node[cls] (ini) at (9.2,-3.4) {\code{Initial}\nodepart{two}
+  \code{T}, \code{pw}: by zone, or a function of the point; the stress: an equilibrium's};
+\node[cls] (per) at (9.2,-6.6) {\code{Period}\nodepart{two}
+  \code{duration} [s], or \code{nothing}: an equilibrium\\ \code{inertia}: dynamic, else quasi-static\\
+  \code{plastic}: the return map on\\ \code{ramp} [s]; \code{load}: a \code{LoadHistory}\\ \code{physics}: in force from
+  then on, or \code{nothing}};
+\node[cls] (lh) at (9.2,-10.3) {\code{LoadHistory}\nodepart{two} \code{t}, \code{f}: a factor over the period's time};
 % the physics and its parts: the fields' on the left, the couplings on the right
-\node[cls, text width=56mm] (phys) at (9.4,-1.3) {\code{Physics}\nodepart{two}
+\node[cls, text width=56mm] (phys) at (15.6,-1.3) {\code{Physics}\nodepart{two}
   \code{G}: gravity [m/s²]; \code{mechanics}, \code{thermal}, \code{hydraulic}, \code{thermomechanics},
   \code{thermohydraulic}: each a part, or \code{nothing}};
-\node[cls, text width=29mm] (mech) at (8.1,-4.6) {\code{Mechanics}\ \ $\vec u$\nodepart{two}
+\node[cls, text width=29mm] (mech) at (14.3,-4.6) {\code{Mechanics}\ \ $\vec u$\nodepart{two}
   \code{model}: VM, DP, DPC, by zone\\ \code{ρ}: density, by zone\\ \code{law}: Hencky, hypoelastic\\
   \code{sides}: kind by side name\\ \code{groups}};
-\node[cls, text width=29mm] (therm) at (8.1,-8.0) {\code{Thermal}\ \ $T$\nodepart{two}
+\node[cls, text width=29mm] (therm) at (14.3,-8.0) {\code{Thermal}\ \ $T$\nodepart{two}
   \code{n}, \code{Cs}, \code{κs}: by zone\\ water, ice: $\rho$, $c$, $\kappa$; $L_f$\\ \code{sfcc}: freezing curve\\ \code{groups}};
-\node[cls, text width=29mm] (hyd) at (8.1,-11.1) {\code{Hydraulic}\ \ $p_w$\nodepart{two}
+\node[cls, text width=29mm] (hyd) at (14.3,-11.1) {\code{Hydraulic}\ \ $p_w$\nodepart{two}
   \code{n}, \code{k}: by zone; \code{Kw}, \code{ρw}; \code{retention}\\ \code{sides}: drained, by name\\ \code{groups}};
-\node[cls, text width=22mm] (coup) at (11.25,-4.0) {\code{ThermoMechanics}\nodepart{two} $\beta$, $\Delta c$, $\Delta\phi$, $\eta_c$, $\chi$};
-\node[cls, text width=22mm] (couph) at (11.25,-5.7) {\code{ThermoHydraulic}\nodepart{two} \code{impedance} $\Omega$};
+\node[cls, text width=22mm] (coup) at (17.45,-4.0) {\code{ThermoMechanics}\nodepart{two} $\beta$, $\Delta c$, $\Delta\phi$, $\eta_c$, $\chi$};
+\node[cls, text width=22mm] (couph) at (17.45,-5.7) {\code{ThermoHydraulic}\nodepart{two} \code{impedance} $\Omega$};
 % discretised, evolving
-\node[cls=green] (disc) at (15.8,-1.4) {\code{Discretization}\nodepart{two}
-  \code{continuum}; \code{element}: T3 \ldots\ T7; \code{elements}: per zone; \code{min_angle}: 25°};
-\node[cls=green] (body) at (15.8,-5.6) {\code{Body}\nodepart{two}
+\node[cls=green] (disc) at (22.0,-1.6) {\code{Discretization}\nodepart{two}
+  \code{continuum}\\ in space: \code{element}: T3 \ldots\ T7; \code{elements}: per zone; \code{min_angle}: 25°; \code{mixed};
+  or a \code{mesh} given\\ in time: \code{steps}, one per period};
+\node[cls=green, text width=24mm] (ts) at (20.55,-4.3) {\code{TimeSteps}\nodepart{two} \code{Δt}, \code{Δt_min}, \code{Δt_max}, \code{θ₁}, \code{θ₂}};
+\node[cls=green, text width=24mm] (ls) at (23.5,-4.3) {\code{LoadSteps}\nodepart{two} \code{n}: an equilibrium's};
+\node[cls=green] (body) at (22.0,-8.0) {\code{Body}\nodepart{two}
   \code{mesh}: \code{TriMesh}, moves; \code{spacing}: per particle\\[2pt]
   per node: \code{u}, \code{v}, \code{T}, \code{pw}\\[2pt]
   per quadrature point: \code{ϵ}, \code{τ}, \code{ϵp}, \code{J}, \code{ρ₀}, \code{cmp}\\[2pt]
   from the groups and sides: \code{fixed}, \code{fixity}, \code{member}, \code{held}, \code{shift}, \code{force}\\[2pt]
-  \code{continuum}: what it discretises};
-\node[cls=green, text width=24mm] (tp) at (14.35,-10.4) {\code{ThermalPoints}\nodepart{two}
+  \code{continuum}, \code{discretization}; \code{solved}, \code{t}: how far in its time};
+\node[cls=green, text width=24mm] (tp) at (20.55,-11.6) {\code{ThermalPoints}\nodepart{two}
   per point: $n$, $C_s$, $\kappa_s$, $\beta$\ldots; held vertices, convective edges};
-\node[cls=green, text width=24mm] (hp) at (17.3,-10.4) {\code{HydraulicPoints}\nodepart{two}
+\node[cls=green, text width=24mm] (hp) at (23.5,-11.6) {\code{HydraulicPoints}\nodepart{two}
   per point: $n$, $k$; held vertices and values};
 % how, problem
-\node[cls=blue] (solver) at (22.0,-2.2) {\code{Solver}\nodepart{two}
-  \code{analysis}: static, quasi-static, dynamic\\ DR: \code{tol}, \code{itmax}, \code{c_damp} \ldots\\
-  mixed: \code{mixed}, \code{γ}, \code{tol_c}; time: \code{θ₁}, \code{θ₂}, \code{adaptive}, \code{β}\\
-  load steps: \code{lstps}, \code{split}; remesh: \code{remesh_angle}, \code{α}\\ span: \code{t_end}, \code{Δt}};
-\node[cls=blue] (stage) at (22.0,-5.9) {\code{Stage}\nodepart{two}
-  \code{unknowns}: \code{(:u, :T)} \ldots; \code{solver}\\ \code{plastic}, \code{ramp}, \code{load}, \code{physics}};
-\node[cls=blue] (lh) at (22.0,-8.3) {\code{LoadHistory}\nodepart{two} \code{t}, \code{f}: a factor over time};
-\node[cls=blue] (prob) at (22.0,-10.9) {\code{Problem}\nodepart{two} \code{body}, \code{stages}, \code{after}};
+\node[cls=blue] (solver) at (28.2,-2.2) {\code{Solver}\nodepart{two}
+  DR: \code{tol}, \code{itmax}, \code{c_damp} \ldots\\ mixed: \code{γ}, \code{tol_c}, \code{outer_max}\\
+  step control: \code{adaptive}, \code{limit}, \code{β}, \code{stall}; a refused load step: \code{split}\\
+  remesh: \code{remesh_angle}, \code{α}};
+\node[cls=blue] (stage) at (28.2,-5.9) {\code{Stage}\nodepart{two}
+  \code{unknowns}: \code{(:u, :T)} \ldots; \code{solver}: one per period};
+\node[cls=blue] (prob) at (28.2,-9.4) {\code{Problem}\nodepart{two} \code{body}, \code{stages}: one per period left, \code{after}};
 % relations: what holds what (a diamond at the holder)
 \draw[has] (space.north) -- (cont.south);
-\draw[has] (phys.west) -- (cont.east |- phys.west);
 \draw[has] (group.north) -- (space.south);
 \draw[semithick, dotted] (gc.north) -- (group.south) node[lab, midway, right]{by name};
-\coordinate (bl) at (6.35,0);
+\draw[has] (time.west) -- (cont.east |- time.west);
+\draw[has] (ini.north) -- (time.south);
+\draw[has] (per.west) -- (6.45,0 |- per.west) |- ([yshift=-1.5mm]time.west);
+\draw[has] (lh.north) -- (per.south);
+\draw[has] (phys.north) -- (phys.north |- 0,0.12) -| ([xshift=10mm]cont.north);
+\coordinate (bl) at (12.55,0);
 \draw[has] (bl |- gc.east) -- (bl |- phys.south) -- ([xshift=-20mm]phys.south);
 \foreach \n in {mech, therm, hyd} {\draw[semithick] (\n.west) -- (bl |- \n.west);}
-\draw[semithick] (gc.east) -- (bl |- gc.east);
-\coordinate (br) at (9.95,0);
+\draw[semithick] (gc.east) -- (6.1,0 |- gc.east) -- (6.1,-12.85) -| (bl);
+\coordinate (br) at (16.15,0);
 \draw[has] (br |- couph.west) -- (br |- phys.south);
 \foreach \n in {coup, couph} {\draw[semithick] (\n.west) -- (br |- \n.west);}
 \draw[has] (cont.north) -- (cont.north |- 0,0.12) -| ([xshift=-15mm]disc.north);
-\draw[flow] (disc.south) -- node[lab, right]{\code{Body(D)}} (body.north);
+\draw[has] (ts.north) -- (ts.north |- disc.south);
+\draw[has] (ls.north) -- (ls.north |- disc.south);
+\draw[flow] (disc.south) -- node[lab, pos=0.8]{\code{Body(D)}} (body.north);
 \draw[flow] (body.south -| tp.north) -- node[lab, left]{\code{thermal_points}} (tp.north);
 \draw[flow] (body.south -| hp.north) -- node[lab, left]{\code{hydraulic_points}} (hp.north);
 \draw[has] (solver.south) -- (stage.north);
-\draw[has] (lh.north) -- (stage.south);
-\draw[has] (stage.east) -- ++(0.25,0) |- ([yshift=-1mm]prob.east);
-\draw[has] (body.east) -- (18.95,0 |- body.east) |- (prob.west);
-\end{tikzpicture}
+\draw[has] (stage.south) -- (prob.north);
+\draw[has] (body.east) -- (25.15,0 |- body.east) |- (prob.west);
+\end{tikzpicture}}
 \caption{The data model, field by field. Left, the continuum, what is modelled, plain data agnostic of the method:
-its space (the domain, named zones and groups) and its physics, one part per field ($\vec u$, $T$, $p_w$) and the two
-couplings, each part with its values by zone name and its conditions by group or side name (\code{GroupCondition}).
-Centre right, its discretisation and the body it makes (the mesh moves and is remeshed, the state is at the nodes and
-the quadrature points), and the parts evaluated on its mesh at each step. Right, how it is solved: a \code{Solver} per
-stage, the stages, and the problem holding the body and its stages. A diamond marks what holds what (at the holder);
-a dashed arrow, what is built from what; the dotted line, a reference by name.}\label{fig:data}
+its space (the domain, named zones and groups), its time (the initial state, the periods: a duration or an
+equilibrium, with or without inertia, plastic or not, the load over it, the physics from then on) and its physics, one
+part per field ($\vec u$, $T$, $p_w$) and the two couplings, each part with its values by zone name and its conditions
+by group or side name (\code{GroupCondition}). Centre right, its discretisation, in space and in time (each period's
+\code{TimeSteps} or \code{LoadSteps}), and the body it makes (the mesh moves and is remeshed, the state is at the nodes
+and the quadrature points; the periods it has gone through), and the parts evaluated on its mesh at each step. Right,
+how it is solved: a \code{Solver} per stage (the iterations, the step-size control, the remeshing), one stage per
+period, and the problem holding the body and the stages for the periods it has left. A diamond marks what holds what
+(at the holder); a dashed arrow, what is built from what; the dotted line, a reference by name.}\label{fig:data}
 \end{figure}
 \end{landscape}
 
@@ -2350,19 +2391,20 @@ a dashed arrow, what is built from what; the dotted line, a reference by name.}\
 \section{From a case to a result}\label{sec:pipeline}
 
 \code{run_case(case)} runs a case (Fig.~\ref{fig:pipeline}): it checks it (\code{check_case}: errors stop it), builds
-the body from the discretisation of its continuum (\code{case_continuum}, \code{case_discretization}, \code{Body(D)};
-the initial temperature by zone), makes one \code{Stage} per stage of the case (\code{case_stage}: the fields the
-physics solves, a static stage the displacement only; a \code{Solver} with the stage's analysis and options), and
-solves the \code{Problem}. This is also the only way to solve in code: a script builds the same objects and calls
-\code{solve!}; the stages' functions (\code{load!}, \code{run!}) and the steps (\code{relax!}, \code{step!}) are the
-package's own and take no options but a \code{Solver}.
+the body from the discretisation of its continuum (\code{case_continuum}: its periods, \code{[[settings.time.period]]},
+and the initial temperature by zone; \code{case_discretization}: the mesh and each period's steps, its stage's
+\code{lstps} or \code{dt}; \code{Body(D)}), makes one \code{Stage} per period (\code{case_stage}: the fields the physics
+solves, an equilibrium the displacement only; a \code{Solver} with the case's options), and solves the \code{Problem}.
+This is also the only way to solve in code: a script builds the same objects and calls \code{solve!}; the periods'
+functions (\code{load!}, \code{run!}) and the steps (\code{relax!}, \code{step!}) are the package's own and take no
+options but a \code{Solver} (and, below a stage, the discretisation's mixed formulation and $\theta$).
 
-\code{solve!} runs the stages in order on that one body. A static stage is a sequence of \emph{load steps}
-(\code{load!}); any other a sequence of \emph{time steps} (\code{run!}), time running on from one stage in time to the
-next. The two loops differ only in what they advance (a load fraction, or time) and in how they react to a refused
-step (the load increment halved, or $\Delta t$); each step is one of six kinds, chosen by the stage's unknowns
-(\code{time_kind}, Table~\ref{tab:unknowns}), and each kind reads its defaults from one table
-(\code{get_solver_defaults}).
+\code{solve!} runs the periods the body has not yet gone through, in order, each with its stage, on that one body. An
+equilibrium is a sequence of \emph{load steps} (\code{load!}); a period in time a sequence of \emph{time steps}
+(\code{run!}), time running on from one period in time to the next. The two loops differ only in what they advance (a
+load fraction, or time) and in how they react to a refused step (the load increment halved, or $\Delta t$); each step
+is one of six kinds, chosen by the stage's unknowns (\code{time_kind}, Table~\ref{tab:unknowns}), and each kind reads
+its defaults from one table (\code{get_solver_defaults}).
 
 \begin{figure}[!htbp]\centering
 \begin{tikzpicture}[x=1cm, y=1cm, every node/.style={font=\footnotesize},
@@ -2371,9 +2413,9 @@ step (the load increment halved, or $\Delta t$); each step is one of six kinds, 
 \node[usr, text width=24mm] (case) at (0,0) {\code{run_case(case)}};
 \node[M, text width=26mm] (chk) at (3.4,0) {\code{check_case}\\ errors stop it};
 \node[M, text width=34mm] (body) at (7.6,0) {\code{Body(D)}\\ \code{case_continuum},\\ \code{case_discretization}; $T_0$};
-\node[M, text width=30mm] (stg) at (12.0,0) {\code{case_stage}, per stage\\ \code{Stage(unknowns, Solver)}};
-\node[M, text width=60mm] (solve) at (7.6,-2.0) {\code{solve!(Problem(B, stages; after))}\\ each stage in order, on the one body};
-\node[M, text width=68mm, align=left] (load) at (3.0,-5.3) {\code{load!}\ \ \textbf{static}: for each load step\\
+\node[M, text width=30mm] (stg) at (12.0,0) {\code{case_stage}, per period\\ \code{Stage(unknowns, Solver)}};
+\node[M, text width=60mm] (solve) at (7.6,-2.0) {\code{solve!(Problem(B, stages; after))}\\ each period left in order with its stage, on the one body};
+\node[M, text width=68mm, align=left] (load) at (3.0,-5.3) {\code{load!}\ \ \textbf{equilibrium}: for each load step\\
   $\bullet$ remesh below the smallest angle\\
   $\bullet$ load fraction $f$: gravity $fG$, forces, shifts\\
   $\bullet$ one step: \code{relax!}, the displacement\\
@@ -2381,7 +2423,7 @@ step (the load increment halved, or $\Delta t$); each step is one of six kinds, 
   $\bullet$ accepted: the increment doubled back};
 \node[M, text width=68mm, align=left] (run) at (12.4,-5.3) {\code{run!}\ \ \textbf{in time}: for each time step\\
   $\bullet$ remesh below the smallest angle ($\vec u$ solved)\\
-  $\bullet$ $\Delta t$; gravity and loads ramped, \code{load}(t)\\
+  $\bullet$ $\Delta t$ from the period's \code{TimeSteps}; gravity and loads ramped, \code{load}(t)\\
   $\bullet$ one step, of the kind its unknowns call for\\
   $\bullet$ \code{adaptive}: $\Delta t$ halved if refused, $\times1.25$ if small\\
   $\bullet$ not \code{adaptive}: a refused step is an error};
@@ -2393,18 +2435,18 @@ step (the load increment halved, or $\Delta t$); each step is one of six kinds, 
 \node[usr, text width=28mm] (vid) at (12.4,-10.7) {\code{video_window}};
 \draw[call] (case) -- (chk); \draw[call] (chk) -- (body); \draw[call] (body) -- (stg);
 \draw[flow] (body) -- (solve); \draw[flow] (stg.south) |- (solve.east);
-\draw[call] (solve.south -| load) -- node[lab, left]{static} (load);
+\draw[call] (solve.south -| load) -- node[lab, left]{an equilibrium} (load);
 \draw[call] (solve.south -| run) -- node[lab, right]{quasi-static, dynamic} (run);
 \draw[call] (load) -- node[lab, right]{\code{relax!}} (load |- step.north); \draw[call] (run) -- node[lab, right]{\code{time_kind}} (run |- step.north);
 \draw[call] (step.south -| rec) -- node[lab, left]{at the start; each accepted step} (rec);
 \draw[flow] (rec) -- (fr); \draw[flow] (fr) -- (vid);
 \end{tikzpicture}
-\caption{\code{run_case}, and in code \code{solve!}: from a case to the solved body. A static stage advances in load
-steps, each a \code{relax!} of the displacement; a stage in time in time steps, each of the kind its unknowns call for.
+\caption{\code{run_case}, and in code \code{solve!}: from a case to the solved body. An equilibrium advances in load
+steps, each a \code{relax!} of the displacement; a period in time in time steps, each of the kind its unknowns call for.
 The problem's \code{after(B, s)} is called on the initial state and after each accepted step, \code{s} the step and
 the time (\code{run!}: \code{(; step, t)}) or the step, the gravity and the load fraction (\code{load!}:
 \code{(; step, g, load)}); \code{record_frames}, the case's \code{after}, writes a frame every \code{plot.every}
-seconds and the stage's last state in time, and every load step.}
+seconds and a period's last state in time, and every load step.}
 \label{fig:pipeline}
 \end{figure}
 
@@ -2465,19 +2507,19 @@ Right: what DR checks every \code{ncheck} iterations, and when it stops.}\label{
 
 \subsection{What a step solves: the unknowns}
 
-A stage says which of the body's fields it solves, its \code{unknowns} (an \code{Unknowns}): \code{:u}, the
+A stage says which of the body's fields its period is solved for, its \code{unknowns} (an \code{Unknowns}): \code{:u}, the
 displacement (the mesh moves with it), \code{:T}, the temperature, \code{:pw}, the pore pressure. Any field not in the
 list is read as it is. The list is strict: it holds only those three names, each once, kept in that order; a name that
 is not a field is an error, not a field silently left out. A case's stages take them from its physics switches
-(\code{case_unknowns}: \code{mechanical.status}, \code{thermal.status}, \code{hydraulic.status}), except a static stage,
-which solves the displacement alone, \code{(:u,)}, the other fields read (\code{case_stage}); a \code{Problem} checks
-that the physics in force (the body's continuum's, or the last stage's \code{physics}) has a part for each, and that
-some kind of step solves them (Table~\ref{tab:unknowns}). The unknowns are the stage's alone: the body holds the state of every field, solved or not.
+(\code{case_unknowns}: \code{mechanical.status}, \code{thermal.status}, \code{hydraulic.status}), except for an
+equilibrium, which solves the displacement alone, \code{(:u,)}, the other fields read (\code{case_stage}); a
+\code{Problem} checks that the physics in force (the body's continuum's, or the last period's \code{physics}) has a part
+for each, and that some kind of step solves them for the period (Table~\ref{tab:unknowns}). The unknowns are the stage's alone: the body holds the state of every field, solved or not.
 
 \begin{table}[!htbp]\centering\small
 \caption{The kinds of step in time, by the stage's unknowns (\code{time_kind}): the step each time step takes, the key
 of its defaults in \code{get_solver_defaults}, and the physics evaluated on the body for it. The first three move the
-body (\code{relax!}, and \code{step!} with inertia); the last three go through the rigid body. A static stage (last row)
+body (\code{relax!}, and \code{step!} with inertia); the last three go through the rigid body. An equilibrium (last row)
 takes load steps, each a \code{relax!} of the displacement alone, whatever the physics.}\label{tab:unknowns}
 \begin{tabular}{lllll}\toprule
 Physics & unknowns & step & defaults & evaluated\\\midrule
@@ -2488,7 +2530,7 @@ T  & \code{(:T,)}        & \code{heat_step!}                & \code{heat}       
 H  & \code{(:pw,)}       & \code{darcy_step!}               & \code{darcy}       & \code{HydraulicPoints}, once$^*$\\
 T\,+\,H & \code{(:T, :pw)}    & \code{thermo_flow_step!}         & \code{thermo_flow} & both, once$^*$\\\midrule
 static, M or M\,+\,T & \code{(:u,)} & \code{relax!} (\code{load!}) & \code{load} & ---\\\bottomrule
-\multicolumn{5}{l}{\footnotesize $^*$ each step when the held values change in time (a stage's \code{load}, a seepage face).}
+\multicolumn{5}{l}{\footnotesize $^*$ each step when the held values change in time (a period's \code{load}, a seepage face).}
 \end{tabular}
 \end{table}
 
@@ -2503,7 +2545,7 @@ error: the thermo-hydro-mechanical coupling is not implemented.
 \begin{tikzpicture}[x=1cm, y=1cm, every node/.style={font=\footnotesize},
   M/.style={mod, align=center, font=\footnotesize}, D/.style={dat, align=center, font=\footnotesize},
   lab/.style={font=\scriptsize, text=black!70, fill=white, inner sep=1pt}]
-\node[D, text width=34mm] (st) at (-0.2,0) {\textbf{\code{Stage}}, in time\\ \code{unknowns} $=$ \code{(:u, :T)}};
+\node[D, text width=34mm] (st) at (-0.2,0) {\textbf{\code{Stage}} of a period in time\\ \code{unknowns} $=$ \code{(:u, :T)}};
 \node[M, text width=30mm] (run) at (4.2,0) {\code{run!}: \code{time_kind}\\ $\to$ \code{:run}};
 \node[M, text width=34mm] (pts) at (4.2,-2.0) {\code{thermal_points(C, B)}\\ the body's continuum, evaluated};
 \node[M, text width=36mm] (rel) at (8.8,0) {\code{relax!(B, g; thermal, Δt)}\\ or \code{step!} with inertia};
@@ -2513,7 +2555,7 @@ error: the thermo-hydro-mechanical coupling is not implemented.
 \draw[flow] (st) -- (run); \draw[call] (run) -- (rel); \draw[call] (run) -- (pts); \draw[flow] (pts) -- (rel.south west);
 \draw[call] (rel) -- (tem); \draw[call] (rel) -- (sv); \draw[call] (sv) -- node[lab, right]{converged} (acc);
 \end{tikzpicture}
-\caption{How a step knows what to solve, for a thermo-mechanical stage in time: the stage's unknowns choose the kind
+\caption{How a step knows what to solve, for a thermo-mechanical period in time: the stage's unknowns choose the kind
 of step, the body's continuum gives the other field's data (evaluated on its mesh each step), \code{relax!} builds its unknown and relaxes it with the
 displacement.}\label{fig:unknowns}
 \end{figure}
@@ -2563,7 +2605,7 @@ DR: the damping is measured on the update just made, before the operator's bound
 \subsection{A worked example: the block, as a case and in code}\label{sec:example}
 
 \citet[§4.3]{sutcliffe2026}'s block, an $8\times8$~m von Mises block ($E = 1$~MPa, $\nu = 0.3$, $\rho = 1000$~kg/m³,
-$c_0 = 20$~kPa) on a smooth base beside a symmetry plane, loaded by gravity up to 10~m/s² in 10 static load steps, is
+$c_0 = 20$~kPa) on a smooth base beside a symmetry plane, brought to equilibrium under gravity up to 10~m/s² in 10 load steps, is
 \code{block_case()}, a case, and is solved by \code{run_case}. The same problem written in code builds the objects
 \code{run_case} builds, one line each:
 
@@ -2575,16 +2617,19 @@ K, G   = get_elastic_moduli(1.0e6, 0.3)
 vm     = VonMises{Float64,2}(G, K, 0.0, 2.0e4, 2.0e4)                   # c0 = cr = 20 kPa
 sides  = Dict("left" => "roller", "bottom" => "roller")
 P      = Physics(; G=10.0, mechanics=Mechanics(; model=[vm], ρ=[1000.0], sides))   # what laws
-C      = Continuum(space, P)                                            # what is modelled
-D      = Discretization(C; element=T7Element(), elements=[512])         # h = 0.5 m
+T      = Time(; periods=[Period(; plastic=true)])                       # when: one equilibrium
+C      = Continuum(space, T, P)                                         # what is modelled
+D      = Discretization(C; element=T7Element(), h=0.5,                  # in space, and in time:
+                        steps=[LoadSteps(10)])                          #   the equilibrium in 10 load steps
 B      = Body(D)                                                        # mesh, state, conditions
-stage  = Stage((:u,), Solver(; analysis="static", lstps=10); plastic=true)
-its    = only(solve!(Problem(B, [stage])))                              # DR iterations per load step
+its    = only(solve!(Problem(B, [Stage((:u,))])))                       # DR iterations per load step
 \end{verbatim}}
 
-\noindent What is modelled is the \code{Continuum}, a \code{Space} governed by \code{Physics}, plain data that knows
-no mesh; the \code{Discretization} says how it is meshed, and the \code{Body} it makes holds everything that evolves; the \code{Stage} says what is solved (the displacement) and how (a
-\code{Solver}); \code{solve!} runs it on the body. The script
+\noindent What is modelled is the \code{Continuum}, a \code{Space} and its \code{Time} governed by \code{Physics},
+plain data that knows no mesh: its time is one \code{Period}, an equilibrium (no duration) with yielding on. The
+\code{Discretization} says how it is meshed and how finely the equilibrium is followed (10 load steps,
+\code{LoadSteps}), and the \code{Body} it makes holds everything that evolves; the \code{Stage} says what is solved (the
+displacement) and how (a \code{Solver}, here the defaults); \code{solve!} runs it on the body. The script
 \code{docs/report/pfem/example/block.jl} runs both and finds the same body bit for bit (positions, stresses, plastic
 strain), each in about 63~s on four threads: 108,923 DR iterations over 16 load steps, the 10 asked for and 6 more where
 the yielding block refused a step and the increment was halved (§\ref{sec:pipeline}). The toe ends at 13.95~m, a
@@ -2698,18 +2743,18 @@ Each page is a type with a Julia file and a QML file under \code{src/pages/<page
 (\code{page_json}), its calls (\code{page_calls}) and its canvas behaviour, and knows only the parts it edits. Which
 pages a window has is the opening function's choice (Fig.~\ref{fig:pages}): \code{draw_case} shows all seven, the
 Mesh and Boundaries pages only because PFEMlasm provides a mesh hook, the Workflow page only because its catalog has
-stage fields.
+period and stage fields.
 
 \begin{figure}[!htbp]\centering
 \begin{tikzpicture}
-\foreach \n/\t/\x in {l/{\textbf{Layout}\\ domain, zones}/0, ph/{\textbf{Physics}\\ sections, values}/2.3, m/{\textbf{Mesh}\\ formulation,\\ element, size}/4.6, b/{\textbf{Boundaries}\\ sides, groups}/6.9, o/{\textbf{Options}\\ numerics}/9.2, w/{\textbf{Workflow}\\ stages}/11.5, c/{\textbf{Create}\\ checks, folder}/13.8}
+\foreach \n/\t/\x in {l/{\textbf{Layout}\\ domain, zones}/0, ph/{\textbf{Physics}\\ sections, values}/2.3, m/{\textbf{Mesh}\\ formulation,\\ element, size}/4.6, b/{\textbf{Boundaries}\\ sides, groups}/6.9, o/{\textbf{Options}\\ numerics}/9.2, w/{\textbf{Workflow}\\ periods, stages}/11.5, c/{\textbf{Create}\\ checks, folder}/13.8}
   {\node[mod, text width=19mm, minimum height=12mm] (\n) at (\x,0) {\t};}
 \foreach \a/\b in {l/ph,ph/m,m/b,b/o,o/w,w/c} {\draw[call] (\a) -- (\b);}
-\node[usr, text width=40mm] (cat) at (2.3,2.0) {\code{get_catalog()}: fields, sections,\\ combinations, group kinds, stage fields};
+\node[usr, text width=40mm] (cat) at (2.3,2.0) {\code{get_catalog()}: fields, sections,\\ combinations, group kinds, period and stage fields};
 \node[usr, text width=34mm] (hm) at (8.6,2.0) {\code{mesh_preview}, \code{element_preview},\\ \code{boundary_preview}};
 \node[usr, text width=19mm] (hc) at (13.8,2.0) {\code{check_case},\\ \code{save_case}};
 \node[dat, text width=19mm] (gl) at (0,-2.0) {\code{Geometry}};
-\node[dat, text width=100mm] (vl) at (6.9,-2.0) {\code{Values}: the zones' values, sides, groups, options, stages};
+\node[dat, text width=100mm] (vl) at (6.9,-2.0) {\code{Values}: the zones' values, sides, groups, options, periods and stages};
 \draw[flow] (l) -- (gl);
 \foreach \n in {ph,m,b,o,w} {\draw[flow] (\n) -- (\n |- vl.north);}
 \draw[flow] (cat.south -| ph) -- (ph);
@@ -2732,8 +2777,9 @@ stage fields.
 \item[Boundaries.] The domain's sides (free, roller, fixed) and groups of nodes picked on the mesh by a box or a lasso:
   fixed, roller, displacement, force, traction, drained, pressure, head, seepage, temperature, convection; the held components drawn
   on each boundary node.
-\item[Options, Workflow, Create.] The numerical options; the stages (add, remove, reorder; each an analysis and its
-  settings); the checks (an error blocks Create\ldots, a warning needs a second click) and the folder the case is
+\item[Options, Workflow, Create.] The numerical options; the periods with their stages, one box each (add, remove,
+  reorder, a period and its stage together): the period's analysis, plasticity, duration and ramp, the stage's load
+  steps or time step (\code{[[settings.time.period]]}, \code{[[settings.run.stage]]}); the checks (an error blocks Create\ldots, a warning needs a second click) and the folder the case is
   written to.
 \end{description}
 
@@ -2742,18 +2788,19 @@ stage fields.
 The window has no knowledge of PFEMlasm. Everything it shows as a value comes from the \emph{catalog}, plain data that
 PFEMlasm builds in \code{get_catalog()} (a \code{Dict} shaped like the catalog's TOML; Fig.~\ref{fig:catalog}): the zones'
 fields (key, label, unit and display scale, default, bounds, and a \code{show_if} condition on other values, e.g.\ $\phi$
-only for Drucker--Prager), the options (with their page and section), the run settings, the stage fields, the group
-kinds and their fields, the sections and the allowed combinations. The values the user sets return in the case's
-\code{Settings}; PFEMlasm reads them back with \code{case_option}, \code{zone_value} and \code{stage_option}, falling back
+only for Drucker--Prager), the options (with their page and section), the run settings, the period and stage fields,
+the group kinds and their fields, the sections and the allowed combinations. The values the user sets return in the
+case's \code{Settings}; PFEMlasm reads them back with \code{case_option}, \code{zone_value}, \code{period_option} and
+\code{stage_option}, falling back
 on the catalog's defaults. A catalog can also be a TOML file, which is how another solver would use the window.
 
 \begin{figure}[!htbp]\centering
 \begin{tikzpicture}
 \node[mod, text width=36mm] (gc) at (0,0) {PFEMlasm \code{get_catalog()}\\ with \code{get_elements()},\\ \code{get_group_kinds()},\\ \code{physics_combinations()}};
-\node[dat, text width=36mm] (cd) at (5.2,0) {catalog (\code{Dict} or TOML)\\ zone, options, run, stage,\\ group, sections, combinations};
+\node[dat, text width=36mm] (cd) at (5.2,0) {catalog (\code{Dict} or TOML)\\ zone, options, run, period, stage,\\ group, sections, combinations};
 \node[mod, text width=34mm] (pg) at (10.2,0) {PFEMDraw pages\\ rows: menus, numbers,\\ lists; \code{show_if}};
 \node[dat, text width=34mm] (st) at (10.2,-2.6) {\code{Settings}\\ (in the case file)};
-\node[mod, text width=36mm] (rd) at (5.2,-2.6) {PFEMlasm \code{case_option},\\ \code{zone_value}, \code{stage_option}};
+\node[mod, text width=36mm] (rd) at (5.2,-2.6) {PFEMlasm \code{case_option},\\ \code{zone_value}, \code{period_option},\\ \code{stage_option}};
 \node[mod, text width=36mm] (sv) at (0,-2.6) {\code{case_body}, the stage\\ solvers, \code{check_case}};
 \draw[flow] (gc) -- (cd); \draw[flow] (cd) -- (pg); \draw[flow] (pg) -- node[right,font=\scriptsize]{the user's values} (st);
 \draw[flow] (st) -- (rd); \draw[flow] (rd) -- (sv); \draw[flow] (cd) -- node[right,font=\scriptsize]{defaults} (rd);
@@ -2767,8 +2814,8 @@ back.}\label{fig:catalog}
 
 \begin{itemize}
 \item \code{test/runtests.jl} runs \code{test/testset/<area>.jl} (mesh, mechanics, dynamics, hydro, thermal, cases;
-  344 checks), every solve through \code{solve!(Problem(…))} (\code{test/stage.jl}: a body of one material and a
-  one-stage problem); with \code{PFEMLASM_TEST_FIGURES=1} each testset draws what it checks into \code{test/figures/}.
+  374 checks), every solve through \code{solve!(Problem(…))} (\code{test/stage.jl}: a body of one material, its history
+  extended one period at a time, \code{extend!}); with \code{PFEMLASM_TEST_FIGURES=1} each testset draws what it checks into \code{test/figures/}.
   PFEMDraw has its own suite, which drives the editor as a user would and takes screenshots of the window offscreen.
 \item \code{test/case/}: the validation problems as case files, with their generators; every file is checked by the
   suite.
@@ -2969,7 +3016,7 @@ heat equation with $u = p_1$ at the drained face, an insulated base and $u = 0$ 
 $T - T_0 = \Delta T\,[\sin^2(\pi t/t_0) - p/q]$ \citep[§2.4, the analogy he draws]{verruijt2015}. The periodic load is
 run on a constant load $q/2$ (Terzaghi's series added), as it was when the step where the load vanishes did not yet
 converge; its numbers are that run's. Mandel's problem is driven by its plate's settlement, Verruijt's $\varepsilon_{zz}(t)$
-(by Talbot's inversion of its transform), as held displacements following the stage's load; the problem's solution
+(by Talbot's inversion of its transform), as held displacements following the period's load; the problem's solution
 under that settlement is Mandel's. Verruijt's Eq.~3.36 needs $4\eta$ for its printed $2\eta$ to give $p/p_0$, as the
 residues of his Eq.~3.32 and Talbot's inversion of it agree (to $6\times10^{-13}\,p_0$). The pressure at the centre
 first rises above $p_0$, the Mandel--Cryer effect; at the two later times the error is the same on $10\times5$
@@ -3037,7 +3084,7 @@ heat analogy (\code{thermal/no_flow/periodic_heat.jl}).}\label{fig:periodicheat}
 \item The three plasticity models use three measures of plastic strain for the same softening modulus.
 \item At a thaw front the 273.15~K line zigzags at the element scale; suspected: the lumped latent heat, the front advancing
   vertex by vertex.
-\item Remeshing in a static stage can invert an element: the worked example's block (§\ref{sec:example}), remeshed below
+\item Remeshing in an equilibrium period can invert an element: the worked example's block (§\ref{sec:example}), remeshed below
   20° (the case's default), stops near $g = 6$~m/s² on a T7 element with $\det\vec J < 0$ after a remesh; it did so
   before the readability refactor too. Not yet investigated.
 \item Implicit dynamics is several times slower than explicit MPM on soft slopes, whose accurate time step is close to
@@ -3085,6 +3132,18 @@ the physics' names & \code{"TM"}, \code{"HM"}, \code{"TH"} & from the unknowns: 
   remove the mechanics. The parts check their values by zone (\code{by_zone}, \code{models_by_zone}): one value per
   zone, or one for all.
 \end{itemize}
+
+\paragraph{The continuum's time (\code{refactor-time}).} A continuum is a space and its time governed by physics, and a
+discretisation discretises both, so time left the numerics: what a stage held about its period (the duration, the
+analysis, plasticity, the ramp and load, the physics from then on) became a \code{Period} of the continuum's
+\code{Time}, with the initial temperature and pore pressure (\code{Initial}, set by the case layer until then); the time
+step, its bounds, the $\theta$-scheme, the load steps and the mixed formulation became the \code{Discretization}'s
+(\code{TimeSteps}, \code{LoadSteps}, \code{mixed}); the adaptive control stayed the \code{Solver}'s, as the remeshing is
+while the element size is the discretisation's. A \code{Stage} keeps the unknowns and the \code{Solver}; the body counts
+the periods it has gone through, and \code{extend!} adds to its history. The case file's periods became
+\code{[[settings.time.period]]}, paired with its stages (\code{t_end} renamed \code{duration}); older files are refused.
+Results unchanged: the seven digests, every validation script's recorded values (one at $10^{-15}$: a period's local
+time rebuilt in a script's \code{after}).
 
 \paragraph{Dynamic relaxation (\code{docs-dynamic-relaxation}).} Section~\ref{sec:dr} was rewritten as the derivation it
 is now, with the worked example of the bar (§\ref{sec:dr-example}) and its script

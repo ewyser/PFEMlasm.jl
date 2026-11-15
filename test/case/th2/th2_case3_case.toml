@@ -69,9 +69,11 @@ status = "on"
 G = 0.0
 
     [[settings.run.stage]]
-    analysis = "quasi-static"
     dt = 200.0
-    t_end = 200000.0
+
+[[settings.time.period]]
+analysis = "quasi-static"
+duration = 200000.0
 
 [settings.zones.inclusion]
 T0 = 268.15

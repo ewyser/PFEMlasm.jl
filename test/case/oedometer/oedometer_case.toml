@@ -31,13 +31,15 @@ status = "off"
 G = 0.0
 
     [[settings.run.stage]]
-    analysis = "static"
     lstps = 1
 
 [settings.sides]
 bottom = "roller"
 left = "roller"
 right = "roller"
+
+[[settings.time.period]]
+analysis = "static"
 
 [settings.zones.soil]
 E = 1.0e7

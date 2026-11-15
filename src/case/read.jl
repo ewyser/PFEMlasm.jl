@@ -55,23 +55,27 @@ end
 """
     case_discretization(case, C=case_continuum(case)) -> Discretization
 
-How the case's continuum `C` is discretized (`Discretization`): its space's zones, its element (`mesh.element`), and
-each zone's number of elements by the option `mesh.sizing`: `elements`, the zone value `mesh.elements`; `h`, from one
-element size `mesh.h` (each zone's count from its area). Meshing reads the space only: `case_mesh` and `zone_sizes`
-give it the case's space with no physics, so that a case whose physics is not complete yet (in the window) meshes.
+How the case's continuum `C` is discretized (`Discretization`). In space: its space's zones, its element
+(`mesh.element`), and each zone's number of elements by the option `mesh.sizing`: `elements`, the zone value
+`mesh.elements`; `h`, from one element size `mesh.h` (each zone's count from its area); the mixed formulation with
+`solver.formulation = "mixed"` (on a P2+ element; on another, `check_case` reports it). In time, one entry per period
+of `C`, its stage's (`case_steps`). Meshing reads the space only: `case_mesh` and `zone_sizes` give it the case's space with no
+physics and no time, so that a case whose physics is not complete yet (in the window) meshes.
 """
 function case_discretization(case::Case, C::Continuum=case_continuum(case))
-    el = case_element(case)
+    el    = case_element(case)
+    mixed = case_option(case, "solver.formulation") == "mixed" && has_pressure(el)
+    steps = isempty(C.time.periods) ? nothing : [case_steps(case, p, st) for (p, st) ∈ case_workflow(case)]
     if case_option(case, "mesh.sizing") == "h"
-        return Discretization(C; element=el, h=Float64(case_option(case, "mesh.h")))
+        return Discretization(C; element=el, h=Float64(case_option(case, "mesh.h")), mixed, steps)
     end
     N = [zone_value(case, k, "mesh.elements") for k ∈ eachindex(case.layout.zones)]
-    return Discretization(C; element=el, elements=N)
+    return Discretization(C; element=el, elements=N, mixed, steps)
 end
 
 # the case's space with no physics: what meshing needs
 function case_geometry(case::Case)
-    return Continuum(case_space(case), Physics())
+    return Continuum(case_space(case), Time(), Physics())
 end
 
 # each zone's element size, area and number of elements (`zone_sizes`), the case's
@@ -153,7 +157,8 @@ porosity following the volume change, `rho_s`·`cs`, `kappa_s`; the freezing cur
 ice's constants `thermal.*`; the `temperature` and `convection` groups) and its coupling (`ThermoMechanics`: `beta_s`,
 `dc_max`, `dphi_max`, `eta_c`, `thermal.chi`); with `hydraulic.status` the pore water's (`Hydraulic`: each zone's
 `n0`, following the volume change, and `kw`; `hydraulic.Kw`, `hydraulic.rho_w`; the drained sides
-`hydraulic.drained`, the `drained`, `pressure`, `head` and `seepage` groups). Sides, groups and zones are found at each point's initial
+`hydraulic.drained`, the `drained`, `pressure`, `head` and `seepage` groups). Its time: the initial temperature, each
+zone's `T0`, with the thermal physics, and its periods (`case_periods`, `case_period`). Sides, groups and zones are found at each point's initial
 position, `x − u` (the material's, as the case describes it): at the current one, a column that settled 1 cm had no
 vertex left on its drained top, which then stopped draining after the first step.
 """
@@ -205,7 +210,9 @@ function case_continuum(case::Case)
          ThermoHydraulic(; impedance=Float64(case_option(case, "hydraulic.impedance"))) : nothing
     physics = Physics(; G=Float64(case_option(case, "G")), mechanics, thermal, hydraulic, thermomechanics=tm,
                       thermohydraulic=th)
-    return Continuum(case_space(case), physics)
+    initial = thermal === nothing ? Initial() : Initial(; T=byzone("T0"))
+    periods = [case_period(case, p) for (p, _) ∈ case_workflow(case)]
+    return Continuum(case_space(case), Time(; initial, periods), physics)
 end
 
 """
@@ -213,13 +220,11 @@ end
 
 The case's body, its continuum discretized, `Body(case_discretization(case))`: its zones meshed with
 its element, each quadrature point's material from its zone, the elastic law, the nodes fixed by the sides they lie on
-and the particles pinned by its groups of nodes; with the thermal physics, each vertex's initial temperature
-(`case_temperature`).
+and the particles pinned by its groups of nodes; with the thermal physics, each vertex's initial temperature from the
+zones' `T0` (`initial_state!`).
 """
 function case_body(case::Case)
-    B    = Body(case_discretization(case))
-    case_option(case, "thermal.status") == "on" && (B.T .= case_temperature(case, B))
-    return B
+    return Body(case_discretization(case))
 end
 
 # the case's freezing curve (`thermal.sfcc`)
@@ -229,32 +234,6 @@ function case_sfcc(case::Case)
     kind == "exponential" && return ExponentialSFCC(; Sres=opt("Sres"), Tf=opt("Tf"), M=opt("M"))
     kind == "vanGenuchten" && return VanGenuchtenSFCC(; λ=opt("lambda"), P0=opt("P0"), ρc=opt("rho_c"), Lf=opt("Lf"))
     return NoFreezing()
-end
-
-"""
-    case_temperature(case, B) -> Vector{Float64}
-
-The initial temperature [K] of each vertex of `B`: its elements' zone's `T0` (each element's zone at its centroid),
-and where it lies between zones the temperature of their mean heat content, one value per zone whatever the number of
-its elements, with the zones' mean porosity and grains (`mean_enthalpy_temperature`, a stated choice: a vertex on a
-frozen inclusion's edge then holds half its share of ice, so the inclusion holds its own ice, `dump/thermal/th2.jl`).
-"""
-function case_temperature(case::Case, B)
-    zs = [Set{Int}() for _ ∈ 1:B.mesh.nv]
-    for e ∈ axes(B.mesh.e2n, 2)
-        v = B.mesh.e2n[1:3, e]
-        c = sum(B.mesh.x[v] .- B.u[v]) / 3
-        z = case_zone(case, c)
-        foreach(i -> push!(zs[i], z), v)
-    end
-    th = thermal_points(case_continuum(case), B)
-    function initial(z)
-        isempty(z) && return 0.0
-        length(z) == 1 && return zone_value(case, first(z), "T0")
-        mean(key) = sum(k -> zone_value(case, k, key), z) / length(z)
-        return mean_enthalpy_temperature(th, mean("n0"), mean("rho_s") * mean("cs"), [zone_value(case, k, "T0") for k ∈ z])
-    end
-    return [initial(z) for z ∈ zs]
 end
 
 # the quadrature points' initial positions: the element's shape functions on its nodes' initial positions

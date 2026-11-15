@@ -7,7 +7,7 @@
         series(ζ, τ) = sum(2 / M * sin(M * ζ / H) * exp(-M^2 * τ) for M ∈ (π * (2j + 1) / 2 for j ∈ 0:400))
         m  = TriMesh(rectangle_triangles((0.1, H), (1, 10))...; element=T6Element())
         top = target("top", at_z(H), "temperature"; T=1.0)
-        Br = Body(m, continuum(Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[top.condition])); groups=[top]))   # rigid
+        Br = mesh_body(m, continuum(Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[top.condition])); groups=[top]))   # rigid
         solve_stage!(Br, (:T,), "quasi-static"; t_end=0.1H^2 / D, Δt=0.002H^2 / D)
         T  = Br.T
         z  = getindex.(m.x[1:m.nv], 2)
@@ -15,7 +15,7 @@
         Tc = copy(T)
         base, conv = target("base", at_z(0.0), "temperature"; T=0.0), target("top", at_z(H), "convection"; h=10.0, Ta=1.0)
         th = continuum(Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[base.condition, conv.condition])); groups=[base, conv])
-        Br = Body(m, th)                                             # steady state, a convective top: linear, exact
+        Br = mesh_body(m, th)                                           # steady state, a convective top: linear, exact
         solve_stage!(Br, (:T,), "quasi-static"; t_end=1.0e12, Δt=1.0e12)
         T  = Br.T
         @test maximum(abs.(T .- 10 .* z ./ 12)) < 1.0e-6
@@ -39,7 +39,7 @@
                                                   groups=[all_.condition])); groups=[all_])
         th  = thermal_points(Pb, mb)
         geo = FiniteElements(mb)
-        Bb  = Body(mb, Pb)
+        Bb  = mesh_body(mb, Pb)
         Bb.T .= 268.15; Tn = copy(Bb.T)
         solve_stage!(Bb, (:T,), "quasi-static"; t_end=2.0e4, Δt=2.0e4)
         T   = Bb.T
@@ -106,7 +106,8 @@
                                     options=Dict("mesh" => Dict("sizing" => "h", "h" => 0.05, "element" => "T3"),
                                                  "thermal" => Dict("status" => "on", "sfcc" => "exponential"), "plot" => Dict("status" => "off"),
                                                  "mechanical" => Dict("status" => "off")),   # thermal alone: heat through the rigid body
-                                    run=Dict("stage" => [Dict("analysis" => "quasi-static", "t_end" => 2000.0, "dt" => 500.0)])))
+                                    time=Dict("period" => [Dict("analysis" => "quasi-static", "duration" => 2000.0)]),
+                                    run=Dict("stage" => [Dict("dt" => 500.0)])))
         @test isempty(check_case(case).errors)
         B = case_body(case)
         Te = sort(unique(B.T))                                       # the inclusion's edge at the mean heat content:
@@ -125,8 +126,8 @@
             fig
         end
         rigid = Dict("mechanical" => Dict("status" => "off"))
-        quasi = Dict("stage" => [Dict("analysis" => "quasi-static")])
-        @test any(occursin("no physics", e) for e ∈ check_case(Case(lay, Settings(; options=rigid, run=quasi))).errors)
+        quasi = Dict("period" => [Dict("analysis" => "quasi-static")])
+        @test any(occursin("no physics", e) for e ∈ check_case(Case(lay, Settings(; options=rigid, time=quasi))).errors)
         @test any(occursin("nothing evolves", e)                            # thermal alone: no static stage
                   for e ∈ check_case(Case(lay, Settings(; options=merge(rigid, Dict("thermal" => Dict("status" => "on")))))).errors)
     end
@@ -136,7 +137,7 @@
         m  = TriMesh(rectangle_triangles((L, 0.05), (40, 1))...; element=T3Element())
         ends = [Group("left", at_x(0.0)), Group("right", at_x(L))]
         th = Thermal(; n, Cs, κs, cl=4200.0, groups=[GroupCondition("left", "temperature"; T=1.0), GroupCondition("right", "temperature"; T=0.0)])
-        rigid(hydraulic) = Body(m, Continuum(Space(; groups=ends), Physics(; G=0.0, thermal=th, hydraulic)))   # a horizontal strip
+        rigid(hydraulic) = mesh_body(m, Continuum(Space(; groups=ends), Time(), Physics(; G=0.0, thermal=th, hydraulic)))   # a horizontal strip
         Ba, Bb = rigid(nothing), rigid(Hydraulic(; n, k=Kh, Kw=1e8))  # no flow: the conduction alone, as the heat alone
         solve_stage!(Ba, (:T,), "quasi-static"; t_end=2e4, Δt=1e3)
         solve_stage!(Bb, (:T, :pw), "quasi-static"; t_end=2e4, Δt=1e3)

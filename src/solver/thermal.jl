@@ -289,7 +289,7 @@ struct HeatStep{BD,TH,G,T2}
     tol    ::T2
     ncheck ::Int
 end
-function time_step(::Val{:heat}, B::Body{T2}, st::Stage, o) where {T2}
+function time_step(::Val{:heat}, B::Body{T2}, st::PeriodStage, o) where {T2}
     return HeatStep(B, thermal_points(B.continuum, B), FiniteElements(B.mesh), T2(o.tol), Int(o.ncheck))
 end
 function advance!(k::HeatStep, t, dt, cap, admissible, λv)

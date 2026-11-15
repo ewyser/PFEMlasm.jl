@@ -1,7 +1,9 @@
-# PFEM: new in PFEMDraw (not in EasyDraw). The Workflow page: the run's stages, in order, each with the settings the
-# catalog's stage fields offer (`Catalog.stage`), shown by their `show_if` (the stage's own values, then the options).
+# PFEM: new in PFEMDraw (not in EasyDraw). The Workflow page: the model's periods and the run's stages, paired in
+# order, each box a period with the settings the catalog's period fields offer (`Catalog.period`: what happens over it)
+# and its stage's (`Catalog.stage`: how it is solved), shown by their `show_if` (the period's and the stage's own
+# values, then the options).
 
-"The Workflow page: the run's stages (`Values`: `run[\"stage\"]`), added, removed, moved and set."
+"The Workflow page: the periods (`Values`: `time[\"period\"]`) and their stages (`run[\"stage\"]`), added, removed, moved and set together."
 struct WorkflowPage <: AbstractPage end
 page_name(::WorkflowPage)  = :workflow
 page_label(::WorkflowPage) = "Workflow"
@@ -16,9 +18,13 @@ function page_json(::WorkflowPage, e)
                                      index=qml_index(something(findfirst(==(x), f.values), 1)), value="")
         return (; key=f.key, label=f.label, kind="text", values=String[], index=-1, value=isnothing(x) ? "" : fmt(x))
     end
-    stages_json = [(; title="Stage $k", rows=[row(st, f) for f ∈ v.catalog.stage if stage_shown(v, st, f)])
-                   for (k, st) ∈ enumerate(stages(v))]
-    return (; stages=stages_json, none=isempty(v.catalog.stage))
+    entry(list, k) = k ≤ length(list) ? list[k] : Dict{String,Any}()
+    noun = isempty(v.catalog.period) ? "stage" : "period"   # a box: a period and its stage, or a stage alone
+    stages_json = [(; title="$(uppercasefirst(noun)) $k",
+                      rows=[[row(entry(periods(v), k), f) for f ∈ v.catalog.period if stage_shown(v, k, f)];
+                            [row(entry(stages(v), k), f) for f ∈ v.catalog.stage if stage_shown(v, k, f)]])
+                   for k ∈ 1:workflow_length(v)]
+    return (; stages=stages_json, none=isempty(v.catalog.stage) && isempty(v.catalog.period), noun)
 end
 
 function page_calls(::WorkflowPage)

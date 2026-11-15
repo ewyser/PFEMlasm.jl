@@ -41,14 +41,17 @@ sizing = "elements"
 [settings.run]
 G = 0.0
 
-[[settings.run.stage]]
-analysis = "static"
-lstps = 50
+    [[settings.run.stage]]
+    lstps = 50
+
 [settings.sides]
 bottom = "free"
 left = "roller"
 right = "free"
 top = "free"
+
+[[settings.time.period]]
+analysis = "static"
 
 [settings.zones.beam]
 E = 1.2e7

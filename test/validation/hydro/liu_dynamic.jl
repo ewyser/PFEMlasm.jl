@@ -21,13 +21,15 @@ mech = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=(1 - n) 
                  sides=Dict("left" => "roller", "right" => "roller", "bottom" => "fixed"),
                  groups=[GroupCondition("load", "traction"; tz=-q)])         # q on the top edge, consistent nodal forces
 space = Space(; L=[2.0, Inf], groups=[Group("load", top), Group("drain", top)])
-B  = Body(mesh, Continuum(space, Physics(; G=0.0, mechanics=mech, hydraulic=Hydraulic(; n, k, Kw, ρw, groups=[GroupCondition("drain", "drained")]))))
+C  = Continuum(space, Time(; periods=[Period(; duration=1.0, inertia=mode == "dynamic", load=f1)]),
+               Physics(; G=0.0, mechanics=mech, hydraulic=Hydraulic(; n, k, Kw, ρw, groups=[GroupCondition("drain", "drained")])))
+B  = Body(Discretization(C, mesh; steps=[TimeSteps(Δt; θ₁=θ, θ₂=θ)]))
 nv = B.mesh.nv
 iA = argmin([norm(x - SVector(1.0, 10.0)) for x ∈ B.mesh.x[1:nv]])
 iB = argmin([norm(x - SVector(1.0, 0.0)) for x ∈ B.mesh.x[1:nv]])
 out = [0.0 0.0 0.0]
 t0 = time()
-stage = Stage((:u, :pw), Solver(; analysis=mode == "dynamic" ? "dynamic" : "quasi-static", t_end=1.0, Δt, θ₁=θ, θ₂=θ); load=f1)
+stage = Stage((:u, :pw))
 t = @elapsed its = only(solve!(Problem(B, [stage]; after=(B, s) -> s.step > 0 && (global out = vcat(out, [s.t B.u[iA][2] B.pw[iB]]);
                                     println(s.step, " t ", round(s.t, digits=3), " uA ", round(1e3 * B.u[iA][2], sigdigits=4), " mm pB ", round(B.pw[iB], sigdigits=4), " Pa ", round(time() - t0, digits=1), " s"); flush(stdout);
                                     writedlm(joinpath(@__DIR__, "out", "liu_$(mode)_Kw$(Kw)_dt$(Δt)_th$(θ).csv"), out, ','))))).iterations

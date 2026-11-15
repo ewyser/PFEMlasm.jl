@@ -11,6 +11,7 @@ h  = length(ARGS) ≥ 1 ? parse(Float64, ARGS[1]) : 0.02
 Δt = length(ARGS) ≥ 2 ? parse(Float64, ARGS[2]) : 100.0
 case = load_case(joinpath(@__DIR__, "..", "..", "..", "case", "th3", "th3_case1_case.toml"))   # the case file (audit: run from it)
 case.settings.options["mesh"]["h"] = h
+only(case_periods(case))["duration"] = 3.6e5; only(case_stages(case))["dt"] = Δt   # the run: 3.6e5 s in steps Δt
 B   = case_body(case)                                         # the mesh, the thermal properties (top and base held at
 m   = B.mesh                                                  # 268.15 K, corners too; the left at 278.15 K), the initial field
 th  = thermal_points(case_continuum(case), B)                                   # (the discs −5, the talik 5, shared vertices at the mean heat
@@ -27,7 +28,7 @@ hist = [0.0 sample(m, T, locA)[1]]
 snaps = Dict{Int,Vector{Float64}}()
 t0   = time()
 B.T .= T
-its  = only(solve!(Problem(B, [Stage((:T,), Solver(; analysis="quasi-static", t_end=3.6e5, Δt))];
+its  = only(solve!(Problem(B, [Stage((:T,))];
                          after=function (B, s)
     s.step > 0 || return
     T = B.T

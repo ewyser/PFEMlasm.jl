@@ -328,7 +328,7 @@ end
         @test ED.stages(v) == [Dict("analysis" => "static"), Dict("analysis" => "static")]
         ED.pick_stage!(v, 2, "analysis", 2); ED.set_stage!(v, 2, "t_end", "3"); ED.set_stage!(v, 2, "t_end", "x")   # invalid: ignored
         @test ED.stages(v)[2] == Dict("analysis" => "dynamic", "t_end" => 3.0)
-        shown(i) = [f.key for f ∈ c.stage if ED.stage_shown(v, ED.stages(v)[i], f)]
+        shown(i) = [f.key for f ∈ c.stage if ED.stage_shown(v, i, f)]
         @test shown(1) == ["analysis", "steps"] && shown(2) == ["analysis", "t_end"]           # by the stage's own analysis
         ED.set_option!(v, "physics.heat", 2); @test shown(1) == ["analysis", "steps", "t_end"]   # or an option
         ED.move_stage!(v, 2, -1); @test ED.stages(v)[1]["analysis"] == "dynamic"
@@ -341,6 +341,25 @@ end
         st[1]["analysis"] = "static"; @test ED.stages(v)[1]["analysis"] == "dynamic"          # the settings: a copy
         ED.remove_stage!(v, 1); @test ED.stages(v) == [Dict("analysis" => "static")]
         @test occursin("\"title\":\"Stage 1\"", ED.panel_json(e))
+        # periods (PFEM): the model's time, paired with the stages; a stage's field shown by its period's values
+        cp = Catalog(; period=[Field("analysis", :menu; values=["static", "dynamic"], default="static"),
+                               Field("t_end"; default=1.0, show_if=Dict("analysis" => ["dynamic"]))],
+                       stage=[Field("steps", :integer; default=5, min=1, show_if=Dict("analysis" => ["static"])),
+                              Field("dt"; default=0.1, show_if=Dict("analysis" => ["dynamic"]))])
+        @test ED.field_dict.(read_catalog(write_catalog(joinpath(mktempdir(), "p.toml"), cp)).period) == ED.field_dict.(cp.period)
+        ep = ED.Editor(Case(l); pages=[ED.WorkflowPage(), ED.CreatePage()], catalog=cp)
+        w  = ep.values
+        ED.add_stage!(w); ED.add_stage!(w)                                                    # a period and its stage each
+        @test ED.periods(w) == [Dict("analysis" => "static"), Dict("analysis" => "static")] && ED.stages(w) == [Dict(), Dict()]
+        ED.pick_stage!(w, 2, "analysis", 2); ED.set_stage!(w, 2, "dt", "0.5"); ED.set_stage!(w, 2, "t_end", "3")
+        @test ED.periods(w)[2] == Dict("analysis" => "dynamic", "t_end" => 3.0) && ED.stages(w)[2] == Dict("dt" => 0.5)   # each to its list
+        boxed(i) = [f.key for f ∈ [cp.period; cp.stage] if ED.stage_shown(w, i, f)]
+        @test boxed(1) == ["analysis", "steps"] && boxed(2) == ["analysis", "t_end", "dt"]    # the stage's by its period
+        ED.move_stage!(w, 2, -1); @test ED.periods(w)[1]["analysis"] == "dynamic" && ED.stages(w)[1] == Dict("dt" => 0.5)   # together
+        sp = ED.current_settings(ep)
+        @test load_settings(save_settings(joinpath(mktempdir(), "p.toml"), sp)).time == sp.time   # as TOML: [[settings.time.period]]
+        ED.remove_stage!(w, 1); @test length(ED.periods(w)) == length(ED.stages(w)) == 1
+        ED.set_page!(ep, :workflow); @test occursin("\"title\":\"Period 1\"", ED.panel_json(ep))
         # the Physics page by sections: the zone's values in none, then each section a switch unrolling its own
         cs = Catalog(; zone=[Field("E"; section="m"), Field("rho"; default=1.0)],
                      options=[Field("m.status", :menu; values=["on", "off"], default="on", page="physics", section="m"),

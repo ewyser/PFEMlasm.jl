@@ -60,7 +60,7 @@ end
 function draw(c::Case; catalog, check::Function=c -> default_check(c.layout), save::Function=default_save,
               load::Function=load_case, mesh=nothing, element=nothing, boundary=nothing, title::AbstractString="PFEMDraw",
               shots=nothing, startdir=pwd())
-    flow  = isempty(Catalog(catalog).stage) ? AbstractPage[] : AbstractPage[WorkflowPage()]   # PFEM: with stage fields, the Workflow page
+    flow  = isempty(Catalog(catalog).stage) && isempty(Catalog(catalog).period) ? AbstractPage[] : AbstractPage[WorkflowPage()]   # PFEM: with stage or period fields, the Workflow page
     pages = isnothing(mesh) ? [LayoutPage(); PhysicsPage(); OptionsPage(); flow; CreatePage()] :   # PFEM: Mesh and Boundaries, with a mesh
                               [LayoutPage(); PhysicsPage(); MeshPage(); BoundariesPage(); OptionsPage(); flow; CreatePage()]
     e = Editor(c; pages, catalog, check, save, load, mesh, element, boundary, title)
@@ -86,7 +86,7 @@ soft = assign(Case(load_layout("slope_layout.toml")); catalog="catalog.toml")
 function assign(c::Case; catalog, check::Function=c -> default_check(c.layout), save::Function=default_save,
                 load::Function=file -> Case(c.layout, load_settings(file)), title::AbstractString="PFEMDraw", shots=nothing,
                 startdir=pwd())
-    flow = isempty(Catalog(catalog).stage) ? AbstractPage[] : AbstractPage[WorkflowPage()]
+    flow = isempty(Catalog(catalog).stage) && isempty(Catalog(catalog).period) ? AbstractPage[] : AbstractPage[WorkflowPage()]
     e = Editor(c; pages=[PhysicsPage(); OptionsPage(); flow; CreatePage()], catalog, check, save, load, title)
     window(e; shots, startdir)
     return e.result

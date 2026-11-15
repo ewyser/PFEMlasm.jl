@@ -25,11 +25,12 @@ What PFEMlasm's drawing window offers, as plain data shaped like PFEMDraw's cata
   `off`: record the run's frames, `run_case`), `plot.every` (the steps in time's frame interval [s]). Only what must
   be decided before the run: the frames hold the whole state, so what is shown (quantities, colour scales, extent,
   video format) is picked after it, in `video_window` (or `animate_frames`);
-- run settings: `G` [m/s²]; the run's stages (the Workflow page, `settings.run["stage"]`, `run_case`), each with its
-  `analysis` (`static`: load steps, no time; `quasi-static`: in time, without inertia; `dynamic`: in time, with
-  inertia), `elastic` (plasticity off for the stage; shown when plastic), `lstps` (a static stage's load steps), and
-  for a stage in time `t_end` [s] (its duration), `dt` [s] (its first and largest time step) and, with pore water,
-  `ramp` [s] (the load's ramp).
+- run settings: `G` [m/s²]; the model's periods (`settings.time["period"]`, the continuum's `Time`) and the run's
+  stages (`settings.run["stage"]`, how each is discretized in time), paired in order on the Workflow page (`run_case`):
+  a period's `analysis` (`static`: an equilibrium, load steps, no time; `quasi-static`: in time, without inertia;
+  `dynamic`: in time, with inertia), `elastic` (plasticity off over it; shown when plastic), for a period in time its
+  `duration` [s] and, with pore water, `ramp` [s] (the load's ramp); its stage's `lstps` (an equilibrium's load steps)
+  or `dt` [s] (a period in time's first and largest time step).
 
 Hydraulic (`hydraulic.status` on): zone properties `n0`, `kw` [m/s]; options `hydraulic.Kw`, `hydraulic.rho_w`, and on the
 Boundaries page `hydraulic.drained` (the drained sides); the group kind `drained`.
@@ -141,15 +142,15 @@ function get_catalog()
                       Dict("key" => "plot.status", "label" => "record", "kind" => "menu", "values" => ["on", "off"], "default" => "on"),
                       Dict("key" => "plot.every", "label" => "frame every [s]", "values" => [0.05, 0.1, 0.25], "default" => 0.1, "min" => 0.0)],
         "run" => [Dict("key" => "G", "label" => "g [m/s²]", "default" => 9.81, "min" => 0.0)],
-        "stage" => [Dict("key" => "analysis", "kind" => "menu", "label" => "analysis", "values" => ["static", "quasi-static", "dynamic"],
-                         "default" => "static"),
-                    Dict("key" => "elastic", "kind" => "menu", "label" => "elastic (plasticity off)", "values" => [false, true],
-                         "names" => ["no", "yes"], "default" => false, "show_if" => plastic),
-                    Dict("key" => "lstps", "kind" => "integer", "label" => "load steps", "default" => 10, "min" => 1,
+        "period" => [Dict("key" => "analysis", "kind" => "menu", "label" => "analysis", "values" => ["static", "quasi-static", "dynamic"],
+                          "default" => "static"),
+                     Dict("key" => "elastic", "kind" => "menu", "label" => "elastic (plasticity off)", "values" => [false, true],
+                          "names" => ["no", "yes"], "default" => false, "show_if" => plastic),
+                     Dict("key" => "duration", "label" => "duration [s]", "default" => 1.0, "min" => 0.0, "show_if" => intime),
+                     Dict("key" => "ramp", "label" => "load ramp [s]", "default" => 0.0, "min" => 0.0, "show_if" => merge(intime, wet))],
+        "stage" => [Dict("key" => "lstps", "kind" => "integer", "label" => "load steps", "default" => 10, "min" => 1,
                          "show_if" => Dict("analysis" => ["static"])),
-                    Dict("key" => "t_end", "label" => "duration [s]", "default" => 1.0, "min" => 0.0, "show_if" => intime),
-                    Dict("key" => "dt", "label" => "Δt [s] (largest)", "default" => 0.05, "min" => 0.0, "show_if" => intime),
-                    Dict("key" => "ramp", "label" => "load ramp [s]", "default" => 0.0, "min" => 0.0, "show_if" => merge(intime, wet))],
+                    Dict("key" => "dt", "label" => "Δt [s] (largest)", "default" => 0.05, "min" => 0.0, "show_if" => intime)],
         "sections" => [Dict("key" => k, "label" => uppercasefirst(k), "switch" => "$k.status") for k ∈ ("mechanical", "thermal", "hydraulic")],
         "combinations" => physics_combinations())
 end

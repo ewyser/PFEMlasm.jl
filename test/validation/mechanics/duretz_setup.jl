@@ -23,6 +23,6 @@ function duretz_case(; h=40.0, hinc=10.0, element="T6straight")
                           sides=Dict("left" => "roller", "right" => "roller", "bottom" => "roller", "top" => "roller"),
                           options=Dict("mesh" => Dict{String,Any}("element" => element, "sizing" => "elements", "remesh" => 0.0),
                                        "material" => Dict{String,Any}("behaviour" => "plastic", "model" => "DPC")),
-                          run=Dict{String,Any}("analysis" => "static", "G" => 0.0))
+                          run=Dict{String,Any}("G" => 0.0))   # one equilibrium (no period written)
     return Case(layout, settings)
 end

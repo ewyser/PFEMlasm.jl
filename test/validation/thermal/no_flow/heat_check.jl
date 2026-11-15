@@ -19,7 +19,7 @@ for (nz, el) ∈ ((10, T6Element()), (20, T6Element()), (20, T7Element()), (20, 
     m  = TriMesh(rectangle_triangles((0.1, H), (1, nz))...; element=el)
     top = target("top", Block([-1e3, H], [1e3, H]), "temperature"; T=1.0)
     th = continuum(Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[top.condition])); groups=[top])
-    B  = Body(m, th)                                                  # rigid: no mechanics
+    B  = mesh_body(m, th)                                                  # rigid: no mechanics
     snaps = Dict{Float64,Vector{Float64}}()
     its = solve_stage!(B, (:T,), "quasi-static"; t_end=0.3H^2 / D, Δt=0.002H^2 / D,
                        after=(B, s) -> for τ ∈ τs; abs(s.t - τ * H^2 / D) < 1e-6 * H^2 / D && (snaps[τ] = copy(B.T)); end).iterations
@@ -44,7 +44,7 @@ dts, errs = Float64[], Float64[]
 for dτ ∈ (0.01, 0.005, 0.0025, 0.00125)
     top = target("top", Block([-1e3, H], [1e3, H]), "temperature"; T=1.0)
     th = continuum(Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[top.condition])); groups=[top])
-    B  = Body(m, th)
+    B  = mesh_body(m, th)
     solve_stage!(B, (:T,), "quasi-static"; t_end=0.1H^2 / D, Δt=dτ * H^2 / D)
     T  = B.T
     push!(dts, dτ); push!(errs, maximum(abs.(T .- (1 .- series.(H .- z, 0.1)))))
@@ -59,7 +59,7 @@ hc, Ta = 10.0, 1.0
 m  = TriMesh(rectangle_triangles((0.1, H), (1, 10))...; element=T6Element())
 base, conv = target("base", Block([-1e3, 0.0], [1e3, 0.0]), "temperature"; T=0.0), target("top", Block([-1e3, H], [1e3, H]), "convection"; h=hc, Ta)
 th = continuum(Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[base.condition, conv.condition])); groups=[base, conv])
-B  = Body(m, th)
+B  = mesh_body(m, th)
 its = solve_stage!(B, (:T,), "quasi-static"; t_end=1.0e12, Δt=1.0e12).iterations
 T  = B.T
 z  = getindex.(m.x[1:m.nv], 2)
@@ -72,13 +72,13 @@ scatter!(axb, T, z); lines!(axb, Ta * hc .* zz ./ (κ + hc * H), zz; color=:blac
 m   = TriMesh(rectangle_triangles((1.0, 1.0), (8, 8))...; element=T6Element())
 all_ = target("all", Block([-1e3, -1e3], [1e3, 1e3]), "convection"; h=50.0, Ta=278.15)
 Pc  = continuum(Physics(; thermal=Thermal(; n=0.37, Cs=2650 * 835.0, κs=9.0, ρc=920.0, cl=4182.0, κc=2.14,
-                                           sfcc=ExponentialSFCC(), groups=[all_.condition])); groups=[all_])
+                                           sfcc=ExponentialSFCC(), groups=[all_.condition])); groups=[all_],
+                time=Time(; initial=Initial(; T=268.15)))                   # from 268.15 K
 th  = thermal_points(Pc, m)
 geo = FiniteElements(m)
 W   = p1_weights(Val(6), Float64)
-Bc  = Body(m, Pc)
+Bc  = mesh_body(m, Pc)
 T   = Bc.T
-T  .= 268.15
 Δt  = 2000.0
 ts, Es, Qs = Float64[0.0], Float64[0.0], Float64[0.0]
 for k ∈ 1:60

@@ -125,7 +125,7 @@ function coarse_case(spec)
             zv["mesh.elements"] = max(1, round(Int, PFEMlasm.zone_value(c, k, "mesh.elements") / spec.coarsen^2))
         end
     end
-    timed = sum((Float64(stage_option(c, st, "t_end")) for st ∈ case_stages(c) if stage_option(c, st, "analysis") != "static"); init=0.0)
+    timed = sum((Float64(period_option(c, p, "duration")) for p ∈ case_periods(c) if period_option(c, p, "analysis") != "static"); init=0.0)
     s.options["plot"] = Dict{String,Any}("status" => "on", "every" => timed > 0 ? timed / 120 : 0.0)
     l = c.layout
     folder = joinpath(OUT, spec.name)

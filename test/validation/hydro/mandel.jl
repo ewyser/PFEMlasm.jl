@@ -36,29 +36,35 @@ mech  = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=2000.0,
                   groups=[GroupCondition("plate", "displacement"; uz=h * εu), GroupCondition("axis", "displacement"; ux=0.0)])
 space = Space(; L=[a, h], groups=[Group("plate", plate), Group("axis", Spot([0.0, h]))])
 hydro = Hydraulic(; n, k, Kw=Inf, sides=["right"])
-B     = Body(mesh, Continuum(space, Physics(; G=0.0, mechanics=mech, hydraulic=hydro)))
+# the history: undrained, then 50 steps a decade; each period's load the plate's settlement over its own time
+schedule = ((1.0e-6, 1.0e-6), (1.0e-2, 2.0e-4), (0.1, 2.0e-3), (1.0, 2.0e-2))   # (end, step) in c t/a²
+starts   = [0.0; [Tend for (Tend, _) ∈ schedule[1:end-1]]]
+periods  = Period[]
+for ((Tend, dT), T0) ∈ zip(schedule, starts)
+    span = (Tend - T0) * ta
+    ts   = range(0, span, round(Int, (Tend - T0) / dT) * 4 + 1)
+    load = LoadHistory(ts, [T0 == 0 && s == 0 ? 0.0 : εz(T0 * ta + s) / εu for s ∈ ts])   # the plate's settlement
+    push!(periods, Period(; duration=span, load))
+end
+C     = Continuum(space, Time(; periods), Physics(; G=0.0, mechanics=mech, hydraulic=hydro))
+B     = Body(Discretization(C, mesh; steps=[TimeSteps(dT * ta) for (_, dT) ∈ schedule]))
 x     = getindex.(B.mesh.x[1:B.mesh.nv], 1)
 z0    = getindex.(B.mesh.x[1:B.mesh.nv], 2)
 itop  = findall(abs.(z0 .- h) .< 1e-9)
 Tsnap = [0.01, 0.1, 0.5, 1.0]
 snaps = Dict{Float64,Tuple{Float64,Vector{Float64}}}()
 plate_err = 0.0
-T0    = 0.0
-for (Tend, dT) ∈ ((1.0e-6, 1.0e-6), (1.0e-2, 2.0e-4), (0.1, 2.0e-3), (1.0, 2.0e-2))   # undrained, then 50 steps a decade
-    span  = (Tend - T0) * ta
-    ts    = range(0, span, round(Int, (Tend - T0) / dT) * 4 + 1)
-    load  = LoadHistory(ts, [T0 == 0 && s == 0 ? 0.0 : εz(T0 * ta + s) / εu for s ∈ ts])   # the plate's settlement
-    stage = Stage((:u, :pw), Solver(; analysis="quasi-static", t_end=span, Δt=dT * ta); load)
-    solve!(Problem(B, [stage]; after=(B, s) -> begin
-               s.step == 0 && return
-               T = T0 + s.t / ta
-               global plate_err = max(plate_err, maximum(abs(B.u[i][2] - h * εz(T * ta)) for i ∈ itop) / abs(h * εu))
-               for Ts ∈ Tsnap
-                   (!haskey(snaps, Ts) && abs(T - Ts) < 1e-9 + 0.5dT) && (snaps[Ts] = (T * ta, copy(B.pw)))
-               end
-           end))
-    global T0 = Tend
-end
+solve!(Problem(B, fill(Stage((:u, :pw)), length(schedule)); after=(B, s) -> begin
+           s.step == 0 && return
+           j  = B.solved + 1                                   # the period being solved, from B.t on
+           T0 = starts[j]
+           dT = schedule[j][2]
+           T  = T0 + (s.t - B.t) / ta
+           global plate_err = max(plate_err, maximum(abs(B.u[i][2] - h * εz(T * ta)) for i ∈ itop) / abs(h * εu))
+           for Ts ∈ Tsnap
+               (!haskey(snaps, Ts) && abs(T - Ts) < 1e-9 + 0.5dT) && (snaps[Ts] = (T * ta, copy(B.pw)))
+           end
+       end))
 println("the plate's settlement against h ε_zz(t): max error $(round(plate_err, sigdigits=3)) of its undrained value")
 
 p0  = q / 2

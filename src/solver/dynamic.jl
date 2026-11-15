@@ -59,10 +59,11 @@ function kinetic_energy(B::Body{T2}) where {T2}
 end
 
 """
-    step!(B, g, Δt; admissible=nothing, solver=Solver(), kwargs...) -> (iterations, accepted, outer)
+    step!(B, g, Δt; θ₁=0.5, θ₂=0.5, admissible=nothing, solver=Solver(), kwargs...) -> (iterations, accepted, outer)
 
-One implicit time step of length `Δt` under gravity `g` (`Dynamic`, `relax!`; `θ₁`, `θ₂`, `predict` and the step's
-options `solver`'s, its `step` defaults; the keywords, the step's physics and state, passed on to `relax!`): what a
+One implicit time step of length `Δt` under gravity `g` (`Dynamic`, `relax!`; `θ₁`, `θ₂` the θ-scheme's, the
+discretization's `TimeSteps`; `predict` and the step's options `solver`'s, its `step` defaults; the keywords, the
+step's physics and state, passed on to `relax!`): what a
 dynamic stage's steps call (`run!`); called directly, a unit of the tests. The state accepted,
 the nodes moved by `Δu`, `B.v` updated; `B` unchanged if not accepted. With `predict`, the iteration starts from
 `Δu = vₙΔt` (the step at constant velocity) instead of 0: a starting iterate only, the solution is the same to the
@@ -71,10 +72,11 @@ tolerance; it starts closer than 0 whenever the body moves (a stated choice; New
 from it fails before converging (an iterate inverted an element: which iterates do depends on the start; seen on the
 plastic slump) is solved again from 0 before it is refused.
 """
-function step!(B::Body{T2}, g::SVector{2,T2}, Δt::Real; admissible=nothing, solver::Solver=Solver(), kwargs...) where {T2}
+function step!(B::Body{T2}, g::SVector{2,T2}, Δt::Real; θ₁::Real=0.5, θ₂::Real=0.5, admissible=nothing, solver::Solver=Solver(),
+               kwargs...) where {T2}
     s = solver
     o = solver_options(s, :step)
-    θ₁, θ₂, predict = o.θ₁, o.θ₂, o.predict
+    predict = o.predict
     fₙ  = θ₁ < 1 ? internal_force(B) : SVector{2,T2}[]
     dyn = Dynamic{T2}(T2(Δt), T2(θ₁), T2(θ₂), copy(B.v), fₙ)
     guess = predict ? dyn.v .* T2(Δt) : nothing
@@ -120,12 +122,12 @@ end
 """
     run!(B, stage; t0=0, after=nothing) -> NamedTuple
 
-A stage in time (`solve!` calls it for `analysis = "quasi-static"` or `"dynamic"`): the body `B` advanced over the
-stage's duration `t_end` from its first step `Δt`, the stage's solver's options (`Solver`) with the defaults of the
-kind of step its unknowns call for (`time_kind`, `get_solver_defaults`). One time loop for every physics; each step,
-by the fields solved:
-- the displacement, with the temperature or not (`run`): one implicit time step with the inertia (`step!`, dynamic)
-  or without it (`relax!` over `Δt`, quasi-static: a body heated or cooled, or loaded, slowly, its velocity the step's
+A period in time (`solve!` calls it for a `Period` with a duration), `stage` a `PeriodStage`: the body `B` advanced
+over the period's duration `t_end` from the first step `Δt` of its `TimeSteps` (and within their bounds), with or
+without its inertia, the stage's solver's options (`Solver`) with the defaults of the kind of step its unknowns call
+for (`time_kind`, `get_solver_defaults`). One time loop for every physics; each step, by the fields solved:
+- the displacement, with the temperature or not (`run`): one implicit time step with the inertia (`step!`, the
+  θ-scheme's parameters the steps') or without it (`relax!` over `Δt`, quasi-static: a body heated or cooled, or loaded, slowly, its velocity the step's
   rate); thermo-mechanical with the temperature (the body's thermal part evaluated on it at each step,
   `thermal_points`: the porosity follows the volume change, and a remeshed body needs its own), the temperature
   relaxed with the displacement;
@@ -133,8 +135,8 @@ by the fields solved:
 - the temperature alone (`heat`, `heat_step!`), the pore pressure alone (`darcy`, `darcy_step!`), the two together
   (`thermo_flow`, `thermo_flow_step!`): through the rigid body, its physics evaluated once.
 The load (the mechanics): the gravity `G` of the body's physics and the groups' forces (`node_force`), ramped
-linearly over the stage's `ramp` [s] (0: at once), the forces scaled by its `load` (a `LoadHistory`) instead if it has
-one, the gravity still ramped (Tang et al.'s cyclic test: gravity over 0.1 s, then the cyclic load).
+linearly over the period's `ramp` [s] (0: at once), the forces scaled by its `load` (a `LoadHistory`) instead if it
+has one, the gravity still ramped (Tang et al.'s cyclic test: gravity over 0.1 s, then the cyclic load).
 
 The step size: with `adaptive` (the mechanics' default), a step whose increment exceeds `β` is refused and halved, as
 is one the solver does not accept (an element inverted, no convergence); after an accepted step with an increment
@@ -160,7 +162,7 @@ halving Δt, and cut the iterations by 31%); 1e-9 for the others.
 
 Before each step of the mechanics, a remesh (`remesh!`) when the smallest element angle is below `remesh_angle`
 degrees (0 = never), as `load!` (not yet with the pore pressure). `after(B, (; step, t))` is called on the initial
-state and after each step, `t` the problem's time (`t0` the stage's start; the stage's own time, from 0, sets its
+state and after each step, `t` the problem's time (`t0` the period's start; the period's own time, from 0, sets its
 steps, its ramp and its load). A progress bar shows the time reached, the step, `Δt`, its DR
 iterations and wall time (`progress`, `show_progress()` by default). With `verbose`, also one line per step (the time
 reached, `Δt`, iterations, wall time, the largest node speed), per refused step and per remesh.
@@ -170,10 +172,9 @@ iterations, kinetic energy [J/m], the largest node speed [m/s] (both zero when t
 displacement [m] of the vertex nearest each `monitor` point (one vector of `SVector{2}` per point, found at the start
 and again after a remesh).
 """
-function run!(B::Body{T2}, st::Stage; t0::Real=0, after=nothing) where {T2}
-    B.continuum isa Continuum || throw(ArgumentError("run!: the body has no continuum (Body(D), Body(mesh, C::Continuum))"))
+function run!(B::Body{T2}, st::PeriodStage; t0::Real=0, after=nothing) where {T2}
     kind = time_kind(st.unknowns)
-    o    = solver_options(st.solver, kind)
+    o    = stage_options(st, kind)
     t_end, Δt = run_span(o)
     adaptive, limit, stall, itmax = o.adaptive, o.limit, o.stall, o.itmax
     β      = something(o.β, limit === :strain ? 0.02 : 0.1)
@@ -262,51 +263,52 @@ function time_kind(U::Unknowns)
     throw(ArgumentError("run!: a stage of a $(physics_name(n)) problem: not yet"))
 end
 
-# the gravity's factor at the time `t` of a stage (its `ramp`), and the groups' forces' (its `load`, else the gravity's)
-function ramp_factor(st::Stage, t::T2) where {T2}
-    return st.ramp > 0 ? min(t / T2(st.ramp), one(T2)) : one(T2)
+# the gravity's factor at the time `t` of a period (its `ramp`), and the groups' forces' (its `load`, else the gravity's)
+function ramp_factor(p::Period, t::T2) where {T2}
+    return p.ramp > 0 ? min(t / T2(p.ramp), one(T2)) : one(T2)
 end
-function load_factor(st::Stage, t::T2) where {T2}
-    return st.load === nothing ? ramp_factor(st, t) : T2(st.load(t))
+function load_factor(p::Period, t::T2) where {T2}
+    return p.load === nothing ? ramp_factor(p, t) : T2(p.load(t))
 end
-# the held displacements' increment over a step from the stage's time `t` to `t + dt`: the displacement groups' values at
-# full load (`node_shift`) times the change of the groups' forces' factor (`load_factor`) over it, so that they follow
-# the stage's `load` (or its `ramp`) as the forces do; `nothing` when nothing moves. At once (no ramp, no load) the
-# factor does not change within the stage: a held displacement is then applied by a static stage (`load!`), as before.
-# Applied by the quasi-static stages (`MechanicsStep`, `ConsolidationStep`); a dynamic step's held components stay as
-# they start.
-function held_increment(B::Body{T2}, st::Stage, t, dt) where {T2}
-    df = load_factor(st, T2(t + dt)) - load_factor(st, T2(t))
+# the held displacements' increment over a step from the period's time `t` to `t + dt`: the displacement groups' values
+# at full load (`node_shift`) times the change of the groups' forces' factor (`load_factor`) over it, so that they
+# follow the period's `load` (or its `ramp`) as the forces do; `nothing` when nothing moves. At once (no ramp, no load)
+# the factor does not change within the period: a held displacement is then applied by an equilibrium (`load!`), as
+# before. Applied by the quasi-static periods (`MechanicsStep`, `ConsolidationStep`); a dynamic step's held components
+# stay as they start.
+function held_increment(B::Body{T2}, p::Period, t, dt) where {T2}
+    df = load_factor(p, T2(t + dt)) - load_factor(p, T2(t))
     iszero(df) && return nothing
     U  = node_shift(B)
     any(!iszero, U) || return nothing
     return df .* U
 end
-# the held pore pressures' and heads' factor (`hydraulic_points`' `f`): the stage's load, else 1 (held as given)
-function water_factor(st::Stage, t)
-    return st.load === nothing ? 1 : st.load(t)
+# the held pore pressures' and heads' factor (`hydraulic_points`' `f`): the period's load, else 1 (held as given)
+function water_factor(p::Period, t)
+    return p.load === nothing ? 1 : p.load(t)
 end
-# whether the hydraulic part's held values change within a stage (a load over time, a seepage face): its points then
-# evaluated at each step of a rigid body's stage, else once
-function water_varies(P, st::Stage)
+# whether the hydraulic part's held values change within a period (a load over time, a seepage face): its points then
+# evaluated at each step of a rigid body's period, else once
+function water_varies(P, p::Period)
     P.hydraulic === nothing && return false
-    return st.load !== nothing || any(g -> g.kind == "seepage", P.hydraulic.groups)
+    return p.load !== nothing || any(g -> g.kind == "seepage", P.hydraulic.groups)
 end
 
 """
     MechanicsStep
 
 A time step of the displacement, with the temperature or not (`time_kind` `:run`): `step!` with the inertia (a dynamic
-stage), `relax!` over `Δt` without it; the gravity ramped and the groups' forces scaled as the stage says
+period), `relax!` over `Δt` without it; the gravity ramped and the groups' forces scaled as the period says
 (`ramp_factor`, `load_factor`), the temperature's physics evaluated on the body at each step (`thermal_points`). What
 `run!` advances by (`advance!`).
 
 # Fields
 - `body ::BD`: the body.
-- `stage ::ST`: its stage.
+- `stage ::ST`: its stage (a `PeriodStage`).
 - `tol ::TL`: the step's DR tolerance (the stage's `run` defaults: 1e-6).
-- `inertia ::Bool`: the stage dynamic.
+- `inertia ::Bool`: the period dynamic.
 - `thermal ::Bool`: the temperature solved with the displacement.
+- `θ₁`, `θ₂`: the θ-scheme's parameters (the steps', `stage_options`).
 
 `BD`, `ST`, `TL` are the fields' types.
 """
@@ -316,9 +318,11 @@ struct MechanicsStep{BD,ST,TL}
     tol     ::TL
     inertia ::Bool
     thermal ::Bool
+    θ₁      ::Float64
+    θ₂      ::Float64
 end
-function time_step(::Val{:run}, B::Body, st::Stage, o)
-    return MechanicsStep(B, st, o.tol, st.solver.analysis == "dynamic", :T ∈ st.unknowns)
+function time_step(::Val{:run}, B::Body, st::PeriodStage, o)
+    return MechanicsStep(B, st, o.tol, st.period.inertia, :T ∈ st.unknowns, Float64(o.θ₁), Float64(o.θ₂))
 end
 
 """
@@ -334,14 +338,16 @@ function advance!(k::MechanicsStep{<:Body{T2}}, t, dt, cap, admissible, λv) whe
     C  = B.continuum
     P  = C.physics
     tn = t + dt
-    g  = SVector(zero(T2), -T2(P.G) * ramp_factor(st, tn))
+    p  = st.period
+    g  = SVector(zero(T2), -T2(P.G) * ramp_factor(p, tn))
     F  = node_force(B)                                       # the groups' forces, at their full value
-    fl = load_factor(st, tn)
+    fl = load_factor(p, tn)
     force = any(!iszero, F) ? (isone(fl) ? F : fl .* F) : nothing
     th = k.thermal ? thermal_points(C, B) : nothing
     sk = with(st.solver; tol=k.tol, itmax=cap)
-    it, ok = k.inertia ? step!(B, g, dt; solver=sk, admissible, λstart=λv, force, thermal=th, plastic=st.plastic) :
-                         relax!(B, g; solver=sk, admissible, λstart=λv, force, thermal=th, Δt=dt, plastic=st.plastic,
-                                guess=held_increment(B, st, t, dt))
+    it, ok = k.inertia ? step!(B, g, dt; k.θ₁, k.θ₂, solver=sk, admissible, λstart=λv, force, thermal=th,
+                               plastic=p.plastic, mixed=st.mixed) :
+                         relax!(B, g; solver=sk, admissible, λstart=λv, force, thermal=th, Δt=dt, plastic=p.plastic,
+                                mixed=st.mixed, guess=held_increment(B, p, t, dt))
     return it, ok, "relax $it"
 end

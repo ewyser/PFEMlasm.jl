@@ -18,20 +18,23 @@ remesh = 0.0
 [settings.run]
 G = 9.81
 
-[[settings.run.stage]]            # the slope cannot stand statically under full gravity (plastic): loaded elastic,
-analysis = "static"
-elastic = true
-lstps = 10
+    [[settings.run.stage]]
+    lstps = 10
+    [[settings.run.stage]]
+    dt = 0.05
 
-[[settings.run.stage]]            # then flowing: ElastoPlasm's plastic stage, tep = 5 s
-analysis = "dynamic"
-t_end = 5.0
-dt = 0.05
 [settings.sides]
 bottom = "roller"
 left = "roller"
 right = "roller"
 top = "free"
+
+[[settings.time.period]]          # the slope cannot stand statically under full gravity (plastic): loaded elastic,
+analysis = "static"
+elastic = true
+[[settings.time.period]]          # then flowing: ElastoPlasm's plastic stage, tep = 5 s
+analysis = "dynamic"
+duration = 5.0
 
 [settings.zones.base]
 E = 1.0e6

@@ -17,9 +17,10 @@ mech = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=(1 - n0)
                  groups=[GroupCondition("strip", "traction"; tz=-q)])   # the strip, x ≤ 3 m, consistent forces
 hyd  = Hydraulic(; n=n0, deforming=true, k, Kw=2.2e9, ρw, groups=[GroupCondition("top", "drained")])
 space = Space(; L=[L, Inf], groups=[Group("strip", Block([-1e3, L], [3.0, L])), Group("top", Block([-1e3, L], [1e3, L]))])
-B    = Body(mesh, Continuum(space, Physics(; G=0.0, mechanics=mech, hydraulic=hyd)))
+C    = Continuum(space, Time(; periods=[Period(; duration=0.1, inertia=mode == "dynamic")]), Physics(; G=0.0, mechanics=mech, hydraulic=hyd))
+B    = Body(Discretization(C, mesh; steps=[TimeSteps(Δt)]))
 X    = copy(B.mesh.x)
-stage = Stage((:u, :pw), Solver(; analysis=mode == "dynamic" ? "dynamic" : "quasi-static", t_end=0.1, Δt))
+stage = Stage((:u, :pw))
 t = @elapsed its = only(solve!(Problem(B, [stage]))).iterations
 um   = norm.(B.u)
 i    = argmax(um)

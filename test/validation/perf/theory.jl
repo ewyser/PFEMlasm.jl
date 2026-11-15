@@ -2,14 +2,14 @@
 include(joinpath(@__DIR__, "common.jl"))
 const PF = PFEMlasm
 
-# only the case's first stage (a static, elastic-start one), as run_case builds it
+# only the case's first stage (a static, elastic-start one), as run_case builds it, with its period and load steps
 function first_stage(case)
-    B = case_body(case); stages = case_stages(case)
+    B = case_body(case); p, st = case_periods(case)[1], case_stages(case)[1]
     γ = Float64(case_option(case, "solver.gamma")) * maximum(c -> c.Gc, B.cmp)
-    ctx = (; mixed=case_option(case, "solver.formulation") == "mixed", γ, after=nothing,
+    ctx = (; γ, after=nothing,
            remesh=(; remesh_angle=Float64(case_option(case, "mesh.remesh")), α=Float64(case_option(case, "mesh.alpha"))),
            overrides=PF.Solver())
-    return B, PF.case_stage(case, stages[1], ctx), γ
+    return B, PF.case_stage(case, p, ctx), γ, PF.case_period(case, p), PF.case_steps(case, p, st)
 end
 
 function spectrum(B, g; plastic=false)
@@ -62,11 +62,11 @@ for (name, cs) in (("column", [2.0, 1.0, 0.5, 0.25]), ("slump", [3.0, 2.0, 1.5, 
     for c in cs
         case = perf_case(name; coarsen=c)
         try
-            B, st, γ = first_stage(case)
+            B, st, γ, period, steps = first_stage(case)
             ne = size(B.mesh.e2n, 2)
-            g = SVector(0.0, -B.continuum.physics.G / st.solver.lstps)
-            sp = spectrum(deepcopy(B), g; plastic=st.plastic)
-            it, λ0, rec = step_run(deepcopy(B), g, st.plastic)
+            g = SVector(0.0, -B.continuum.physics.G / steps.n)
+            sp = spectrum(deepcopy(B), g; plastic=period.plastic)
+            it, λ0, rec = step_run(deepcopy(B), g, period.plastic)
             κ = sp.λmax / sp.λmin; κu = sp.λused / sp.λmin
             Nh = 0.5 * sqrt(κ) * log(1/tol); Ns = sqrt(κ) * log(1/tol) / (2 * ccfl * q)
             med = isempty(rec) ? NaN : median(rec); lst = isempty(rec) ? NaN : rec[end]

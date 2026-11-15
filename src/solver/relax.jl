@@ -154,11 +154,11 @@ function continuity_error(B::Body{T2}, geo::FiniteElements, mx) where {T2}
 end
 
 """
-    relax!(B, g; dynamic, admissible, guess, thermal, fluid, Δt, plastic, force, λstart, diverged, solver=Solver())
-        -> (iterations, accepted, outer)
+    relax!(B, g; dynamic, admissible, guess, thermal, fluid, Δt, plastic, force, λstart, diverged, mixed=false,
+           solver=Solver()) -> (iterations, accepted, outer)
 
 One step: solve it under gravity `g` (`solve!`) and accept it, solved as `solver` says (`Solver`, its `relax` defaults
-in `get_solver_defaults`: `relax!(B, g; solver=Solver(; mixed=true))`). What every load or time step of the
+in `get_solver_defaults`), in the mixed formulation with `mixed` (the discretization's: `relax!(B, g; mixed=true)`). What every load or time step of the
 displacement calls (`load!`, `run!`); called directly, a unit of the tests. Accepted: the state at the quadrature points,
 the nodes moved by `Δu` (the step's end is the next step's reference; a straight element's edge and bubble nodes put
 back on its edges, `straighten!`), `B.u` accumulated. Not accepted, `B` unchanged, if an iterate inverted a quadrature
@@ -188,9 +188,9 @@ iterations (1 without `mixed`).
 """
 function relax!(B::Body{T2}, g::SVector{2,T2}; dynamic=nothing, admissible=nothing, guess=nothing, thermal=nothing,
                 fluid=nothing, Δt=nothing, plastic::Bool=false, force=nothing, λstart=nothing,
-                diverged::Base.RefValue{Bool}=Ref(false), solver::Solver=Solver()) where {T2}
+                diverged::Base.RefValue{Bool}=Ref(false), mixed::Bool=false, solver::Solver=Solver()) where {T2}
     o       = solver_options(solver, :relax)
-    mixed, γ, tol_c, outer_max, itmax = o.mixed, o.γ, o.tol_c, o.outer_max, o.itmax
+    γ, tol_c, outer_max, itmax = o.γ, o.tol_c, o.outer_max, o.itmax
     geo     = FiniteElements(B.mesh)
     Δu      = guess === nothing ? zeros(SVector{2,T2}, length(B.mesh.x)) : copy(guess)
     others  = step_unknowns(B, geo, thermal, fluid, dynamic === nothing ? Δt : dynamic.Δt)   # besides the displacement

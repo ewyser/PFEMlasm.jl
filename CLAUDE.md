@@ -118,39 +118,63 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   - The descriptions, **plain data** (the user chose data only: no `x -> …` anywhere). **Since
     `refactor-physics-agnostic` (2026-11-15): Continuum → Discretization → Body**, the user's model: "a Continuum is
     always space and time governed by physics"; "Discretization is a discretization of a Continuum"; physics and
-    geometry agnostic of the numerical method ("really important"). Time joins the continuum in a later refactor.
+    geometry agnostic of the numerical method ("really important"). Time joined it in `refactor-time` (below).
     - `src/continuum/` knows no mesh, no element, no body: `Space(; L, zones, groups, tol)` (`space.jl`: the domain,
       named zones, named `Group(name, shape; boundary)` targets; groups are *material* targets, picked in the reference
       configuration; the sides are *spatial* ones, walls tested at the current positions; `on_sides`, `zone_index`),
       `Physics(; G, mechanics, thermal, hydraulic, thermomechanics, thermohydraulic)` (`physics.jl`: values by zone
       name, a number, a `Dict` or a vector; conditions by name: `GroupCondition(group, kind; values…)`, checked by
       `get_group_values`; `Mechanics.sides` a kind by side name; no `Mechanics` = a rigid body), the laws
-      (`freezing.jl`, `retention.jl`), `Continuum(space, physics)` (`continuum.jl`: checks every zone, group and side
-      named exists, one value per zone).
+      (`freezing.jl`, `retention.jl`), `Continuum(space, time, physics)` (`continuum.jl`: checks every zone, group and
+      side named exists, one value per zone, the initial values and the periods' physics).
     - `src/fem/discretization.jl`: `Discretization(C; element, elements | h, min_angle)`; `discretize(D)` meshes the
       space's zones (`triangulate_zones`; PFEMDraw's `partition(L, zones)`). fem's quadrature data is
       `FiniteElements(mesh)` (was `Geometry`).
     - `src/solver/evaluate.jl`: the continuum on a mesh (`thermal_points(C, B)`, `hydraulic_points(C, B)`,
-      `body_groups`, `side_fixity` → `Sides`, now `src/solver/sides.jl`) and `Body(mesh, C)`, `Body(D)`;
-      `B.continuum` (was `B.physics`); a `Stage`'s `physics` replaces the body's on the same space. The `Solver`'s
+      `body_groups`, `side_fixity` → `Sides`, now `src/solver/sides.jl`, `initial_state!`) and `Body(D)`
+      (`continuum_body(mesh, C)` inside); `B.continuum` (was `B.physics`); a `Period`'s `physics` replaces the body's
+      on the same space. The `Solver`'s
       remesh `h` is gone: the spacing is the discretization's. Case layer: `case_continuum` (was `case_physics`),
       `case_space`, `case_discretization(case, C)`. Tests: `test/stage.jl`'s `body(…; sides=Dict, L, groups=targets)`,
       `target(name, shape, kind; values…)`, `continuum(physics; L, groups)`.
     - Load order, a strict stack: constitutive → continuum → finite elements → solver → PFEM, post → case.
-    Things over time are tables: `LoadHistory(t, f)` (`src/solver/stage.jl`).
+    Things over time are tables: `LoadHistory(t, f)` (`src/continuum/time.jl`).
+  - **The continuum's time** (`refactor-time`, 2026-11-15; the user: "since Continuum is a function of space and time,
+    both should be discretized. Then a Discretization is about Space and Time"). `Continuum(space, time, physics)`:
+    `Time(; initial=Initial(; T, pw), periods=[Period(; duration, inertia, plastic, ramp, load, physics)…])`
+    (`src/continuum/time.jl`). No `duration`: an **equilibrium** (was `analysis = "static"`); `inertia` (was
+    `"dynamic"`); `plastic` (was `Stage`'s; default `false` kept). `Initial`: by zone, or a function of the point;
+    `initial_state!` sets the body's (the case's zone `T0` through it; `case_temperature` removed; between zones
+    `mean(Cs)`, was `mean(ρs)·mean(cs)`: equal where the grains agree, every case file). The **time discretization
+    is the `Discretization`'s**: `steps`, one per period, `TimeSteps(Δt; Δt_min, Δt_max, θ₁, θ₂)` or `LoadSteps(n)`
+    (default 10), and `mixed` (an element pair); `Discretization(C, mesh; spacing, mixed, steps)` on a given mesh
+    replaced `Body(mesh, C)`. The **adaptive control stays the `Solver`'s** (`adaptive`, `β`, `limit`, `split`,
+    `stall`), as remeshing is (the user's choice: "split like remeshing"). `Solver` lost `analysis`, `t_end`, `Δt`,
+    `Δt_min`, `Δt_max`, `lstps`, `θ₁`, `θ₂`, `mixed`; `relax!(…; mixed)`, `step!(…; θ₁, θ₂)`. `Stage(unknowns,
+    solver)`. The body counts its periods (`B.solved`, `B.t`); `Problem(B, stages)` pairs stages with the periods left;
+    `extend!(B, periods; steps)` appends to its history (the user chose it over declaring every history up front),
+    time running on across solves (a script's `after` wanting a period's own time subtracts `B.t`). Internally
+    `solve!` builds a `PeriodStage` (stage + period + steps + mixed) and the drivers read `stage_options(st, kind)`
+    (the solver's options plus the period's duration and the steps'). Case files: `[[settings.time.period]]`
+    (`analysis`, `elastic`, `duration` (was `t_end`), `ramp`) paired in order with `[[settings.run.stage]]` (`lstps`,
+    `dt`); PFEMDraw's `Settings.time`, `Catalog.period`, the Workflow page shows a period and its stage per box; a file
+    whose stages hold period keys is refused (`case_periods`). Everything bit-identical: the 7 digests, every
+    validation script's recorded values (two_layers' `upper_slower` within 1e-15: the local time `s.t − B.t`).
   - **Hydraulic groups** (2026-11-14): `drained`, `pressure` (`p`), `head` (free water at the level `hw`: held at
     `ρw G (hw − z)` below it, at the current z, free above), `seepage` (held at zero where `pw ≥ 0` at the step's start,
     impermeable where not; Hidano et al. 2024 §5.3). A stage's `load` scales the held `p` and `hw` (and the forces);
     `hydraulic_points(C, B; f)`; the points of a rigid body's stage are evaluated each step only when they vary
     (`water_varies`). `hidano_slope.jl` is now data (a `head` and a `seepage` group, `load=LoadHistory([0,120]…)`).
-  - `Body(mesh, C)` builds a body on a given mesh (`body_groups`; `B.continuum` keeps C); `Body(mesh, model, ρ; fixed,
-    …)` is the low-level form (no continuum: a `Problem` refuses it). `thermal_points`/`hydraulic_points` evaluate the T
+  - `Body(Discretization(C, mesh))` builds a body on a given mesh (`body_groups`; `B.continuum` keeps C); `Body(mesh,
+    model, ρ; fixed, …)` is the low-level form (no continuum: a `Problem` refuses it). `thermal_points`/`hydraulic_points` evaluate the T
     and H parts on a mesh at the initial positions `x − u` (`ThermalPoints`, `HydraulicPoints`, formerly `Thermal`/
     `Darcy`).
-  - `Solver` (`src/solver/solver.jl`): every numerical option, the stage's `t_end`/`Δt`, `analysis`; an option not
-    given is the default of the kind of step (`get_solver_defaults` keys `relax`, `step`, `load`, `run`,
+  - `Solver` (`src/solver/solver.jl`): the iterative method's options, the step control, the remeshing (since
+    `refactor-time` no `analysis`, `t_end`, `Δt`, `lstps`, θ, `mixed`); an option not given is the default of the kind
+    of step (`get_solver_defaults` keys `relax`, `step`, `load`, `run`,
     `consolidate`, `heat`, `darcy`, `thermo_flow`). No `t`, `after`, `inertia` (the analysis decides).
-  - `Stage(unknowns, solver; plastic, ramp, load)`, `Problem`, `solve!` (`src/solver/problem.jl`): static stages →
+  - `Stage(unknowns, solver)` (until `refactor-time` also `plastic`, `ramp`, `load`), `Problem`, `solve!`
+    (`src/solver/problem.jl`): equilibria →
     `load!` (load steps), others → `run!(B, stage; t0, after)`, **one time loop for every physics**: each step's kind
     from the unknowns (`time_kind`: `:run` = `(:u,)`/`(:u,:T)` by `relax!`/`step!`; `:consolidate`; `:heat`,
     `:darcy`, `:thermo_flow` through the rigid body by `heat_step!`, `darcy_step!`, `thermo_flow_step!`), each a small
@@ -1194,11 +1218,14 @@ is, where needed.
     `physics_combinations()` derives them from `get_stage_solvers()`, the catalog carries them (`combinations`), the
     page refuses a switch to another set with a message (THM today). `hydraulic.drained` on the **Boundaries page**.
     Options keeps the numerics (`mesh.*`, `solver.*`, `plot.*`).
-  - **Stages** (`settings.run["stage"]`, TOML `[[settings.run.stage]]`; `case_stages`, `stage_option`), run in order on
-    one body, time running on across stages in time; each an `analysis`: `static` (load steps, no time: T and `pw`
-    unchanged), `quasi-static` (in time, every physics evolves, no inertia), `dynamic` (with inertia); `elastic`
-    (plasticity off for the stage, the slump's start), `lstps`, `t_end`, `dt`, `ramp`. None written: one static stage.
-    `run.G` stays case-wide. Edited on the window's **Workflow page** (add, remove, move).
+  - **Periods and stages** (since `refactor-time`: `settings.time["period"]`, TOML `[[settings.time.period]]`,
+    `case_periods`, `period_option`; paired in order with `settings.run["stage"]`, `[[settings.run.stage]]`,
+    `case_stages`, `stage_option`), run in order on one body, time running on across periods in time; each period an
+    `analysis`: `static` (an equilibrium: load steps, no time: T and `pw` unchanged), `quasi-static` (in time, every
+    physics evolves, no inertia), `dynamic` (with inertia); `elastic` (plasticity off over it, the slump's start),
+    `duration` (was `t_end`), `ramp`; its stage `lstps` or `dt`. None written: one static period. `run.G` stays
+    case-wide. Edited on the window's **Workflow page** (a period and its stage per box; add, remove, move). Before
+    `refactor-time` every key was the stage's; such a file is refused.
   - **`get_stage_solvers()`**, `(physics, analysis)` → a runner `(case, B, stage, t, ctx; kwargs…) -> (result, t)`:
     M static `load!`, quasi-static/dynamic `run!(inertia)`; TM the same (static with T frozen, in time
     `run!(thermal)`); T quasi-static `heat!`; HM quasi-static/dynamic `consolidate!(dynamic)` (first stage only: it

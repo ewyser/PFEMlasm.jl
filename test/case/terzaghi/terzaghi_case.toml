@@ -42,16 +42,19 @@ every = 491.0
 [settings.run]
 G = 0.0
 
-[[settings.run.stage]]            # a saturated, mechanical problem in time without inertia: consolidation
-analysis = "quasi-static"
-dt = 98.0
-ramp = 0.0
-t_end = 9823.0
+    [[settings.run.stage]]
+    dt = 98.0
+
 [settings.sides]
 bottom = "fixed"
 left = "roller"
 right = "roller"
 top = "free"
+
+[[settings.time.period]]          # a saturated, mechanical problem in time without inertia: consolidation
+analysis = "quasi-static"
+duration = 9823.0
+ramp = 0.0
 
 [settings.zones.soil]
 E = 1.0e7

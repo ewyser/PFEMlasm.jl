@@ -25,12 +25,13 @@ fig = Figure(; size=(1300, 520))
 ax = Axis(fig[1, 1]; xlabel="pw / p0", ylabel="z [m]", title="diffusion out of a drained top: series (lines), T6 (points)")
 for (nz, el, mk) ∈ ((10, T6Element(), :circle), (20, T6Element(), :rect), (20, T7Element(), :utriangle))
     m  = TriMesh(rectangle_triangles((1.0, H), (1, nz))...; element=el)
-    B  = Body(m, Continuum(Space(; groups=[Group("top", Block([-1e3, H], [1e3, H]))]),
-                           Physics(; G=0.0, hydraulic=Hydraulic(; n, k, Kw, groups=[GroupCondition("top", "drained")]))))   # rigid, no gravity
-    B.pw .= p0
+    C  = Continuum(Space(; groups=[Group("top", Block([-1e3, H], [1e3, H]))]),
+                   Time(; initial=Initial(; pw=p0), periods=[Period(; duration=0.5H^2 / c)]),
+                   Physics(; G=0.0, hydraulic=Hydraulic(; n, k, Kw, groups=[GroupCondition("top", "drained")])))   # rigid, no gravity
+    B  = Body(Discretization(C, m; steps=[TimeSteps(0.002H^2 / c)]))
     Ts = [0.05, 0.2, 0.5]
     snaps = Dict{Float64,Vector{Float64}}()
-    stage = Stage((:pw,), Solver(; analysis="quasi-static", t_end=0.5H^2 / c, Δt=0.002H^2 / c))
+    stage = Stage((:pw,))
     its = only(solve!(Problem(B, [stage]; after=(B, s) -> for T ∈ Ts; abs(s.t - T * H^2 / c) < 1e-6 * H^2 / c && (snaps[T] = copy(B.pw)); end))).iterations
     z = getindex.(m.x[1:m.nv], 2)
     for T ∈ Ts
@@ -47,10 +48,10 @@ end
 axislegend(ax; position=:lb)
 # (c) hydrostatic: gravity, top drained, incompressible fluid: one step is the steady state
 m  = TriMesh(rectangle_triangles((1.0, H), (1, 10))...; element=T6Element())
-d  = Continuum(Space(; groups=[Group("top", Block([-1e3, H], [1e3, H]))]),
+d  = Continuum(Space(; groups=[Group("top", Block([-1e3, H], [1e3, H]))]), Time(; periods=[Period(; duration=1.0)]),
                Physics(; hydraulic=Hydraulic(; n, k, Kw=Inf, groups=[GroupCondition("top", "drained")])))
-B  = Body(m, d)                                                     # rigid, under gravity (9.81)
-solve!(Problem(B, [Stage((:pw,), Solver(; analysis="quasi-static", t_end=1.0, Δt=1.0))]))
+B  = Body(Discretization(d, m; steps=[TimeSteps(1.0)]))           # rigid, under gravity (9.81)
+solve!(Problem(B, [Stage((:pw,))]))
 pw = B.pw
 z  = getindex.(m.x[1:m.nv], 2)
 println("hydrostatic: max |pw − ρw g (H − z)| = ", maximum(abs.(pw .- 1000 * 9.81 .* (H .- z))), " Pa (of ", 1000 * 9.81 * H, ")")

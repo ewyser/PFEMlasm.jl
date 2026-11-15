@@ -13,6 +13,7 @@ h  = length(ARGS) ≥ 1 ? parse(Float64, ARGS[1]) : 0.04
 Δt = length(ARGS) ≥ 2 ? parse(Float64, ARGS[2]) : 200.0
 case = load_case(joinpath(@__DIR__, "..", "..", "..", "case", "th2", "th2_case1_case.toml"))   # the case file (audit: run from it)
 case.settings.options["mesh"]["h"] = h
+only(case_periods(case))["duration"] = 2.0e5; only(case_stages(case))["dt"] = Δt   # the run: 2e5 s in steps Δt
 B   = case_body(case)                                         # its mesh, its thermal properties, its initial temperature:
 m   = B.mesh                                                  # 268.15 K in the inclusion, 278.15 K outside, the edge at the mean
 th  = thermal_points(case_continuum(case), B)                                   # heat content (`case_temperature`, a stated choice: with its
@@ -31,7 +32,7 @@ prof  = [xs sample(m, T, loc)]
 hist  = [0.0 minimum(T) water(T) 0]
 t0    = time()
 B.T .= T
-its   = only(solve!(Problem(B, [Stage((:T,), Solver(; analysis="quasi-static", t_end=2.0e5, Δt))];
+its   = only(solve!(Problem(B, [Stage((:T,))];
                          after=function (B, s)
     s.step > 0 || return
     T = B.T

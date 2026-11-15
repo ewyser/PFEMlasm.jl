@@ -14,7 +14,7 @@ B = case_body(case)
 tip = argmin([norm(x - SVector(10.0, 10.5)) for x ∈ B.mesh.x[1:B.mesh.nv]])
 println("h = $h: $(size(B.mesh.e2n, 2)) elements, tip vertex at $(B.mesh.x[tip]), load on $(count(!iszero, node_force(B))) nodes")
 F, U = Float64[], SVector{2,Float64}[]
-stage = Stage((:u,), Solver(; analysis="static", lstps=50))                   # G = 0: the case's
+stage = Stage((:u,))                                    # the case's period: an equilibrium in 50 load steps, elastic, G = 0
 t = @elapsed its = only(solve!(Problem(B, [stage]; after=(B, s) -> (push!(F, s.load); push!(U, B.u[tip])))))
 println("$(length(its)) steps, $(sum(its)) DR iterations, $(round(t, digits=1)) s; tip at full load: u/l = $(round(-U[end][1] / 10, digits=4)), v/l = $(round(-U[end][2] / 10, digits=4))")
 

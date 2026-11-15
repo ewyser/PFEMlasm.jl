@@ -37,13 +37,15 @@ function run_periodic(steps)
                       groups=[GroupCondition("load", "traction"; tz=-q)])
     space = Space(; L=[1.0, Inf], groups=[Group("load", top), Group("drain", top)])
     hydro = Hydraulic(; n, k, Kw=Inf, groups=[GroupCondition("drain", "drained")])
-    B     = Body(mesh, Continuum(space, Physics(; G=0.0, mechanics=mech, hydraulic=hydro)))
     ts    = range(0, periods * t0, 40periods * steps + 1)
     load  = LoadHistory(ts, qc / q .+ sin.(π .* ts ./ t0) .^ 2)   # Eq 2.88, on qc
-    first = Stage((:u, :pw), Solver(; analysis="quasi-static", t_end=t1, Δt=t1); load=LoadHistory([0.0], [qc / q]))
-    stage = Stage((:u, :pw), Solver(; analysis="quasi-static", t_end=periods * t0, Δt=t0 / steps); load)
+    first = Period(; duration=t1, load=LoadHistory([0.0], [qc / q]))
+    later = Period(; duration=periods * t0, load)
+    C     = Continuum(space, Time(; periods=[first, later]), Physics(; G=0.0, mechanics=mech, hydraulic=hydro))
+    B     = Body(Discretization(C, mesh; steps=[TimeSteps(t1), TimeSteps(t0 / steps)]))
+    stage = Stage((:u, :pw))
     t, pw = Float64[], Vector{Float64}[]
-    solve!(Problem(B, [first, stage]; after=(B, s) -> (push!(t, s.t); push!(pw, copy(B.pw)))))
+    solve!(Problem(B, [stage, stage]; after=(B, s) -> (push!(t, s.t); push!(pw, copy(B.pw)))))
     return (; t, pw, z=getindex.(B.mesh.x[1:B.mesh.nv], 2))
 end
 

@@ -19,26 +19,29 @@ mech = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=2000.0,
                  sides=Dict("left" => "roller", "right" => "roller", "bottom" => "roller"),
                  groups=[GroupCondition("load", "traction"; tz=-q)])         # q on the top edge, consistent nodal forces
 space = Space(; L=[1.0, Inf], groups=[Group("load", top), Group("drain", top)])
-B = Body(mesh, Continuum(space, Physics(; G=0.0, mechanics=mech, hydraulic=Hydraulic(; n, k, Kw, groups=[GroupCondition("drain", "drained")]))))
+schedule = ((1.0e-4, 1.0e-4), (0.02, 5.0e-4), (0.2, 2.0e-3), (1.0, 1.0e-2))   # (end, step) in T: the step grows
+starts   = [0.0; [Tend for (Tend, _) ∈ schedule[1:end-1]]]
+history = Time(; periods=[Period(; duration=(Tend - T0) * H^2 / cv) for ((Tend, _), T0) ∈ zip(schedule, starts)])
+C = Continuum(space, history, Physics(; G=0.0, mechanics=mech, hydraulic=Hydraulic(; n, k, Kw, groups=[GroupCondition("drain", "drained")])))
+B = Body(Discretization(C, mesh; steps=[TimeSteps(dT * H^2 / cv) for (_, dT) ∈ schedule]))
 # the pore pressure is the body's, B.pw (zero at first)
 z  = getindex.(B.mesh.x[1:B.mesh.nv], 2)
 itop = argmax(z)
 Tsnap = [0.01, 0.05, 0.2, 0.5, 1.0]
 snaps = Dict{Float64,Tuple{Float64,Vector{Float64}}}()
 Tser, sser, its_all = Float64[], Float64[], Int[]
-T0 = 0.0
-for (Tend, dT) ∈ ((1.0e-4, 1.0e-4), (0.02, 5.0e-4), (0.2, 2.0e-3), (1.0, 1.0e-2))
-    stage = Stage((:u, :pw), Solver(; analysis="quasi-static", t_end=(Tend - T0) * H^2 / cv, Δt=dT * H^2 / cv))
-    its = only(solve!(Problem(B, [stage]; after=(B, s) -> begin
-                           s.step == 0 && return
-                           T = T0 + s.t * cv / H^2
-                           push!(Tser, T); push!(sser, -B.u[itop][2])
-                           for Ts ∈ Tsnap
-                               (!haskey(snaps, Ts) && abs(T - Ts) < 1e-9 + 0.5dT) && (snaps[Ts] = (T, copy(B.pw)))
-                           end
-                       end))).iterations
-    append!(its_all, its)
-    global T0 = Tend
+results = solve!(Problem(B, fill(Stage((:u, :pw)), length(schedule)); after=(B, s) -> begin
+                             s.step == 0 && return
+                             j  = B.solved + 1                 # the period being solved, from B.t on
+                             dT = schedule[j][2]
+                             T  = starts[j] + (s.t - B.t) * cv / H^2
+                             push!(Tser, T); push!(sser, -B.u[itop][2])
+                             for Ts ∈ Tsnap
+                                 (!haskey(snaps, Ts) && abs(T - Ts) < 1e-9 + 0.5dT) && (snaps[Ts] = (T, copy(B.pw)))
+                             end
+                         end))
+for r ∈ results
+    append!(its_all, r.iterations)
 end
 fig = Figure(; size=(1400, 560))
 ax = Axis(fig[1, 1]; xlabel="pw / q", ylabel="z [m]", title="Terzaghi, $nz T7 elements: isochrones (lines: series)")

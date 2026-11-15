@@ -142,7 +142,7 @@ zone at its initial position (`x − u`), the porosity from `J` when `deforming`
 held vertices those on the drained sides and those the groups pick, at the vertices' initial positions, in order (a
 later group winning): `drained` at zero, `pressure` at `f p`, `head` at `ρw G (f hw − z)` below the water's surface
 (`z` the vertex's current height; above it, not held), `seepage` at zero where `pw ≥ 0` (the pore pressure at the
-step's start, needed then). `f` is the stage's load factor (`LoadHistory`; 1 without). `hydraulic_points(C, B; f)`
+step's start, needed then). `f` is the period's load factor (`LoadHistory`; 1 without). `hydraulic_points(C, B; f)`
 evaluates it on a body, its pore pressure `B.pw`.
 """
 function hydraulic_points(C::Continuum, mesh::TriMesh{T2}; u=nothing, J=nothing, pw=nothing, f::Real=1) where {T2}
@@ -183,19 +183,20 @@ function hydraulic_points(C::Continuum, B::Body; f::Real=1)
 end
 
 """
-    Body(mesh, C::Continuum; spacing=nothing) -> Body
+    continuum_body(mesh, C::Continuum; spacing=nothing) -> Body
 
-A body of the mesh `mesh` made of the continuum `C`: each quadrature point's model and density from its zone, the
+What `Body(D)` builds through: a body of the mesh `mesh` made of the continuum `C`: each quadrature point's model and density from its zone, the
 elastic law, the nodes' fixity from the sides (`side_fixity`) and the group conditions (`body_groups`); `spacing`, the
 particles' (one per vertex, for the remesh). Without mechanics the body is rigid: no model (`nothing` at every point),
 no density, nothing held; a `Problem` then refuses a stage solving its displacement, and its temperature and pore
 pressure are solved through it.
 """
-function Body(mesh::TriMesh{T2}, C::Continuum; spacing=nothing) where {T2}
+function continuum_body(mesh::TriMesh{T2}, C::Continuum; spacing=nothing) where {T2}
     m, space = C.physics.mechanics, C.space
     if m === nothing
         B = Body(mesh, nothing, zero(T2); spacing)
         B.continuum = C
+        initial_state!(B, C)
         return B
     end
     xq = FiniteElements(mesh).xq
@@ -206,16 +207,71 @@ function Body(mesh::TriMesh{T2}, C::Continuum; spacing=nothing) where {T2}
     groups = isempty(m.groups) ? nothing : body_groups(m.groups, space, mesh.x[1:nv], mesh.e2n[1:3, :])
     B = Body(mesh, [models[z] for z ∈ zq], [ρz[z] for z ∈ zq]; m.law, fixed=side_fixity(space, m), spacing, groups)
     B.continuum = C
+    initial_state!(B, C)
+    return B
+end
+
+"""
+    initial_state!(B, C) -> B
+
+The continuum's initial temperature and pore pressure (`C.time.initial`) set on the body's vertices, each one not
+given left as it is (0). Given as a function, its value at the vertex. Given by zone, each vertex takes the zones of
+its elements (each element's zone at its centroid): one zone, its value; between zones, for the pore pressure the mean
+of theirs, for the temperature that of their mean heat content, one value per zone whatever the number of its
+elements, with the zones' mean porosity and grains' heat capacity (`mean_enthalpy_temperature`, a stated choice: a
+vertex on a frozen inclusion's edge then holds half its share of ice, so the inclusion holds its own ice,
+`dump/thermal/th2.jl`). (In the case layer until the continuum had a time, with the mean of the grains' density times
+the mean of their specific heat; the same where the zones' grains agree, as in every case file.)
+"""
+function initial_state!(B::Body{T2}, C::Continuum) where {T2}
+    ini = C.time.initial
+    ini.T === nothing && ini.pw === nothing && return B
+    nv, X = B.mesh.nv, B.mesh.x .- B.u
+    zs = [Set{Int}() for _ ∈ 1:nv]
+    for e ∈ axes(B.mesh.e2n, 2)
+        v = B.mesh.e2n[1:3, e]
+        c = sum(X[v]) / 3
+        z = zone_index(C.space.zones, c)
+        foreach(i -> push!(zs[i], z), v)
+    end
+    if ini.T !== nothing
+        if ini.T isa Function
+            B.T[1:nv] .= [T2(ini.T(X[i])) for i ∈ 1:nv]
+        else
+            th = thermal_points(C, B)
+            Tz = zone_values(ini.T, C.space.zones, "Initial T")
+            nz = zone_values(C.physics.thermal.n, C.space.zones, "Thermal n")
+            Cz = zone_values(C.physics.thermal.Cs, C.space.zones, "Thermal Cs")
+            function vertex_temperature(z)
+                isempty(z) && return 0.0
+                length(z) == 1 && return Tz[first(z)]
+                mean(v) = sum(k -> v[k], z) / length(z)
+                return mean_enthalpy_temperature(th, mean(nz), mean(Cz), [Tz[k] for k ∈ z])
+            end
+            B.T[1:nv] .= [vertex_temperature(z) for z ∈ zs]
+        end
+    end
+    if ini.pw !== nothing
+        if ini.pw isa Function
+            B.pw[1:nv] .= [T2(ini.pw(X[i])) for i ∈ 1:nv]
+        else
+            pz = zone_values(ini.pw, C.space.zones, "Initial pw")
+            B.pw[1:nv] .= [isempty(z) ? 0.0 : sum(k -> pz[k], z) / length(z) for z ∈ zs]
+        end
+    end
     return B
 end
 
 """
     Body(D::Discretization) -> Body
 
-The continuum `D` discretizes, meshed as `D` says (`discretize`): `Body(mesh, D.continuum; spacing)`, the particles'
-spacing the zones' element sizes. What the stages solve.
+The continuum `D` discretizes, meshed as `D` says (`discretize`): `continuum_body(mesh, D.continuum; spacing)`, the
+particles' spacing the zones' element sizes (or the one given with a mesh); the body keeps `D` (`B.discretization`), whose time
+steps the stages take. What the stages solve.
 """
 function Body(D::Discretization)
     m = discretize(D)
-    return Body(m.mesh, D.continuum; spacing=m.spacing)
+    B = continuum_body(m.mesh, D.continuum; spacing=m.spacing)
+    B.discretization = D
+    return B
 end

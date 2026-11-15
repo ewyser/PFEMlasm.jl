@@ -15,7 +15,7 @@
         @test all(P.element_mass(B6, g6, e) ≈ P.element_mass(B6s, g6s, e) for e ∈ axes(B6.mesh.e2n, 2))
         # Δt → ∞ with backward Euler: the static step
         Bs = Body(TriMesh(xv, tri), vm, 1000.0; fixed=roll(1.0)); Bd = deepcopy(Bs)
-        P.relax!(Bs, SVector(0.0, -10.0)); P.step!(Bd, SVector(0.0, -10.0), 1.0e6; solver=Solver(; θ₁=1, θ₂=1))
+        P.relax!(Bs, SVector(0.0, -10.0)); P.step!(Bd, SVector(0.0, -10.0), 1.0e6; θ₁=1, θ₂=1)
         @test maximum(norm.(Bs.u .- Bd.u)) < 1e-9 * maximum(norm, Bs.u)
         # free fall, average acceleration: exact for a constant acceleration (u = ½gt², v = gt), no stress
         Bf = Body(TriMesh(xv, tri), vm, 1000.0)
@@ -71,11 +71,13 @@
 
     @testset "a run recorded: frames for a video" begin
         c   = block_case(; h=2.0, element="T3", plastic=false)
+        c.settings.time["period"] = [Dict{String,Any}("analysis" => "static"),                   # its periods
+                                     Dict{String,Any}("analysis" => "dynamic", "duration" => 0.3)]
+        c.settings.run["stage"] = [Dict{String,Any}("lstps" => 2), Dict{String,Any}("dt" => 0.05)]   # their steps
         B   = case_body(c)
         f   = joinpath(mktempdir(), "rec", "frames.jld2")
         rec = record_frames(f; every=0.1, t_end=0.3)
-        solve!(Problem(B, [Stage((:u,), Solver(; analysis="static", lstps=2)),
-                           Stage((:u,), Solver(; analysis="dynamic", t_end=0.3, Δt=0.05))]; after=rec))
+        solve!(Problem(B, [Stage((:u,)), Stage((:u,))]; after=rec))
         F = load_frames(f)
         @test [x.step for x ∈ F[1:3]] == [0, 1, 2] && F[3].g ≈ B.continuum.physics.G && isnan(F[3].t)  # the load steps
         @test [round(x.t; digits=6) for x ∈ F[4:end]] == [0.1, 0.2, 0.3]                     # every 0.1 s, the start once

@@ -29,22 +29,22 @@ function run_layers(k1, k2)
                        groups=[GroupCondition("load", "traction"; tz=-q)])
     hydro  = Hydraulic(; n, k=Dict("upper" => k1, "lower" => k2), Kw=Inf, groups=[GroupCondition("drain", "drained")])
     space  = Space(; L=[1.0, Inf], zones, groups=[Group("load", top), Group("drain", top)])
-    B      = Body(mesh, Continuum(space, Physics(; G=0.0, mechanics=mech, hydraulic=hydro)))
-    snaps  = Dict{Float64,Tuple{Float64,Vector{Float64}}}()
-    T0     = 0.0
     # the steps: one undrained step of 1e-6 tslow, then 50 steps per decade from 1e-3 tslow to the last snapshot
     stages = [(1.0e-6, 1.0e-6), (1.0e-3, 2.0e-5), (1.0e-2, 2.0e-4), (0.1, 2.0e-3), (0.3, 4.0e-3)]
-    for (Tend, dT) ∈ stages
-        stage = Stage((:u, :pw), Solver(; analysis="quasi-static", t_end=(Tend - T0) * tslow, Δt=dT * tslow))
-        solve!(Problem(B, [stage]; after=(B, s) -> begin
-                   s.step == 0 && return
-                   T = T0 + s.t / tslow
-                   for f ∈ fractions
-                       (!haskey(snaps, f) && abs(T - f) < 1e-9 + 0.5dT) && (snaps[f] = (T * tslow, copy(B.pw)))
-                   end
-               end))
-        T0 = Tend
-    end
+    starts = [0.0; [Tend for (Tend, _) ∈ stages[1:end-1]]]
+    history = Time(; periods=[Period(; duration=(Tend - T0) * tslow) for ((Tend, _), T0) ∈ zip(stages, starts)])
+    C      = Continuum(space, history, Physics(; G=0.0, mechanics=mech, hydraulic=hydro))
+    B      = Body(Discretization(C, mesh; steps=[TimeSteps(dT * tslow) for (_, dT) ∈ stages]))
+    snaps  = Dict{Float64,Tuple{Float64,Vector{Float64}}}()
+    solve!(Problem(B, fill(Stage((:u, :pw)), length(stages)); after=(B, s) -> begin
+               s.step == 0 && return
+               j  = B.solved + 1                               # the period being solved, from B.t on
+               dT = stages[j][2]
+               T  = starts[j] + (s.t - B.t) / tslow
+               for f ∈ fractions
+                   (!haskey(snaps, f) && abs(T - f) < 1e-9 + 0.5dT) && (snaps[f] = (T * tslow, copy(B.pw)))
+               end
+           end))
     z = getindex.(B.mesh.x[1:B.mesh.nv], 2)
     return (; snaps, z, c1, c2, tslow)
 end

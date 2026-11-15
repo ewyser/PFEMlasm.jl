@@ -1,0 +1,147 @@
+# The continuum's time: its initial state and the periods it goes through, as data (no time step: the discretization's).
+
+export LoadHistory, Period, Initial, Time
+
+"""
+    LoadHistory(t, f)
+
+A load's factor over a period's time, as data: the factors `f` at the times `t` [s] (increasing, from the period's
+start), linear in between and held beyond the last (before the first, its value). Callable: `h(t)`. A `Period`'s
+`load` scales the groups' forces by it (Liu et al.'s ramped, then cyclic load, sampled finely).
+
+# Fields
+- `t ::Vector{Float64}`: the times [s], increasing.
+- `f ::Vector{Float64}`: the factor at each.
+
+# Examples
+```julia
+LoadHistory([0.0, 0.02, 1.0], [0.0, 1.0, 1.0])                                    # ramped over 0.02 s, then held
+ts = 0:1e-4:1; LoadHistory(ts, [t ≤ 0.02 ? t / 0.02 : 1 + 0.25sin(20π * (t - 0.02)) for t ∈ ts])   # cyclic
+```
+"""
+struct LoadHistory
+    t ::Vector{Float64}
+    f ::Vector{Float64}
+    function LoadHistory(t, f)
+        length(t) == length(f) || throw(ArgumentError("LoadHistory: $(length(t)) times, $(length(f)) factors"))
+        isempty(t) && throw(ArgumentError("LoadHistory: no time"))
+        issorted(t; lt=≤) || throw(ArgumentError("LoadHistory: the times increase"))
+        return new(Float64.(collect(t)), Float64.(collect(f)))
+    end
+end
+function (h::LoadHistory)(t::Real)
+    t ≤ h.t[1] && return h.f[1]
+    t ≥ h.t[end] && return h.f[end]
+    k = searchsortedlast(h.t, t)
+    w = (t - h.t[k]) / (h.t[k + 1] - h.t[k])
+    return (1 - w) * h.f[k] + w * h.f[k + 1]
+end
+
+"""
+    Period(; duration=nothing, inertia=false, plastic=false, ramp=0.0, load=nothing, physics=nothing)
+
+One period of the continuum's history: how long it lasts, what of the physics holds during it and what changes when it
+starts. Without a `duration` it is an **equilibrium**: no time passes, the body is brought to equilibrium under its
+load (gravity and the groups' forces and displacements, in full at its end), as a static analysis; with one, the
+continuum evolves over that time, with or without its `inertia` (dynamic, quasi-static). How finely it is followed (the
+time steps, the load steps) is the discretization's.
+
+# Fields
+- `duration ::Union{Float64,Nothing}`: how long it lasts [s]; `nothing`: an equilibrium.
+- `inertia ::Bool`: the inertia accounted for (in time only).
+- `plastic ::Bool`: whether the material yields (its return map; `false`: elastic, e.g. a slope's initial state found
+  elastic before it flows).
+- `ramp ::Float64`: the time over which the gravity and the groups' forces rise to their value [s] (0: at once).
+- `load ::Union{LoadHistory,Nothing}`: the groups' forces' factor over the period's time (`nothing`: as the gravity).
+- `physics ::Union{Physics,Nothing}`: the physics in force from this period on (a drained boundary opened, a zone's
+  values changed; the mechanics neither added nor removed), or `nothing` (unchanged).
+
+# Throws
+- `ArgumentError`: a duration that is not positive; inertia, a ramp or a load history in an equilibrium.
+
+# Examples
+```julia
+Period()                                              # an equilibrium, elastic
+Period(; duration=1.0, ramp=0.1)                      # quasi-static, the load ramped over 0.1 s
+Period(; duration=20.0, inertia=true, plastic=true)   # dynamic, plastic
+```
+"""
+struct Period
+    duration ::Union{Float64,Nothing}
+    inertia  ::Bool
+    plastic  ::Bool
+    ramp     ::Float64
+    load     ::Union{LoadHistory,Nothing}
+    physics  ::Union{Physics,Nothing}
+end
+function Period(; duration=nothing, inertia::Bool=false, plastic::Bool=false, ramp::Real=0.0, load=nothing, physics=nothing)
+    if duration === nothing
+        inertia && throw(ArgumentError("Period: inertia in an equilibrium (no duration)"))
+        (ramp > 0 || load !== nothing) && throw(ArgumentError("Period: a ramp or a load history in an equilibrium (no duration)"))
+    else
+        duration > 0 || throw(ArgumentError("Period: a duration of $duration s"))
+    end
+    load === nothing || load isa LoadHistory || throw(ArgumentError("Period: the load is a LoadHistory, not $(typeof(load))"))
+    physics === nothing || physics isa Physics || throw(ArgumentError("Period: the physics is a Physics, not $(typeof(physics))"))
+    return Period(duration === nothing ? nothing : Float64(duration), inertia, plastic, Float64(ramp), load, physics)
+end
+
+"""
+    period_analysis(p) -> String
+
+The kind of analysis a period is: `"static"` (an equilibrium), `"quasi-static"` (in time, without inertia) or
+`"dynamic"` (with it).
+"""
+function period_analysis(p::Period)
+    p.duration === nothing && return "static"
+    return p.inertia ? "dynamic" : "quasi-static"
+end
+
+"""
+    Initial(; T=nothing, pw=nothing)
+
+The continuum's initial state beyond rest: the temperature `T` [K] and the pore pressure `pw` [Pa], each by zone (a
+number, a `Dict` by zone name, a vector in the zones' order, as `Physics`' values) or a function of the point, `x ->
+value` (a hydrostatic pressure), or `nothing` (0). The initial stress is not given: an equilibrium period finds it.
+
+# Fields
+- `T`: the temperature, or `nothing`.
+- `pw`: the pore pressure, or `nothing`.
+
+# Throws
+- `ArgumentError`: a value that is neither by zone nor a function.
+"""
+struct Initial
+    T  ::Any
+    pw ::Any
+end
+function Initial(; T=nothing, pw=nothing)
+    return Initial(initial_value(T, "Initial T"), initial_value(pw, "Initial pw"))
+end
+function initial_value(v, what)
+    (v === nothing || v isa Function) && return v
+    return by_zone(v, what)
+end
+
+"""
+    Time(; initial=Initial(), periods=Period[])
+
+The continuum's time: its initial state and the periods it goes through, in order, each from the state the previous
+one left, time running on across those with a duration.
+
+# Fields
+- `initial ::Initial`: the initial temperature and pore pressure.
+- `periods ::Vector{Period}`: the history (none: a continuum with no history yet, nothing to solve).
+
+# Examples
+```julia
+Time(; initial=Initial(; T=263.15), periods=[Period(), Period(; duration=1.0, ramp=0.1)])
+```
+"""
+struct Time
+    initial ::Initial
+    periods ::Vector{Period}
+end
+function Time(; initial::Initial=Initial(), periods=Period[])
+    return Time(initial, collect(Period, periods))
+end

@@ -162,4 +162,23 @@
         B  = Body(De)
         @test B.mesh.x == m.mesh.x && B.spacing == m.spacing && extrema(B.ρ₀) == (1800.0, 2400.0)
     end
+    @testset "a continuum's time: its periods and initial state, checked; the body's initial state" begin
+        @test_throws ArgumentError Period(; inertia=true)                         # inertia in an equilibrium
+        @test_throws ArgumentError Period(; ramp=0.1)                             # a ramp in an equilibrium
+        @test_throws ArgumentError Period(; duration=0.0)
+        sp  = Space(; L=[4.0, 2.0], zones=[Zone("soil", Block([0, 0], [4, 2])), Zone("core", Block([1, 0.5], [2, 1.5]))])
+        Pm  = Physics(; mechanics=Mechanics(; model=vm, ρ=2000.0))
+        @test_throws ArgumentError Continuum(sp, Time(; initial=Initial(; T=263.15)), Pm)     # no thermal part
+        Ph  = Physics(; mechanics=Mechanics(; model=vm, ρ=2000.0), hydraulic=Hydraulic(; n=0.3, k=1e-8))
+        @test_throws ArgumentError Continuum(sp, Time(; initial=Initial(; pw=Dict("rock" => 1.0))), Ph)   # no such zone
+        @test_throws ArgumentError Continuum(sp, Time(; periods=[Period(; duration=1.0, physics=Physics())]), Ph)  # mechanics removed
+        C   = Continuum(sp, Time(; initial=Initial(; pw=Dict("soil" => 10.0, "core" => 30.0))), Ph)
+        B   = Body(Discretization(C; h=0.5))
+        X   = B.mesh.x[1:B.mesh.nv]
+        @test all(B.pw[i] == 30.0 for i ∈ eachindex(X) if 1.01 < X[i][1] < 1.99 && 0.51 < X[i][2] < 1.49)  # inside the core
+        @test all(B.pw[i] == 10.0 for i ∈ eachindex(X) if X[i][1] > 2.01 || X[i][2] > 1.51)             # in the soil only
+        Cf  = Continuum(sp, Time(; initial=Initial(; pw=x -> 1.0e4 * (2 - x[2]))), Ph)       # hydrostatic, a function
+        Bf  = Body(Discretization(Cf; h=0.5))
+        @test Bf.pw[1:Bf.mesh.nv] ≈ [1.0e4 * (2 - x[2]) for x ∈ Bf.mesh.x[1:Bf.mesh.nv]]
+    end
 end

@@ -21,7 +21,7 @@ verbose=true)`); an option a stage's driver does not use is ignored by it.
 Plastic as `material.behaviour` says, unless the stage is `elastic` (the plastic slump's start: its static state found
 elastic, a stated choice, plastic flow then happening in time); displacement or mixed (`solver.formulation`, `γ =
 solver.gamma · G_max`); remeshed below the smallest angle `mesh.remesh` with the alpha shape's `mesh.alpha` and each
-particle's zone's element size as spacing. The initial temperature is each zone's `T0` (`case_temperature`).
+particle's zone's element size as spacing. The initial temperature is each zone's `T0` (`initial_state!`).
 
 With `plot.status` on, the run is recorded (`record_frames`) into `<folder>/frames.jld2`, `folder` the case's (its
 layout's folder, else `run` in the current directory): every load step, and the steps in time every `plot.every`

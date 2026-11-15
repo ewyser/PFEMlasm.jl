@@ -1,39 +1,4 @@
-export Stage, LoadHistory
-
-"""
-    LoadHistory(t, f)
-
-A load's factor over a stage's time, as data: the factors `f` at the times `t` [s] (increasing, from the stage's
-start), linear in between and held beyond the last (before the first, its value). Callable: `h(t)`. A `Stage`'s
-`load` scales the groups' forces by it (Liu et al.'s ramped, then cyclic load, sampled finely).
-
-# Fields
-- `t ::Vector{Float64}`: the times [s], increasing.
-- `f ::Vector{Float64}`: the factor at each.
-
-# Examples
-```julia
-LoadHistory([0.0, 0.02, 1.0], [0.0, 1.0, 1.0])                                    # ramped over 0.02 s, then held
-ts = 0:1e-4:1; LoadHistory(ts, [t ≤ 0.02 ? t / 0.02 : 1 + 0.25sin(20π * (t - 0.02)) for t ∈ ts])   # cyclic
-```
-"""
-struct LoadHistory
-    t ::Vector{Float64}
-    f ::Vector{Float64}
-    function LoadHistory(t, f)
-        length(t) == length(f) || throw(ArgumentError("LoadHistory: $(length(t)) times, $(length(f)) factors"))
-        isempty(t) && throw(ArgumentError("LoadHistory: no time"))
-        issorted(t; lt=≤) || throw(ArgumentError("LoadHistory: the times increase"))
-        return new(Float64.(collect(t)), Float64.(collect(f)))
-    end
-end
-function (h::LoadHistory)(t::Real)
-    t ≤ h.t[1] && return h.f[1]
-    t ≥ h.t[end] && return h.f[end]
-    k = searchsortedlast(h.t, t)
-    w = (t - h.t[k]) / (h.t[k + 1] - h.t[k])
-    return (1 - w) * h.f[k] + w * h.f[k + 1]
-end
+export Stage
 
 """
     Stage(unknowns, solver; plastic=false, ramp=0.0, load=nothing, physics=nothing)

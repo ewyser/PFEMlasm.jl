@@ -1,38 +1,65 @@
-# The continuum: a space governed by physics, what is modelled, whatever the method solving it.
+# The continuum: a space and its time governed by physics, what is modelled, whatever the method solving it.
 
 export Continuum
 
 """
+    Continuum(space, time, physics)
     Continuum(space, physics)
 
-What is modelled: the `Space` (the domain, its zones and groups, in the reference configuration) governed by the
-`Physics` (the laws by part and coupling, the gravity, the conditions). Agnostic of the numerics: a `Discretization`
-discretizes it, a body is built from that (`Body(D)`), stages solve it. The two are checked against each other when
-the continuum is made.
+What is modelled: the `Space` (the domain, its zones and groups, in the reference configuration) and its `Time` (the
+initial state, the periods it goes through) governed by the `Physics` (the laws by part and coupling, the gravity, the
+conditions; a period may change it). Agnostic of the numerics: a `Discretization` discretizes it in space and time, a
+body is built from that (`Body(D)`), stages solve it. The three are checked against each other when the continuum is
+made. Without `time`, `Time()`: no initial state and no history.
 
 # Fields
 - `space ::Space`: where.
-- `physics ::Physics`: what laws.
+- `time ::Time`: when.
+- `physics ::Physics`: what laws (those at the start).
 
 # Throws
 - `ArgumentError`: a value by zone naming no zone of the space, or not one per zone; a condition on a group the space
-  does not have; a held or loaded side the domain does not have (its size infinite there).
+  does not have; a held or loaded side the domain does not have (its size infinite there); an initial temperature or
+  pore pressure without the thermal or hydraulic physics; a period's physics adding or removing the mechanics.
 
 # Examples
 ```julia
 space   = Space(; L=[20, 10], zones=[Zone("soil", Block([0, 0], [20, 6]))], groups=[Group("top", Block([0, 6], [20, 6]))])
 physics = Physics(; mechanics=Mechanics(; model=vm, ρ=2000.0, sides=Dict("bottom" => "fixed")),
                   thermal=Thermal(; Cs=2.0e6, κs=2.0, groups=[GroupCondition("top", "temperature"; T=263.15)]))
-C = Continuum(space, physics)
+C = Continuum(space, Time(; periods=[Period(; duration=3600.0)]), physics)
 ```
 """
 struct Continuum
     space   ::Space
+    time    ::Time
     physics ::Physics
-    function Continuum(space::Space, physics::Physics)
+    function Continuum(space::Space, time::Time, physics::Physics)
         check_continuum(space, physics)
-        return new(space, physics)
+        check_time(space, time, physics)
+        return new(space, time, physics)
     end
+end
+function Continuum(space::Space, physics::Physics)
+    return Continuum(space, Time(), physics)
+end
+
+# the initial state and the periods checked against the space and the physics
+function check_time(space::Space, time::Time, P::Physics)
+    ini = time.initial
+    ini.T === nothing || P.thermal !== nothing ||
+        throw(ArgumentError("Continuum: an initial temperature, but the physics has no thermal part"))
+    ini.pw === nothing || P.hydraulic !== nothing ||
+        throw(ArgumentError("Continuum: an initial pore pressure, but the physics has no hydraulic part"))
+    ini.T isa Function || ini.T === nothing || zone_values(ini.T, space.zones, "Initial T")
+    ini.pw isa Function || ini.pw === nothing || zone_values(ini.pw, space.zones, "Initial pw")
+    for (k, p) ∈ enumerate(time.periods)
+        p.physics === nothing && continue
+        (p.physics.mechanics === nothing) == (P.mechanics === nothing) ||
+            throw(ArgumentError("Continuum: period $k's physics adds or removes the mechanics"))
+        check_continuum(space, p.physics)
+    end
+    return nothing
 end
 
 # the values by zone checked against the space's zones, the conditions against its groups and sides

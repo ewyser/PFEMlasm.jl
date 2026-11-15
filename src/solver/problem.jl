@@ -87,7 +87,7 @@ function solve!(P::Problem)
     B, results, t = P.body, Any[], 0.0
     for (k, st) ∈ enumerate(P.stages)
         @info "solve!: stage $k of $(length(P.stages)), $(st.solver.analysis) ($(physics_name(st.unknowns.names)))"
-        st.physics === nothing || (B.continuum = Continuum(B.continuum.space, st.physics))   # the physics in force from now on
+        st.physics === nothing || (B.continuum = Continuum(B.continuum.space, B.continuum.time, st.physics))   # the physics in force from now on
         driver = get_stage_solvers()[(st.unknowns.names, st.solver.analysis)]
         if driver === load!
             push!(results, load!(B, st; after=P.after))

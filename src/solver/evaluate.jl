@@ -196,6 +196,7 @@ function Body(mesh::TriMesh{T2}, C::Continuum; spacing=nothing) where {T2}
     if m === nothing
         B = Body(mesh, nothing, zero(T2); spacing)
         B.continuum = C
+        initial_state!(B, C)
         return B
     end
     xq = FiniteElements(mesh).xq
@@ -206,6 +207,58 @@ function Body(mesh::TriMesh{T2}, C::Continuum; spacing=nothing) where {T2}
     groups = isempty(m.groups) ? nothing : body_groups(m.groups, space, mesh.x[1:nv], mesh.e2n[1:3, :])
     B = Body(mesh, [models[z] for z ∈ zq], [ρz[z] for z ∈ zq]; m.law, fixed=side_fixity(space, m), spacing, groups)
     B.continuum = C
+    initial_state!(B, C)
+    return B
+end
+
+"""
+    initial_state!(B, C) -> B
+
+The continuum's initial temperature and pore pressure (`C.time.initial`) set on the body's vertices, each one not
+given left as it is (0). Given as a function, its value at the vertex. Given by zone, each vertex takes the zones of
+its elements (each element's zone at its centroid): one zone, its value; between zones, for the pore pressure the mean
+of theirs, for the temperature that of their mean heat content, one value per zone whatever the number of its
+elements, with the zones' mean porosity and grains' heat capacity (`mean_enthalpy_temperature`, a stated choice: a
+vertex on a frozen inclusion's edge then holds half its share of ice, so the inclusion holds its own ice,
+`dump/thermal/th2.jl`). (In the case layer until the continuum had a time, with the mean of the grains' density times
+the mean of their specific heat; the same where the zones' grains agree, as in every case file.)
+"""
+function initial_state!(B::Body{T2}, C::Continuum) where {T2}
+    ini = C.time.initial
+    ini.T === nothing && ini.pw === nothing && return B
+    nv, X = B.mesh.nv, B.mesh.x .- B.u
+    zs = [Set{Int}() for _ ∈ 1:nv]
+    for e ∈ axes(B.mesh.e2n, 2)
+        v = B.mesh.e2n[1:3, e]
+        c = sum(X[v]) / 3
+        z = zone_index(C.space.zones, c)
+        foreach(i -> push!(zs[i], z), v)
+    end
+    if ini.T !== nothing
+        if ini.T isa Function
+            B.T[1:nv] .= [T2(ini.T(X[i])) for i ∈ 1:nv]
+        else
+            th = thermal_points(C, B)
+            Tz = zone_values(ini.T, C.space.zones, "Initial T")
+            nz = zone_values(C.physics.thermal.n, C.space.zones, "Thermal n")
+            Cz = zone_values(C.physics.thermal.Cs, C.space.zones, "Thermal Cs")
+            function vertex_temperature(z)
+                isempty(z) && return 0.0
+                length(z) == 1 && return Tz[first(z)]
+                mean(v) = sum(k -> v[k], z) / length(z)
+                return mean_enthalpy_temperature(th, mean(nz), mean(Cz), [Tz[k] for k ∈ z])
+            end
+            B.T[1:nv] .= [vertex_temperature(z) for z ∈ zs]
+        end
+    end
+    if ini.pw !== nothing
+        if ini.pw isa Function
+            B.pw[1:nv] .= [T2(ini.pw(X[i])) for i ∈ 1:nv]
+        else
+            pz = zone_values(ini.pw, C.space.zones, "Initial pw")
+            B.pw[1:nv] .= [isempty(z) ? 0.0 : sum(k -> pz[k], z) / length(z) for z ∈ zs]
+        end
+    end
     return B
 end
 

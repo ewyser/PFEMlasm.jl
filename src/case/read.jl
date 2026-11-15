@@ -153,7 +153,8 @@ porosity following the volume change, `rho_s`·`cs`, `kappa_s`; the freezing cur
 ice's constants `thermal.*`; the `temperature` and `convection` groups) and its coupling (`ThermoMechanics`: `beta_s`,
 `dc_max`, `dphi_max`, `eta_c`, `thermal.chi`); with `hydraulic.status` the pore water's (`Hydraulic`: each zone's
 `n0`, following the volume change, and `kw`; `hydraulic.Kw`, `hydraulic.rho_w`; the drained sides
-`hydraulic.drained`, the `drained`, `pressure`, `head` and `seepage` groups). Sides, groups and zones are found at each point's initial
+`hydraulic.drained`, the `drained`, `pressure`, `head` and `seepage` groups). Its time: the initial temperature, each
+zone's `T0`, with the thermal physics. Sides, groups and zones are found at each point's initial
 position, `x − u` (the material's, as the case describes it): at the current one, a column that settled 1 cm had no
 vertex left on its drained top, which then stopped draining after the first step.
 """
@@ -205,7 +206,8 @@ function case_continuum(case::Case)
          ThermoHydraulic(; impedance=Float64(case_option(case, "hydraulic.impedance"))) : nothing
     physics = Physics(; G=Float64(case_option(case, "G")), mechanics, thermal, hydraulic, thermomechanics=tm,
                       thermohydraulic=th)
-    return Continuum(case_space(case), physics)
+    initial = thermal === nothing ? Initial() : Initial(; T=byzone("T0"))
+    return Continuum(case_space(case), Time(; initial), physics)
 end
 
 """
@@ -213,13 +215,11 @@ end
 
 The case's body, its continuum discretized, `Body(case_discretization(case))`: its zones meshed with
 its element, each quadrature point's material from its zone, the elastic law, the nodes fixed by the sides they lie on
-and the particles pinned by its groups of nodes; with the thermal physics, each vertex's initial temperature
-(`case_temperature`).
+and the particles pinned by its groups of nodes; with the thermal physics, each vertex's initial temperature from the
+zones' `T0` (`initial_state!`).
 """
 function case_body(case::Case)
-    B    = Body(case_discretization(case))
-    case_option(case, "thermal.status") == "on" && (B.T .= case_temperature(case, B))
-    return B
+    return Body(case_discretization(case))
 end
 
 # the case's freezing curve (`thermal.sfcc`)
@@ -229,32 +229,6 @@ function case_sfcc(case::Case)
     kind == "exponential" && return ExponentialSFCC(; Sres=opt("Sres"), Tf=opt("Tf"), M=opt("M"))
     kind == "vanGenuchten" && return VanGenuchtenSFCC(; λ=opt("lambda"), P0=opt("P0"), ρc=opt("rho_c"), Lf=opt("Lf"))
     return NoFreezing()
-end
-
-"""
-    case_temperature(case, B) -> Vector{Float64}
-
-The initial temperature [K] of each vertex of `B`: its elements' zone's `T0` (each element's zone at its centroid),
-and where it lies between zones the temperature of their mean heat content, one value per zone whatever the number of
-its elements, with the zones' mean porosity and grains (`mean_enthalpy_temperature`, a stated choice: a vertex on a
-frozen inclusion's edge then holds half its share of ice, so the inclusion holds its own ice, `dump/thermal/th2.jl`).
-"""
-function case_temperature(case::Case, B)
-    zs = [Set{Int}() for _ ∈ 1:B.mesh.nv]
-    for e ∈ axes(B.mesh.e2n, 2)
-        v = B.mesh.e2n[1:3, e]
-        c = sum(B.mesh.x[v] .- B.u[v]) / 3
-        z = case_zone(case, c)
-        foreach(i -> push!(zs[i], z), v)
-    end
-    th = thermal_points(case_continuum(case), B)
-    function initial(z)
-        isempty(z) && return 0.0
-        length(z) == 1 && return zone_value(case, first(z), "T0")
-        mean(key) = sum(k -> zone_value(case, k, key), z) / length(z)
-        return mean_enthalpy_temperature(th, mean("n0"), mean("rho_s") * mean("cs"), [zone_value(case, k, "T0") for k ∈ z])
-    end
-    return [initial(z) for z ∈ zs]
 end
 
 # the quadrature points' initial positions: the element's shape functions on its nodes' initial positions

@@ -1032,17 +1032,14 @@ unchanged; `test/testset/hydro.jl` removes Terzaghi's load in one step (without 
 `hydro/periodic_load.jl` still superposes its constant load (its recorded numbers). The mechanics alone (`relax.jl`)
 keeps `‖fᵉˣᵗ‖`: not seen failing there.
 
-**Open bug (found 2026-11-15, not fixed): a consolidation step loaded by held displacements alone does not converge.**
-`relax!` with a pore pressure (`solve!(Δu, B, S, p::PorePressure)`), the only load a `displacement` group's values put
-in `guess` (no gravity, no forces): at 1/1000 of Mandel's plate settlement or the full one, Δt from 1e-3 to 100 s, it
-runs to the iteration cap (300k) or diverges (NaN after 53 iterations); the same step without the fluid (`mixed`, no
-`fluid`) converges in 1,332 iterations, and the same body under a traction converges in ~10k. Probably the scales of
-the two fields (`nu` the residual at the guess, `np` from it). Found while setting up Mandel's problem driven by its
-rigid plate's settlement (`dump/mandel/`: the script, `mandel_dbg*.jl`); Mandel's references (series with the
-corrected coefficient, Talbot's inversion, the plate's strain) are in `test/validation/hydro/verruijt.jl`, checked.
-Mandel then needs either this fixed or a rigid-plate condition (the plate's nodes tied to one vertical displacement
-under a total force). Meanwhile held displacements follow a stage's `LoadHistory` (`held_increment`) in quasi-static
-stages of the mechanics only.
+**Fixed (2026-11-15, `fix-consolidation-held-displacements`): a consolidation step loaded by held displacements alone
+did not converge.** The same cause as the vanishing load's (above): with no force and no pore pressure at the start,
+the coupled solve's scale was the residual at the starting iterate, which vanishes after the first Powell–Hestenes
+iteration. With the pore pressure's force in the scale it converges (Mandel's undrained step, 8 × 4 T7: 1,447
+iterations, `pw = q/2` to 0.02 %). Held displacements now follow a stage's `LoadHistory` in quasi-static consolidation
+steps too (`held_increment`, as the mechanics'). Mandel's problem, driven by its plate's settlement, is
+`test/validation/hydro/mandel.jl` (20 × 10 T7: ≤ 0.89 % of p0 at c t/a² = 0.01–1, the centre's rise above p0
+reproduced); `test/testset/hydro.jl` checks its undrained step.
 
 ## Branches
 

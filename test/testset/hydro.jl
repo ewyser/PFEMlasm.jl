@@ -98,6 +98,23 @@
         end
     end
 
+    @testset "consolidation driven by a held displacement: Mandel's plate, undrained" begin
+        a, h, q, ν = 1.0, 0.5, 1.0e4, 0.1                           # test/validation/hydro/mandel.jl's quarter, coarse
+        Km, Gm = get_elastic_moduli(1.0e7, ν)
+        εu = -q / (4Gm)                                              # the plate's strain at t = 0⁺ (Verruijt 2015, §3.2)
+        Bm = body(TriMesh(rectangle_triangles((a, h), (8, 4))...; element=T7Element()),
+                  VonMises{Float64,2}(Gm, Km, 0.0, 1e12, 1e12), 2000.0; G=0.0, L=[a, h],
+                  sides=Dict("left" => "roller", "bottom" => "roller"),
+                  groups=[target("plate", at_z(h), "displacement"; uz=h * εu)],
+                  hydraulic=Hydraulic(; n=0.3, k=1.0e-5, Kw=Inf, sides=["right"]))
+        x   = getindex.(Bm.mesh.x[1:Bm.mesh.nv], 1)
+        top = findall(y -> y[2] ≈ h, Bm.mesh.x)
+        dt  = 1.0                                                    # 0.01 a²/c: drained near x = a only
+        solve_stage!(Bm, (:u, :pw), "quasi-static"; t_end=dt, Δt=dt, load=LoadHistory([0.0, dt], [0.0, 1.0]))
+        @test all(u -> isapprox(u[2], h * εu; rtol=1e-6), Bm.u[top])   # the plate followed its load
+        @test maximum(abs.(Bm.pw[x .≤ 0.4a] ./ (q / 2) .- 1)) < 0.005   # p0 = q/2 inside (Mandel's undrained value)
+    end
+
     @testset "dynamic consolidation: Liu et al. (2024) §4.1 (hydro step 4)" begin
         E, ν, n, q = 1.0e7, 0.2, 0.35, 1.0e3                         # dump/hydro/liu_dynamic.jl, to 0.1 s
         Kl, Gl = get_elastic_moduli(E, ν)

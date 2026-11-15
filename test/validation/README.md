@@ -26,7 +26,7 @@ julia --project=test/validation test/validation/check.jl terzaghi   # some, by n
 Each script records its numbers with `record_result` (`common/results.jl`) into `out/<name>.toml`, its output into
 `out/<name>.log`. An expectation is an error bound (`max`, about 1.2–2× the value measured) or a value with a relative
 tolerance; change one only for an intended change of the result. Covered: the exact checks (`exact`, `darcy_check`,
-`terzaghi`, `periodic_load`, `heat_check`, `periodic_heat`, `tm_check`, `th_check`) and Popov's Fig 5 (`two_layers`,
+`terzaghi`, `periodic_load`, `mandel`, `heat_check`, `periodic_heat`, `tm_check`, `th_check`) and Popov's Fig 5 (`two_layers`,
 ~28 min, is run by hand). The longer comparisons (TH2/TH3 with flow, the
 footing, Tang, Liu, the cantilever, Duretz) are still judged by hand.
 
@@ -66,6 +66,7 @@ The results and figures are the report's section "Validation" (`docs/report/pfem
 | Terzaghi's 1D consolidation | exact (series) | `terzaghi/` | `terzaghi.jl` | isochrones within 0.08–0.41 % (T = 0.05 … 1), settlement 0.3 % (rerun here) |
 | Verruijt (2015) §2.6, consolidation of two layers, k₁/k₂ = 100 and 1/100 | exact (series) | — | `two_layers.jl` (series in `verruijt.jl`) | 0.14 % / 0.10 % of q at 0.3 t_slow; 5.6 % / 11 % at 0.003 t_slow (the fronts on 0.1 m elements); ~28 min at 2 threads |
 | Verruijt (2015) §2.4, periodic load (on a constant one, Terzaghi's series added) | exact (series) | — | `periodic_load.jl` | 3.1 % of q at Δt = t0/200, first order in Δt (1.11) |
+| Verruijt (2015) §3.2, Mandel's problem, driven by the plate's settlement (ν = 0.1) | exact (series, Eq 3.36 with 4η) | Fig 3.3 | `mandel.jl` (series, Talbot's inversion and the plate's strain in `verruijt.jl`) | 0.31 % of p0 at c t/a² = 0.1 (centre 1.1259 against 1.1262: the Mandel–Cryer effect), ≤ 0.89 % at all four times, the later ones the time step's; ~11 min at 4 threads |
 | Liu et al. (2024) §4.1, dynamic consolidation | code | — | `liu_dynamic.jl`, `liu_plot.jl` (`ref/liu_fig4_digitized.csv`) | top displacement within 0.3 % to 0.5 s |
 | Tang et al. (2025) §4.2 strip load, §4.4 self-weight | code | `tang/` | `tang_cases.jl` (from the files); `tang_strip.jl`, `tang_selfweight.jl`, `tang_selfweight_plot.jl` (structured meshes, `common.jl`) | strip 6.60 mm (theirs 6.737); self-weight P1 23.2 kPa at 0.1 s (21), 16.7 at 0.5 s (17.2) |
 | Tang et al. (2025) §4.1 column, against Xie & Leo | exact | — | `tang_column.jl` | settlement within 0.35 % (large strain, k ∝ λ²) |

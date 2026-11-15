@@ -433,6 +433,7 @@ function advance!(k::ConsolidationStep{<:Body{T2}}, t, dt, cap, admissible, λv)
     end
     λs   = power_start(SVector{2,T2}, length(B.mesh.x))       # the power iteration's start, kept over the step
     it, ok, outer = relax!(B, g; solver=Solver(; mixed=true, γ=γm, tol_c, outer_max, tol, itmax=cap), dynamic=dyn,
-                           force=f .* F, plastic=st.plastic, Δt=dt, fluid=d, λstart=λs)
+                           force=f .* F, plastic=st.plastic, Δt=dt, fluid=d, λstart=λs,
+                           guess=dynamic ? nothing : held_increment(B, st, t, dt))
     return it, ok, "relax $it, PH $outer"
 end

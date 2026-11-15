@@ -4,12 +4,12 @@ const PF = PFEMlasm
 
 # only the case's first stage (a static, elastic-start one), as run_case builds it, with its period and load steps
 function first_stage(case)
-    B = case_body(case); stages = case_stages(case)
+    B = case_body(case); p, st = case_periods(case)[1], case_stages(case)[1]
     γ = Float64(case_option(case, "solver.gamma")) * maximum(c -> c.Gc, B.cmp)
     ctx = (; γ, after=nothing,
            remesh=(; remesh_angle=Float64(case_option(case, "mesh.remesh")), α=Float64(case_option(case, "mesh.alpha"))),
            overrides=PF.Solver())
-    return B, PF.case_stage(case, stages[1], ctx), γ, PF.case_period(case, stages[1]), PF.case_steps(case, stages[1])
+    return B, PF.case_stage(case, p, ctx), γ, PF.case_period(case, p), PF.case_steps(case, p, st)
 end
 
 function spectrum(B, g; plastic=false)

@@ -28,14 +28,16 @@ status = "off"
 G = 9.81
 
     [[settings.run.stage]]
-    analysis = "dynamic"
     dt = 0.0025
-    ramp = 0.1
-    t_end = 0.5
 
 [settings.sides]
 bottom = "roller"
 left = "roller"
+
+[[settings.time.period]]
+analysis = "dynamic"
+duration = 0.5
+ramp = 0.1
 
 [settings.zones.soil]
 E = 100000.0

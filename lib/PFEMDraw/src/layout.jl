@@ -120,12 +120,16 @@ several layouts whose zones have the same names, and one layout several sets of 
   in 3D `"front"` and `"back"` (y = 0 and y = Ly).
 - `options::Dict{String,Any}`: the options set, nested by the parts of their keys: `"solver.method"` is
   `options["solver"]["method"]`. Only the options ticked in the window are there.
-- `run::Dict{String,Any}`: the run settings, by key.
+- `run::Dict{String,Any}`: the run settings, by key; with stages (PFEM), under `"stage"` a vector of each stage's
+  values by key (how each period is solved).
 - `groups::Dict{String,String}`: each group of nodes' kind (PFEM), by group name.
 - `group_values::Dict{String,Dict{String,Any}}`: each group's values (PFEM), by group name, then by key, as a zone's.
+- `time::Dict{String,Any}`: the model's time (PFEM): under `"period"` a vector of each period's values by key (what
+  happens over it), paired in order with the run's stages.
 
 # Constructors
-    Settings(; zones=Dict(), defaults=Dict(), sides=Dict(), options=Dict(), run=Dict(), groups=Dict(), group_values=Dict())
+    Settings(; zones=Dict(), defaults=Dict(), sides=Dict(), options=Dict(), run=Dict(), groups=Dict(), group_values=Dict(),
+               time=Dict())
 
 A zone's values may be given as a `Dict` or a `NamedTuple`: `zones=Dict("rock" => (; E=5e7))`.
 
@@ -150,14 +154,16 @@ struct Settings
     run      :: Dict{String,Any}
     groups   :: Dict{String,String}                          # PFEM
     group_values :: Dict{String,Dict{String,Any}}            # PFEM
+    time     :: Dict{String,Any}                             # PFEM
 end
-function Settings(; zones=Dict(), defaults=Dict(), sides=Dict(), options=Dict(), run=Dict(), groups=Dict(), group_values=Dict())
+function Settings(; zones=Dict(), defaults=Dict(), sides=Dict(), options=Dict(), run=Dict(), groups=Dict(), group_values=Dict(),
+                    time=Dict())
     s = Dict{String,String}(String(k) => String(v) for (k, v) ∈ pairs(sides))
     all(∈(side_names(3)), keys(s)) || throw(ArgumentError("the sides are $(side_names(3))"))
     z = Dict{String,Dict{String,Any}}(String(name) => zone_values(v) for (name, v) ∈ pairs(zones))
     g = Dict{String,String}(String(k) => String(v) for (k, v) ∈ pairs(groups))
     gv = Dict{String,Dict{String,Any}}(String(name) => zone_values(v) for (name, v) ∈ pairs(group_values))
-    return Settings(z, string_keys(defaults), s, string_keys(options), string_keys(run), g, gv)
+    return Settings(z, string_keys(defaults), s, string_keys(options), string_keys(run), g, gv, string_keys(time))
 end
 
 # a zone's values: numbers as Float64, lists of numbers as Vector{Float64}, anything else as given
@@ -221,7 +227,7 @@ function layout_dict(l::Layout)
 end
 function settings_dict(s::Settings)
     d = Dict{String,Any}("zones" => s.zones, "defaults" => s.defaults, "sides" => s.sides, "options" => s.options,
-                         "run" => s.run, "groups" => s.groups, "group_values" => s.group_values)
+                         "run" => s.run, "groups" => s.groups, "group_values" => s.group_values, "time" => s.time)
     return Dict{String,Any}("settings" => filter(((_, v),) -> !isempty(v), d))
 end
 function write_toml(file, d)
@@ -346,7 +352,7 @@ function load_settings(file::AbstractString)
         t = d["settings"]
         return Settings(; zones=get(t, "zones", Dict()), defaults=get(t, "defaults", Dict()), sides=get(t, "sides", Dict()),
                           options=get(t, "options", Dict()), run=get(t, "run", Dict()), groups=get(t, "groups", Dict()),
-                          group_values=get(t, "group_values", Dict()))
+                          group_values=get(t, "group_values", Dict()), time=get(t, "time", Dict()))
     end
     zones = Dict{String,Any}()                               # an older layout file, or a file without settings
     shape = ("name", "shape", "vertices", "rings", "lo", "hi", "centre", "radius")   # a zone's keys; the others, its values

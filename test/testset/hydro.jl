@@ -159,10 +159,10 @@
         @test PFEMlasm.physics_combinations() == [["hydraulic"], ["hydraulic", "mechanical"], ["hydraulic", "thermal"], ["mechanical"], ["mechanical", "thermal"], ["thermal"]]
         bad = deepcopy(tz); bad.settings.options["hydro"] = pop!(bad.settings.options, "hydraulic")   # the old key: refused
         @test any(occursin("options.hydro is now options.hydraulic", e) for e ∈ check_case(bad).errors)
-        bad = deepcopy(tz); bad.settings.run["stage"][1]["analysis"] = "static"      # load steps with pore water: not yet
+        bad = deepcopy(tz); bad.settings.time["period"][1]["analysis"] = "static"      # load steps with pore water: not yet
         @test any(occursin("static analysis of a M + H (mechanical, hydraulic) problem", e) for e ∈ check_case(bad).errors)
-        bad = deepcopy(tz); pushfirst!(bad.settings.run["stage"], Dict{String,Any}("analysis" => "dynamic"))
-        @test any(occursin("first stage", e) for e ∈ check_case(bad).errors)          # a consolidation starts from rest
+        bad = deepcopy(tz); pushfirst!(bad.settings.time["period"], Dict{String,Any}("analysis" => "dynamic")); pushfirst!(bad.settings.run["stage"], Dict{String,Any}())
+        @test any(occursin("first period", e) for e ∈ check_case(bad).errors)          # a consolidation starts from rest
         bad = deepcopy(tz); bad.settings.options["thermal"] = Dict{String,Any}("status" => "on")   # no THM coupling yet
         @test any(occursin("THM (thermo-hydro-mechanical) problem", e) && occursin("not yet", e) for e ∈ check_case(bad).errors)
         bad = deepcopy(tz); bad.settings.run["analysis"] = "consolidation"           # the old form: refused, not ignored
@@ -182,7 +182,7 @@
         Br.pw .= [1.0e3 * x[2] for x ∈ Br.mesh.x[1:Br.mesh.nv]]
         remesh!(Br; smooth=0.0)
         @test maximum(abs(Br.pw[i] - 1.0e3 * Br.mesh.x[i][2]) for i ∈ 1:Br.mesh.nv) < 1e-9
-        tz.settings.run["stage"][1]["t_end"], tz.settings.run["stage"][1]["dt"] = 982.0, 98.2   # T = 0.1 in 10 steps, against the series
+        tz.settings.time["period"][1]["duration"], tz.settings.run["stage"][1]["dt"] = 982.0, 98.2   # T = 0.1 in 10 steps, against the series
         tz.settings.options["plot"]["status"] = "off"
         Bt, r = run_case(tz)
         its = only(r).iterations

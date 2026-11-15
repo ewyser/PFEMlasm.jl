@@ -6,11 +6,11 @@
 What the drawing window's Create page lists, without meshing (the Mesh page meshes on request): an error for the
 mixed formulation on an element without a pressure (T3, T6), for a 3D layout, for nothing to mesh, for a group of nodes
 of an unknown kind and for a roller group picked by a click (one node: no direction; a box or lasso holding one node is
-found only once meshed, by `case_groups`); for no physics, for a stage whose analysis the problem's physics cannot
-run yet (`get_stage_solvers`; a static stage of heat or flow alone: nothing evolves), a consolidation after another
-stage, no stage, and the old keys `run.analysis` (the run is its stages), `options.hydro` and `options.mechanics`
-(now `hydraulic`, `mechanical`); a warning for a stage's settings no stage
-reads; each zone's number of elements asked and its element size.
+found only once meshed, by `case_groups`); for no physics, for a period whose analysis the problem's physics cannot
+run yet (`get_stage_solvers`; an equilibrium of heat or flow alone: nothing evolves), a consolidation after another
+period, no period, not one stage per period, stages holding their periods' settings (the older format, `case_periods`),
+and the old keys `run.analysis`, `options.hydro` and `options.mechanics` (now `hydraulic`, `mechanical`); a warning
+for a period's or a stage's settings nothing reads; each zone's number of elements asked and its element size.
 """
 function check_case(case::Case)
     errors, warnings, info = String[], String[], String[]
@@ -26,20 +26,30 @@ function check_case(case::Case)
         haskey(case.settings.options, was) && push!(errors, "options.$was is now options.$now")
     end
     haskey(case.settings.run, "analysis") &&
-        push!(errors, "run.analysis is no longer read: the run is its stages, [[settings.run.stage]] (analysis = static, quasi-static or dynamic)")
-    stages = case_stages(case)
-    isempty(stages) && push!(errors, "no stage: add one (Workflow page)")
+        push!(errors, "run.analysis is no longer read: the run is its periods, [[settings.time.period]] (analysis = static, quasi-static or dynamic)")
+    periods = try case_periods(case) catch err
+        err isa ArgumentError || rethrow()
+        push!(errors, err.msg); Dict{String,Any}[]
+    end
+    stages  = case_stages(case)
+    isempty(periods) || length(stages) == length(periods) ||
+        push!(errors, "$(length(periods)) period(s) and $(length(stages)) stage(s): one stage per period, in order (Workflow page)")
+    isempty(periods) && isempty(errors) && push!(errors, "no period: add one (Workflow page)")
     solvers = get_stage_solvers()
-    for (k, st) ∈ enumerate(stages)
-        analysis = stage_option(case, st, "analysis")
+    for (k, p) ∈ enumerate(periods)
+        analysis = period_option(case, p, "analysis")
         if analysis ∉ ("static", "quasi-static", "dynamic")
-            push!(errors, "stage $k: analysis \"$analysis\" is not static, quasi-static or dynamic")
+            push!(errors, "period $k: analysis \"$analysis\" is not static, quasi-static or dynamic")
         elseif !haskey(solvers, (physics, analysis))
-            why = analysis == "static" && :u ∉ physics ? ": no time elapses in a static stage, so nothing evolves" : ""
-            isempty(physics) || push!(errors, "stage $k: a $analysis analysis of a $(physics_name(physics)) problem: not yet$why")
+            why = analysis == "static" && :u ∉ physics ? ": no time elapses in an equilibrium, so nothing evolves" : ""
+            isempty(physics) || push!(errors, "period $k: a $analysis analysis of a $(physics_name(physics)) problem: not yet$why")
         elseif physics == (:u, :pw) && k > 1
-            push!(errors, "stage $k: a consolidation applies its load from rest, so it is the first stage (not yet after another)")
+            push!(errors, "period $k: a consolidation applies its load from rest, so it is the first period (not yet after another)")
         end
+        unknown = setdiff(keys(p), [f.key for f ∈ case_catalog().period])
+        isempty(unknown) || push!(warnings, "period $k: $(join(sort(collect(unknown)), ", ")) not read")
+    end
+    for (k, st) ∈ enumerate(stages)
         unknown = setdiff(keys(st), [f.key for f ∈ case_catalog().stage])
         isempty(unknown) || push!(warnings, "stage $k: $(join(sort(collect(unknown)), ", ")) not read")
     end

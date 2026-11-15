@@ -5,7 +5,7 @@
 
 Sutcliffe et al.'s §4.3 block (2026): an 8 × 8 m block on a smooth base (roller) beside a symmetry plane (roller), in a
 20 × 10 m domain, meshed at element size `h` (`2·64/h²` elements), von Mises with `c₀ = 20` kPa (the Lode reading), `E = 1` MPa, `ν = 0.3`,
-`ρ₀ = 1000` kg/m³, `g = 10` m/s² in 10 load steps (one static stage).
+`ρ₀ = 1000` kg/m³, `g = 10` m/s² in 10 load steps (one equilibrium period).
 """
 function block_case(; h::Real=0.5, element::AbstractString="T7", plastic::Bool=true)
     layout = Layout(; L=[20.0, 10.0], nel=[round(Int, 20 / h), round(Int, 10 / h)], ni=1,
@@ -15,7 +15,8 @@ function block_case(; h::Real=0.5, element::AbstractString="T7", plastic::Bool=t
                           sides=Dict("left" => "roller", "bottom" => "roller"),
                           options=Dict("mesh" => Dict("element" => element),
                                        "material" => Dict("behaviour" => plastic ? "plastic" : "elastic")),
-                          run=Dict("G" => 10.0, "stage" => [Dict{String,Any}("analysis" => "static", "lstps" => 10)]))
+                          time=Dict("period" => [Dict{String,Any}("analysis" => "static")]),
+                          run=Dict("G" => 10.0, "stage" => [Dict{String,Any}("lstps" => 10)]))
     return Case(layout, settings)
 end
 
@@ -31,10 +32,10 @@ friction angle and temperature), rollers on the left, right and bottom (ElastoPl
 `n₀ = 0.1`. Each zone meshed at element size `h` (`2·area/h²` elements). Drucker–Prager (`plastic`, the default; `plastic=false`: elastic)
 with ElastoPlasm's default cohesion `c0` and friction angles (`phi`, `phi_base` in the base layer) and no softening
 (ElastoPlasm's default softens, `Hp = −30 kPa` to `cᵣ = 4 kPa`, regularised by its nonlocal plastic strain, which
-PFEMlasm does not have); `remesh` is the case's `mesh.remesh` [°]. Plastic, it is solved in two stages: the slope
-cannot stand under full gravity (a static analysis stalls near g ≈ 3.4 m/s², no equilibrium beyond), so a static stage
-loads it elastic, then a dynamic one lets it flow for `t_end = 5` s, ElastoPlasm's plastic stage (`tep`), from `dt =
-0.05` s (the plastic slump's, `dump/plastic/slump.jl`); elastic, one static stage.
+PFEMlasm does not have); `remesh` is the case's `mesh.remesh` [°]. Plastic, its time is two periods: the slope
+cannot stand under full gravity (a static analysis stalls near g ≈ 3.4 m/s², no equilibrium beyond), so an equilibrium
+loads it elastic (10 load steps), then a dynamic period lets it flow for `duration = 5` s, ElastoPlasm's plastic stage
+(`tep`), from `dt = 0.05` s (the plastic slump's, `dump/plastic/slump.jl`); elastic, one equilibrium.
 """
 function slump_case(; L=[64.1584, 16.0396], nel=[40, 10], ni::Integer=2, lz::Real=12.8, h::Real=1.0,
                     element::AbstractString="T7straight", E::Real=1.0e6, nu::Real=0.3, rho::Real=2430.0,
@@ -54,8 +55,10 @@ function slump_case(; L=[64.1584, 16.0396], nel=[40, 10], ni::Integer=2, lz::Rea
     settings = Settings(; zones=Dict("slope" => values(N(area(slope) - area(base)), phi), "base" => values(N(area(base)), phi_base)),
                           sides=Dict("left" => "roller", "right" => "roller", "bottom" => "roller", "top" => "free"),
                           options=Dict("mesh" => Dict("element" => element, "remesh" => Float64(remesh)), "material" => behaviour),
-                          run=Dict("G" => 9.81, "stage" => plastic ? [Dict{String,Any}("analysis" => "static", "elastic" => true, "lstps" => 10),
-                                                                      Dict{String,Any}("analysis" => "dynamic", "t_end" => 5.0, "dt" => 0.05)] :
-                                                                     [Dict{String,Any}("analysis" => "static", "lstps" => 10)]))
+                          time=Dict("period" => plastic ? [Dict{String,Any}("analysis" => "static", "elastic" => true),
+                                                           Dict{String,Any}("analysis" => "dynamic", "duration" => 5.0)] :
+                                                          [Dict{String,Any}("analysis" => "static")]),
+                          run=Dict("G" => 9.81, "stage" => plastic ? [Dict{String,Any}("lstps" => 10), Dict{String,Any}("dt" => 0.05)] :
+                                                                     [Dict{String,Any}("lstps" => 10)]))
     return Case(layout, settings)
 end

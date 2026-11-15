@@ -19,8 +19,8 @@ case = Case(Layout(; L=l.L, nel=l.nel, ni=l.ni, zones=l.zones, groups=l.groups, 
             c0.settings)
 case.settings.options["mesh"]["h"] = h
 case.settings.options["plot"] = Dict{String,Any}("status" => "on", "every" => 1.0)
-dyn  = case.settings.run["stage"][2]                         # static (elastic) load steps, then the dynamics
-dyn["t_end"], dyn["dt"] = t_end, dt
+case.settings.time["period"][2]["duration"] = t_end         # static (elastic) load steps, then the dynamics
+case.settings.run["stage"][2]["dt"] = dt
 println(check_case(case))
 t = @elapsed B, res = run_case(case)
 println("done in $(round(t, digits=1)) s: max |u| ", round(maximum(norm, B.u), sigdigits=3), " m, max ϵp ", round(maximum(B.ϵp), sigdigits=3),

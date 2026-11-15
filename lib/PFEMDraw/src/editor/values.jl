@@ -30,6 +30,8 @@ offers; `ids` maps each zone's name to its id in the window's geometry; `groups`
 - `options::Dict{String,Any}`: the options ticked, nested by the parts of their keys.
 - `run::Dict{String,Any}`: the run settings, by key; with the catalog's stage fields (PFEM), the stages under
   `"stage"`, a vector of each stage's values by key (a value not set: the field's default).
+- `time::Dict{String,Any}`: the model's time (PFEM): with the catalog's period fields, the periods under `"period"`,
+  a vector of each period's values by key, paired in order with the stages.
 - `section::String`: the options page shown.
 - `groups::Vector{Zone}`: the groups of nodes picked (PFEM), each a name and the shape picked.
 - `kinds::Dict{String,String}`: each group's kind, by name.
@@ -45,6 +47,7 @@ Base.@kwdef mutable struct Values
     options  :: Dict{String,Any}
     run      :: Dict{String,Any}
     section  :: String
+    time     :: Dict{String,Any}                               = Dict{String,Any}()      # PFEM
     groups   :: Vector{Zone}                                   = Zone[]                  # PFEM
     kinds    :: Dict{String,String}                            = Dict{String,String}()
     gvalues  :: Dict{String,Dict{String,Any}}                  = Dict{String,Dict{String,Any}}()
@@ -60,7 +63,7 @@ function Values(s::Settings, catalog, ids::AbstractDict; groups=Zone[], status::
     secs  = sections(catalog)
     return Values(; catalog, zones, defaults=copy(s.defaults), sides, options=deepcopy(s.options), run,
                     section=isempty(secs) ? "" : first(secs), groups=collect(Zone, groups), kinds=copy(s.groups),
-                    gvalues=deepcopy(s.group_values), status)
+                    gvalues=deepcopy(s.group_values), time=deepcopy(s.time), status)
 end
 
 function snapshot(v::Values)
@@ -264,51 +267,89 @@ function pick_run!(v::Values, key, j)
     return v
 end
 
-# ---- PFEM: the run's stages (the Workflow page), each a Dict of its values; like the run settings, not undo steps
+# ---- PFEM: the model's periods and the run's stages (the Workflow page), paired in order, each a Dict of its values;
+# like the run settings, not undo steps
 
 "The run's stages: each stage's values, by key (none: an empty vector)."
 stages(v::Values) = get(v.run, "stage", Dict{String,Any}[])
-# a value of stage `st`: its own, else its field's default
+"The model's periods: each period's values, by key (none: an empty vector)."
+periods(v::Values) = get(v.time, "period", Dict{String,Any}[])
+"The number of boxes on the Workflow page: periods paired with stages, the longer list's length."
+workflow_length(v::Values) = max(length(stages(v)), length(periods(v)))
+# entry `i` of the list `key` of `d`, the list grown to `i` with empty ones as needed (one list may be the shorter)
+function grown_entry(d, key, i::Integer)
+    list = get!(d, key, Dict{String,Any}[])
+    while length(list) < i
+        push!(list, Dict{String,Any}())
+    end
+    return list[i]
+end
+# a value of stage or period `st`: its own, else its field's default
 stage_value(st, f::Field) = get(st, f.key, f.default)
-"Whether stage `st`'s field `f` is shown: one of its conditions holds, the stage's own values read before the options."
-function stage_shown(v::Values, st, f::Field)
-    return meets(f, k -> (i = findfirst(g -> g.key == k, v.catalog.stage); isnothing(i) ? current(v, k) : stage_value(st, v.catalog.stage[i])))
+"""
+    stage_shown(values, i, f) -> Bool
+
+Whether field `f` of box `i` (a period's or a stage's) is shown: one of its conditions holds, the values of period `i`
+and stage `i` read before the options.
+"""
+function stage_shown(v::Values, i::Integer, f::Field)
+    p = i ≤ length(periods(v)) ? periods(v)[i] : Dict{String,Any}()
+    st = i ≤ length(stages(v)) ? stages(v)[i] : Dict{String,Any}()
+    function lookup(k)
+        j = findfirst(g -> g.key == k, v.catalog.period)
+        isnothing(j) || return stage_value(p, v.catalog.period[j])
+        j = findfirst(g -> g.key == k, v.catalog.stage)
+        isnothing(j) || return stage_value(st, v.catalog.stage[j])
+        return current(v, k)
+    end
+    return meets(f, lookup)
 end
-"Add a stage at the end, its drop-downs at their defaults."
+"Add a period and its stage at the end, their drop-downs at their defaults."
 function add_stage!(v::Values)
-    st = Dict{String,Any}(f.key => f.default for f ∈ v.catalog.stage if f.kind == :menu && !isnothing(f.default))
-    v.run["stage"] = [stages(v); st]
+    n = workflow_length(v)
+    menus(fields) = Dict{String,Any}(f.key => f.default for f ∈ fields if f.kind == :menu && !isnothing(f.default))
+    isempty(v.catalog.stage) || (v.run["stage"] = [stages(v); [Dict{String,Any}() for _ ∈ length(stages(v))+1:n]; menus(v.catalog.stage)])
+    isempty(v.catalog.period) || (v.time["period"] = [periods(v); [Dict{String,Any}() for _ ∈ length(periods(v))+1:n]; menus(v.catalog.period)])
     return v
 end
-"Remove stage `i`."
+"Remove period `i` with its stage."
 function remove_stage!(v::Values, i::Integer)
-    1 ≤ i ≤ length(stages(v)) || return v
-    v.run["stage"] = [st for (k, st) ∈ enumerate(stages(v)) if k != i]
+    1 ≤ i ≤ workflow_length(v) || return v
+    i ≤ length(stages(v)) && (v.run["stage"] = [st for (k, st) ∈ enumerate(stages(v)) if k != i])
+    i ≤ length(periods(v)) && (v.time["period"] = [p for (k, p) ∈ enumerate(periods(v)) if k != i])
     return v
 end
-"Move stage `i` by `d` places (−1 up, 1 down), within the list."
+"Move period `i` with its stage by `d` places (−1 up, 1 down), within the list."
 function move_stage!(v::Values, i::Integer, d::Integer)
-    s = copy(stages(v))
-    j = i + d
-    (1 ≤ i ≤ length(s) && 1 ≤ j ≤ length(s)) || return v
-    s[i], s[j] = s[j], s[i]
-    v.run["stage"] = s
+    n, j = workflow_length(v), i + d
+    (1 ≤ i ≤ n && 1 ≤ j ≤ n) || return v
+    for (fields, dict, key) ∈ ((v.catalog.stage, v.run, "stage"), (v.catalog.period, v.time, "period"))
+        isempty(fields) && continue
+        grown_entry(dict, key, n)                            # as long as the boxes
+        s = copy(dict[key]); s[i], s[j] = s[j], s[i]; dict[key] = s
+    end
     return v
 end
-"Type `text` into stage `i`'s field `key`; an invalid text is ignored, a blank one restores the default."
+# box `i`'s field `key`: the catalog's period field and the period's values, or the stage field and the stage's
+function box_field(v::Values, i::Integer, key)
+    j = findfirst(f -> f.key == key, v.catalog.period)
+    isnothing(j) || return v.catalog.period[j], grown_entry(v.time, "period", i)
+    return field(v.catalog.stage, key), grown_entry(v.run, "stage", i)
+end
+"Type `text` into box `i`'s field `key` (its period's or its stage's); an invalid text is ignored, a blank one restores the default."
 function set_stage!(v::Values, i::Integer, key, text)
-    1 ≤ i ≤ length(stages(v)) || return v
-    f = field(v.catalog.stage, key)
-    st = stages(v)[i]
+    1 ≤ i ≤ workflow_length(v) || return v
+    f, st = box_field(v, i, key)
     isempty(strip(text)) && (delete!(st, f.key); return v)
     x = try field_value(f, strip(text)) catch; return v end
     st[f.key] = x
     return v
 end
-"Pick value `j` of stage `i`'s drop-down `key`."
+"Pick value `j` of box `i`'s drop-down `key` (its period's or its stage's)."
 function pick_stage!(v::Values, i::Integer, key, j)
-    1 ≤ i ≤ length(stages(v)) || return v
-    stages(v)[i][key] = field(v.catalog.stage, key).values[Int(j)]
+    1 ≤ i ≤ workflow_length(v) || return v
+    f, st = box_field(v, i, key)
+    st[key] = f.values[Int(j)]
     return v
 end
 
@@ -360,5 +401,6 @@ function current_settings(v::Values, regions, D)
     return Settings(; zones=filter(((_, x),) -> !isempty(x), zones), defaults=zone_defaults(v),
                       sides=filter(((s, _),) -> s ∈ side_names(D), v.sides), options=deepcopy(v.options), run=deepcopy(v.run),
                       groups=filter(((g, _),) -> any(z -> z.name == g, v.groups), v.kinds),
-                      group_values=filter(((g, x),) -> !isempty(x) && any(z -> z.name == g, v.groups), v.gvalues))
+                      group_values=filter(((g, x),) -> !isempty(x) && any(z -> z.name == g, v.groups), v.gvalues),
+                      time=deepcopy(v.time))
 end

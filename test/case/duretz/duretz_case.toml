@@ -63,14 +63,17 @@ sizing = "elements"
 [settings.run]
 G = 0.0
 
-[[settings.run.stage]]
-analysis = "static"
-lstps = 35
+    [[settings.run.stage]]
+    lstps = 35
+
 [settings.sides]
 bottom = "free"
 left = "free"
 right = "free"
 top = "free"
+
+[[settings.time.period]]
+analysis = "static"
 
 [settings.zones.inclusion]
 E = 7.2e9

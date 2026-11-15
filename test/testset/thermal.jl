@@ -106,7 +106,8 @@
                                     options=Dict("mesh" => Dict("sizing" => "h", "h" => 0.05, "element" => "T3"),
                                                  "thermal" => Dict("status" => "on", "sfcc" => "exponential"), "plot" => Dict("status" => "off"),
                                                  "mechanical" => Dict("status" => "off")),   # thermal alone: heat through the rigid body
-                                    run=Dict("stage" => [Dict("analysis" => "quasi-static", "t_end" => 2000.0, "dt" => 500.0)])))
+                                    time=Dict("period" => [Dict("analysis" => "quasi-static", "duration" => 2000.0)]),
+                                    run=Dict("stage" => [Dict("dt" => 500.0)])))
         @test isempty(check_case(case).errors)
         B = case_body(case)
         Te = sort(unique(B.T))                                       # the inclusion's edge at the mean heat content:
@@ -125,8 +126,8 @@
             fig
         end
         rigid = Dict("mechanical" => Dict("status" => "off"))
-        quasi = Dict("stage" => [Dict("analysis" => "quasi-static")])
-        @test any(occursin("no physics", e) for e ∈ check_case(Case(lay, Settings(; options=rigid, run=quasi))).errors)
+        quasi = Dict("period" => [Dict("analysis" => "quasi-static")])
+        @test any(occursin("no physics", e) for e ∈ check_case(Case(lay, Settings(; options=rigid, time=quasi))).errors)
         @test any(occursin("nothing evolves", e)                            # thermal alone: no static stage
                   for e ∈ check_case(Case(lay, Settings(; options=merge(rigid, Dict("thermal" => Dict("status" => "on")))))).errors)
     end

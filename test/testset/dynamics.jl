@@ -71,8 +71,9 @@
 
     @testset "a run recorded: frames for a video" begin
         c   = block_case(; h=2.0, element="T3", plastic=false)
-        c.settings.run["stage"] = [Dict{String,Any}("analysis" => "static", "lstps" => 2),        # its periods
-                                   Dict{String,Any}("analysis" => "dynamic", "t_end" => 0.3, "dt" => 0.05)]
+        c.settings.time["period"] = [Dict{String,Any}("analysis" => "static"),                   # its periods
+                                     Dict{String,Any}("analysis" => "dynamic", "duration" => 0.3)]
+        c.settings.run["stage"] = [Dict{String,Any}("lstps" => 2), Dict{String,Any}("dt" => 0.05)]   # their steps
         B   = case_body(c)
         f   = joinpath(mktempdir(), "rec", "frames.jld2")
         rec = record_frames(f; every=0.1, t_end=0.3)

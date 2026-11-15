@@ -60,9 +60,11 @@ status = "on"
 G = 0.0
 
     [[settings.run.stage]]
-    analysis = "quasi-static"
     dt = 86400.0
-    t_end = 1.57788e8
+
+[[settings.time.period]]
+analysis = "quasi-static"
+duration = 1.57788e8
 
 [settings.zones.soil]
 T0 = 268.15

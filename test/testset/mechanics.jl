@@ -286,7 +286,7 @@
 
     @testset "a static stage: a load it cannot reach stops with a clear message" begin
         cn = block_case(; h=2.0)
-        merge!(only(cn.settings.run["stage"]), Dict("lstps" => 2, "elastic" => true))   # as before: elastic, two load steps
+        only(cn.settings.run["stage"])["lstps"] = 2; only(cn.settings.time["period"])["elastic"] = true   # as before: elastic, two load steps
         Bn = case_body(cn)
         err = nothing                                        # each capped attempt warns (three: the step, its two halves)
         @test_logs (:warn, r"no convergence after 5") (:warn, r"no convergence after 5") (:warn, r"no convergence after 5") min_level=Base.CoreLogging.Warn begin

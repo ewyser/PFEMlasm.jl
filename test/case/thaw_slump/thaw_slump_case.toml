@@ -49,17 +49,20 @@ status = "on"
 G = 98.1
 
     [[settings.run.stage]]
-    analysis = "static"
-    elastic = true
     lstps = 10
     [[settings.run.stage]]
-    analysis = "dynamic"
     dt = 0.05
-    t_end = 20.0
 
 [settings.sides]
 left = "roller"
 right = "roller"
+
+[[settings.time.period]]
+analysis = "static"
+elastic = true
+[[settings.time.period]]
+analysis = "dynamic"
+duration = 20.0
 
 [settings.zones.soil]
 E = 2.0e7

@@ -12,7 +12,7 @@ h  = length(ARGS) ≥ 1 ? parse(Float64, ARGS[1]) : 0.002
 Δt = length(ARGS) ≥ 2 ? parse(Float64, ARGS[2]) : 100.0
 case = load_case(joinpath(@__DIR__, "..", "..", "..", "case", "rock", "rock_case.toml"))   # the case file (audit: run from it)
 case.settings.options["mesh"]["h"] = h
-st = only(case_stages(case)); st["t_end"] = 5.0e4; st["dt"] = Δt   # the run: 5e4 s in steps Δt
+only(case_periods(case))["duration"] = 5.0e4; only(case_stages(case))["dt"] = Δt   # the run: 5e4 s in steps Δt
 B   = case_body(case)
 m   = B.mesh
 T   = B.T                                                                     # the hole convective (h = 100, Ta = 253.15 K), T0 = 295.15 K

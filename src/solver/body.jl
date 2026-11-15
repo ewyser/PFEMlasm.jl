@@ -48,7 +48,7 @@ Mutable: a remesh (`remesh!`) replaces the mesh and the quadrature-point arrays.
 type, `ST` the strain's, `CM` the constitutive model's, `EL` the elastic law's, `FX` the fixity's (`Sides`).
 
 # Constructors
-- `Body(mesh, P::Physics; spacing=nothing)`: from a description (`physics.jl`), what a `Problem` takes.
+- `Body(mesh, P::Physics; spacing=nothing)`: from a description (`evaluate.jl`), what a `Problem` takes.
 - `Body(mesh, model, ρ₀; law=HenckySolid(), fixed=Sides(), spacing=nothing, groups=nothing)`: what the first builds
   through; `model` and `ρ₀` are one value, or one per quadrature point (`NQ × elements` matrices; data, no functions);
   `fixed` the domain's sides (`Sides`); `spacing` the particles' (one per vertex); `groups` a `(; member, held)`

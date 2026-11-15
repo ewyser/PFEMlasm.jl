@@ -44,3 +44,9 @@ function (s::Sides)(x)
     end
     return SVector(fx, fz)
 end
+
+# whether the point `x` lies on one of the domain's `sides` (names, "left", "right", "bottom", "top"), within `tol`
+function on_sides(x, sides, L, tol)
+    return ("left" ∈ sides && x[1] < tol) || ("right" ∈ sides && x[1] > L[1] - tol) ||
+           ("bottom" ∈ sides && x[2] < tol) || ("top" ∈ sides && x[2] > L[2] - tol)
+end

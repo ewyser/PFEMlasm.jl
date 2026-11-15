@@ -137,14 +137,3 @@ function triangulate_zones(D::Discretization)
     end
     return xv, t, zone, sp
 end
-
-"""
-    Body(D::Discretization, P::Physics) -> Body
-
-A body meshed as `D` says (`discretize`) and made of `P` (`Body(mesh, P; spacing)`, the particles' spacing the zones'
-element sizes): what is solved, from its two descriptions.
-"""
-function Body(D::Discretization, P::Physics)
-    m = discretize(D)
-    return Body(m.mesh, P; spacing=m.spacing)
-end

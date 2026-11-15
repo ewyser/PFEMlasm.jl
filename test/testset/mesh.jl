@@ -181,4 +181,21 @@
         Bf  = Body(Discretization(Cf; h=0.5))
         @test Bf.pw[1:Bf.mesh.nv] ≈ [1.0e4 * (2 - x[2]) for x ∈ Bf.mesh.x[1:Bf.mesh.nv]]
     end
+    @testset "a discretization in time: one entry of steps per period, of its kind; on a given mesh" begin
+        sp = Space(; L=[4.0, 2.0], zones=[Zone("soil", Block([0, 0], [4, 2]))])
+        Pm = Physics(; mechanics=Mechanics(; model=vm, ρ=2000.0))
+        C  = Continuum(sp, Time(; periods=[Period(), Period(; duration=1.0)]), Pm)
+        @test_throws ArgumentError Discretization(C; h=0.5)                                       # the period in time has no steps
+        @test_throws ArgumentError Discretization(C; h=0.5, steps=[TimeSteps(0.1)])               # one entry for two periods
+        @test_throws ArgumentError Discretization(C; h=0.5, steps=[TimeSteps(0.1), TimeSteps(0.1)])   # an equilibrium in time steps
+        @test_throws ArgumentError Discretization(C; h=0.5, element=T6Element(), mixed=true, steps=[LoadSteps(), TimeSteps(0.1)])
+        @test_throws ArgumentError TimeSteps(0.0)
+        @test_throws ArgumentError LoadSteps(0)
+        D  = Discretization(C; h=0.5, mixed=true, steps=[LoadSteps(5), TimeSteps(0.1; Δt_max=0.2)])
+        @test D.steps[1].n == 5 && D.steps[2].Δt_max == 0.2 && D.mixed
+        @test Discretization(Continuum(sp, Time(; periods=[Period()]), Pm); h=0.5).steps[1].n == 10   # an equilibrium's default
+        mesh = TriMesh(rectangle_triangles((4.0, 2.0), (4, 2))...)
+        Bm = Body(Discretization(C, mesh; steps=[LoadSteps(), TimeSteps(0.1)]))
+        @test Bm.mesh === mesh && Bm.discretization.steps[2].Δt == 0.1 && all(isnan, Bm.spacing)
+    end
 end

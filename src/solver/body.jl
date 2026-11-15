@@ -43,6 +43,8 @@ load steps (updated Lagrangian: each step's configuration is the reference of th
 - `continuum`: what the body discretizes (`Continuum`, `Body(D)` or `Body(mesh, C)`), which the stages read (the
   thermal and hydraulic parts, the gravity, the space); `nothing` for a body built from its model and density alone,
   which a `Problem` refuses.
+- `discretization`: the `Discretization` it was built from (`Body(D)`), whose time steps the stages take; `nothing`
+  otherwise.
 
 Mutable: a remesh (`remesh!`) replaces the mesh and the quadrature-point arrays. `T2` is the float type, `M` the mesh's
 type, `ST` the strain's, `CM` the constitutive model's, `EL` the elastic law's, `FX` the fixity's (`Sides`).
@@ -78,6 +80,7 @@ mutable struct Body{T2,M,ST,CM,EL,FX}
     pw     ::Vector{T2}
     T      ::Vector{T2}
     continuum ::Any
+    discretization ::Any
 end
 
 function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed::Sides=Sides(), spacing=nothing,
@@ -108,7 +111,7 @@ function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed::Sides=S
                                                                                  zeros(SVector{2,T2}, length(mesh.x)), fixed,
                                                                                  isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing),
                                                                                  mb, hd, sh, fg, tr, zeros(T2, mesh.nv), zeros(T2, mesh.nv),
-                                                                                 nothing)
+                                                                                 nothing, nothing)
 end
 
 """

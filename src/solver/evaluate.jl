@@ -266,9 +266,12 @@ end
     Body(D::Discretization) -> Body
 
 The continuum `D` discretizes, meshed as `D` says (`discretize`): `Body(mesh, D.continuum; spacing)`, the particles'
-spacing the zones' element sizes. What the stages solve.
+spacing the zones' element sizes (or the one given with a mesh); the body keeps `D` (`B.discretization`), whose time
+steps the stages take. What the stages solve.
 """
 function Body(D::Discretization)
     m = discretize(D)
-    return Body(m.mesh, D.continuum; spacing=m.spacing)
+    B = Body(m.mesh, D.continuum; spacing=m.spacing)
+    B.discretization = D
+    return B
 end

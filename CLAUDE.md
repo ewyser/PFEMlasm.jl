@@ -1022,26 +1022,24 @@ default 20°) stops near g = 6 m/s²: after a remesh, element 566 has `det J < 0
 `a15bfbc`, before the readability refactor. Without remeshing it runs (the report's worked example,
 `docs/report/pfem/example/block.jl`).
 
-**Open bug (found 2026-11-15, not fixed):** a step of a stage in time whose load vanishes cannot converge: the DR
-test is `‖r‖/‖fᵉˣᵗ‖ < tol` (`external_norm`, `displacement_setup`), and with no gravity and the groups' forces at a
-`LoadHistory` factor near zero, `‖fᵉˣᵗ‖` is near zero but not zero (so the held-displacement or absolute fallback does
-not apply), while the residual keeps the round-off of the body's internal forces (the pore pressure still balancing
-the skeleton). Seen with Verruijt's periodic load `q sin²(πt/t0)`: the step ending at `t = t0` hit the iteration cap.
-`hydro/periodic_load.jl` superposes a constant load instead. A fix needs a scale that does not vanish with the load,
-e.g. the internal forces of the step's start (as a dynamic step already adds its inertia's), which changes every
-step's test (digests); not done unsupervised.
+**Fixed (2026-11-15, `fix-dr-convergence-scale`): a consolidation step whose load vanishes did not converge.** The
+coupled solve's scale (`solve!(Δu, B, S, p::PorePressure)`) was the larger of `‖fᵉˣᵗ‖` and the residual at the
+starting iterate; with the load near zero (Verruijt's periodic load at `t = t0`) both vanish, the second shrinking with
+each Powell–Hestenes iteration (173 → 8 → 0.9 → 0.12 N), while `‖r_u‖` stalls at ~5e-9 N, the round-off of the forces
+in balance (the pore pressure's ~400 N on the skeleton). The scale now also takes the pore pressure's force on the
+skeleton (`pore_force_norm`); the step then converges in ~5,000 iterations like its neighbours. The 7 digests are
+unchanged; `test/testset/hydro.jl` removes Terzaghi's load in one step (without the fix: no convergence).
+`hydro/periodic_load.jl` still superposes its constant load (its recorded numbers). The mechanics alone (`relax.jl`)
+keeps `‖fᵉˣᵗ‖`: not seen failing there.
 
-**Open bug (found 2026-11-15, not fixed): a consolidation step loaded by held displacements alone does not converge.**
-`relax!` with a pore pressure (`solve!(Δu, B, S, p::PorePressure)`), the only load a `displacement` group's values put
-in `guess` (no gravity, no forces): at 1/1000 of Mandel's plate settlement or the full one, Δt from 1e-3 to 100 s, it
-runs to the iteration cap (300k) or diverges (NaN after 53 iterations); the same step without the fluid (`mixed`, no
-`fluid`) converges in 1,332 iterations, and the same body under a traction converges in ~10k. Probably the scales of
-the two fields (`nu` the residual at the guess, `np` from it). Found while setting up Mandel's problem driven by its
-rigid plate's settlement (`dump/mandel/`: the script, `mandel_dbg*.jl`); Mandel's references (series with the
-corrected coefficient, Talbot's inversion, the plate's strain) are in `test/validation/hydro/verruijt.jl`, checked.
-Mandel then needs either this fixed or a rigid-plate condition (the plate's nodes tied to one vertical displacement
-under a total force). Meanwhile held displacements follow a stage's `LoadHistory` (`held_increment`) in quasi-static
-stages of the mechanics only.
+**Fixed (2026-11-15, `fix-consolidation-held-displacements`): a consolidation step loaded by held displacements alone
+did not converge.** The same cause as the vanishing load's (above): with no force and no pore pressure at the start,
+the coupled solve's scale was the residual at the starting iterate, which vanishes after the first Powell–Hestenes
+iteration. With the pore pressure's force in the scale it converges (Mandel's undrained step, 8 × 4 T7: 1,447
+iterations, `pw = q/2` to 0.02 %). Held displacements now follow a stage's `LoadHistory` in quasi-static consolidation
+steps too (`held_increment`, as the mechanics'). Mandel's problem, driven by its plate's settlement, is
+`test/validation/hydro/mandel.jl` (20 × 10 T7: ≤ 0.89 % of p0 at c t/a² = 0.01–1, the centre's rise above p0
+reproduced); `test/testset/hydro.jl` checks its undrained step.
 
 ## Branches
 

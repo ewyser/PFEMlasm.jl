@@ -273,8 +273,8 @@ end
 # full load (`node_shift`) times the change of the groups' forces' factor (`load_factor`) over it, so that they follow
 # the stage's `load` (or its `ramp`) as the forces do; `nothing` when nothing moves. At once (no ramp, no load) the
 # factor does not change within the stage: a held displacement is then applied by a static stage (`load!`), as before.
-# Applied by a quasi-static stage of the mechanics (`MechanicsStep`) only: in a consolidation step, loaded by held
-# displacements alone, the coupled relaxation does not converge (found with Mandel's problem, `CLAUDE.md`).
+# Applied by the quasi-static stages (`MechanicsStep`, `ConsolidationStep`); a dynamic step's held components stay as
+# they start.
 function held_increment(B::Body{T2}, st::Stage, t, dt) where {T2}
     df = load_factor(st, T2(t + dt)) - load_factor(st, T2(t))
     iszero(df) && return nothing

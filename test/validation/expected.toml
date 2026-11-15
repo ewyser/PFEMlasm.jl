@@ -28,6 +28,13 @@ script = "hydro/periodic_load.jl"
 values.max_error = { max = 0.04 }        # max |pw − exact|/q from t = 0.01 t0, Δt = t0/200 (measured 3.1e-2)
 values.dt_order  = { value = 1.0, rtol = 0.15 }   # backward Euler: first order in Δt (1.11)
 
+[mandel]                                 # Verruijt §3.2, Mandel's problem driven by its plate's settlement, 20 × 10 T7
+script = "hydro/mandel.jl"
+values.T10    = { max = 0.006 }          # max |pw − series|/p0 at c t/a² = 0.1, the Mandel–Cryer peak (measured 3.1e-3)
+values.T100   = { max = 0.01 }           # at c t/a² = 1 (7.3e-3, the time step's: the same on 10 × 5)
+values.plate  = { max = 1.0e-6 }         # the plate's settlement against h ε_zz(t) (2.0e-8)
+values.talbot = { max = 1.0e-10 }        # the series against Talbot's inversion (5.6e-13)
+
 [periodic_heat]                          # a periodic surface temperature, 20 T6 (Verruijt §2.4 by the heat analogy)
 script = "thermal/no_flow/periodic_heat.jl"
 values.max_error = { max = 0.06 }        # max |T − exact| [K] of a 10 K swing, Δt = t0/200 (measured 0.047)

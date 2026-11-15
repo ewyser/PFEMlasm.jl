@@ -80,6 +80,11 @@
         pu = copy(pw)
         solve_stage!(Bt, (:u, :pw), "quasi-static"; t_end=0.2 * H^2 / cv, Δt=0.02 * H^2 / cv)
         @test maximum(abs.(pw .- series.(H .- z, 0.2 + 1e-4))) < 0.02q   # coarse in space and time; ~0.15% at 20 elements, ΔT = 0.002
+        pl = copy(pw)                                                 # the load removed in one undrained step: with no
+        solve_stage!(Bt, (:u, :pw), "quasi-static"; t_end=1e-4 * H^2 / cv, Δt=1e-4 * H^2 / cv, itmax=50_000,
+                     load=LoadHistory([0.0], [0.0]))                  # load, the pore pressure's force is the step's scale
+        low = z .≤ H / 2                                              # below the drained top's boundary layer, the
+        @test maximum(abs.(pw[low] .- (pl[low] .- q))) < 0.01q        # water gives the load back (B = 1)
         test_figure("terzaghi", "Terzaghi's consolidation (T7, 10 elements, ΔT = 0.02): undrained loading, the water takes " *
                                 "the load q; then at T = 0.2 against the series (within 2 % of q on this coarse mesh).") do
             fig = Figure(size=(560, 440))
@@ -87,10 +92,27 @@
             ax  = Axis(fig[1, 1]; xlabel="pw/q", ylabel="z [m]")
             lines!(ax, series.(H .- zz, 0.2 + 1e-4) ./ q, zz; color=:black, label="series, T = 0.2")
             scatter!(ax, pu ./ q, z; color=:dodgerblue, markersize=6, label="undrained")
-            scatter!(ax, pw ./ q, z; color=:orangered, markersize=6, label="PFEMlasm, T = 0.2")
+            scatter!(ax, pl ./ q, z; color=:orangered, markersize=6, label="PFEMlasm, T = 0.2")
             axislegend(ax; position=:lb)
             fig
         end
+    end
+
+    @testset "consolidation driven by a held displacement: Mandel's plate, undrained" begin
+        a, h, q, ν = 1.0, 0.5, 1.0e4, 0.1                           # test/validation/hydro/mandel.jl's quarter, coarse
+        Km, Gm = get_elastic_moduli(1.0e7, ν)
+        εu = -q / (4Gm)                                              # the plate's strain at t = 0⁺ (Verruijt 2015, §3.2)
+        Bm = body(TriMesh(rectangle_triangles((a, h), (8, 4))...; element=T7Element()),
+                  VonMises{Float64,2}(Gm, Km, 0.0, 1e12, 1e12), 2000.0; G=0.0, L=[a, h],
+                  sides=Dict("left" => "roller", "bottom" => "roller"),
+                  groups=[target("plate", at_z(h), "displacement"; uz=h * εu)],
+                  hydraulic=Hydraulic(; n=0.3, k=1.0e-5, Kw=Inf, sides=["right"]))
+        x   = getindex.(Bm.mesh.x[1:Bm.mesh.nv], 1)
+        top = findall(y -> y[2] ≈ h, Bm.mesh.x)
+        dt  = 1.0                                                    # 0.01 a²/c: drained near x = a only
+        solve_stage!(Bm, (:u, :pw), "quasi-static"; t_end=dt, Δt=dt, load=LoadHistory([0.0, dt], [0.0, 1.0]))
+        @test all(u -> isapprox(u[2], h * εu; rtol=1e-6), Bm.u[top])   # the plate followed its load
+        @test maximum(abs.(Bm.pw[x .≤ 0.4a] ./ (q / 2) .- 1)) < 0.005   # p0 = q/2 inside (Mandel's undrained value)
     end
 
     @testset "dynamic consolidation: Liu et al. (2024) §4.1 (hydro step 4)" begin

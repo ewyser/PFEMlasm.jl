@@ -1735,7 +1735,10 @@ Krylov method. This locality is what makes the method suited to GPUs and distrib
 \citep[§3.2]{sutcliffe2026}. The code runs on CPU threads; its element loops are where a GPU version would parallelise.
 
 \paragraph{Termination and robustness.} The iteration stops when $\|\vec r\|/s < 10^{-9}$, $s$ the step's scale: the
-external force, or, for a body loaded by held displacements only, the residual of the held values. It is also accepted at
+external force, or, for a body loaded by held displacements only, the residual of the held values; in a consolidation step
+the largest of the external force, the residual at the starting iterate and the pore pressure's force on the skeleton,
+the last of which does not vanish with the load (a periodic load at its zeros, a step driven by held displacements)
+\stated. It is also accepted at
 a round-off floor, when the largest relative residual has not improved by 10\,\% over 20,000 iterations and is below
 10 times the tolerance \stated. An iterate that inverts a quadrature point ($\det\Delta\vec F\le0$) is refused; a load step
 that inverts an element, does not converge within a cap (5 times the most iterations an accepted step took), or whose
@@ -2949,6 +2952,7 @@ Darcy diffusion, rigid column & Terzaghi's series, exact & --- & within $4.2\tim
 Terzaghi, 20 T7 & Terzaghi's series, exact & --- & isochrones within 0.96, 0.41, 0.08, 0.30, 0.20~\% of $q$ at $T$ = 0.01, 0.05, 0.2, 0.5, 1; settlement 0.28~\% & \ref{fig:darcy}\\
 Two layers, $k_1/k_2 = 100$, $1/100$ & \citet[§2.6]{verruijt2015}, series & --- & within 0.14, 0.10~\% of $q$ at $0.3\,t_{slow}$; 5.6, 11~\% at $0.003\,t_{slow}$ (the fronts on 0.1~m elements) & \ref{fig:twolayers}\\
 Periodic load & \citet[§2.4]{verruijt2015}, series & --- & within 3.1~\% of $q$ at $\Delta t = t_0/200$, first order in $\Delta t$ (1.11) & \ref{fig:periodicload}\\
+Mandel's problem, $\nu = 0.1$ & \citet[§3.2, Fig.~3.3]{verruijt2015}, series & centre $1.1262\,p_0$ at $ct/a^2 = 0.1$ & within 0.57, 0.31, 0.89, 0.73~\% of $p_0$ at $ct/a^2$ = 0.01, 0.1, 0.5, 1; centre $1.1259\,p_0$ & \ref{fig:mandel}\\
 Dynamic column & \citet[§4.1, Fig.~4]{liu2024}, code & base pressure peaks $\approx1.23$--1.25~kPa & peaks 1.27~kPa; $u_A(1~\text{s}) = -0.332$~mm; $\theta$ = 0.55 and $\Delta t$ = 1~ms within 0.4~\%; $\theta = \tfrac12$ unstable & \ref{fig:hydrodyn}\\
 Large-strain column & \citet{xie2004} as \citet[§4.1]{tang2025}, exact & final settlement 0.18118~m & 0.18239~m: within 0.67~\% at $\Delta T_v = 0.01$, 0.35~\% at $\Delta T_v/4$ (0.18181~m, first order); pore pressure within 5.6~\% of $p_0$ & \ref{fig:xieleo}\\
 Liakopoulos's drainage, unsaturated & \citet{lewis1998}; 1D reference, 400 cells & settlement 1.54~mm at 120~min & pore pressure within 29~Pa of 9.24~kPa, settlement within 1.1~\% & \ref{fig:liakopoulos}\\
@@ -2963,11 +2967,13 @@ The periodic surface temperature has no source of its own in the library: with $
 load $q\sin^2(\pi t/t_0)$ and $p_1 = q\sin^2(\pi t/t_0)$ its load-only part (his Eq.~2.138), $u = p_1 - p$ solves the
 heat equation with $u = p_1$ at the drained face, an insulated base and $u = 0$ at first, so
 $T - T_0 = \Delta T\,[\sin^2(\pi t/t_0) - p/q]$ \citep[§2.4, the analogy he draws]{verruijt2015}. The periodic load is
-run on a constant load $q/2$ (Terzaghi's series added): on its own the load vanishes at $t = t_0, 2t_0, \ldots$ and with
-it the scale of the step's convergence test, which the step then cannot meet (§\ref{sec:limits}). Mandel's problem is
-not yet run: driven by its plate's settlement, a consolidation step loaded by held displacements alone does not
-converge (§\ref{sec:limits}); its references are ready (Verruijt's Eq.~3.36 needs $4\eta$ for its printed $2\eta$ to
-give $p/p_0$, as the residues of his Eq.~3.32 and Talbot's inversion of it agree).
+run on a constant load $q/2$ (Terzaghi's series added), as it was when the step where the load vanishes did not yet
+converge; its numbers are that run's. Mandel's problem is driven by its plate's settlement, Verruijt's $\varepsilon_{zz}(t)$
+(by Talbot's inversion of its transform), as held displacements following the stage's load; the problem's solution
+under that settlement is Mandel's. Verruijt's Eq.~3.36 needs $4\eta$ for its printed $2\eta$ to give $p/p_0$, as the
+residues of his Eq.~3.32 and Talbot's inversion of it agree (to $6\times10^{-13}\,p_0$). The pressure at the centre
+first rises above $p_0$, the Mandel--Cryer effect; at the two later times the error is the same on $10\times5$
+elements, the time step's (50 a decade).
 
 \begin{figure}[!htbp]\centering
 \includegraphics[width=0.75\textwidth]{coombs_convergence}
@@ -2992,6 +2998,12 @@ series (lines) (\code{hydro/two_layers.jl}).}\label{fig:twolayers}
 \caption{A layer under a periodic load on a constant one \citep[§2.4]{verruijt2015}, $t_c = t_0$, 20 T7, $\Delta t =
 t_0/200$: profiles in the third period and the time series at the base and mid-height against Eq.~2.166 plus
 Terzaghi's series (lines) (\code{hydro/periodic_load.jl}).}\label{fig:periodicload}
+\end{figure}
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.75\textwidth]{validation/mandel}
+\caption{Mandel's problem \citep[§3.2]{verruijt2015}: the quarter $a\times h$ = 1~m $\times$ 0.5~m, $\nu = 0.1$,
+$20\times10$ T7, driven by the plate's settlement; the pore pressure at every vertex against Eq.~3.36 (lines) at
+$ct/a^2$ = 0.01, 0.1, 0.5, 1 (\code{hydro/mandel.jl}).}\label{fig:mandel}
 \end{figure}
 \begin{figure}[!htbp]\centering
 \includegraphics[width=\textwidth]{column_large_hypo_klambda2}
@@ -3030,12 +3042,6 @@ heat analogy (\code{thermal/no_flow/periodic_heat.jl}).}\label{fig:periodicheat}
   before the readability refactor too. Not yet investigated.
 \item Implicit dynamics is several times slower than explicit MPM on soft slopes, whose accurate time step is close to
   the explicit limit.
-\item A step whose load vanishes cannot converge: the relaxation's test is relative to $\lVert\vec f^{ext}\rVert$, near
-  zero then, while the residual keeps the round-off of the body's internal forces (Verruijt's periodic load at
-  $t = t_0$). A scale that does not vanish with the load, such as the internal forces at the step's start, is needed.
-\item A consolidation step loaded by held displacements alone (no gravity, no forces) does not converge, while the same
-  step without the fluid converges in about 1,300 iterations; so Mandel's problem, driven by its plate's settlement, is
-  not yet run.
 \end{itemize}
 
 %======================================================================================================================

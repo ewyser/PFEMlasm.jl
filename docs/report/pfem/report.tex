@@ -1049,7 +1049,7 @@ The algorithms differ in how they integrate the flow over the step and how they 
 \item \textbf{Closest-point projection (CPPM).} The backward Euler equations solved by Newton's method on the stress,
   the internal variables and $\Delta\gamma$: fully implicit, quadratically convergent locally, but needing the second
   derivatives of the potential. Its linearisation gives the \emph{consistent tangent}, which keeps a global Newton
-  iteration quadratic \citep{simotaylor1985}. Set out in detail in §\ref{sec:cpp}.
+  iteration quadratic \citep{simotaylor1985}.
 \item \textbf{Cutting plane (CPA).} \citet{ortiz1986}'s operator split relaxes the plastic flow at fixed total strain by
   a sequence of linearisations of the yield function at the current iterate, each a ``cut'' of the surface: only first
   derivatives, explicit in the flow direction, converging to the surface, and accurate (their iso-error maps) for
@@ -1088,114 +1088,6 @@ capped return is a closest-point projection solved by Newton's method with a lin
 surface smooth, so with no corner to treat. None computes a consistent tangent: the global solver, DR, does not use one
 (below). Each return is predicted from the step's start, the path-independent strategy of \citet{huang2009}.
 
-\subsection{The closest-point projection}\label{sec:cpp}
-
-\paragraph{As a convex minimisation.} For an associated flow and a convex yield function, the backward Euler return is
-the solution of an optimisation problem \citep[§1.4.3]{simo1998}. With the trial state $(\vec\sigma^{tr},\alpha_n)$ known,
-consider the complementary energy of the increment from it to a state $(\vec\sigma,\alpha)$,
-\begin{equation}
-\chi(\vec\sigma,\alpha) = \tfrac12(\vec\sigma^{tr} - \vec\sigma):\vec C^{-1}:(\vec\sigma^{tr} - \vec\sigma)
-+ \tfrac12(\alpha_n - \alpha)\,K\,(\alpha_n - \alpha),
-\end{equation}
-$\vec C$ the elastic moduli and $K > 0$ a hardening modulus \citep[Eq.~1.4.25]{simo1998}, and minimise it over the
-elastic domain $\{(\vec\sigma,\alpha): f(\vec\sigma,\alpha)\le0\}$ (their Eq.~1.4.27). Since $\chi$ is convex and the
-domain is convex and closed, the minimum exists and is unique. Its optimality conditions, with the Lagrangian
-$\mathcal L = \chi + \gamma f$ (Eq.~1.4.28), are $\partial\mathcal L/\partial\vec\sigma = \partial\mathcal L/\partial\alpha
-= 0$ and the Kuhn--Tucker conditions $\gamma\ge0$, $f\le0$, $\gamma f = 0$ (Eqs.~1.4.29): the first gives
-$\vec\sigma_{n+1} = \vec\sigma^{tr} - \gamma\,\vec C:\partial f/\partial\vec\sigma|_{n+1}$, the backward Euler flow rule,
-the plastic multiplier being the Lagrange multiplier of the yield constraint. Without hardening the return is the point
-of the elastic domain nearest the trial stress in the energy norm $\|\vec\sigma\|^2 = \vec\sigma:\vec C^{-1}:\vec\sigma$
-\citep[Eqs.~7.30--7.32]{desouza2008}, hence its name. A non-associated flow ($g\ne f$) loses the variational form: the
-same equations are still solved, but they no longer minimise a convex function, and existence and uniqueness are no
-longer guaranteed by it.
-
-\paragraph{Newton's method.} In perfect plasticity, with the total strain $\vec\varepsilon_{n+1}$ fixed during the
-return, the unknowns are the plastic strain and $\Delta\gamma$, and the residuals are the discrete flow rule and the yield
-condition \citep[Eq.~3.6.1]{simo1998},
-\begin{equation}
-\vec R = -\vec\varepsilon^p_{n+1} + \vec\varepsilon^p_n + \Delta\gamma\,\partial_{\vec\sigma}f_{n+1},\qquad f_{n+1} = f(\vec\sigma_{n+1}),
-\qquad \vec\sigma_{n+1} = \vec C:(\vec\varepsilon_{n+1} - \vec\varepsilon^p_{n+1}).
-\end{equation}
-Linearised at the iterate $k$, with the \emph{algorithmic moduli}
-\begin{equation}
-\vec\Xi = \left[\vec C^{-1} + \Delta\gamma\,\partial^2_{\vec\sigma\vec\sigma}f\right]^{-1}
-\end{equation}
-(the exact Hessian of the problem, their Eq.~3.6.2), the corrections are \citep[Eq.~3.6.3]{simo1998}
-\begin{equation}
-\delta\gamma = \frac{f^{(k)} - \vec R^{(k)}:\vec\Xi^{(k)}:\partial_{\vec\sigma}f^{(k)}}
-{\partial_{\vec\sigma}f^{(k)}:\vec\Xi^{(k)}:\partial_{\vec\sigma}f^{(k)}},\qquad
-\delta\vec\sigma = -\vec\Xi^{(k)}:\left(\vec R^{(k)} + \delta\gamma\,\partial_{\vec\sigma}f^{(k)}\right),
-\end{equation}
-$\delta\vec\varepsilon^p = -\vec C^{-1}:\delta\vec\sigma$, and $\Delta\gamma\mathrel{+}=\delta\gamma$, until $f$ and $\|\vec R\|$
-fall below their tolerances. Geometrically, each iterate is the closest point, in the metric of $\vec C$, of the
-linearised constraint to the previous iterate (their Fig.~3-10); normality holds at the converged state, so the flow
-direction is the one at the end of the step, which makes the method fully implicit. With hardening the unknowns gain
-the internal variables and $\vec\Xi$ becomes a block matrix with the second derivatives in the internal variables
-\citep[Box~3.5]{simo1998}; with a non-associated flow $\partial_{\vec\sigma}f$ is replaced by $\partial_{\vec\sigma}g$ in
-the flow rule and in $\vec\Xi$, while the yield condition keeps $f$ \citep[Box~7.1]{desouza2008}.
-
-\paragraph{In practice.} Newton converges quadratically near the solution, but the system is nonlinear and its radius
-of convergence can be small for strongly curved surfaces; \citet[Remark~7.3]{desouza2008} add a line search, better
-initial guesses or substepping, and check that the converged $\Delta\gamma$ is positive, a negative one being
-meaningless. The price, against the cutting plane, is the second derivatives of the potential, laborious for
-complicated models \citep[Remarks~3.6.1]{simo1998}; the robust updates above automate them or avoid them. When the
-yield function depends only on stress invariants and the elasticity is isotropic, the deviator keeps its direction and
-the system shrinks to two or three scalars in the meridian plane (pressure, deviator norm, $\Delta\gamma$): von Mises's
-radial return, with the closed form $\Delta\gamma = f^{tr}/(2G + H)$ for a linear hardening (\citealp[§7.3.4]{desouza2008}'s
-$\Phi^{tr}/(3G + H)$ in their $q = \sqrt{3J_2}$);
-Drucker--Prager's cone and apex in closed form; the capped cone of \citet{popov2025} by Newton on $(\tau_{II}, p,
-\Delta\lambda)$, which is a closest-point projection in the invariants with the line search above. At finite strain the
-same holds in the principal logarithmic stretches \citep{simo1993}.
-
-\paragraph{A global formulation in invariants \citep{popov2025}.} \citet[§3.6, Appendices A--B]{popov2025} write the
-whole update, elasticity, creep and plasticity, as one predictor--corrector in the two invariants $(\tau_{II}, p)$ of a
-smooth yield surface, a compact global account of the method for geomaterials:
-\begin{itemize}
-\item \emph{Predictor.} With the plastic multiplier zero, the visco-elastic deviatoric stress $\tau_{II}^{ve}$ solves one
-  scalar residual (their Eq.~37) by Newton's method, and the pressure is the trial pressure $p^*$. If the yield function
-  $F(\tau_{II}^{ve}, p^*)\le0$, the state is accepted.
-\item \emph{Corrector.} Otherwise one coupled system is solved for $\vec x = (\tau_{II}, p, \dot\lambda)$, its residual
-  the deviatoric constitutive equation, the volumetric one (the local continuity, $(p - p^*)/K\Delta t - \dot\lambda A_p =
-  0$) and the viscoplastic constraint $\langle F\rangle - \dot\lambda\,\eta^{vp} = 0$ (Perzyna; $\eta^{vp} = 0$ is the
-  rate-independent closest point) (their Eqs.~42, A7, A14, A17), with the flow constants $A_\tau$, $A_p$ of the potential.
-  The Jacobian is analytic (their Eq.~47), the initial guess the trial state with $\dot\lambda = 0$ (Eq.~46), and the
-  Newton step $\vec x_{k+1} = \vec x_k - \alpha\vec J_k^{-1}\vec r_k$ is shortened by back-tracking until
-  $\|\vec r_{k+1}\|\le\gamma\|\vec r_k\|$ (Armijo; $\gamma = 0.9$, $\alpha\ge\alpha_{min}$, Eqs.~44--45). The line search is
-  not optional: even on their smooth surface and potential, full Newton steps from a trial state far from the surface
-  can circle in closed loops and diverge, damped steps converge slowly, and the line search converges fast (their
-  Fig.~3).
-\item \emph{Tensor and history.} The deviatoric stress tensor is $\tau_{II}$ along the direction of the effective
-  deviatoric strain rate, the pressure $p$ (their Eqs.~48--49). The softening is applied between steps: $F$ is
-  evaluated with the step's start $\kappa_n$, and $\kappa$ updated once $\Delta\kappa = \dot\lambda A_\tau\Delta t$ has
-  converged (Eq.~50), a simplification they note can be lifted by coupling $\kappa$ into the system.
-\item \emph{Tangent.} The consistent tangent needs no separate derivation: the derivatives of $\vec x$ with respect to
-  the driving quantities $(\dot\varepsilon_{II}, p^*)$ are columns of $-\vec J^{-1}$ at the converged state (their
-  Eq.~B1), then chained to the stress tensor (Eqs.~B2--B3).
-\end{itemize}
-The code's capped return (\code{capped_return}) is this corrector with $\eta^{vp} = 0$ and no creep, its rows multiplied
-by $2G\Delta t$ and $K\Delta t$ into stress units, and its cohesion likewise held at the step's start; it computes no
-tangent.
-
-\paragraph{The consistent tangent.} With $\alpha_n$ fixed, the converged return defines the stress as a function of the
-total strain within the step, $\vec\sigma_{n+1} = \hat{\vec\sigma}(\alpha_n,\vec\varepsilon_{n+1})$, path-independent
-there, like a nonlinear elastic law \citep[Eqs.~7.108--7.109]{desouza2008}. Its derivative is the \emph{consistent
-tangent}, the one that keeps a global Newton iteration on equilibrium quadratic \citep{simotaylor1985}; differentiating the
-discrete flow rule gives, in perfect plasticity \citep[Eq.~3.6.10]{simo1998},
-\begin{equation}
-\frac{\dd\vec\sigma}{\dd\vec\varepsilon}\Big|_{n+1} = \vec\Xi_{n+1} - \vec N_{n+1}\otimes\vec N_{n+1},\qquad
-\vec N_{n+1} = \frac{\vec\Xi_{n+1}:\partial_{\vec\sigma}f_{n+1}}{\sqrt{\partial_{\vec\sigma}f_{n+1}:\vec\Xi_{n+1}:\partial_{\vec\sigma}f_{n+1}}},
-\end{equation}
-the continuum elastoplastic tangent with the elastic moduli replaced by the algorithmic ones $\vec\Xi$. For the von Mises
-return with linear hardening, in this report's norm ($f = \|\dev\vec\tau\| - c$, $\vec n$ the unit deviator of the trial
-stress), it is (the report's derivation, the result of \citealp[§7.4.2]{desouza2008} in their $q = \sqrt{3J_2}$)
-\begin{equation}
-\vec D = K\,\vec I\otimes\vec I + 2G\left(1 - \frac{2G\Delta\gamma}{\|\dev\vec\tau^{tr}\|}\right)\mathbb I_{dev}
-- 4G^2\left(\frac{1}{2G + H} - \frac{\Delta\gamma}{\|\dev\vec\tau^{tr}\|}\right)\vec n\otimes\vec n,
-\end{equation}
-which reduces to the continuum tangent at the onset of yield ($\Delta\gamma\to0$) and differs from it by the curvature
-of the surface over the step otherwise. The code computes none: DR needs only the residual
-(§\ref{sec:retmap-dr}).
-
 \subsection{The returns in the code}
 
 All three work on the stress split into pressure and deviator (Section~\ref{sec:kinematics}), the deviator returned
@@ -1225,7 +1117,7 @@ At finite strain each return acts on the Kirchhoff stress and the elastic logari
 returned stress, $\vec\varepsilon^e = -\frac{p}{3K}\vec I + \frac{1}{2G}\dev\vec\tau$ (\code{_elastic_strain}); with the
 hypoelastic law it acts on the Cauchy stress $\vec\tau/J$, the strain left as it was.
 
-\subsection{Inside the relaxation}\label{sec:retmap-dr}
+\subsection{Inside the relaxation}
 
 The return is called at every residual evaluation, so thousands of times per step, and always from the step's start
 state: $\bar\epsilon^p_n$ and $\vec\varepsilon^e_n$ of the last accepted step, the trial from the current iterate

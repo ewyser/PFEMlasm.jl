@@ -257,7 +257,7 @@ stated choice: with a steep freezing curve the apparent capacity changes by orde
 moves within the step). The convergence is measured against `heat_scale`: the step's residual at its start, at least
 the heat of 1 K over the free vertices (a stated choice: a step that changes little has a start residual near
 round-off, against which the tolerance may not be reachable: one daily step of the 60-month footing test stalled at
-2e-9 and ran to the iteration cap). A stage solving the temperature alone takes these (`run!`, `Stage((:T,), …)`, its
+2e-9 and ran to the iteration cap). A period evolving the temperature alone takes these (`run!`, `evolves = (:T,)`, its
 `heat` defaults).
 """
 function heat_step!(T::Vector{T2}, mesh::TriMesh{T2}, geo, th::ThermalPoints{T2}, dt::T2; tol, itmax, ncheck) where {T2}
@@ -273,7 +273,7 @@ end
 """
     HeatStep
 
-A time step of a stage solving the temperature alone, through the rigid body (`heat_step!`): its physics evaluated
+A time step of a period solving the temperature alone, through the rigid body (`heat_step!`): its physics evaluated
 once (`thermal_points`).
 
 # Fields
@@ -289,7 +289,7 @@ struct HeatStep{BD,TH,G,T2}
     tol    ::T2
     ncheck ::Int
 end
-function time_step(::Val{:heat}, B::Body{T2}, st::PeriodStage, o) where {T2}
+function time_step(::Val{:heat}, B::Body{T2}, st::PeriodRun, o) where {T2}
     return HeatStep(B, thermal_points(B.continuum, B), FiniteElements(B.mesh), T2(o.tol), Int(o.ncheck))
 end
 function advance!(k::HeatStep, t, dt, cap, admissible, λv)
@@ -389,7 +389,7 @@ end
 """
     Temperature(B, th, Δt)
 
-The temperature as an unknown of a thermo-mechanical step of the body `B` (a stage solving `(:u, :T)`, built by `relax!` from its `thermal`), relaxed with the
+The temperature as an unknown of a thermo-mechanical step of the body `B` (a period solving `(:u, :T)`, built by `relax!` from its `thermal`), relaxed with the
 displacement increment (`solve!(Δu, B, S, T)`) and accepted into `B.T` with it.
 
 # Fields

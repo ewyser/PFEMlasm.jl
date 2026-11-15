@@ -7,10 +7,10 @@ What the drawing window's Create page lists, without meshing (the Mesh page mesh
 mixed formulation on an element without a pressure (T3, T6), for a 3D layout, for nothing to mesh, for a group of nodes
 of an unknown kind and for a roller group picked by a click (one node: no direction; a box or lasso holding one node is
 found only once meshed, by `case_groups`); for no physics, for a period whose analysis the problem's physics cannot
-run yet (`get_stage_solvers`; an equilibrium of heat or flow alone: nothing evolves), a consolidation after another
-period, no period, not one stage per period, stages holding their periods' settings (the older format, `case_periods`),
+run yet (`get_period_drivers`; an equilibrium of heat or flow alone: nothing evolves), a consolidation after another
+period, no period, not one entry of steps per period, `run.stage` (an older format, `case_periods`),
 and the old keys `run.analysis`, `options.hydro` and `options.mechanics` (now `hydraulic`, `mechanical`); a warning
-for a period's or a stage's settings nothing reads; each zone's number of elements asked and its element size.
+for a period's or its steps' settings nothing reads; each zone's number of elements asked and its element size.
 """
 function check_case(case::Case)
     errors, warnings, info = String[], String[], String[]
@@ -31,11 +31,11 @@ function check_case(case::Case)
         err isa ArgumentError || rethrow()
         push!(errors, err.msg); Dict{String,Any}[]
     end
-    stages  = case_stages(case)
-    isempty(periods) || length(stages) == length(periods) ||
-        push!(errors, "$(length(periods)) period(s) and $(length(stages)) stage(s): one stage per period, in order (Workflow page)")
+    steps  = case_steps(case)
+    isempty(periods) || length(steps) == length(periods) ||
+        push!(errors, "$(length(periods)) period(s) and $(length(steps)) entries of steps: one per period, in order (Workflow page)")
     isempty(periods) && isempty(errors) && push!(errors, "no period: add one (Workflow page)")
-    solvers = get_stage_solvers()
+    solvers = get_period_drivers()
     for (k, p) ∈ enumerate(periods)
         analysis = period_option(case, p, "analysis")
         if analysis ∉ ("static", "quasi-static", "dynamic")
@@ -49,9 +49,9 @@ function check_case(case::Case)
         unknown = setdiff(keys(p), [f.key for f ∈ case_catalog().period])
         isempty(unknown) || push!(warnings, "period $k: $(join(sort(collect(unknown)), ", ")) not read")
     end
-    for (k, st) ∈ enumerate(stages)
-        unknown = setdiff(keys(st), [f.key for f ∈ case_catalog().stage])
-        isempty(unknown) || push!(warnings, "stage $k: $(join(sort(collect(unknown)), ", ")) not read")
+    for (k, st) ∈ enumerate(steps)
+        unknown = setdiff(keys(st), [f.key for f ∈ case_catalog().steps])
+        isempty(unknown) || push!(warnings, "period $k's steps: $(join(sort(collect(unknown)), ", ")) not read")
     end
     for g ∈ case.layout.groups                                # what case_groups refuses, as far as known without the mesh
         kind = group_kind(case, g)

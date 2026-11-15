@@ -173,14 +173,14 @@ until the projected continuity residual `max|Π(pₜ − π)/K| < tol_c` (`conti
 With `dynamic` (a `Dynamic`), one implicit time step (`residual!`), and `B.v` updated (Zhang et al. 2013, Eq 9).
 Without it, `B.v` is the step's own rate, `Δu/Δt` (`Δt`, a quasi-static step in time: backward Euler), or zero (no
 `Δt`, a load step: an equilibrium at rest); a stated choice, so that no velocity of an earlier dynamic step outlives
-the steps without inertia that follow it (it did until the audit of 2026-11-11, F5.1: a dynamic stage after a
-quasi-static one started from the velocities of the dynamic stage before).
+the steps without inertia that follow it (it did until the audit of 2026-11-11, F5.1: a dynamic period after a
+quasi-static one started from the velocities of the dynamic period before).
 `guess`, if given, is the iteration's starting `Δu` (only the start: the solution is the same to the tolerance).
 `admissible(Δu, geo)`, if given, may refuse the converged increment (`B` unchanged; the dynamic time step's size control).
 What is solved is the displacement, with the temperature `B.T` when its physics `thermal` is given (thermo-mechanics,
 a `ThermalPoints` or a `Physics`) or the pore pressure `B.pw` when `fluid` is (hydro-mechanics, a `HydraulicPoints` or
 a `Physics`), each relaxed with the displacement (`Temperature`, `PorePressure`; `solve!(Δu, B, S, x)`) and accepted
-with it, over the step's duration (`dynamic`'s, else `Δt`): the stage's unknowns decide which is given (`run!`). Both,
+with it, over the step's duration (`dynamic`'s, else `Δt`): the fields that evolve over the period decide which is given (`run!`). Both,
 or one without a duration, is an `ArgumentError`.
 `γ` defaults to `10 G_max`, a stated choice (Duretz et al. take 15 times the mean viscosity, §6.1.1, whose elastic
 counterpart would be `15⟨G⟩`). `iterations` sums the inner DR iterations; `outer` counts the Powell–Hestenes

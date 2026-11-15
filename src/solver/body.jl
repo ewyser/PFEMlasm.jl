@@ -39,11 +39,11 @@ load steps (updated Lagrangian: each step's configuration is the reference of th
 - `pw ::Vector{T2}`: the pore pressure [Pa] at each vertex (particle), positive in compression, linear in each element
   (saturated hydro-mechanics, a consolidation); zero for a dry body. The particles keep it through a remesh.
 - `T ::Vector{T2}`: the temperature [K] at each vertex (particle), linear in each element (`thermal.jl`); it changes
-  only in a stage solving it (`Stage((:u, :T), …)`, `Stage((:T,), …)`). The particles keep it through a remesh.
-- `continuum`: what the body discretizes (`Continuum`, `Body(D)`; the physics in force, a period may change it), which the stages read (the
+  only in a period it evolves over (`evolves = (:u, :T)`, `(:T,)`). The particles keep it through a remesh.
+- `continuum`: what the body discretizes (`Continuum`, `Body(D)`; the physics in force, a period may change it), which the periods read (the
   thermal and hydraulic parts, the gravity, the space); `nothing` for a body built from its model and density alone,
   which a `Problem` refuses.
-- `discretization`: the `Discretization` it was built from (`Body(D)`), whose time steps the stages take; `nothing`
+- `discretization`: the `Discretization` it was built from (`Body(D)`), whose time steps the periods take; `nothing`
   otherwise.
 - `solved ::Int`: how many periods of its continuum's time it has gone through (`solve!`; `extend!` adds periods).
 - `t ::Float64`: the time it has reached [s] (the periods solved' durations).
@@ -58,7 +58,7 @@ type, `ST` the strain's, `CM` the constitutive model's, `EL` the elastic law's, 
   through; `model` and `ρ₀` are one value, or one per quadrature point (`NQ × elements` matrices; data, no functions);
   `fixed` the domain's sides (`Sides`); `spacing` the particles' (one per vertex); `groups` a `(; member, held)`
   (`body_groups`; none: no group); the element is the mesh's (`TriMesh(…; element)`). A step can be taken on it
-  (`relax!`, `step!`: the unit tests'), not a stage.
+  (`relax!`, `step!`: the unit tests'), not a period.
 """
 mutable struct Body{T2,M,ST,CM,EL,FX}
     mesh  ::M

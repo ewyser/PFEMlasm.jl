@@ -5,7 +5,7 @@
 # (Verruijt's Fig 3.3), n = 0.3, k = 1e-5 m/s, q = 10 kPa; T7 elements.
 #
 # The plate is driven by its settlement: the top's vertical displacement held at h ε_zz(t), Mandel's (`mandel_strain`,
-# `verruijt.jl`), its horizontal one free, through a `displacement` group following the stage's `LoadHistory`. The
+# `verruijt.jl`), its horizontal one free, through a `displacement` group following the period's `LoadHistory`. The
 # problem's solution under that settlement is Mandel's (the same boundary values), so the pore pressure is compared
 # with Eq 3.36 at c t/a² = 0.01, 0.1, 0.5, 1 (the times of Fig 3.3) at every vertex (it does not depend on z).
 #
@@ -54,7 +54,7 @@ itop  = findall(abs.(z0 .- h) .< 1e-9)
 Tsnap = [0.01, 0.1, 0.5, 1.0]
 snaps = Dict{Float64,Tuple{Float64,Vector{Float64}}}()
 plate_err = 0.0
-solve!(Problem(B, fill(Stage((:u, :pw)), length(schedule)); after=(B, s) -> begin
+solve!(Problem(B; after=(B, s) -> begin
            s.step == 0 && return
            j  = B.solved + 1                                   # the period being solved, from B.t on
            T0 = starts[j]

@@ -31,7 +31,7 @@ else
     T  = [onedge(x) ? Te : inside(x) ? 268.15 : 278.15 for x ∈ m.x[1:m.nv]]
     F  = hcat(getindex.(m.x[1:m.nv], 1), getindex.(m.x[1:m.nv], 2), T)
     B.T .= T
-    solve!(Problem(B, [Stage((:T,))]; after=(B, s) -> s.step > 0 && any(abs.(s.t .- times[2:end]) .< Δt / 2) && (global F = hcat(F, B.T))))
+    solve!(Problem(B; after=(B, s) -> s.step > 0 && any(abs.(s.t .- times[2:end]) .< Δt / 2) && (global F = hcat(F, B.T))))
     writedlm(file, F, ',')
 end
 x, z = F[:, 1], F[:, 2]

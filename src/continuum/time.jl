@@ -38,10 +38,10 @@ function (h::LoadHistory)(t::Real)
 end
 
 """
-    Period(; duration=nothing, inertia=false, plastic=false, ramp=0.0, load=nothing, physics=nothing)
+    Period(; duration=nothing, inertia=false, plastic=false, ramp=0.0, load=nothing, physics=nothing, evolves=nothing)
 
-One period of the continuum's history: how long it lasts, what of the physics holds during it and what changes when it
-starts. Without a `duration` it is an **equilibrium**: no time passes, the body is brought to equilibrium under its
+One period of the continuum's history: how long it lasts, which fields evolve over it, what of the physics holds during
+it and what changes when it starts. Without a `duration` it is an **equilibrium**: no time passes, the body is brought to equilibrium under its
 load (gravity and the groups' forces and displacements, in full at its end), as a static analysis; with one, the
 continuum evolves over that time, with or without its `inertia` (dynamic, quasi-static). How finely it is followed (the
 time steps, the load steps) is the discretization's.
@@ -55,9 +55,13 @@ time steps, the load steps) is the discretization's.
 - `load ::Union{LoadHistory,Nothing}`: the groups' forces' factor over the period's time (`nothing`: as the gravity).
 - `physics ::Union{Physics,Nothing}`: the physics in force from this period on (a drained boundary opened, a zone's
   values changed; the mechanics neither added nor removed), or `nothing` (unchanged).
+- `evolves ::Union{Unknowns,Nothing}`: the fields that evolve over it, the others held (a modelling assumption: the
+  skeleton held still while heat diffuses), each needing its part in the physics in force; `nothing`: derived
+  (`period_fields`), every field the physics has a part for, the displacement alone in an equilibrium.
 
 # Throws
-- `ArgumentError`: a duration that is not positive; inertia, a ramp or a load history in an equilibrium.
+- `ArgumentError`: a duration that is not positive; inertia, a ramp or a load history in an equilibrium; a field
+  that is not one (`Unknowns`).
 
 # Examples
 ```julia
@@ -73,8 +77,10 @@ struct Period
     ramp     ::Float64
     load     ::Union{LoadHistory,Nothing}
     physics  ::Union{Physics,Nothing}
+    evolves  ::Union{Unknowns,Nothing}
 end
-function Period(; duration=nothing, inertia::Bool=false, plastic::Bool=false, ramp::Real=0.0, load=nothing, physics=nothing)
+function Period(; duration=nothing, inertia::Bool=false, plastic::Bool=false, ramp::Real=0.0, load=nothing, physics=nothing,
+                evolves=nothing)
     if duration === nothing
         inertia && throw(ArgumentError("Period: inertia in an equilibrium (no duration)"))
         (ramp > 0 || load !== nothing) && throw(ArgumentError("Period: a ramp or a load history in an equilibrium (no duration)"))
@@ -83,7 +89,24 @@ function Period(; duration=nothing, inertia::Bool=false, plastic::Bool=false, ra
     end
     load === nothing || load isa LoadHistory || throw(ArgumentError("Period: the load is a LoadHistory, not $(typeof(load))"))
     physics === nothing || physics isa Physics || throw(ArgumentError("Period: the physics is a Physics, not $(typeof(physics))"))
-    return Period(duration === nothing ? nothing : Float64(duration), inertia, plastic, Float64(ramp), load, physics)
+    fields = evolves === nothing || evolves isa Unknowns ? evolves : convert(Unknowns, Tuple(evolves))
+    return Period(duration === nothing ? nothing : Float64(duration), inertia, plastic, Float64(ramp), load, physics, fields)
+end
+
+"""
+    period_fields(p, P) -> Unknowns
+
+The fields that evolve over period `p` under the physics in force `P`: its `evolves` if given, else derived: in an
+equilibrium the displacement alone (no time passes, so nothing diffuses: the temperature and the pore pressure held),
+in time every field `P` has a part for (`Mechanics` the displacement, `Thermal` the temperature, `Hydraulic` the pore
+pressure).
+"""
+function period_fields(p::Period, P::Physics)
+    p.evolves === nothing || return p.evolves
+    p.duration === nothing && return Unknowns(:u)
+    names = [n for (n, part) ∈ ((:u, P.mechanics), (:T, P.thermal), (:pw, P.hydraulic)) if part !== nothing]
+    isempty(names) && throw(ArgumentError("a period with nothing to evolve: the physics has no part"))
+    return Unknowns(names...)
 end
 
 """

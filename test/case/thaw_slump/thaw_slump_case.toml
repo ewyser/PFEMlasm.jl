@@ -48,9 +48,9 @@ status = "on"
 [settings.run]
 G = 98.1
 
-    [[settings.run.stage]]
+    [[settings.run.steps]]
     lstps = 10
-    [[settings.run.stage]]
+    [[settings.run.steps]]
     dt = 0.05
 
 [settings.sides]

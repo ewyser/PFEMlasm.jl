@@ -64,7 +64,7 @@ end
 One implicit time step of length `Δt` under gravity `g` (`Dynamic`, `relax!`; `θ₁`, `θ₂` the θ-scheme's, the
 discretization's `TimeSteps`; `predict` and the step's options `solver`'s, its `step` defaults; the keywords, the
 step's physics and state, passed on to `relax!`): what a
-dynamic stage's steps call (`run!`); called directly, a unit of the tests. The state accepted,
+dynamic period's steps call (`run!`); called directly, a unit of the tests. The state accepted,
 the nodes moved by `Δu`, `B.v` updated; `B` unchanged if not accepted. With `predict`, the iteration starts from
 `Δu = vₙΔt` (the step at constant velocity) instead of 0: a starting iterate only, the solution is the same to the
 tolerance; it starts closer than 0 whenever the body moves (a stated choice; Newmark's predictor would add `Δt²aₙ/4`,
@@ -120,11 +120,11 @@ function time_left(t::T2, t_end, Δt) where {T2}
 end
 
 """
-    run!(B, stage; t0=0, after=nothing) -> NamedTuple
+    run!(B, r; t0=0, after=nothing) -> NamedTuple
 
-A period in time (`solve!` calls it for a `Period` with a duration), `stage` a `PeriodStage`: the body `B` advanced
+A period in time (`solve!` calls it for a `Period` with a duration), `period` a `PeriodRun`: the body `B` advanced
 over the period's duration `t_end` from the first step `Δt` of its `TimeSteps` (and within their bounds), with or
-without its inertia, the stage's solver's options (`Solver`) with the defaults of the kind of step its unknowns call
+without its inertia, the period's solver's options (`Solver`) with the defaults of the kind of step its unknowns call
 for (`time_kind`, `get_solver_defaults`). One time loop for every physics; each step, by the fields solved:
 - the displacement, with the temperature or not (`run`): one implicit time step with the inertia (`step!`, the
   θ-scheme's parameters the steps') or without it (`relax!` over `Δt`, quasi-static: a body heated or cooled, or loaded, slowly, its velocity the step's
@@ -172,9 +172,9 @@ iterations, kinetic energy [J/m], the largest node speed [m/s] (both zero when t
 displacement [m] of the vertex nearest each `monitor` point (one vector of `SVector{2}` per point, found at the start
 and again after a remesh).
 """
-function run!(B::Body{T2}, st::PeriodStage; t0::Real=0, after=nothing) where {T2}
+function run!(B::Body{T2}, st::PeriodRun; t0::Real=0, after=nothing) where {T2}
     kind = time_kind(st.unknowns)
-    o    = stage_options(st, kind)
+    o    = run_options(st, kind)
     t_end, Δt = run_span(o)
     adaptive, limit, stall, itmax = o.adaptive, o.limit, o.stall, o.itmax
     β      = something(o.β, limit === :strain ? 0.02 : 0.1)
@@ -184,7 +184,7 @@ function run!(B::Body{T2}, st::PeriodStage; t0::Real=0, after=nothing) where {T2
     moves  = :u ∈ st.unknowns
     limit ∈ (:displacement, :strain) || throw(ArgumentError("run!: limit is :displacement or :strain, not :$limit"))
     remesh_angle > 0 && kind !== :run &&
-        throw(ArgumentError("run!: remeshing a $(physics_name(st.unknowns.names)) stage: not yet"))
+        throw(ArgumentError("run!: remeshing a $(physics_name(st.unknowns.names)) period: not yet"))
     remesh_angle > 0 && !all(isfinite, B.spacing) &&
         throw(ArgumentError("run!: remeshing needs the particles' spacing (a body from case_body)"))
     stepper = time_step(Val(kind), B, st, o)
@@ -249,7 +249,7 @@ end
 """
     time_kind(unknowns) -> Symbol
 
-The kind of step a stage in time takes, by the fields it solves: `:run` (the displacement, with the temperature or
+The kind of step a period in time takes, by the fields it solves: `:run` (the displacement, with the temperature or
 not), `:consolidate` (with the pore pressure), `:heat`, `:darcy`, `:thermo_flow` (through the rigid body); the key of
 its defaults in `get_solver_defaults()` and of its step (`time_step`, `advance!`).
 """
@@ -260,7 +260,7 @@ function time_kind(U::Unknowns)
     n == (:T,) && return :heat
     n == (:pw,) && return :darcy
     n == (:T, :pw) && return :thermo_flow
-    throw(ArgumentError("run!: a stage of a $(physics_name(n)) problem: not yet"))
+    throw(ArgumentError("run!: a period of a $(physics_name(n)) problem: not yet"))
 end
 
 # the gravity's factor at the time `t` of a period (its `ramp`), and the groups' forces' (its `load`, else the gravity's)
@@ -304,37 +304,37 @@ period), `relax!` over `Δt` without it; the gravity ramped and the groups' forc
 
 # Fields
 - `body ::BD`: the body.
-- `stage ::ST`: its stage (a `PeriodStage`).
-- `tol ::TL`: the step's DR tolerance (the stage's `run` defaults: 1e-6).
+- `run ::ST`: its period run (a `PeriodRun`).
+- `tol ::TL`: the step's DR tolerance (the period's `run` defaults: 1e-6).
 - `inertia ::Bool`: the period dynamic.
 - `thermal ::Bool`: the temperature solved with the displacement.
-- `θ₁`, `θ₂`: the θ-scheme's parameters (the steps', `stage_options`).
+- `θ₁`, `θ₂`: the θ-scheme's parameters (the steps', `run_options`).
 
 `BD`, `ST`, `TL` are the fields' types.
 """
 struct MechanicsStep{BD,ST,TL}
     body    ::BD
-    stage   ::ST
+    run   ::ST
     tol     ::TL
     inertia ::Bool
     thermal ::Bool
     θ₁      ::Float64
     θ₂      ::Float64
 end
-function time_step(::Val{:run}, B::Body, st::PeriodStage, o)
+function time_step(::Val{:run}, B::Body, st::PeriodRun, o)
     return MechanicsStep(B, st, o.tol, st.period.inertia, :T ∈ st.unknowns, Float64(o.θ₁), Float64(o.θ₂))
 end
 
 """
     advance!(step, t, dt, cap, admissible, λv) -> (iterations, accepted, text)
 
-One step of a stage in time over `dt` from the stage's time `t` (`run!`'s loop): `cap` the iteration cap, `admissible`
+One step of a period in time over `dt` from the period's time `t` (`run!`'s loop): `cap` the iteration cap, `admissible`
 the step-size test (`run!`'s `ok_size`), `λv` the power iteration's start kept between steps; `text` what the progress
 bar shows. A method per kind of step (`MechanicsStep`, `ConsolidationStep`, `HeatStep`, `DarcyStep`,
 `ThermoFlowStep`).
 """
 function advance!(k::MechanicsStep{<:Body{T2}}, t, dt, cap, admissible, λv) where {T2}
-    B, st = k.body, k.stage
+    B, st = k.body, k.run
     C  = B.continuum
     P  = C.physics
     tn = t + dt

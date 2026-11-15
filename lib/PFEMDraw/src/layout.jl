@@ -120,12 +120,12 @@ several layouts whose zones have the same names, and one layout several sets of 
   in 3D `"front"` and `"back"` (y = 0 and y = Ly).
 - `options::Dict{String,Any}`: the options set, nested by the parts of their keys: `"solver.method"` is
   `options["solver"]["method"]`. Only the options ticked in the window are there.
-- `run::Dict{String,Any}`: the run settings, by key; with stages (PFEM), under `"stage"` a vector of each stage's
-  values by key (how each period is solved).
+- `run::Dict{String,Any}`: the run settings, by key; with the periods' steps (PFEM), under `"steps"` a vector of each
+  period's time discretization by key.
 - `groups::Dict{String,String}`: each group of nodes' kind (PFEM), by group name.
 - `group_values::Dict{String,Dict{String,Any}}`: each group's values (PFEM), by group name, then by key, as a zone's.
 - `time::Dict{String,Any}`: the model's time (PFEM): under `"period"` a vector of each period's values by key (what
-  happens over it), paired in order with the run's stages.
+  happens over it), paired in order with the run's steps.
 
 # Constructors
     Settings(; zones=Dict(), defaults=Dict(), sides=Dict(), options=Dict(), run=Dict(), groups=Dict(), group_values=Dict(),

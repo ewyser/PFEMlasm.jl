@@ -49,7 +49,7 @@ status = "on"
 [settings.run]
 G = 0.0
 
-    [[settings.run.stage]]
+    [[settings.run.steps]]
     dt = 200.0
 
 [[settings.time.period]]

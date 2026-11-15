@@ -42,13 +42,13 @@
         @test maximum(τ -> abs(τ.p), Bf.τ) < 1e-3
         # a rigid translation without gravity keeps its velocity
         Bt = body(TriMesh(xv, tri), vm, 1000.0; G=0.0); fill!(Bt.v, SVector(1.0, 0.5))
-        out = solve_stage!(Bt, (:u,), "dynamic"; t_end=0.3, Δt=0.1, adaptive=false)
+        out = solve_period!(Bt, (:u,), "dynamic"; t_end=0.3, Δt=0.1, adaptive=false)
         @test all(u -> isapprox(u, SVector(0.3, 0.15); rtol=1e-6), Bt.u) && out.t[end] ≈ 0.3
         @test out.kinetic[end] ≈ 0.5 * 2000.0 * 1.25 rtol = 1e-6
         # the strain limit does not limit a rigid motion, the displacement limit does
         nsteps = map((:strain, :displacement)) do limit           # 0.1 m per step, elements 0.5 m: β = 0.1 halves Δt
             Bl = body(TriMesh(xv, tri), vm, 1000.0; G=0.0); fill!(Bl.v, SVector(1.0, 0.0))
-            length(solve_stage!(Bl, (:u,), "dynamic"; t_end=0.3, Δt=0.1, limit).Δt)
+            length(solve_period!(Bl, (:u,), "dynamic"; t_end=0.3, Δt=0.1, limit).Δt)
         end
         @test nsteps == (3, 6)
         @test P.strain_increment(FiniteElements(Bt.mesh), Bt.mesh.e2n, fill(SVector(1.0, 2.0), length(Bt.mesh.x))) < 1e-12
@@ -73,11 +73,11 @@
         c   = block_case(; h=2.0, element="T3", plastic=false)
         c.settings.time["period"] = [Dict{String,Any}("analysis" => "static"),                   # its periods
                                      Dict{String,Any}("analysis" => "dynamic", "duration" => 0.3)]
-        c.settings.run["stage"] = [Dict{String,Any}("lstps" => 2), Dict{String,Any}("dt" => 0.05)]   # their steps
+        c.settings.run["steps"] = [Dict{String,Any}("lstps" => 2), Dict{String,Any}("dt" => 0.05)]   # their steps
         B   = case_body(c)
         f   = joinpath(mktempdir(), "rec", "frames.jld2")
         rec = record_frames(f; every=0.1, t_end=0.3)
-        solve!(Problem(B, [Stage((:u,)), Stage((:u,))]; after=rec))
+        solve!(Problem(B; after=rec))
         F = load_frames(f)
         @test [x.step for x ∈ F[1:3]] == [0, 1, 2] && F[3].g ≈ B.continuum.physics.G && isnan(F[3].t)  # the load steps
         @test [round(x.t; digits=6) for x ∈ F[4:end]] == [0.1, 0.2, 0.3]                     # every 0.1 s, the start once

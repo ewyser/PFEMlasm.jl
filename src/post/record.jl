@@ -17,7 +17,7 @@ it.
   was a field do not load.
 - `pw ::Vector{T2}`: the pore pressure [Pa] at the vertices (zero for a dry body). Frames recorded before it was a
   field do not load.
-- `step ::Int`: the step (0: the initial state of a stage).
+- `step ::Int`: the step (0: the initial state of a period).
 - `t ::T2`: the time reached [s] (a time step, `run!`), else NaN.
 - `g ::T2`: the gravity reached [m/s²] (a load step, `load!`), else NaN.
 
@@ -44,7 +44,7 @@ end
 """
     record_frames(file; every=0, t_end=Inf) -> Function
 
-What a `Problem`'s `after` (`Problem(B, stages; after)`) is to record the run into `file` (JLD2, written anew), one `Frame` per
+What a `Problem`'s `after` (`Problem(B; after)`) is to record the run into `file` (JLD2, written anew), one `Frame` per
 call: every load step, and of the time steps the first at or past each multiple of `every` seconds (0: every one) and
 the last (`t ≥ t_end`), so that a video's frames are about evenly spaced in time although the steps are not (they are
 not exactly: a frame's time is its step's, up to one step past the mark). A period in time's initial state, the same as
@@ -54,7 +54,7 @@ the equilibrium's last, is not recorded twice. Read it back with `load_frames`; 
 ```julia
 B   = case_body(slump_case())                      # its periods: an equilibrium, then 5 s dynamic
 rec = record_frames("run/frames.jld2"; every=0.1, t_end=5.0)
-solve!(Problem(B, [Stage((:u,)), Stage((:u,))]; after=rec))
+solve!(Problem(B; after=rec))
 ```
 """
 function record_frames(file::AbstractString; every::Real=0, t_end::Real=Inf)
@@ -64,9 +64,9 @@ function record_frames(file::AbstractString; every::Real=0, t_end::Real=Inf)
     next = Ref(0.0)
     function after(B, s)
         if haskey(s, :t)
-            if s.step == 0                                    # the stage's start: the next frame one interval on
+            if s.step == 0                                    # the period's start: the next frame one interval on
                 next[] = s.t + every
-                n[] > 0 && return nothing                     # the static stage's last frame already
+                n[] > 0 && return nothing                     # the static period's last frame already
             end
             last = s.t ≥ t_end - 1.0e-9 * max(abs(t_end), 1)
             if every > 0 && !last && s.step > 0

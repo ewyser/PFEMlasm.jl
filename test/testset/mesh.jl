@@ -41,7 +41,7 @@
             xv, tri = rectangle_triangles((1.0, 8.0), (1, 8))         # the column: σzz against −ρ₀g(H − Z)
             B  = body(TriMesh(xv, tri; element=el), vm, 1000.0; rollers(1.0)...)
             Z  = vec(getindex.(FiniteElements(B.mesh).xq, 2))
-            solve_stage!(B, (:u,), "static"; lstps=1)
+            solve_period!(B, (:u,), "static"; lstps=1)
             σ  = vec(quadrature_field(B, :σzz))
             ex = -1.0e4 .* (8.0 .- Z)
             @test norm(σ .- ex) / norm(ex) < (name === :T3 ? 0.06 : 2e-5)
@@ -67,7 +67,7 @@
     @testset "remesh" begin
         xv, tri = rectangle_triangles((2.0, 2.0), (4, 4))
         B  = body(TriMesh(xv, tri), vm, 1000.0; rollers(2.0)...)
-        solve_stage!(B, (:u,), "static"; lstps=1)
+        solve_period!(B, (:u,), "static"; lstps=1)
         m0 = body_mass(B)
         τ0 = copy(B.τ)
         remesh!(B; h=0.5, smooth=0.0)                                         # Delaunay may flip the diagonals
@@ -75,7 +75,7 @@
         @test size(B.mesh.e2n, 2) == 32 && B.mesh.nv == 25
         for el ∈ get_elements()                                               # every element: its own quadrature points
             Bk = body(TriMesh(xv, tri; element=el), vm, 1000.0; rollers(2.0)...)
-            solve_stage!(Bk, (:u,), "static"; lstps=1)
+            solve_period!(Bk, (:u,), "static"; lstps=1)
             mk = body_mass(Bk)
             remesh!(Bk; h=0.5, smooth=0.0)
             @test Bk.mesh.element === el && size(Bk.τ, 1) == length(P.quadrature_rule(el, Float64).ω)
@@ -144,7 +144,7 @@
         end
         steps = Int[]                                                  # a problem's `after`: the initial state, then each step
         Bs = body(TriMesh(xv, tri), VonMises{Float64,2}(Gr, Kr, 0.0, 1e12, 1e12), 1000.0; rollers(4.0)...)
-        solve_stage!(Bs, (:u,), "static"; lstps=2, after=(B, s) -> push!(steps, s.step))
+        solve_period!(Bs, (:u,), "static"; lstps=2, after=(B, s) -> push!(steps, s.step))
         @test steps == [0, 1, 2]
     end
     @testset "a discretization of a continuum, as data: Body(D) as a case builds it" begin

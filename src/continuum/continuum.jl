@@ -8,7 +8,7 @@ export Continuum
 What is modelled: the `Space` (the domain, its zones and groups, in the reference configuration) and its `Time` (the
 initial state, the periods it goes through) governed by the `Physics` (the laws by part and coupling, the gravity, the
 conditions; a period may change it). Agnostic of the numerics: a `Discretization` discretizes it in space and time, a
-body is built from that (`Body(D)`), stages solve it. The three are checked against each other when the continuum is
+body is built from that (`Body(D)`), a `Problem` solves it. The three are checked against each other when the continuum is
 made. `Time()` is no initial state and no history yet (`extend!` adds to it once a body is built).
 
 # Fields
@@ -19,7 +19,8 @@ made. `Time()` is no initial state and no history yet (`extend!` adds to it once
 # Throws
 - `ArgumentError`: a value by zone naming no zone of the space, or not one per zone; a condition on a group the space
   does not have; a held or loaded side the domain does not have (its size infinite there); an initial temperature or
-  pore pressure without the thermal or hydraulic physics; a period's physics adding or removing the mechanics.
+  pore pressure without the thermal or hydraulic physics; a period's physics adding or removing the mechanics; a
+  period evolving a field its physics has no part for.
 
 # Examples
 ```julia
@@ -49,11 +50,19 @@ function check_time(space::Space, time::Time, P::Physics)
         throw(ArgumentError("Continuum: an initial pore pressure, but the physics has no hydraulic part"))
     ini.T isa Function || ini.T === nothing || zone_values(ini.T, space.zones, "Initial T")
     ini.pw isa Function || ini.pw === nothing || zone_values(ini.pw, space.zones, "Initial pw")
+    Pk = P                                                   # the physics in force over each period
     for (k, p) ∈ enumerate(time.periods)
-        p.physics === nothing && continue
-        (p.physics.mechanics === nothing) == (P.mechanics === nothing) ||
-            throw(ArgumentError("Continuum: period $k's physics adds or removes the mechanics"))
-        check_continuum(space, p.physics)
+        if p.physics !== nothing
+            (p.physics.mechanics === nothing) == (P.mechanics === nothing) ||
+                throw(ArgumentError("Continuum: period $k's physics adds or removes the mechanics"))
+            check_continuum(space, p.physics)
+            Pk = p.physics
+        end
+        p.evolves === nothing && continue
+        parts = Dict(:u => Pk.mechanics, :T => Pk.thermal, :pw => Pk.hydraulic)
+        for n ∈ p.evolves.names
+            parts[n] === nothing && throw(ArgumentError("Continuum: period $k evolves $n, but its physics has no part for it"))
+        end
     end
     return nothing
 end

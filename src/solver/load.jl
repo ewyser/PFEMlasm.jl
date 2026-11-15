@@ -1,11 +1,11 @@
-# A static stage: the load applied in load steps (`load!`).
+# An equilibrium: the load applied in load steps (`load!`).
 
 """
-    load!(B, stage; after=nothing) -> Vector{Int}
+    load!(B, r; after=nothing) -> Vector{Int}
 
-An equilibrium period (`solve!` calls it for a `Period` without a duration), `stage` a `PeriodStage`: its load steps
+An equilibrium period (`solve!` calls it for a `Period` without a duration), `period` a `PeriodRun`: its load steps
 `lstps` the discretization's (`LoadSteps`), the options (`split`, `stall`, `itmax`, `diverge`, `soften`,
-`remesh_angle`, `α`, `smooth`, `verbose`, `progress`, and the step's) the stage's solver's (`Solver`, its `load`
+`remesh_angle`, `α`, `smooth`, `verbose`, `progress`, and the step's) the period's solver's (`Solver`, its `load`
 defaults in `get_solver_defaults`), the mixed formulation the discretization's; the gravity `G` the body's physics',
 plastic as the period says; the displacement solved, the temperature and the pore pressure read as they are.
 
@@ -41,9 +41,9 @@ once its residual exceeds `diverge` times its initial one (`solve!`; `Inf` turns
 step's residual stays below its start, a refused one's jumps to ~30 times it after ~3,000 iterations. Also a stated
 choice.
 """
-function load!(B::Body{T2}, st::PeriodStage; after=nothing) where {T2}
+function load!(B::Body{T2}, st::PeriodRun; after=nothing) where {T2}
     G, plastic, s = B.continuum.physics.G, st.period.plastic, st.solver
-    o = stage_options(st, :load)
+    o = run_options(st, :load)
     lstps, split, stall, itmax, diverge, soften = o.lstps, o.split, o.stall, o.itmax, o.diverge, o.soften
     remesh_angle, α, smooth, verbose, progress = o.remesh_angle, o.α, o.smooth, o.verbose, o.progress
     remesh_angle > 0 && !all(isfinite, B.spacing) &&

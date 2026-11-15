@@ -5,9 +5,9 @@ export show_progress
 """
     show_progress() -> Bool
 
-Whether the stages (`load!`, `run!`) draw a progress bar by default:
+Whether the periods (`load!`, `run!`) draw a progress bar by default:
 yes, unless the environment variable `PFEMLASM_PROGRESS` is `"0"` (the test suite sets it). A `Solver`'s `progress` option
-overrides it for its stage.
+overrides it for its period.
 """
 function show_progress()
     return get(ENV, "PFEMLASM_PROGRESS", "1") != "0"

@@ -50,8 +50,7 @@ after = (B, s) -> begin
         abs(T - Tj) < ΔTv / 2 + 1e-12 && !haskey(prof, j) && (prof[j] = B.pw[col] ./ q)
     end
 end
-stage = Stage((:u, :pw))
-t = @elapsed its = only(solve!(Problem(B, [stage]; after))).iterations
+t = @elapsed its = only(solve!(Problem(B; after))).iterations
 for (j, Tj) ∈ enumerate(Tvs)                                  # a profile time between two steps: take the nearest
     haskey(prof, j) || @warn "no profile at Tv = $Tj"
 end

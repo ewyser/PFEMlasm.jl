@@ -188,7 +188,7 @@ end
 What `Body(D)` builds through: a body of the mesh `mesh` made of the continuum `C`: each quadrature point's model and density from its zone, the
 elastic law, the nodes' fixity from the sides (`side_fixity`) and the group conditions (`body_groups`); `spacing`, the
 particles' (one per vertex, for the remesh). Without mechanics the body is rigid: no model (`nothing` at every point),
-no density, nothing held; a `Problem` then refuses a stage solving its displacement, and its temperature and pore
+no density, nothing held; a `Problem` then refuses a period solving its displacement, and its temperature and pore
 pressure are solved through it.
 """
 function continuum_body(mesh::TriMesh{T2}, C::Continuum; spacing=nothing) where {T2}
@@ -267,7 +267,7 @@ end
 
 The continuum `D` discretizes, meshed as `D` says (`discretize`): `continuum_body(mesh, D.continuum; spacing)`, the
 particles' spacing the zones' element sizes (or the one given with a mesh); the body keeps `D` (`B.discretization`), whose time
-steps the stages take. What the stages solve.
+steps the periods take. What the periods solve.
 """
 function Body(D::Discretization)
     m = discretize(D)

@@ -1,6 +1,6 @@
 # The report's worked example (§ "A worked example: the block in code"): Sutcliffe et al.'s §4.3 block (2026), an
 # 8 × 8 m von Mises block on a smooth base, written once as a case (`block_case`, solved by `run_case`) and once in code
-# with the objects `run_case` builds (Space, Physics, Time, Continuum, Discretization, Body, Stage, Problem, solve!). Both runs must give the
+# with the objects `run_case` builds (Space, Physics, Time, Continuum, Discretization, Body, Problem, solve!). Both runs must give the
 # same body; the figure is the plastic strain on the final mesh.
 # Usage, from the repository root: julia -t 4 --project=test/validation docs/report/pfem/example/block.jl
 using PFEMlasm, CairoMakie
@@ -16,7 +16,7 @@ C      = Continuum(space, T, P)                                              # w
 D      = Discretization(C; element=T7Element(), h=0.5, steps=[LoadSteps(10)])   # 2·64/h² elements, 10 load steps
 
 B      = Body(D)                                                             # the mesh, its state, its conditions
-t_code = @elapsed its = only(solve!(Problem(B, [Stage((:u,))])))            # the displacement solved
+t_code = @elapsed its = only(solve!(Problem(B)))            # the displacement solved
 
 # --- 2. as a case ----------------------------------------------------------------------------------------------------
 case = block_case(; h=0.5)

@@ -3,8 +3,8 @@ export Unknowns, get_unknown_fields
 """
     get_unknown_fields() -> NTuple{3,Symbol}
 
-The body's fields a step can solve for, in the order they are solved: `:u` the displacement (`B.u`, the mesh moving
-with it), `:T` the temperature (`B.T`), `:pw` the pore pressure (`B.pw`).
+The continuum's fields that can evolve, in the order they are solved: `:u` the displacement (the body's `B.u`, the mesh
+moving with it), `:T` the temperature (`B.T`), `:pw` the pore pressure (`B.pw`).
 """
 function get_unknown_fields()
     return (:u, :T, :pw)
@@ -13,15 +13,16 @@ end
 """
     Unknowns(names::Symbol...)
 
-Which of the body's fields a stage solves for (a `Stage`'s `unknowns`); the others are read as they are. Only fields of
-`get_unknown_fields()`, each once, at least one; kept in that order whatever the order given, so `Unknowns(:T, :u) ==
-Unknowns(:u, :T)`. A tuple of names given to a `Stage` is converted, so checked too.
+Which of the continuum's fields evolve over a period (a `Period`'s `evolves`, `period_fields`), the others held as they
+are; once discretized, the unknowns a step solves for. Only fields of `get_unknown_fields()`, each once, at least one;
+kept in that order whatever the order given, so `Unknowns(:T, :u) == Unknowns(:u, :T)`. A tuple of names given to a
+`Period` is converted, so checked too.
 
-Which combinations can be solved is the `Problem`'s to check (`get_stage_solvers`); the kind of step each takes,
+Which combinations can be solved is the `Problem`'s to check (`get_period_drivers`); the kind of step each takes,
 `time_kind`'s.
 
 # Fields
-- `names ::Tuple{Vararg{Symbol}}`: the fields solved for, in `get_unknown_fields()`'s order.
+- `names ::Tuple{Vararg{Symbol}}`: the fields, in `get_unknown_fields()`'s order.
 
 # Throws
 - `ArgumentError`: a name that is not a field of `get_unknown_fields()`, a name given twice, or no name.
@@ -30,7 +31,7 @@ Which combinations can be solved is the `Problem`'s to check (`get_stage_solvers
 ```julia
 U = Unknowns(:u, :T)               # thermo-mechanics
 :T ∈ U                             # true
-Stage((:u, :Temp), Solver(; analysis="static"))   # ArgumentError: Temp is not a field to solve for (u, T, pw)
+Period(; evolves=(:u, :Temp))      # ArgumentError: Temp is not a field to solve for (u, T, pw)
 ```
 """
 struct Unknowns

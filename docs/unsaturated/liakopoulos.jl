@@ -36,7 +36,7 @@ end
 C    = Continuum(space, Time(; periods=[Period(; duration=1.0)]), column("all"))
 B    = Body(Discretization(C, mesh; steps=[TimeSteps(1.0)]))
 nv   = B.mesh.nv
-solve!(Problem(B, [Stage((:u, :pw))]))
+solve!(Problem(B))
 t1   = B.t                                                     # the drainage's start: its time from there
 B.u .= Ref(zero(SVector{2,Float64}))
 X    = copy(B.mesh.x[1:nv])
@@ -56,7 +56,7 @@ starts = [0.0; first.(segs)[1:end-1]]                          # the segments as
 base   = column("base")                                         # then drained through its base only
 extend!(B, [Period(; duration=tend - t0, physics=k == 1 ? base : nothing) for (k, ((tend, _), t0)) ∈ enumerate(zip(segs, starts))];
         steps=[TimeSteps(Δt * scale) for (_, Δt) ∈ segs])
-wall = @elapsed r = solve!(Problem(B, [Stage((:u, :pw)) for _ ∈ segs]; after))
+wall = @elapsed r = solve!(Problem(B; after))
 its  = reduce(vcat, [x.iterations for x ∈ r])
 zp = [X[i][2] for i ∈ col]
 writedlm("liakopoulos_nz$(nz)_s$(scale)_prof.csv", hcat(zp, [prof[tp] for tp ∈ tprof]...), ',')

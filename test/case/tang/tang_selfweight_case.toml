@@ -27,7 +27,7 @@ status = "off"
 [settings.run]
 G = 9.81
 
-    [[settings.run.stage]]
+    [[settings.run.steps]]
     dt = 0.0025
 
 [settings.sides]

@@ -18,9 +18,9 @@ remesh = 0.0
 [settings.run]
 G = 9.81
 
-    [[settings.run.stage]]
+    [[settings.run.steps]]
     lstps = 10
-    [[settings.run.stage]]
+    [[settings.run.steps]]
     dt = 0.05
 
 [settings.sides]
@@ -32,7 +32,7 @@ top = "free"
 [[settings.time.period]]          # the slope cannot stand statically under full gravity (plastic): loaded elastic,
 analysis = "static"
 elastic = true
-[[settings.time.period]]          # then flowing: ElastoPlasm's plastic stage, tep = 5 s
+[[settings.time.period]]          # then flowing for ElastoPlasm's plastic time, tep = 5 s
 analysis = "dynamic"
 duration = 5.0
 

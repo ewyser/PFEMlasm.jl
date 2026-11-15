@@ -16,7 +16,7 @@ function block_case(; h::Real=0.5, element::AbstractString="T7", plastic::Bool=t
                           options=Dict("mesh" => Dict("element" => element),
                                        "material" => Dict("behaviour" => plastic ? "plastic" : "elastic")),
                           time=Dict("period" => [Dict{String,Any}("analysis" => "static")]),
-                          run=Dict("G" => 10.0, "stage" => [Dict{String,Any}("lstps" => 10)]))
+                          run=Dict("G" => 10.0, "steps" => [Dict{String,Any}("lstps" => 10)]))
     return Case(layout, settings)
 end
 
@@ -34,7 +34,7 @@ with ElastoPlasm's default cohesion `c0` and friction angles (`phi`, `phi_base` 
 (ElastoPlasm's default softens, `Hp = −30 kPa` to `cᵣ = 4 kPa`, regularised by its nonlocal plastic strain, which
 PFEMlasm does not have); `remesh` is the case's `mesh.remesh` [°]. Plastic, its time is two periods: the slope
 cannot stand under full gravity (a static analysis stalls near g ≈ 3.4 m/s², no equilibrium beyond), so an equilibrium
-loads it elastic (10 load steps), then a dynamic period lets it flow for `duration = 5` s, ElastoPlasm's plastic stage
+loads it elastic (10 load steps), then a dynamic period lets it flow for `duration = 5` s, ElastoPlasm's plastic period
 (`tep`), from `dt = 0.05` s (the plastic slump's, `dump/plastic/slump.jl`); elastic, one equilibrium.
 """
 function slump_case(; L=[64.1584, 16.0396], nel=[40, 10], ni::Integer=2, lz::Real=12.8, h::Real=1.0,
@@ -58,7 +58,7 @@ function slump_case(; L=[64.1584, 16.0396], nel=[40, 10], ni::Integer=2, lz::Rea
                           time=Dict("period" => plastic ? [Dict{String,Any}("analysis" => "static", "elastic" => true),
                                                            Dict{String,Any}("analysis" => "dynamic", "duration" => 5.0)] :
                                                           [Dict{String,Any}("analysis" => "static")]),
-                          run=Dict("G" => 9.81, "stage" => plastic ? [Dict{String,Any}("lstps" => 10), Dict{String,Any}("dt" => 0.05)] :
+                          run=Dict("G" => 9.81, "steps" => plastic ? [Dict{String,Any}("lstps" => 10), Dict{String,Any}("dt" => 0.05)] :
                                                                      [Dict{String,Any}("lstps" => 10)]))
     return Case(layout, settings)
 end

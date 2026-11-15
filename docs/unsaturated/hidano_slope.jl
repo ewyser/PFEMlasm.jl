@@ -36,7 +36,7 @@ case = Case(layout, settings)
 Pc   = PFEMlasm.case_continuum(case)                   # the sand's mechanics, by zone; its water described below
 
 # the water, described as data: the inflow face held at the tank's head (its surface rising to 0.62 m over 120 s: a
-# `head` group, scaled by the stage's load), the free surface a seepage face (held at zero where saturated); the other
+# `head` group, scaled by the period's load), the free surface a seepage face (held at zero where saturated); the other
 # sides impermeable. A later group wins: the inflow over the seepage face.
 water(groups; deforming=true) = Physics(; G=g, mechanics=Pc.physics.mechanics,
                                         hydraulic=Hydraulic(; n=n0, deforming, k, Kw, ρw, retention=ret, groups))
@@ -59,7 +59,7 @@ if isfile(init)
 else
     held = water([GroupCondition("all", "pressure"; p=p0)]; deforming=false)
     extend!(B, [Period(; duration=4.0, ramp=2.0, plastic=true, physics=held)]; steps=[TimeSteps(1.0)])
-    w = @elapsed its0 = only(solve!(Problem(B, [Stage((:u, :pw))]))).iterations
+    w = @elapsed its0 = only(solve!(Problem(B))).iterations
     println("initial state: DR its $its0, $(round(w, digits=1)) s, max |u| $(round(1e3 * maximum(norm, B.u), sigdigits=3)) mm, ",
             "max ϵp $(round(maximum(B.ϵp), sigdigits=3))")
     serialize(init, state(B))
@@ -85,13 +85,13 @@ function after(B, s)                                          # each step: a lin
     (mod(round(Int, t), 60) == 0 || t ≥ t_end - 1e-9) && push!(snaps, snap(B, t))
     mod(round(Int, t), 300) == 0 && (serialize("hidano_$(tag)_t$(round(Int, t)).jls", state(B)); serialize("hidano_$(tag).jls", snaps))
 end
-rise  = LoadHistory([0.0, 120.0] .- t0, [0.0, 1.0])          # the tank's head over the stage's time (from t0)
+rise  = LoadHistory([0.0, 120.0] .- t0, [0.0, 1.0])          # the tank's head over the period's time (from t0)
 extend!(B, [Period(; duration=t_end - t0, inertia=dyn, plastic=true, load=rise, physics=water([surface, inflow]))];
         steps=[TimeSteps(Δt)])
-stage = Stage((:u, :pw), Solver(; itmax, outer_max=(itmax < 1000000 ? 2 : 200)))
+solver = Solver(; itmax, outer_max=(itmax < 1000000 ? 2 : 200))
 tb    = B.t                                                   # the body's time so far (the initial state's, if solved)
 try
-    solve!(Problem(B, [stage]; after=(B, s) -> after(B, merge(s, (; t=t0 + (s.t - tb))))))
+    solve!(Problem(B, solver; after=(B, s) -> after(B, merge(s, (; t=t0 + (s.t - tb))))))
 catch err
     println("stopped: ", sprint(showerror, err))
 end

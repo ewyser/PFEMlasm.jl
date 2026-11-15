@@ -3,13 +3,14 @@ export Solver, get_solver_defaults
 """
     Solver(; options...)
 
-How a stage is solved: the iterative method's options, the dynamic relaxation's, the mixed formulation's penalty and
+How a period is solved: the iterative method's options, the dynamic relaxation's, the mixed formulation's penalty and
 outer iterations, a step's predictor, the step-size control, the load steps' splitting and the remeshing. Plain values;
-a field not given is `nothing`, which is read as the default of the kind of step the stage takes
-(`get_solver_defaults`), so one `Solver` serves any stage. An option a kind of step does not use is ignored by it. What
+a field not given is `nothing`, which is read as the default of the kind of step the period takes
+(`get_solver_defaults`), so one `Solver` serves any period. An option a kind of step does not use is ignored by it. What
 a period is (its duration, inertia, plasticity, load) is the continuum's (`Period`), its time or load steps, the
-θ-scheme and the mixed formulation the discretization's (`TimeSteps`, `LoadSteps`, `Discretization`). A `Stage` holds
-one (`Stage(unknowns, solver)`), and `solve!(Problem(body, stages))` runs it: there is no other way to pass these
+θ-scheme and the mixed formulation the discretization's (`TimeSteps`, `LoadSteps`, `Discretization`), the fields that
+evolve the period's (`evolves`). A `Problem` takes one per period, or one for all (`Problem(body, solver)`), and
+`solve!` runs it: there is no other way to pass these
 options.
 
 # Fields
@@ -45,7 +46,7 @@ What is reported:
 ```julia
 s = Solver(; tol=1.0e-8, remesh_angle=20.0)
 s = with(s; split=10)                       # a copy, `split` changed
-solve!(Problem(B, [Stage((:u,), s)]))
+solve!(Problem(B, s))
 ```
 
 See also `get_solver_defaults`, `solver_options`.
@@ -99,7 +100,7 @@ end
     get_solver_defaults() -> NamedTuple
 
 The defaults of the `Solver`'s options by the kind of step they are read for: `relax` (a step: `relax!` and the
-`solve!` it calls), `step` (a dynamic step), `load` (`load!`, an equilibrium), then the kinds of a stage in time
+`solve!` it calls), `step` (a dynamic step), `load` (`load!`, an equilibrium), then the kinds of a period in time
 (`run!`, by the fields it solves, `time_kind`): `run` (the displacement, with the temperature or not), `consolidate`
 (with the pore pressure), `heat` (the temperature alone), `darcy` (the pore pressure alone), `thermo_flow` (the
 temperature and the pore pressure). They differ where the physics does (stated where each is): a step in time of the
@@ -142,7 +143,7 @@ function solver_options(s::Solver, driver::Symbol)
     return merge(o, (; progress=something(o.progress, show_progress())))
 end
 
-# a stage in time: its period's duration and its first step (`stage_options`)
+# a period in time: its period's duration and its first step (`run_options`)
 function run_span(o)
     return o.t_end, o.Δt
 end

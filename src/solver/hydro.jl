@@ -119,8 +119,8 @@ One step of transient Darcy flow through the rigid porous body `mesh` with fluid
 pressure `pw` [Pa] at its vertices advanced by `dt` by backward Euler (`darcy_residual!`) solved by DR (`dyrel!`) with
 the operator's Jacobi diagonal and a Gershgorin bound on its spectrum (exact enough: the operator is linear and does
 not change within a step), the drained vertices held at `d.held` (zero by default; set by the caller, `DarcyStep`);
-the convergence measured against the step's residual at its start. A stage solving the pore pressure alone takes these
-(`run!`, `Stage((:pw,), …)`, its `darcy` defaults; the body force `g` the physics' gravity).
+the convergence measured against the step's residual at its start. A period solving the pore pressure alone takes these
+(`run!`, `evolves = (:pw,)`, its `darcy` defaults; the body force `g` the physics' gravity).
 """
 function darcy_step!(pw::Vector{T2}, mesh::TriMesh{T2}, geo, d::HydraulicPoints{T2}, dt::T2, g::SVector{2,T2};
                      tol, itmax) where {T2}
@@ -136,11 +136,11 @@ end
 """
     DarcyStep
 
-A time step of a stage solving the pore pressure alone, through the rigid body (`darcy_step!`): its physics evaluated
+A time step of a period solving the pore pressure alone, through the rigid body (`darcy_step!`): its physics evaluated
 once, or at each step when its held values change in time (`water_varies`), the drained vertices held.
 
 # Fields
-- `body ::BD`, `stage ::ST`: the body and its stage.
+- `body ::BD`, `run ::ST`: the body and its period run (a `PeriodRun`).
 - `d ::D`: the hydraulic part evaluated on the body (`hydraulic_points`), replaced when it varies.
 - `geo ::G`: the rigid mesh's geometry.
 - `g ::SVector{2,T2}`: the body force, the physics' gravity.
@@ -148,13 +148,13 @@ once, or at each step when its held values change in time (`water_varies`), the 
 """
 mutable struct DarcyStep{BD,ST,D,G,T2}
     body  ::BD
-    stage ::ST
+    run ::ST
     d     ::D
     geo   ::G
     g     ::SVector{2,T2}
     tol   ::T2
 end
-function time_step(::Val{:darcy}, B::Body{T2}, st::PeriodStage, o) where {T2}
+function time_step(::Val{:darcy}, B::Body{T2}, st::PeriodRun, o) where {T2}
     C = B.continuum
     P = C.physics
     d = hydraulic_points(C, B)
@@ -162,7 +162,7 @@ function time_step(::Val{:darcy}, B::Body{T2}, st::PeriodStage, o) where {T2}
     return DarcyStep(B, st, d, FiniteElements(B.mesh), SVector{2,T2}(0, -P.G), T2(o.tol))
 end
 function advance!(k::DarcyStep{<:Body{T2}}, t, dt, cap, admissible, λv) where {T2}
-    B, st = k.body, k.stage
+    B, st = k.body, k.run
     if water_varies(B.continuum.physics, st.period)                           # its held values at the step's end
         k.d = hydraulic_points(B.continuum, B; f=water_factor(st.period, t + dt))
         hold!(B.pw, k.d.drained, k.d.held)
@@ -268,7 +268,7 @@ end
 """
     PorePressure(B, geo, d, Δt)
 
-The pore pressure as an unknown of a consolidation step of the body `B` (a stage solving `(:u, :pw)`, built by `relax!` from its `fluid`), relaxed with the
+The pore pressure as an unknown of a consolidation step of the body `B` (a period solving `(:u, :pw)`, built by `relax!` from its `fluid`), relaxed with the
 displacement increment (`solve!(Δu, B, S, p)`) and accepted into `B.pw` with it.
 
 # Fields
@@ -364,8 +364,8 @@ end
 """
     ConsolidationStep
 
-A time step of a stage solving the displacement and the pore pressure (`run!`, `Stage((:u, :pw), …)`; the options `θ₁`, `θ₂`
-0.6, `γ`, `tol`, `tol_c`, `outer_max`, `itmax` the stage's solver's, its `consolidate` defaults in
+A time step of a period evolving the displacement and the pore pressure (`run!`, `evolves = (:u, :pw)`; the options `θ₁`, `θ₂`
+0.6, `γ`, `tol`, `tol_c`, `outer_max`, `itmax` the period's solver's, its `consolidate` defaults in
 `get_solver_defaults`): the consolidation of the saturated body `B` (a mixed element, `T7Element` or
 `T7StraightElement`) with its physics' hydraulic part, evaluated on it at each step (`hydraulic_points`: the porosity
 follows the volume change), its pore pressure `B.pw` [Pa] on the vertices, each step by backward Euler. Three fields, as Duretz et al. (2026, §7.2): the displacement, the total pressure (the mixed
@@ -376,7 +376,7 @@ the skeleton's volume change written through its volumetric law at the augmented
 that both see the same pressure), then the total pressure updated, until the element continuity residual
 `max|Π(pₜ − π)/K| < tol_c`. The load: the physics' gravity `G` and the groups' forces
 (`node_force`, at the period's start), ramped linearly over the period's `ramp` seconds (0: in the first step,
-Terzaghi's step load), then held; the forces scaled instead by the stage's `load` if it has one (a `LoadHistory`: a
+Terzaghi's step load), then held; the forces scaled instead by the period's `load` if it has one (a `LoadHistory`: a
 cyclic load), gravity still ramped (Tang et al.'s cyclic test: gravity over 0.1 s, then the cyclic load). Dynamic
 (the period's inertia), the mixture's
 inertia (u–p: the fluid's relative acceleration neglected, Zienkiewicz's low-frequency form): each step is one of the
@@ -395,28 +395,28 @@ one, so the fluid's volume change `−[(P − Pₙ) − (pf − pfₙ)]/K` inclu
 iterations summed over its Powell–Hestenes iterations.
 
 # Fields
-- `body ::BD`, `stage ::ST`: the body and its stage.
+- `body ::BD`, `run ::ST`: the body and its period run (a `PeriodRun`).
 - `dynamic ::Bool`: with the mixture's inertia (the period's `inertia`).
 - `θ₁`, `θ₂`, `γ`, `tol`, `tol_c`, `outer_max`: the options read (`γ` `nothing`: `hydro_penalty`).
-- `F ::Vector{SVector{2,T2}}`: the groups' forces at full value, at the stage's start (`node_force`).
+- `F ::Vector{SVector{2,T2}}`: the groups' forces at full value, at the period's start (`node_force`).
 
 `BD`, `ST`, `O` (the options' NamedTuple) and `T2` are the types.
 """
 struct ConsolidationStep{BD,ST,O,T2}
     body    ::BD
-    stage   ::ST
+    run   ::ST
     dynamic ::Bool
     o       ::O
     F       ::Vector{SVector{2,T2}}
 end
-function time_step(::Val{:consolidate}, B::Body{T2}, st::PeriodStage, o) where {T2}
+function time_step(::Val{:consolidate}, B::Body{T2}, st::PeriodRun, o) where {T2}
     has_pressure(B.mesh.element) ||
         throw(ArgumentError("run!: a consolidation's total pressure needs a mixed element (T7Element, T7StraightElement), not $(B.mesh.element)"))
     o = (; o.θ₁, o.θ₂, o.γ, o.tol, o.tol_c, o.outer_max)
     return ConsolidationStep(B, st, st.period.inertia, o, node_force(B))
 end
 function advance!(k::ConsolidationStep{<:Body{T2}}, t, dt, cap, admissible, λv) where {T2}
-    B, st, dynamic, F = k.body, k.stage, k.dynamic, k.F
+    B, st, dynamic, F = k.body, k.run, k.dynamic, k.F
     C = B.continuum
     P = C.physics
     θ₁, θ₂, γ, tol, tol_c, outer_max = k.o.θ₁, k.o.θ₂, k.o.γ, k.o.tol, k.o.tol_c, k.o.outer_max

@@ -41,7 +41,7 @@ sizing = "elements"
 [settings.run]
 G = 0.0
 
-    [[settings.run.stage]]
+    [[settings.run.steps]]
     lstps = 50
 
 [settings.sides]

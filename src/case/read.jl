@@ -240,7 +240,7 @@ function case_temperature(case::Case, B)
 end
 
 # the quadrature points' initial positions: the element's shape functions on its nodes' initial positions
-function initial_points(B, geo::Geometry{T2,NN,NQ}, X) where {T2,NN,NQ}
+function initial_points(B, geo::FiniteElements{T2,NN,NQ}, X) where {T2,NN,NQ}
     e2n = B.mesh.e2n
     return [sum(geo.N[q][a] * X[e2n[a, e]] for a ∈ 1:NN) for q ∈ 1:NQ, e ∈ axes(e2n, 2)]
 end

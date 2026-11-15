@@ -9,7 +9,7 @@ const P = PFEMlasm
 xv, tri = rectangle_triangles((2.0, 1.0), (2, 1))
 for el ∈ (T3Element(), T6Element(), T7Element())
     m   = TriMesh(xv, tri; element=el)
-    geo = Geometry(m)
+    geo = FiniteElements(m)
     NN  = size(m.e2n, 1)
     W   = p1_weights(Val(NN), Float64)
     ip  = P.quadrature_rule(el, Float64)

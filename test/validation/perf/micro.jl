@@ -15,9 +15,9 @@ case = perf_case("slump"); c0 = perf_case("slump"; coarsen=10.0); run_case(c0)
 B, res = run_case(case)
 ne = size(B.mesh.e2n, 2); println("ne=$ne nv=$(B.mesh.nv) element=$(B.mesh.element)")
 g = SVector(0.0, -9.81)
-t_geo = tmin(() -> Geometry(B.mesh)); println("Geometry(mesh)              : $(round(1e6t_geo,digits=1)) us")
-geo = Geometry(B.mesh)
-a_geo = @allocated Geometry(B.mesh); println("Geometry alloc               : $a_geo bytes")
+t_geo = tmin(() -> FiniteElements(B.mesh)); println("FiniteElements(mesh)              : $(round(1e6t_geo,digits=1)) us")
+geo = FiniteElements(B.mesh)
+a_geo = @allocated FiniteElements(B.mesh); println("FiniteElements alloc               : $a_geo bytes")
 t_step = tmin(() -> PF.Step(B; g, plastic=true, geo)); println("Step(B)                      : $(round(1e6t_step,digits=1)) us")
 S  = PF.Step(B; g, plastic=true, geo)
 Δu = [SVector(1e-4*sin(i), -1e-4*cos(i)) .* SVector(!B.fixed[i][1], !B.fixed[i][2]) for i in 1:length(B.mesh.x)]
@@ -115,7 +115,7 @@ for nm in ("th2_case2", "thaw_slump", "tang_selfweight")
         if P.hydraulic !== nothing
             hp = tmin(() -> PF.hydraulic_points(P, Bt), 10); println("hydraulic_points(P,B): $(round(1e3hp,digits=3)) ms ($(round(1e6hp/ne_t,digits=2)) us/element)")
         end
-        tg = tmin(() -> Geometry(Bt.mesh), 10); println("Geometry: $(round(1e3tg,digits=3)) ms")
+        tg = tmin(() -> FiniteElements(Bt.mesh), 10); println("FiniteElements: $(round(1e3tg,digits=3)) ms")
     catch e
         println("failed: ", first(sprint(showerror, e), 200))
     end

@@ -16,7 +16,7 @@ h, Δt, t_end = case_option(case, "mesh.h"), stage_option(case, st, "dt"), stage
 B    = case_body(case)
 m    = B.mesh
 th   = thermal_points(case_physics(case), B)
-geo  = Geometry(m)
+geo  = FiniteElements(m)
 xs   = collect(range(0, 3, 301))
 loc  = locate(m, [SVector(x, 0.5) for x ∈ xs])
 marks = 100 .* (k == 3 ? [10, 60, 120, 180, 240, 300, 360, 420, 480, 540, 600] :

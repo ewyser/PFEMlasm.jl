@@ -18,7 +18,7 @@ m   = B.mesh                                                  # 268.15 K in the 
 th  = thermal_points(case_physics(case), B)                                   # heat content (`case_temperature`, a stated choice: with its
 T   = copy(B.T)                                               # edge at 268.15 K the elements around it froze too, delaying
                                                               # the thaw by 15–30 %; at 273.15 K it came 14–25 % early)
-geo = Geometry(m)
+geo = FiniteElements(m)
 W   = p1_weights(Val(3), Float64)
 function water(T)                                             # ∫ n S_l dΩ [m³ per m], lumped as the solver holds it
     return sum((W * geo.N[q])[a] * th.n[q, e] * liquid_saturation(th.sfcc, T[m.e2n[a, e]]) * geo.dΩ[q, e]

@@ -4,7 +4,7 @@ const PF = PFEMlasm
 tmin(f, n) = (f(); minimum(@elapsed(f()) for _ in 1:n))
 function bench(cs)
     case = perf_case("slump"; coarsen=cs); B = case_body(case)
-    geo = Geometry(B.mesh); ne = size(B.mesh.e2n, 2)
+    geo = FiniteElements(B.mesh); ne = size(B.mesh.e2n, 2)
     g = SVector(0.0, -9.81); S = PF.Step(B; g, plastic=true, geo)
     Δu = [SVector(1e-4*sin(i), -1e-4*cos(i)) .* SVector(!B.fixed[i][1], !B.fixed[i][2]) for i in 1:length(B.mesh.x)]
     r = similar(Δu)

@@ -5,7 +5,7 @@
         for mixed ∈ (false, true)
             xv, tri = rectangle_triangles((1.0, 8.0), (1, 8))
             B  = Body(TriMesh(xv, tri), vm, 1000.0; law=HypoelasticSolid(), fixed=roll(1.0))
-            Z  = vec(getindex.(Geometry(B.mesh).xq, 2))
+            Z  = vec(getindex.(FiniteElements(B.mesh).xq, 2))
             it, ok, outer = P.relax!(B, SVector(0.0, -10.0); solver=Solver(; mixed))
             ex = -1.0e4 .* (8.0 .- Z)
             @test ok && eltype(B.ϵ) <: InfinitesimalStrain
@@ -25,7 +25,7 @@
         W, H, ρ, g = 1.0, 8.0, 1000.0, 10.0
         xv, tri = rectangle_triangles((W, H), (1, 8))
         B   = body(TriMesh(xv, tri), vm, ρ; G=g, sides=roll(W))
-        Z   = vec(getindex.(Geometry(B.mesh).xq, 2))
+        Z   = vec(getindex.(FiniteElements(B.mesh).xq, 2))
         its = solve_stage!(B, (:u,), "static"; lstps=1)
         σzz = [get_tensor(B.τ[i], Val(2))[2, 2] / B.J[i] for i ∈ eachindex(B.τ)]
         @test norm(σzz .+ ρ * g .* (H .- Z)) / norm(ρ * g .* (H .- Z)) < 2e-5   # 1.2e-5 measured
@@ -69,7 +69,7 @@
             xv, tri = rectangle_triangles((W, l0), (1, nz))
             mesh = TriMesh(xv, tri; element=el)
             B   = groups ? body(mesh, el_model, ρ; groups=rollers) : body(mesh, el_model, ρ; sides=roll(W))
-            geo = Geometry(B.mesh)
+            geo = FiniteElements(B.mesh)
             Z, V = vec(getindex.(geo.xq, 2)), vec(geo.dΩ)
             solve_stage!(B, (:u,), "static"; lstps=50)
             σzz = [get_tensor(B.τ[i], Val(2))[2, 2] / B.J[i] for i ∈ eachindex(B.τ)]
@@ -129,7 +129,7 @@
         Km, Gm = get_elastic_moduli(1.0e7, 0.4999)
         xv, tri = rectangle_triangles((1.0, 8.0), (1, 8))
         Bm = Body(TriMesh(xv, tri), VonMises{Float64,2}(Gm, Km, 0.0, 1e12, 1e12), 1000.0; fixed=roll(1.0))
-        Z  = vec(getindex.(Geometry(Bm.mesh).xq, 2))
+        Z  = vec(getindex.(FiniteElements(Bm.mesh).xq, 2))
         it, ok, outer = P.relax!(Bm, SVector(0.0, -10.0); solver=Solver(; mixed=true))
         σzz = [get_tensor(Bm.τ[i], Val(2))[2, 2] / Bm.J[i] for i ∈ eachindex(Bm.τ)]
         ex  = -1.0e4 .* (8.0 .- Z)
@@ -144,7 +144,7 @@
             axislegend(ax; position=:lt)
             fig
         end
-        geo = Geometry(Bm.mesh)                      # a linear field projects onto itself
+        geo = FiniteElements(Bm.mesh)                      # a linear field projects onto itself
         lin = ntuple(q -> 2.0 + 3geo.xq[q, 5][1] - geo.xq[q, 5][2], Val(7))
         @test maximum(abs.(P.project_p1(geo, 5, lin) .- lin)) < 1e-12
         # only the increment is projected (Popov et al. Eq 59): a step-start pressure that is not linear in the element

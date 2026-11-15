@@ -13,7 +13,7 @@ once per solve, exact for the linear elastic step and not updated as the tangent
 solve's `Kγ/(K + γ)` (`mixed_pressure`), taken pointwise: the projection only lowers the stiffness, so the row sums
 stay a bound. With `dynamic`, the consistent mass `M̃/Δt²` added (`residual!`), which raises the diagonal.
 """
-function stiffness_estimate(B::Body{T2}, geo::Geometry{T2,NN,NQ}; γ::Real=Inf, dynamic=nothing) where {T2,NN,NQ}
+function stiffness_estimate(B::Body{T2}, geo::FiniteElements{T2,NN,NQ}; γ::Real=Inf, dynamic=nothing) where {T2,NN,NQ}
     e2n = B.mesh.e2n
     nn  = length(B.mesh.x)
     ne  = size(e2n, 2)
@@ -128,7 +128,7 @@ function λmax_estimate(λg::T2, λp::T2, safety::T2) where {T2}
 end
 
 # ‖fᵉˣᵗ‖ over the free components, the residual's scale
-function external_norm(B::Body{T2}, S::Step{T2,<:Geometry{T2,NN,NQ}}) where {T2,NN,NQ}
+function external_norm(B::Body{T2}, S::Step{T2,<:FiniteElements{T2,NN,NQ}}) where {T2,NN,NQ}
     geo, g, force = S.geo, S.g, S.force
     f = force === nothing ? zeros(SVector{2,T2}, length(B.mesh.x)) : copy(force)
     for e ∈ axes(B.mesh.e2n, 2), q ∈ 1:NQ
@@ -143,7 +143,7 @@ end
 
 # the Powell–Hestenes loop's continuity error `max|Π(pₜ − π)/K|`, at the pressure unknown `π` before its update (not
 # `(pₜ − p*)/K = (pₜ − π)/(K + γ)`, which a large `γ` hides)
-function continuity_error(B::Body{T2}, geo::Geometry, mx) where {T2}
+function continuity_error(B::Body{T2}, geo::FiniteElements, mx) where {T2}
     rc = zero(T2)
     NQ = size(mx.π, 1)
     for e ∈ axes(mx.π, 2)
@@ -191,7 +191,7 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; dynamic=nothing, admissible=nothi
                 diverged::Base.RefValue{Bool}=Ref(false), solver::Solver=Solver()) where {T2}
     o       = solver_options(solver, :relax)
     mixed, γ, tol_c, outer_max, itmax = o.mixed, o.γ, o.tol_c, o.outer_max, o.itmax
-    geo     = Geometry(B.mesh)
+    geo     = FiniteElements(B.mesh)
     Δu      = guess === nothing ? zeros(SVector{2,T2}, length(B.mesh.x)) : copy(guess)
     others  = step_unknowns(B, geo, thermal, fluid, dynamic === nothing ? Δt : dynamic.Δt)   # besides the displacement
     dv      = diverged

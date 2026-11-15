@@ -280,7 +280,7 @@ the thaw slump, `dump/thermal/slump.jl`), and the latent heat then coupled neigh
 energy stays exact (`Σᵢ N̂ᵢ = 1`). A held vertex gets `r = 0`. The sign is the pseudo-transient one (relaxing `T` along `r` converges). `work`, if given, holds
 the elements' shares (one `SVector{3}` each), so that repeated calls allocate nothing.
 """
-function heat_residual!(r::AbstractVector{T2}, mesh::TriMesh, geo::Geometry{T2,NN,NQ}, th::ThermalPoints{T2}, T, Tₙ, Δt::T2;
+function heat_residual!(r::AbstractVector{T2}, mesh::TriMesh, geo::FiniteElements{T2,NN,NQ}, th::ThermalPoints{T2}, T, Tₙ, Δt::T2;
                         source=nothing, work=nothing) where {T2,NN,NQ}
     W  = p1_weights(Val(NN), T2)
     ne = size(mesh.e2n, 2)
@@ -320,7 +320,7 @@ The heat taken up by the body from `Tₙ` to `T` [J per unit thickness], as `hea
 vertex's `enthalpy` at its own temperatures, weighted by `∫ N̂ᵢ dΩ`): over a step, the heat in through the convective
 edges and held vertices plus the source.
 """
-function heat_content(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, th::ThermalPoints{T2}, T, Tₙ) where {T2,NN,NQ}
+function heat_content(mesh::TriMesh, geo::FiniteElements{T2,NN,NQ}, th::ThermalPoints{T2}, T, Tₙ) where {T2,NN,NQ}
     W = p1_weights(Val(NN), T2)
     E = zero(T2)
     for e ∈ axes(mesh.e2n, 2), q ∈ 1:NQ, a ∈ 1:3
@@ -337,7 +337,7 @@ end
 # step's start and the iterate (refreshed every 10 iterations), let DR overshoot and diverge when the iterate crossed
 # the curve's steep part between refreshes (a frozen block thawed through its sides, `dump/thermal/heat_check.jl` (c):
 # 177 … 304 K); with the peak, 120–160 iterations per step
-function heat_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, th::ThermalPoints{T2}, T, Δt::T2; Tn=T) where {T2,NN,NQ}
+function heat_operator(mesh::TriMesh, geo::FiniteElements{T2,NN,NQ}, th::ThermalPoints{T2}, T, Δt::T2; Tn=T) where {T2,NN,NQ}
     W  = p1_weights(Val(NN), T2)
     dg = zeros(T2, mesh.nv)
     rs = zeros(T2, mesh.nv)
@@ -423,7 +423,7 @@ struct HeatStep{BD,TH,G,T2}
     ncheck ::Int
 end
 function time_step(::Val{:heat}, B::Body{T2}, st::Stage, o) where {T2}
-    return HeatStep(B, thermal_points(B.physics, B), Geometry(B.mesh), T2(o.tol), Int(o.ncheck))
+    return HeatStep(B, thermal_points(B.physics, B), FiniteElements(B.mesh), T2(o.tol), Int(o.ncheck))
 end
 function advance!(k::HeatStep, t, dt, cap, admissible, λv)
     B  = k.body
@@ -560,7 +560,7 @@ end
 
 # the scale of a thermal load: the thermal stress's element forces, ∫ 3Kβ ΔT ∇N dΩ, unassembled (their norm over every
 # element's nodes), for the temperature change T − Tₙ
-function thermal_force(B, geo::Geometry{T2,NN,NQ}, th::ThermalPoints{T2}, T, Tₙ) where {T2,NN,NQ}
+function thermal_force(B, geo::FiniteElements{T2,NN,NQ}, th::ThermalPoints{T2}, T, Tₙ) where {T2,NN,NQ}
     e2n = B.mesh.e2n
     s   = zero(T2)
     for e ∈ axes(e2n, 2)

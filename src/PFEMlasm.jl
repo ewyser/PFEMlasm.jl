@@ -24,7 +24,7 @@ end
 export drucker_prager, von_mises
 
 # finite elements: FEMTools' reference elements, then the mesh and its geometry
-for f ∈ ["elements.jl", "shape_functions.jl", "integration_points.jl", "triangles.jl", "mesh.jl", "geometry.jl", "p1.jl"]
+for f ∈ ["elements.jl", "shape_functions.jl", "integration_points.jl", "triangles.jl", "mesh.jl", "finite_elements.jl", "p1.jl"]
     include(joinpath(@__DIR__, "fem", f))
 end
 export LinearElement, QuadraticElement, ReferenceElement, ShapeFunctions, IntegrationPoints

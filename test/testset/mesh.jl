@@ -6,7 +6,7 @@
         mesh = TriMesh(xv, tri)
         @test mesh.nv == 35 && size(mesh.e2n) == (7, 48)
         @test length(mesh.x) == 35 + (5 * 6 + 4 * 7 + 24) + 48               # vertices, edges (vertical, horizontal, diagonal), bubbles
-        geo = Geometry(mesh)
+        geo = FiniteElements(mesh)
         @test sum(geo.dΩ) ≈ 6.0
         @test maximum(m -> maximum(abs, sum(m, dims=1)), geo.∇N) < 1e-12       # Σₐ ∇Nₐ = 0
         X = [mesh.x[mesh.e2n[a, 5]] for a ∈ 1:7]                               # ∇ of x itself is I
@@ -37,10 +37,10 @@
             P.residual!(r, B, P.Step(B), Δu)
             inner = [all(0.01 .< x .< 0.99) for x ∈ B.mesh.x]
             @test maximum(norm, r[inner]) < 1e-6 * K * 1e-3
-            @test sum(Geometry(B.mesh).dΩ) ≈ 1.0
+            @test sum(FiniteElements(B.mesh).dΩ) ≈ 1.0
             xv, tri = rectangle_triangles((1.0, 8.0), (1, 8))         # the column: σzz against −ρ₀g(H − Z)
             B  = body(TriMesh(xv, tri; element=el), vm, 1000.0; sides=roll(1.0))
-            Z  = vec(getindex.(Geometry(B.mesh).xq, 2))
+            Z  = vec(getindex.(FiniteElements(B.mesh).xq, 2))
             solve_stage!(B, (:u,), "static"; lstps=1)
             σ  = vec(quadrature_field(B, :σzz))
             ex = -1.0e4 .* (8.0 .- Z)
@@ -86,10 +86,10 @@
         xs = [SVector(0.0, 0.0), SVector(0.5, 0.0), SVector(1.44, 0.0), SVector(2.0, 0.0), SVector(0.97, 0.14),
               [SVector(x, z) for z ∈ (0.5, 1.0) for x ∈ 0.0:0.5:2.0]...]
         Bs = Body(TriMesh(xs, P.alpha_triangles(xs, 10.0, 0.5)), vm, 1000.0)
-        a0 = sum(Geometry(Bs.mesh).dΩ)
+        a0 = sum(FiniteElements(Bs.mesh).dΩ)
         before = (copy(Bs.mesh.x), copy(Bs.mesh.e2n))
         remesh!(Bs; h=0.5, smooth=0.0)
-        @test sum(Geometry(Bs.mesh).dΩ) ≈ a0 && Bs.mesh.nv > length(xs)
+        @test sum(FiniteElements(Bs.mesh).dΩ) ≈ a0 && Bs.mesh.nv > length(xs)
         test_figure("remesh_base_edge", "A stretched base edge under a low particle (red): before and after the remesh. The " *
                                         "edge is split before the alpha shape, so the area is kept (no notch cut into the body).") do
             fig = Figure(size=(900, 330))
@@ -104,10 +104,10 @@
         xe = [SVector(i + 0.5 * isodd(k), k * √3 / 2) for k ∈ 0:3 for i ∈ 0:3]
         Be = Body(TriMesh(xe, P.alpha_triangles(xe, 1.5, 1.0)), vm, 1000.0)
         Be.τ .= reshape([KirchhoffStress(1.0e3 * i, zero(SVector{6,Float64})) for i ∈ eachindex(Be.τ)], size(Be.τ))
-        xq = Geometry(Be.mesh).xq
+        xq = FiniteElements(Be.mesh).xq
         p  = Dict(round.(xq[i], digits=9) => Be.τ[i].p for i ∈ eachindex(xq))
         remesh!(Be; h=1.0, smooth=0.0, rmin=0.0, lmax=10.0)
-        xq = Geometry(Be.mesh).xq
+        xq = FiniteElements(Be.mesh).xq
         @test all(p[round.(xq[i], digits=9)] == Be.τ[i].p for i ∈ eachindex(xq))
     end
 
@@ -116,7 +116,7 @@
         Kr, Gr  = get_elastic_moduli(1.0e6, 0.3)
         Bf      = Body(TriMesh(xv, tri), VonMises{Float64,2}(Gr, Kr, 0.0, 1e12, 1e12), 1000.0)
         f(x)    = 1 + 2x[1] - x[2] + 0.5x[1]^2 + x[1] * x[2] - 3x[2]^2   # quadratic: recovered exactly
-        v       = f.(Geometry(Bf.mesh).xq)
+        v       = f.(FiniteElements(Bf.mesh).xq)
         for smooth ∈ (false, true)
             w6 = recover(Bf, v; smooth)
             @test maximum(abs(w6[k, e] - f(Bf.mesh.x[Bf.mesh.e2n[k, e]])) for k ∈ 1:6, e ∈ axes(w6, 2)) < 1e-10

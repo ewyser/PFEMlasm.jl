@@ -1,7 +1,7 @@
-export Geometry
+export FiniteElements
 
 """
-    Geometry{T2,NN,NQ,L}
+    FiniteElements{T2,NN,NQ,L}
 
 What the element integrals need on a configuration (in the updated Lagrangian solve, the load step's start), per element
 and quadrature point `q` of the element's rule (`quadrature_rule`).
@@ -15,20 +15,20 @@ and quadrature point `q` of the element's rule (`quadrature_rule`).
 `NN` is the number of nodes per element (3, 6, 7), `NQ` the number of quadrature points (3, 6, 7), `L = 2NN`.
 
 # Constructors
-- `Geometry(mesh)`: on `mesh.x`, for `mesh.element`. An isoparametric element maps its geometry from all its nodes, a
+- `FiniteElements(mesh)`: on `mesh.x`, for `mesh.element`. An isoparametric element maps its geometry from all its nodes, a
   straight one (`is_straight`) from its corners (the linear map).
 
 # Throws
 - `ArgumentError` for an element of non-positive area (inverted or degenerate).
 """
-struct Geometry{T2,NN,NQ,L}
+struct FiniteElements{T2,NN,NQ,L}
     N  ::NTuple{NQ,SVector{NN,T2}}
     ∇N ::Matrix{SMatrix{NN,2,T2,L}}
     dΩ ::Matrix{T2}
     xq ::Matrix{SVector{2,T2}}
 end
 
-function Geometry(mesh::TriMesh{T2}) where {T2}
+function FiniteElements(mesh::TriMesh{T2}) where {T2}
     sf = ReferenceElement(shape_element(mesh.element, T2))
     ip = quadrature_rule(mesh.element, T2)
     return geometry(mesh, sf, ip, Val(nodes_per_element(mesh.element)), Val(length(ip.ω)))
@@ -60,7 +60,7 @@ function geometry(mesh::TriMesh{T2}, sf, ip, ::Val{NN}, ::Val{NQ}) where {T2,NN,
             dΩ[q, e] = dJ * ip.ω[q]
         end
     end
-    return Geometry{T2,NN,NQ,2NN}(N, ∇N, dΩ, xq)
+    return FiniteElements{T2,NN,NQ,2NN}(N, ∇N, dΩ, xq)
 end
 
 # the NN × 2 matrix of an element's node coordinates

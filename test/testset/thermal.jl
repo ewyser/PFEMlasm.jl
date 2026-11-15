@@ -36,7 +36,7 @@
         Pb  = Physics(; thermal=Thermal(; n=0.37, Cs=2650 * 835.0, κs=9.0, sfcc=ExponentialSFCC(),
                                         groups=[Group(everywhere(), "convection"; h=50.0, Ta=278.15)]))
         th  = thermal_points(Pb, mb)
-        geo = Geometry(mb)
+        geo = FiniteElements(mb)
         Bb  = Body(mb, Pb)
         Bb.T .= 268.15; Tn = copy(Bb.T)
         solve_stage!(Bb, (:T,), "quasi-static"; t_end=2.0e4, Δt=2.0e4)

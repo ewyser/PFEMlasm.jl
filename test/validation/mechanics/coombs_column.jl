@@ -19,7 +19,7 @@ for (name, el) ∈ pairs(get_elements())
     for nz ∈ nzs
         xv, tri = rectangle_triangles((W, l0), (1, nz))
         B   = Body(TriMesh(xv, tri; element=el), Physics(; G=g, mechanics=Mechanics(; model, ρ=ρ0, sides=roll)))
-        geo = P.Geometry(B.mesh)
+        geo = P.FiniteElements(B.mesh)
         Z   = getindex.(geo.xq, 2)                                 # the points' initial height
         V   = copy(geo.dΩ)                                         # and initial volume
         t   = @elapsed it = only(solve!(Problem(B, [Stage((:u,), Solver(; analysis="static", lstps=50))])))

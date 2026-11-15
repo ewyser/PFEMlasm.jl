@@ -981,7 +981,7 @@ drained, $p_w^b$ & drained vertices and the value they are held at & \code{Hydra
 held, $T^b$; $h$, $T_a$ & held temperatures; convective edges & \code{ThermalPoints.held}, \code{.Tb}; \code{.edges}, \code{.h}, \code{.Ta} & vertices; edges & step & given\\
 $\vec g$, $\vec f$ & gravity [m/s²], nodal forces [N/m] & \code{S.g}, \code{S.force} & ---; nodes & step & given (ramped by the driver)\\
 \multicolumn{6}{l}{\emph{Discretisation and solver}}\\
-$N_a$, $\nabla N_a$, $\dd\Omega$, $\vec x_q$ & shape functions, gradients, weights, point positions at the step's start & \code{Geometry} (\code{S.geo}) & q.p. & step & derived\\
+$N_a$, $\nabla N_a$, $\dd\Omega$, $\vec x_q$ & shape functions, gradients, weights, point positions at the step's start & \code{FiniteElements} (\code{S.geo}) & q.p. & step & derived\\
 $h$ & each particle's target spacing [m] & \code{B.spacing} & vertices & kept & given (per zone)\\
 --- & the fields solved for & \code{Stage}'s \code{unknowns} & --- & per stage & given\\
 $\vec r$, $\vec r_0$, $\vec p$ & residual, its last value, DR momentum & \code{Relaxing} & as the field & solve & derived\\
@@ -1029,7 +1029,7 @@ evaluated at the iterates, and the acceptance, which writes the converged trial 
 \resizebox{\textwidth}{!}{\begin{tikzpicture}[every node/.style={font=\small}]
 % the step's start state and loads
 \node[dat, align=left, text width=40mm] (bq) at (0,0) {\textbf{Body, q.p.}\\ $\vec\varepsilon^e_n$, $\vec\tau_n$, $\bar\epsilon^p_n$, $J_n$, $\rho_0$, model};
-\node[dat, align=left, text width=40mm] (bn) at (0,-1.5) {\textbf{Body, nodes}\\ $\vec x_n$ (\code{Geometry}), $\vec v_n$, fixed};
+\node[dat, align=left, text width=40mm] (bn) at (0,-1.5) {\textbf{Body, nodes}\\ $\vec x_n$ (\code{FiniteElements}), $\vec v_n$, fixed};
 \node[dat, align=left, text width=40mm] (st) at (0,-3.0) {\textbf{Step}\\ $\vec g$, $\vec f$, $\Delta t$, $\theta$; $\pi$, $\gamma$, $p_n$};
 % iterates
 \node[dat, fill=blue!12, align=left, text width=28mm] (du) at (5.0,0.9) {iterate $\Delta\vec u$\\ (nodes)};
@@ -1997,7 +1997,7 @@ re-synchronisation is a diff; nothing is shared at run time.
 \node[mod, text width=62mm] (sol) at (9,-4.4) {\textbf{solvers} \code{src/solver/}\\ \code{solve!}: \code{load!}, \code{run!}; the steps; \code{dyrel!}};
 \node[mod, text width=28mm] (pfem) at (7.3,-6.1) {\textbf{PFEM}\\ \code{remesh!}};
 \node[mod, text width=28mm] (post) at (10.7,-6.1) {\textbf{post}\\ fields, frames};
-\node[mod, text width=62mm] (fem) at (9,-7.7) {\textbf{finite elements} \code{src/fem/}\\ elements, \code{TriMesh}, \code{Geometry}};
+\node[mod, text width=62mm] (fem) at (9,-7.7) {\textbf{finite elements} \code{src/fem/}\\ elements, \code{TriMesh}, \code{FiniteElements}};
 \node[mod, text width=62mm] (con) at (9,-9.2) {\textbf{constitutive} \code{src/constitutive/}\\ Hencky, VM, DP, DPC};
 \node[dat, text width=26mm] (frames) at (14.3,-6.1) {\code{frames.jld2}};
 \node[mod, text width=26mm] (makie) at (14.3,-7.7) {Makie extension:\\ plots, videos};

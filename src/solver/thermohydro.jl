@@ -42,7 +42,7 @@ skeleton (Yu et al. 2024, `v_s = 0`):
 Held vertices (`d.drained`, `th.held`) get 0, unless `keep_held` (then `rp` there is the water leaving the body
 through the vertex over the step, `side_outflow`). `src` (`NQ × elements`) and `work` are buffers.
 """
-function th_residual!(rp::AbstractVector{T2}, rT::AbstractVector{T2}, mesh::TriMesh, geo::Geometry{T2,NN,NQ},
+function th_residual!(rp::AbstractVector{T2}, rT::AbstractVector{T2}, mesh::TriMesh, geo::FiniteElements{T2,NN,NQ},
                       d::HydraulicPoints{T2}, th::ThermalPoints{T2}, Ω::T2, pw, T, pwn, Tn, Δt::T2, g::SVector{2,T2};
                       src=similar(geo.dΩ), work=nothing, keep_held::Bool=false) where {T2,NN,NQ}
     W = p1_weights(Val(NN), T2)
@@ -79,7 +79,7 @@ end
 # conductivity, the larger of its values at the temperature `T` and at the step's start `Tn` (a stated choice: a
 # larger Jacobi diagonal is only slower, a smaller one diverges): the conductivity changes 10⁶-fold across the
 # freezing range, so the operator is evaluated again at every iterate (`thermo_flow_step!`)
-function th_flow_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::HydraulicPoints{T2}, th::ThermalPoints{T2}, Ω::T2, Δt::T2,
+function th_flow_operator(mesh::TriMesh, geo::FiniteElements{T2,NN,NQ}, d::HydraulicPoints{T2}, th::ThermalPoints{T2}, Ω::T2, Δt::T2,
                           T; Tn=T) where {T2,NN,NQ}
     W  = p1_weights(Val(NN), T2)
     s  = isinf(d.Kw) ? zero(T2) : one(T2) / d.Kw
@@ -107,7 +107,7 @@ end
 # the energy's operator (`heat_operator`) with the heat carried by the water: its matrix `Δt ρ_l c_l ∫ N̂ q·∇N̂ᵀ` is not
 # symmetric, so only its rows' absolute sums are added to the Gershgorin bound, over the diagonal (a bound on the sum's
 # spectrum: the conduction's plus the convection's)
-function th_heat_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::HydraulicPoints{T2}, th::ThermalPoints{T2}, Ω::T2, Δt::T2, pw, T, Tn,
+function th_heat_operator(mesh::TriMesh, geo::FiniteElements{T2,NN,NQ}, d::HydraulicPoints{T2}, th::ThermalPoints{T2}, Ω::T2, Δt::T2, pw, T, Tn,
                           g::SVector{2,T2}) where {T2,NN,NQ}
     dg, λ = heat_operator(mesh, geo, th, T, Δt; Tn)
     W  = p1_weights(Val(NN), T2)
@@ -133,7 +133,7 @@ end
 # the water balance's scale for a step: the residual at its start, at least the size of the flux terms before they are
 # assembled (`Δt ∫ ∇N̂ q dΩ` per element; a stated choice, as `thermal_force`: in steady flow the assembled residual at
 # the start is round-off, against which the tolerance may not be reachable)
-function th_flow_scale(r, mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::HydraulicPoints{T2}, th::ThermalPoints{T2}, Ω::T2, pw, T, Δt::T2,
+function th_flow_scale(r, mesh::TriMesh, geo::FiniteElements{T2,NN,NQ}, d::HydraulicPoints{T2}, th::ThermalPoints{T2}, Ω::T2, pw, T, Δt::T2,
                        g::SVector{2,T2}) where {T2,NN,NQ}
     W = p1_weights(Val(NN), T2)
     f = zero(T2)
@@ -230,7 +230,7 @@ mutable struct ThermoFlowStep{BD,ST,TH,D,G,T2,SR,W}
 end
 function time_step(::Val{:thermo_flow}, B::Body{T2}, st::Stage, o) where {T2}
     P   = B.physics
-    geo = Geometry(B.mesh)
+    geo = FiniteElements(B.mesh)
     Ω   = T2(something(P.thermohydraulic, ThermoHydraulic()).impedance)
     return ThermoFlowStep(B, st, thermal_points(P, B), hydraulic_points(P, B), geo, Ω, SVector{2,T2}(0, -P.G),
                           similar(geo.dΩ), Vector{SVector{3,T2}}(undef, size(B.mesh.e2n, 2)), T2(o.tol), Int(o.ncheck),
@@ -250,7 +250,7 @@ end
 The liquid water in the body [m³ per m thickness], `∫ n S_l dΩ`, each vertex's `S_l` at its own temperature (lumped,
 as the energy balance counts the latent heat): Yu et al.'s Fig 10b.
 """
-function liquid_volume(mesh::TriMesh, th::ThermalPoints{T2}, T; geo=Geometry(mesh)) where {T2}
+function liquid_volume(mesh::TriMesh, th::ThermalPoints{T2}, T; geo=FiniteElements(mesh)) where {T2}
     W = p1_weights(Val(size(mesh.e2n, 1)), T2)
     return sum((W * geo.N[q])[a] * th.n[q, e] * liquid_saturation(th.sfcc, T[mesh.e2n[a, e]]) * geo.dΩ[q, e]
                for q ∈ axes(geo.dΩ, 1), e ∈ axes(geo.dΩ, 2), a ∈ 1:3)
@@ -265,7 +265,7 @@ the free vertices' balance does not hold leaves through the held ones). Yu et al
 """
 function side_outflow(mesh::TriMesh, th::ThermalPoints{T2}, d::HydraulicPoints{T2}, pw, T, pwn, Tn, Δt::Real, vertices;
                       impedance::Real=0, g=SVector{2,T2}(0, 0)) where {T2}
-    geo = Geometry(mesh)
+    geo = FiniteElements(mesh)
     rp, rT = similar(pw), similar(T)
     th_residual!(rp, rT, mesh, geo, d, th, T2(impedance), pw, T, pwn, Tn, T2(Δt), SVector{2,T2}(g); keep_held=true)
     return sum(rp[i] for i ∈ vertices) / T2(Δt)

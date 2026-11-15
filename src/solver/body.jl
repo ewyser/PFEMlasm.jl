@@ -81,7 +81,7 @@ end
 
 function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed::Sides=Sides(), spacing=nothing,
               groups=nothing) where {T2}
-    geo  = Geometry(mesh)
+    geo  = FiniteElements(mesh)
     sz   = size(geo.dΩ)
     function at(v, what)                                     # one value for every point, or one per point
         v isa AbstractMatrix || return fill(v, sz)

@@ -71,7 +71,7 @@ m   = TriMesh(rectangle_triangles((1.0, 1.0), (8, 8))...; element=T6Element())
 Pc  = Physics(; thermal=Thermal(; n=0.37, Cs=2650 * 835.0, κs=9.0, ρc=920.0, cl=4182.0, κc=2.14,
                                  sfcc=ExponentialSFCC(), groups=[Group(Block([-1e3, -1e3], [1e3, 1e3]), "convection"; h=50.0, Ta=278.15)]))
 th  = thermal_points(Pc, m)
-geo = Geometry(m)
+geo = FiniteElements(m)
 W   = p1_weights(Val(6), Float64)
 Bc  = Body(m, Pc)
 T   = Bc.T

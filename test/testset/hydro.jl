@@ -6,7 +6,7 @@
             m  = TriMesh(rectangle_triangles((2.0, 1.0), (2, 1))...; element=el)
             ip = P.quadrature_rule(el, Float64)
             W  = p1_weights(Val(size(m.e2n, 1)), Float64)
-            @test all(q -> W * Geometry(m).N[q] ≈ SVector(1 - ip.ξ[q] - ip.η[q], ip.ξ[q], ip.η[q]), eachindex(ip.ω))
+            @test all(q -> W * FiniteElements(m).N[q] ≈ SVector(1 - ip.ξ[q] - ip.η[q], ip.ξ[q], ip.η[q]), eachindex(ip.ω))
         end
         H, p0, n, k, Kw = 10.0, 1.0e4, 0.3, 1.0e-4, 1.0e7          # diffusion out of a drained top: Terzaghi's series
         c  = k * Kw / (n * 1000.0 * 9.81)

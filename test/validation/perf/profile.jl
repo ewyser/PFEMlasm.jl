@@ -3,7 +3,7 @@ include(joinpath(@__DIR__, "common.jl"))
 using Profile
 const KEYS = ["residual!", "elastic_step", "_trial_elastic_strain", "_symmetric_eigen", "plastic_step", "pore_law", "mixed_pressure",
               "thermal_step", "cemented", "power_λmax", "dyrel!", "update!", "damping_rate", "refresh!", "field_norm",
-              "Geometry", "geometry", "stiffness_estimate", "external_norm", "displacement_setup", "step_unknowns",
+              "FiniteElements", "geometry", "stiffness_estimate", "external_norm", "displacement_setup", "step_unknowns",
               "thermal_points", "hydraulic_points", "Temperature", "PorePressure", "remesh!", "record_frames", "continuity_error",
               "accept_step!", "accept!", "straighten!", "kinetic_energy", "node_force", "node_shift", "min_angle", "start_pressure!",
               "jacobi_bound!", "solve!", "relax!", "load!", "run!"]

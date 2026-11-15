@@ -59,7 +59,7 @@ end
 added or removed) and the state's mapping.
 """
 function body_mass(B)
-    geo = Geometry(B.mesh)
+    geo = FiniteElements(B.mesh)
     return sum(geo.dΩ .* B.ρ₀ ./ B.J)
 end
 
@@ -114,7 +114,7 @@ and take no part until a later remesh includes them.
 function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5, lmax::Real=1.5)
     T2   = eltype(eltype(B.mesh.x))
     old  = B.mesh
-    geo  = Geometry(old)
+    geo  = FiniteElements(old)
     ix   = old_mesh_index(old)
     fits = Vector{Tuple{SMatrix{3,17,T2,51},SVector{2,T2}}}(undef, size(old.e2n, 2))   # 3 × 17 coefficients about
     Threads.@threads for e ∈ axes(old.e2n, 2)                                            # the element's centroid
@@ -250,10 +250,10 @@ end
 
 # the quadrature-point state on the new mesh (UEM): an element that existed keeps its points' state, a new element's
 # points take the fit (`fits`) of the old element containing them
-function map_state(B, geo::Geometry{T2,NN0,NQ}, fits, mesh, same, ids, around) where {T2,NN0,NQ}
+function map_state(B, geo::FiniteElements{T2,NN0,NQ}, fits, mesh, same, ids, around) where {T2,NN0,NQ}
     old  = B.mesh
     ne   = size(mesh.e2n, 2)
-    ngeo = Geometry(mesh)
+    ngeo = FiniteElements(mesh)
     ϵ    = Matrix{eltype(B.ϵ)}(undef, NQ, ne)
     τ    = Matrix{KirchhoffStress{T2}}(undef, NQ, ne)
     ϵp, J, ρ₀ = (Matrix{T2}(undef, NQ, ne) for _ ∈ 1:3)
@@ -314,7 +314,7 @@ end
 
 # an element's 17 quadrature-point fields, `NQ × 17`: the elastic strain (vol, dev), the Kirchhoff stress (p, dev), ϵp,
 # J, ρ₀; what a remesh carries over
-function state_fields(B, ::Geometry{T2,NN,NQ}, e::Int) where {T2,NN,NQ}
+function state_fields(B, ::FiniteElements{T2,NN,NQ}, e::Int) where {T2,NN,NQ}
     return hcat(ntuple(q -> vcat(SVector(B.ϵ[q, e].vol), B.ϵ[q, e].dev, SVector(B.τ[q, e].p), B.τ[q, e].dev,
                                  SVector(B.ϵp[q, e], B.J[q, e], B.ρ₀[q, e])), Val(NQ))...)'
 end

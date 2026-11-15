@@ -423,7 +423,7 @@ end
 
 # the nodes' initial positions (`x − u`; the current ones without `u`) and the zone of each quadrature point there
 function initial_zones(P::Physics, mesh::TriMesh, u)
-    geo = Geometry(mesh)
+    geo = FiniteElements(mesh)
     X   = u === nothing ? mesh.x : [mesh.x[i] - u[i] for i ∈ eachindex(mesh.x)]
     e2n = mesh.e2n
     NN, NQ = size(e2n, 1), size(geo.dΩ, 1)
@@ -541,7 +541,7 @@ function Body(mesh::TriMesh{T2}, P::Physics; spacing=nothing) where {T2}
         B.physics = P
         return B
     end
-    xq = Geometry(mesh).xq
+    xq = FiniteElements(mesh).xq
     zq = [zone_index(P.zones, x) for x ∈ xq]
     models = zone_models(m.model, P.zones)
     ρz     = zone_values(m.ρ, P.zones, "Mechanics ρ")

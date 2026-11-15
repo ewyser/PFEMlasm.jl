@@ -5,7 +5,7 @@ export nodes_per_element, is_straight, has_pressure
     AbstractTriangleElement
 
 The triangle a `TriMesh` is made of: its nodes, its shape functions, its quadrature rule and how its geometry is mapped.
-`Geometry`, the solver and the plots dispatch on it. Every element's nodes are FEMTools' (`shape_functions.jl`): corners
+`FiniteElements`, the solver and the plots dispatch on it. Every element's nodes are FEMTools' (`shape_functions.jl`): corners
 1–3 anticlockwise, edge nodes 4 (on 1–2), 5 (on 2–3), 6 (on 3–1), the bubble node 7 at the centroid.
 
 See also `get_elements`, `nodes_per_element`, `is_straight`, `has_pressure`.

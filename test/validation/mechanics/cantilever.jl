@@ -58,7 +58,7 @@ lines!(ax, first.(refp), collect(αs); color=:gray, linestyle=:dash, label="elas
 lines!(ax, last.(refp), collect(αs); color=:gray, linestyle=:dash)
 axislegend(ax; position=:rb)
 ax2 = Axis(fig[1, 2]; aspect=DataAspect(), title="deformed beam at full load: σxx [kPa]", xlabel="x [m]", ylabel="z [m]")
-geo = P.Geometry(B.mesh)
+geo = P.FiniteElements(B.mesh)
 s = [P.get_tensor(B.τ[i], Val(2))[1, 1] / B.J[i] for i ∈ eachindex(B.τ)]
 sc = scatter!(ax2, first.(vec(geo.xq)), last.(vec(geo.xq)); color=vec(s) ./ 1e3, colormap=:jet, colorrange=(-500, 500), markersize=4)
 Colorbar(fig[1, 3], sc)

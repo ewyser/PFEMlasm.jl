@@ -13,7 +13,7 @@ function first_stage(case)
 end
 
 function spectrum(B, g; plastic=false)
-    geo = Geometry(B.mesh); S = PF.Step(B; g, plastic, geo)
+    geo = FiniteElements(B.mesh); S = PF.Step(B; g, plastic, geo)
     nn = length(B.mesh.x); free = [(n,d) for n in 1:nn for d in 1:2 if !B.fixed[n][d]]
     r0 = zeros(SVector{2,Float64}, nn); Δ0 = zeros(SVector{2,Float64}, nn)
     h = PF.element_size(geo); ε = 1e-6 * h
@@ -41,7 +41,7 @@ end
 
 # one DR step as solve! does it, recording the Rayleigh damping estimates at each check
 function step_run(B, g, plastic; tol=1e-9, c_cfl=0.98, c_damp=0.9, nλ=500)
-    geo = Geometry(B.mesh); S = PF.Step(B; g, plastic, geo)
+    geo = FiniteElements(B.mesh); S = PF.Step(B; g, plastic, geo)
     Δu = zeros(SVector{2,Float64}, length(B.mesh.x)); r = similar(Δu)
     res! = (rr, x) -> PF.residual!(rr, B, S, x)
     dg, nf, λnow, stop = PF.displacement_setup(B, S, Δu, res!, r, PF.external_norm(B, S); λstart=nothing, λmax_safety=1.2, diverge=Inf, diverged=Ref(false))

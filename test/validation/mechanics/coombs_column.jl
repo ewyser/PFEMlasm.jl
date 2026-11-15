@@ -11,15 +11,15 @@ const P = PFEMlasm
 W, l0, E, ν, ρ0, g = 2.0, 50.0, 1.0e6, 0.0, 80.0, 10.0
 K, G = get_elastic_moduli(E, ν)
 model = VonMises{Float64,2}(G, K, 0.0, 1.0e12, 1.0e12)            # elastic: never reached (the stage elastic anyway)
-roll = Sides((W, Inf); left="roller", right="roller", bottom="roller")
+roll = Dict("left" => "roller", "right" => "roller", "bottom" => "roller")
 nzs = [1, 2, 4, 8, 16, 32, 64]
 res = Dict{String,Any}("nz" => nzs, "h" => l0 ./ nzs)
 for (name, el) ∈ pairs(get_elements())
     err, sxx, its, wall = Float64[], Float64[], Int[], Float64[]
     for nz ∈ nzs
         xv, tri = rectangle_triangles((W, l0), (1, nz))
-        B   = Body(TriMesh(xv, tri; element=el), Physics(; G=g, mechanics=Mechanics(; model, ρ=ρ0, sides=roll)))
-        geo = P.Geometry(B.mesh)
+        B   = Body(TriMesh(xv, tri; element=el), Continuum(Space(; L=[W, Inf]), Physics(; G=g, mechanics=Mechanics(; model, ρ=ρ0, sides=roll))))
+        geo = P.FiniteElements(B.mesh)
         Z   = getindex.(geo.xq, 2)                                 # the points' initial height
         V   = copy(geo.dΩ)                                         # and initial volume
         t   = @elapsed it = only(solve!(Problem(B, [Stage((:u,), Solver(; analysis="static", lstps=50))])))

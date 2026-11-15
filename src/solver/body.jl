@@ -40,15 +40,16 @@ load steps (updated Lagrangian: each step's configuration is the reference of th
   (saturated hydro-mechanics, a consolidation); zero for a dry body. The particles keep it through a remesh.
 - `T ::Vector{T2}`: the temperature [K] at each vertex (particle), linear in each element (`thermal.jl`); it changes
   only in a stage solving it (`Stage((:u, :T), …)`, `Stage((:T,), …)`). The particles keep it through a remesh.
-- `physics`: the description the body was built from (`Physics`, `Body(D, P)` or `Body(mesh, P)`), which the stages read (the thermal
-  and hydraulic parts, the gravity); `nothing` for a body built from its model and density alone, which a `Problem`
-  refuses.
+- `continuum`: what the body discretizes (`Continuum`, `Body(D)` or `Body(mesh, C)`), which the stages read (the
+  thermal and hydraulic parts, the gravity, the space); `nothing` for a body built from its model and density alone,
+  which a `Problem` refuses.
 
 Mutable: a remesh (`remesh!`) replaces the mesh and the quadrature-point arrays. `T2` is the float type, `M` the mesh's
 type, `ST` the strain's, `CM` the constitutive model's, `EL` the elastic law's, `FX` the fixity's (`Sides`).
 
 # Constructors
-- `Body(mesh, P::Physics; spacing=nothing)`: from a description (`physics.jl`), what a `Problem` takes.
+- `Body(D::Discretization)`, `Body(mesh, C::Continuum; spacing=nothing)`: from a continuum (`evaluate.jl`), what a
+  `Problem` takes.
 - `Body(mesh, model, ρ₀; law=HenckySolid(), fixed=Sides(), spacing=nothing, groups=nothing)`: what the first builds
   through; `model` and `ρ₀` are one value, or one per quadrature point (`NQ × elements` matrices; data, no functions);
   `fixed` the domain's sides (`Sides`); `spacing` the particles' (one per vertex); `groups` a `(; member, held)`
@@ -76,12 +77,12 @@ mutable struct Body{T2,M,ST,CM,EL,FX}
     traction ::Vector{Bool}
     pw     ::Vector{T2}
     T      ::Vector{T2}
-    physics  ::Any
+    continuum ::Any
 end
 
 function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed::Sides=Sides(), spacing=nothing,
               groups=nothing) where {T2}
-    geo  = Geometry(mesh)
+    geo  = FiniteElements(mesh)
     sz   = size(geo.dΩ)
     function at(v, what)                                     # one value for every point, or one per point
         v isa AbstractMatrix || return fill(v, sz)

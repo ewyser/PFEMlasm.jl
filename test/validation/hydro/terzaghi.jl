@@ -16,9 +16,10 @@ degree(T) = 1 - sum(2 / m^2 * exp(-m^2 * T) for m ∈ Ms)
 mesh = TriMesh(rectangle_triangles((1.0, H), (1, nz))...; element=T7Element())
 top  = Block([-1e3, H], [1e3, H])
 mech = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=2000.0,
-                 sides=Sides((1, Inf); left="roller", right="roller", bottom="roller"),
-                 groups=[Group(top, "traction"; tz=-q)])         # q on the top edge, consistent nodal forces
-B = Body(mesh, Physics(; G=0.0, mechanics=mech, hydraulic=Hydraulic(; n, k, Kw, groups=[Group(top, "drained")])))
+                 sides=Dict("left" => "roller", "right" => "roller", "bottom" => "roller"),
+                 groups=[GroupCondition("load", "traction"; tz=-q)])         # q on the top edge, consistent nodal forces
+space = Space(; L=[1.0, Inf], groups=[Group("load", top), Group("drain", top)])
+B = Body(mesh, Continuum(space, Physics(; G=0.0, mechanics=mech, hydraulic=Hydraulic(; n, k, Kw, groups=[GroupCondition("drain", "drained")]))))
 # the pore pressure is the body's, B.pw (zero at first)
 z  = getindex.(B.mesh.x[1:B.mesh.nv], 2)
 itop = argmax(z)

@@ -18,12 +18,6 @@ function case_tol(case::Case)
     return 1.0e-9 * maximum(case.layout.L)
 end
 
-# whether the point `x` lies on one of the domain's `sides` (names, "left", "right", "bottom", "top"), within `tol`
-function on_sides(x, sides, L, tol)
-    return ("left" ∈ sides && x[1] < tol) || ("right" ∈ sides && x[1] > L[1] - tol) ||
-           ("bottom" ∈ sides && x[2] < tol) || ("top" ∈ sides && x[2] > L[2] - tol)
-end
-
 # the porosity at the quadrature points, from each point's zone (`zq`) and volume ratio `J`: 1 − (1 − n₀)/J, clamped
 function case_porosity(case::Case, zq, J)
     return [clamp(1 - (1 - zone_value(case, zq[i], "n0")) / J[i], 0.0, 1 - 1e-12) for i ∈ CartesianIndices(J)]
@@ -59,24 +53,30 @@ function case_element(case::Case)
 end
 
 """
-    case_discretization(case) -> Discretization
+    case_discretization(case, C=case_continuum(case)) -> Discretization
 
-How the case is meshed (`Discretization`): its layout's zones, its element (`mesh.element`), and each zone's number of
-elements by the option `mesh.sizing`: `elements`, the zone value `mesh.elements`; `h`, from one element size `mesh.h`
-(each zone's count from its area).
+How the case's continuum `C` is discretized (`Discretization`): its space's zones, its element (`mesh.element`), and
+each zone's number of elements by the option `mesh.sizing`: `elements`, the zone value `mesh.elements`; `h`, from one
+element size `mesh.h` (each zone's count from its area). Meshing reads the space only: `case_mesh` and `zone_sizes`
+give it the case's space with no physics, so that a case whose physics is not complete yet (in the window) meshes.
 """
-function case_discretization(case::Case)
+function case_discretization(case::Case, C::Continuum=case_continuum(case))
     el = case_element(case)
     if case_option(case, "mesh.sizing") == "h"
-        return Discretization(case.layout; element=el, h=Float64(case_option(case, "mesh.h")))
+        return Discretization(C; element=el, h=Float64(case_option(case, "mesh.h")))
     end
     N = [zone_value(case, k, "mesh.elements") for k ∈ eachindex(case.layout.zones)]
-    return Discretization(case.layout; element=el, elements=N)
+    return Discretization(C; element=el, elements=N)
+end
+
+# the case's space with no physics: what meshing needs
+function case_geometry(case::Case)
+    return Continuum(case_space(case), Physics())
 end
 
 # each zone's element size, area and number of elements (`zone_sizes`), the case's
 function zone_sizes(case::Case, p=PFEMDraw.partition(case; background=false))
-    return zone_sizes(case_discretization(case), p)
+    return zone_sizes(case_discretization(case, case_geometry(case)), p)
 end
 
 """
@@ -86,7 +86,7 @@ The case's zones meshed (`triangulate_zones` of `case_discretization`): `xv` the
 3 × elements, `zone` each element's zone, `spacing` each particle's.
 """
 function case_mesh(case::Case)
-    return triangulate_zones(case_discretization(case))
+    return triangulate_zones(case_discretization(case, case_geometry(case)))
 end
 
 """
@@ -114,24 +114,41 @@ held separately, so a roller slides along x or z only; a group along a slope tak
 """
 function case_groups(case::Case, xv, tri)
     length(case.layout.groups) ≤ 64 || throw(ArgumentError("at most 64 groups of nodes, got $(length(case.layout.groups))"))
-    return body_groups(case_physics(case).mechanics.groups, xv, tri, case_tol(case))
+    C = case_continuum(case)
+    return body_groups(C.physics.mechanics.groups, C.space, xv, tri)
+end
+
+# each side's condition by name (`Mechanics`'s `sides`): the case's, else the catalog's default
+function case_sides(case::Case)
+    return Dict{String,String}(sd => get(case.settings.sides, sd, case_catalog().side) for sd ∈ get_side_names())
 end
 
 # a node's fixed components from the domain's sides it lies on (`Sides`): a roller side fixes the normal component, a
 # fixed one both, a free one none
 function case_fixity(case::Case)
-    kind(side) = get(case.settings.sides, side, case_catalog().side)
-    return Sides(case.layout.L; left=kind("left"), right=kind("right"), bottom=kind("bottom"), top=kind("top"),
+    kind = case_sides(case)
+    return Sides(case.layout.L; left=kind["left"], right=kind["right"], bottom=kind["bottom"], top=kind["top"],
                  tol=case_tol(case))
 end
 
 """
-    case_physics(case) -> Physics
+    case_space(case) -> Space
 
-The case's physics as a description (`Physics`, plain data) by its zones (`case.layout.zones`): the mechanics
-(`Mechanics`: each zone's model from `E`, `nu`, `c0`, `phi`, `psi`, `sigma_t` and `material.model`, its density
-`rho0`, the mixture's `(1 − n0) rho0 + n0 rho_w` when saturated, the elastic law `material.law`, the sides
-(`case_fixity`) and the mechanical groups); with `thermal.status` the temperature's (`Thermal`: each zone's `n0`, the
+The case's space: its layout's domain (`L`), zones and groups (their shapes; a group a boundary target), with the
+case's geometric tolerance (`case_tol`).
+"""
+function case_space(case::Case)
+    groups = [Group(g.name, g.shape) for g ∈ case.layout.groups]
+    return Space(; L=case.layout.L, zones=case.layout.zones, groups, tol=case_tol(case))
+end
+
+"""
+    case_continuum(case) -> Continuum
+
+The case's continuum: its space (`case_space`) and its physics as a description (`Physics`, plain data) by zone: the
+mechanics (`Mechanics`: each zone's model from `E`, `nu`, `c0`, `phi`, `psi`, `sigma_t` and `material.model`, its
+density `rho0`, the mixture's `(1 − n0) rho0 + n0 rho_w` when saturated, the elastic law `material.law`, the sides
+(`case_sides`) and the mechanical group conditions); with `thermal.status` the temperature's (`Thermal`: each zone's `n0`, the
 porosity following the volume change, `rho_s`·`cs`, `kappa_s`; the freezing curve `thermal.sfcc`; the water's and
 ice's constants `thermal.*`; the `temperature` and `convection` groups) and its coupling (`ThermoMechanics`: `beta_s`,
 `dc_max`, `dphi_max`, `eta_c`, `thermal.chi`); with `hydraulic.status` the pore water's (`Hydraulic`: each zone's
@@ -140,7 +157,7 @@ ice's constants `thermal.*`; the `temperature` and `convection` groups) and its 
 position, `x − u` (the material's, as the case describes it): at the current one, a column that settled 1 cm had no
 vertex left on its drained top, which then stopped draining after the first step.
 """
-function case_physics(case::Case)
+function case_continuum(case::Case)
     zones  = case.layout.zones
     isempty(zones) && throw(ArgumentError("no zone"))
     for g ∈ case.layout.groups
@@ -148,7 +165,7 @@ function case_physics(case::Case)
         kind ∈ get_group_kinds() || throw(ArgumentError("group \"$(g.name)\": kind \"$kind\" is not one of $(get_group_kinds())"))
     end
     byzone(key) = [zone_value(case, k, key) for k ∈ eachindex(zones)]
-    groups(kinds) = [Group(g.shape, kind; name=g.name, (Symbol(k) => v for (k, v) ∈ group_values(case, g))...)
+    groups(kinds) = [GroupCondition(g.name, kind; (Symbol(k) => v for (k, v) ∈ group_values(case, g))...)
                      for g ∈ case.layout.groups for kind ∈ (group_kind(case, g),) if kind ∈ kinds]
     on(key) = case_option(case, key) == "on"
     law   = case_option(case, "material.law") == "hypoelastic" ? HypoelasticSolid() : HenckySolid()
@@ -168,7 +185,7 @@ function case_physics(case::Case)
         return (1 - n0) * zone_value(case, k, "rho0") + n0 * ρw
     end
     mechanics = Mechanics(; model=[model(k) for k ∈ eachindex(zones)], ρ=[density(k) for k ∈ eachindex(zones)], law,
-                          sides=case_fixity(case), groups=groups(mechanical_group_kinds()))
+                          sides=case_sides(case), groups=groups(mechanical_group_kinds()))
     thermal, tm = nothing, nothing
     if on("thermal.status")
         opt(k) = Float64(case_option(case, "thermal.$k"))
@@ -179,27 +196,28 @@ function case_physics(case::Case)
     end
     hydraulic = nothing
     if on("hydraulic.status")
-        hg = [Group(g.shape, kind; name=g.name, (Symbol(k) => Float64(v) for (k, v) ∈ group_values(case, g))...)
+        hg = [GroupCondition(g.name, kind; (Symbol(k) => Float64(v) for (k, v) ∈ group_values(case, g))...)
               for g ∈ case.layout.groups for kind ∈ (group_kind(case, g),) if kind ∈ hydraulic_group_kinds()]
         hydraulic = Hydraulic(; n=byzone("n0"), deforming=true, k=byzone("kw"), Kw=Float64(case_option(case, "hydraulic.Kw")),
                               ρw, sides=String.(case_option(case, "hydraulic.drained")), groups=hg)
     end
     th = thermal !== nothing && hydraulic !== nothing ?
          ThermoHydraulic(; impedance=Float64(case_option(case, "hydraulic.impedance"))) : nothing
-    return Physics(; zones, L=case.layout.L, tol=case_tol(case), G=Float64(case_option(case, "G")), mechanics, thermal,
-                   hydraulic, thermomechanics=tm, thermohydraulic=th)
+    physics = Physics(; G=Float64(case_option(case, "G")), mechanics, thermal, hydraulic, thermomechanics=tm,
+                      thermohydraulic=th)
+    return Continuum(case_space(case), physics)
 end
 
 """
     case_body(case) -> Body
 
-The case's body, from its two descriptions, `Body(case_discretization(case), case_physics(case))`: its zones meshed with
+The case's body, its continuum discretized, `Body(case_discretization(case))`: its zones meshed with
 its element, each quadrature point's material from its zone, the elastic law, the nodes fixed by the sides they lie on
 and the particles pinned by its groups of nodes; with the thermal physics, each vertex's initial temperature
 (`case_temperature`).
 """
 function case_body(case::Case)
-    B    = Body(case_discretization(case), case_physics(case))
+    B    = Body(case_discretization(case))
     case_option(case, "thermal.status") == "on" && (B.T .= case_temperature(case, B))
     return B
 end
@@ -229,7 +247,7 @@ function case_temperature(case::Case, B)
         z = case_zone(case, c)
         foreach(i -> push!(zs[i], z), v)
     end
-    th = thermal_points(case_physics(case), B)
+    th = thermal_points(case_continuum(case), B)
     function initial(z)
         isempty(z) && return 0.0
         length(z) == 1 && return zone_value(case, first(z), "T0")
@@ -240,7 +258,7 @@ function case_temperature(case::Case, B)
 end
 
 # the quadrature points' initial positions: the element's shape functions on its nodes' initial positions
-function initial_points(B, geo::Geometry{T2,NN,NQ}, X) where {T2,NN,NQ}
+function initial_points(B, geo::FiniteElements{T2,NN,NQ}, X) where {T2,NN,NQ}
     e2n = B.mesh.e2n
     return [sum(geo.N[q][a] * X[e2n[a, e]] for a ∈ 1:NN) for q ∈ 1:NQ, e ∈ axes(e2n, 2)]
 end

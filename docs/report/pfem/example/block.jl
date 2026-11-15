@@ -1,21 +1,20 @@
 # The report's worked example (§ "A worked example: the block in code"): Sutcliffe et al.'s §4.3 block (2026), an
 # 8 × 8 m von Mises block on a smooth base, written once as a case (`block_case`, solved by `run_case`) and once in code
-# with the objects `run_case` builds (Discretization, Physics, Body, Stage, Problem, solve!). Both runs must give the
+# with the objects `run_case` builds (Space, Physics, Continuum, Discretization, Body, Stage, Problem, solve!). Both runs must give the
 # same body; the figure is the plastic strain on the final mesh.
 # Usage, from the repository root: julia -t 4 --project=test/validation docs/report/pfem/example/block.jl
 using PFEMlasm, CairoMakie
 
 # --- 1. in code ----------------------------------------------------------------------------------------------------
-layout = Layout(; L=[20.0, 10.0], nel=[40, 20], zones=[Zone("block", Block([0.0, 0.0], [8.0, 8.0]))])
-D      = Discretization(layout; element=T7Element(), elements=[512])        # 2·64/h² elements at h = 0.5 m
-
+space  = Space(; L=[20.0, 10.0], zones=[Zone("block", Block([0.0, 0.0], [8.0, 8.0]))], tol=2.0e-8)   # where (tol: 1e-9 of the size, as a case)
 K, G   = get_elastic_moduli(1.0e6, 0.3)                                     # E = 1 MPa, ν = 0.3
 vm     = VonMises{Float64,2}(G, K, 0.0, 2.0e4, 2.0e4)                       # c₀ = cᵣ = 20 kPa, no hardening
-sides  = Sides(layout.L; left="roller", bottom="roller", tol=1.0e-9 * maximum(layout.L))
-P      = Physics(; zones=layout.zones, L=layout.L, tol=1.0e-9 * maximum(layout.L), G=10.0,
-                   mechanics=Mechanics(; model=[vm], ρ=[1000.0], sides))
+sides  = Dict("left" => "roller", "bottom" => "roller")
+P      = Physics(; G=10.0, mechanics=Mechanics(; model=[vm], ρ=[1000.0], sides))   # what laws
+C      = Continuum(space, P)                                                 # what is modelled
+D      = Discretization(C; element=T7Element(), elements=[512])             # 2·64/h² elements at h = 0.5 m
 
-B      = Body(D, P)                                                          # the mesh, its state, its conditions
+B      = Body(D)                                                             # the mesh, its state, its conditions
 stage  = Stage((:u,), Solver(; analysis="static", lstps=10); plastic=true)   # one static stage, 10 load steps
 t_code = @elapsed its = only(solve!(Problem(B, [stage])))
 

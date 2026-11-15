@@ -20,8 +20,9 @@ file  = joinpath(d, "out", "th2_maps_h$(h).csv")
 if isfile(file)
     F = readdlm(file, ',')
 else
-    Pt = Physics(; thermal=Thermal(; n=0.37, Cs=2650 * 835.0, κs=9.0, ρl=1000.0, cl=4182.0, κl=0.6, ρc=920.0, cc=2060.0, κc=2.14,
-                 sfcc=ExponentialSFCC(; Sres=0.05, Tf=273.15, M=0.5), groups=[Group(Block([0.0, -1e3], [0.0, 1e3]), "temperature"; T=278.15)]))
+    Pt = Continuum(Space(; groups=[Group("left", Block([0.0, -1e3], [0.0, 1e3]))]),
+                   Physics(; thermal=Thermal(; n=0.37, Cs=2650 * 835.0, κs=9.0, ρl=1000.0, cl=4182.0, κl=0.6, ρc=920.0, cc=2060.0, κc=2.14,
+                             sfcc=ExponentialSFCC(; Sres=0.05, Tf=273.15, M=0.5), groups=[GroupCondition("left", "temperature"; T=278.15)])))
     th = thermal_points(Pt, m)
     B  = Body(m, Pt)                                                 # rigid: no mechanics
     inside(x) = all(lo .- 1e-9 .≤ x .≤ hi .+ 1e-9)

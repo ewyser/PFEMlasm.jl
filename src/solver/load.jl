@@ -4,7 +4,7 @@
     load!(B, stage; after=nothing) -> Vector{Int}
 
 A static stage (`solve!` calls it for `analysis = "static"`): the options (`lstps`, `split`, `stall`, `itmax`,
-`diverge`, `soften`, `remesh_angle`, `α`, `h`, `smooth`, `verbose`, `progress`, and the step's) are the stage's
+`diverge`, `soften`, `remesh_angle`, `α`, `smooth`, `verbose`, `progress`, and the step's) are the stage's
 solver's (`Solver`, its `load` defaults in `get_solver_defaults`); the gravity `G` the body's physics', plastic as the
 stage says; the displacement solved, the temperature and the pore pressure read as they are.
 
@@ -15,7 +15,7 @@ per step, each step's share given to `relax!` as the start (`guess`), which DR k
 `G = 0` they are the only load (Duretz et al.'s pure shear, `test/case/duretz/`). The groups' forces (`node_force`: a
 case's `force` groups) likewise, `f` times their full value at load fraction `f` (Coombs & Augarde's cantilever,
 `test/case/cantilever/`). Before each step, PFEM's
-remesh (`remesh!`, with `α`, `smooth` and the particles' spacing: `B.spacing`, or `h` if given, which sets it) when the smallest element angle is below
+remesh (`remesh!`, with `α`, `smooth` and the particles' spacing `B.spacing`, the discretization's) when the smallest element angle is below
 `remesh_angle` degrees (ESPFEM2D's criterion, 20° there; 0 = never, 90 = every step). A step that `relax!` does not
 accept (an iterate inverted an element, or no convergence within `itmax`) is discarded and the load increment halved;
 after an accepted step it doubles again, up to the nominal `G/lstps` (it used to jump back to the next target at once,
@@ -41,14 +41,13 @@ step's residual stays below its start, a refused one's jumps to ~30 times it aft
 choice.
 """
 function load!(B::Body{T2}, st::Stage; after=nothing) where {T2}
-    B.physics isa Physics || throw(ArgumentError("load!: the body has no physics (Body(mesh, P::Physics))"))
-    G, plastic, s = B.physics.G, st.plastic, st.solver
+    B.continuum isa Continuum || throw(ArgumentError("load!: the body has no continuum (Body(D), Body(mesh, C::Continuum))"))
+    G, plastic, s = B.continuum.physics.G, st.plastic, st.solver
     o = solver_options(s, :load)
     lstps, split, stall, itmax, diverge, soften = o.lstps, o.split, o.stall, o.itmax, o.diverge, o.soften
-    remesh_angle, α, h, smooth, verbose, progress = o.remesh_angle, o.α, o.h, o.smooth, o.verbose, o.progress
-    h > 0 && fill!(B.spacing, T2(h))
+    remesh_angle, α, smooth, verbose, progress = o.remesh_angle, o.α, o.smooth, o.verbose, o.progress
     remesh_angle > 0 && !all(isfinite, B.spacing) &&
-        throw(ArgumentError("load!: remeshing needs the particles' spacing: h, or a body from case_body"))
+        throw(ArgumentError("load!: remeshing needs the particles' spacing: a body from a Discretization (Body(D)), or spacing given"))
     targets = collect(T2, (1:lstps) ./ lstps)
     its     = Int[]
     Δ       = one(T2) / lstps                                # the nominal increment (a fraction of G)

@@ -54,7 +54,7 @@ storage is `n (Sw − Swn) + n Sw (pw − pwn)/Kw` (the saturation's change writ
 capacity: the water's mass is conserved whatever the step, as Celia et al.'s (1990) mass-conservative form of Richards's
 equation) and the mobility `λ kr(Sw)`, `Sw` at the point's pressure at the step's end (backward Euler).
 """
-function darcy_residual!(r::AbstractVector{T2}, mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::HydraulicPoints{T2}, pw, pwn, Δt::T2,
+function darcy_residual!(r::AbstractVector{T2}, mesh::TriMesh, geo::FiniteElements{T2,NN,NQ}, d::HydraulicPoints{T2}, pw, pwn, Δt::T2,
                          g::SVector{2,T2}) where {T2,NN,NQ}
     W = p1_weights(Val(NN), T2)
     fill!(r, zero(T2))
@@ -85,7 +85,7 @@ end
 # Storage n/Kw and the flow; unsaturated, n (Sw/Kw + dSw/dpw) and the flow's kr, linearised at the pore pressure `pw`
 # (the step's start). With the skeleton's moduli `cmp` (coupled, a consolidation) its storage Sw²/K is added, and with
 # `floor` the diagonal never falls below it
-function flow_operator(mesh::TriMesh, geo::Geometry{T2,NN,NQ}, d::HydraulicPoints{T2}, Δt::T2, pw; cmp=nothing,
+function flow_operator(mesh::TriMesh, geo::FiniteElements{T2,NN,NQ}, d::HydraulicPoints{T2}, Δt::T2, pw; cmp=nothing,
                        floor=nothing) where {T2,NN,NQ}
     W  = p1_weights(Val(NN), T2)
     s  = isinf(d.Kw) ? zero(T2) : one(T2) / d.Kw
@@ -155,15 +155,16 @@ mutable struct DarcyStep{BD,ST,D,G,T2}
     tol   ::T2
 end
 function time_step(::Val{:darcy}, B::Body{T2}, st::Stage, o) where {T2}
-    P = B.physics
-    d = hydraulic_points(P, B)
+    C = B.continuum
+    P = C.physics
+    d = hydraulic_points(C, B)
     hold!(B.pw, d.drained, d.held)
-    return DarcyStep(B, st, d, Geometry(B.mesh), SVector{2,T2}(0, -P.G), T2(o.tol))
+    return DarcyStep(B, st, d, FiniteElements(B.mesh), SVector{2,T2}(0, -P.G), T2(o.tol))
 end
 function advance!(k::DarcyStep{<:Body{T2}}, t, dt, cap, admissible, λv) where {T2}
     B, st = k.body, k.stage
-    if water_varies(B.physics, st)                           # its held values at the step's end
-        k.d = hydraulic_points(B.physics, B; f=water_factor(st, t + dt))
+    if water_varies(B.continuum.physics, st)                           # its held values at the step's end
+        k.d = hydraulic_points(B.continuum, B; f=water_factor(st, t + dt))
         hold!(B.pw, k.d.drained, k.d.held)
     end
     it = darcy_step!(B.pw, B.mesh, k.geo, k.d, dt, k.g; tol=k.tol, itmax=cap)
@@ -179,7 +180,7 @@ end
 
 # the pore pressure at quadrature point q of element e as the skeleton feels it (Bishop's Sw pw), in the law's pressure
 # measure (Kirchhoff for Hencky: J·Sw pw)
-@inline function pore_law(law, pore, e2n, geo::Geometry{T2,NN}, e, q, J, ret::Retention=Saturated()) where {T2,NN}
+@inline function pore_law(law, pore, e2n, geo::FiniteElements{T2,NN}, e, q, J, ret::Retention=Saturated()) where {T2,NN}
     Pw = corners(pore, e2n, e)                               # written out, not point_value (muladd fusion)
     pf = bishop(ret, dot(p1_weights(Val(NN), T2) * geo.N[q], Pw))
     return law_pressure(law, KirchhoffStress(J * pf, zero(SVector{6,T2})), J)
@@ -203,7 +204,7 @@ end
 # iterations short of 1e-9). The −pf/K part is the
 # skeleton's compressibility as a storage, which keeps the pore pressure's block well conditioned for an
 # incompressible fluid (Duretz et al.'s (P − Pf)/((1 − φ)ηφ) term, here elastic).
-function hydro_residual!(r::AbstractVector{T2}, B, geo::Geometry{T2,NN,NQ}, d::HydraulicPoints{T2}, mx, J, pw, pwn, Jn, Δt::T2,
+function hydro_residual!(r::AbstractVector{T2}, B, geo::FiniteElements{T2,NN,NQ}, d::HydraulicPoints{T2}, mx, J, pw, pwn, Jn, Δt::T2,
                          g::SVector{2,T2}) where {T2,NN,NQ}
     mesh = B.mesh
     darcy_residual!(r, mesh, geo, d, pw, pwn, Δt, g)
@@ -253,7 +254,7 @@ end
 # the water a step's saturation change brings into the mixture, ρ₀ += ρw n J (Sw − Swn) per reference volume (ρ = ρ₀/J):
 # the mixture's density (1 − n)ρs + n Sw ρw follows the saturation, one step late in the momentum (a stated choice). The
 # water a porosity change brings is not counted, as in the saturated body, whose density is constant.
-function gain_water!(B::Body{T2}, geo::Geometry{T2,NN,NQ}, d::HydraulicPoints{T2}, pwn, pw, J) where {T2,NN,NQ}
+function gain_water!(B::Body{T2}, geo::FiniteElements{T2,NN,NQ}, d::HydraulicPoints{T2}, pwn, pw, J) where {T2,NN,NQ}
     W = p1_weights(Val(NN), T2)
     for e ∈ axes(B.ρ₀, 2), q ∈ 1:NQ
         Nh = W * geo.N[q]
@@ -401,9 +402,10 @@ function time_step(::Val{:consolidate}, B::Body{T2}, st::Stage, o) where {T2}
 end
 function advance!(k::ConsolidationStep{<:Body{T2}}, t, dt, cap, admissible, λv) where {T2}
     B, st, dynamic, F = k.body, k.stage, k.dynamic, k.F
-    P = B.physics
+    C = B.continuum
+    P = C.physics
     θ₁, θ₂, γ, tol, tol_c, outer_max = k.o.θ₁, k.o.θ₂, k.o.γ, k.o.tol, k.o.tol_c, k.o.outer_max
-    d    = hydraulic_points(P, B; f=water_factor(st, t + dt))
+    d    = hydraulic_points(C, B; f=water_factor(st, t + dt))
     γm   = γ === nothing ? hydro_penalty(B, d, dynamic) : T2(γ)
     g    = SVector(zero(T2), -T2(P.G) * ramp_factor(st, t + dt))
     f    = load_factor(st, t + dt)

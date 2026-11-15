@@ -1,3 +1,6 @@
+# The fixity of a mesh's nodes from the domain's sides: the numerics' reading of the space's sides and the mechanics'
+# side conditions (`Continuum`), applied at the nodes' current positions, again after each remesh.
+
 export Sides
 
 """

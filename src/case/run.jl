@@ -13,7 +13,7 @@ verbose=true)`); an option a stage's driver does not use is ignored by it.
   stage's result the DR iterations of each load step.
 - `quasi-static`, `dynamic` (in time, for `t_end` seconds from `Δt = dt`, also the largest; `run!`): the mechanics
   (with inertia when dynamic; adaptive, the strain increment limited to `β = 0.05`, `limit = :strain`, the plastic
-  slump's), thermo-mechanical with the temperature (`case_physics`'s thermal part); heat alone through the rigid body;
+  slump's), thermo-mechanical with the temperature (`case_continuum`'s thermal part); heat alone through the rigid body;
   heat and water through the rigid body together (thermal and hydraulic, no mechanics: frozen soil's flow,
   `hydraulic.impedance`); with pore water, the consolidation (`ramp`: the load ramped over it; the stage first, since
   it applies the load from rest); the stage's result `run!`'s time series.

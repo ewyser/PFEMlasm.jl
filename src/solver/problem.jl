@@ -3,13 +3,13 @@ export Problem, solve!
 """
     Problem(body, stages; after=nothing)
 
-What is solved and how: a body (its physics, the description it was built from, and its state) and the stages it goes
+What is solved and how: a body (the continuum it discretizes, and its state) and the stages it goes
 through, each with the fields it solves and its solver. `solve!(problem)` runs them in order on the body, time carried
 from one stage in time to the next; `after(B, (; step, t, …))` is called on the initial state and after each step
 (`record_frames`).
 
 # Fields
-- `body ::Body`: the body, built from its descriptions (`Body(D, P)`, or `Body(mesh, P)` on a given mesh).
+- `body ::Body`: the body, a discretized continuum (`Body(D)`, or `Body(mesh, C)` on a given mesh).
 - `stages ::Vector{Stage}`: the stages, in order.
 - `after`: what is called after each step, or `nothing`.
 
@@ -24,13 +24,15 @@ struct Problem{B<:Body}
     after  ::Any
 end
 function Problem(body::Body, stages; after=nothing)
-    P = body.physics
-    P isa Physics || throw(ArgumentError("Problem: the body has no physics (build it with Body(mesh, P::Physics))"))
+    C = body.continuum
+    C isa Continuum || throw(ArgumentError("Problem: the body has no continuum (build it with Body(D), Body(mesh, C::Continuum))"))
+    P = C.physics
     for (k, st) ∈ enumerate(stages)
         if st.physics !== nothing                           # the physics in force from this stage on
             st.physics isa Physics || throw(ArgumentError("Problem: stage $k's physics is not a Physics"))
             (st.physics.mechanics === nothing) == (P.mechanics === nothing) ||
                 throw(ArgumentError("Problem: stage $k's physics adds or removes the mechanics the body was built from"))
+            Continuum(C.space, st.physics)                    # checked against the body's space
             P = st.physics
         end
         parts = Dict(:u => P.mechanics, :T => P.thermal, :pw => P.hydraulic)
@@ -85,7 +87,7 @@ function solve!(P::Problem)
     B, results, t = P.body, Any[], 0.0
     for (k, st) ∈ enumerate(P.stages)
         @info "solve!: stage $k of $(length(P.stages)), $(st.solver.analysis) ($(physics_name(st.unknowns.names)))"
-        st.physics === nothing || (B.physics = st.physics)   # the physics in force from this stage on
+        st.physics === nothing || (B.continuum = Continuum(B.continuum.space, st.physics))   # the physics in force from now on
         driver = get_stage_solvers()[(st.unknowns.names, st.solver.analysis)]
         if driver === load!
             push!(results, load!(B, st; after=P.after))

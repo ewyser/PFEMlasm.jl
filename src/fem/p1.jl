@@ -28,10 +28,10 @@ end
 end
 
 # the field `x` (`xₙ` given: its change over the step) at quadrature point `q` of element `e`, linear from its corners
-@inline function point_value(x, xₙ, e2n, geo::Geometry{T2,NN}, e, q) where {T2,NN}
+@inline function point_value(x, xₙ, e2n, geo::FiniteElements{T2,NN}, e, q) where {T2,NN}
     return dot(p1_weights(Val(NN), T2) * geo.N[q], corners(x, e2n, e) - corners(xₙ, e2n, e))
 end
-@inline function point_value(x, e2n, geo::Geometry{T2,NN}, e, q) where {T2,NN}
+@inline function point_value(x, e2n, geo::FiniteElements{T2,NN}, e, q) where {T2,NN}
     return dot(p1_weights(Val(NN), T2) * geo.N[q], corners(x, e2n, e))
 end
 

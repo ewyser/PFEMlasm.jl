@@ -33,7 +33,8 @@ The load steps (`load!`):
   `soften`: the secant stiffness, relative to the first step's, below which a warning says a limit load nears.
 The remeshing (`remesh!`, from `load!` and `run!`, the displacement alone or with the temperature):
 - `remesh_angle`: remesh before a step when the smallest element angle is below it [°] (0: never).
-- `α`, `smooth`: the alpha shape's factor and the smoothing; `h`: the particles' spacing to set (0: kept).
+- `α`, `smooth`: the alpha shape's factor and the smoothing. The particles' spacing is the body's (`B.spacing`, from
+  its `Discretization`).
 The stage in time:
 - `t_end`, `Δt`: the stage's duration and its (first) step [s].
 - `monitor`: points whose nearest vertex's displacement `run!` records.
@@ -80,7 +81,6 @@ struct Solver
     remesh_angle
     α
     smooth
-    h
     t_end
     Δt
     monitor
@@ -122,7 +122,7 @@ function get_solver_defaults()
     kernel = (; tol=1.0e-9, itmax=1_000_000, c_cfl=0.98, c_damp=0.9, ncheck=10, nλ=500, λmax_safety=1.2, diverge=Inf)
     relax  = (; kernel..., mixed=false, γ=nothing, tol_c=1.0e-9, outer_max=200)
     step   = (; relax..., θ₁=0.5, θ₂=0.5, predict=true)
-    remesh = (; remesh_angle=0.0, α=1.2, smooth=0.2, h=0.0)
+    remesh = (; remesh_angle=0.0, α=1.2, smooth=0.2)
     time   = (; remesh..., adaptive=false, limit=:displacement, β=nothing, Δt_max=nothing, Δt_min=nothing, stall=5,
               t_end=nothing, Δt=nothing, monitor=SVector{2,Float64}[], verbose=false, progress=nothing)
     return (; relax, step,

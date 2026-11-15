@@ -53,7 +53,7 @@ end
 
 # the quadrature points' initial heights (each point's position less its interpolated displacement)
 function initial_heights(F)
-    geo = Geometry(F.mesh)
+    geo = FiniteElements(F.mesh)
     U   = [sum(geo.N[q][a] * F.u[F.mesh.e2n[a, e]] for a ∈ axes(F.mesh.e2n, 1)) for q ∈ axes(geo.dΩ, 1), e ∈ axes(geo.dΩ, 2)]
     return [(geo.xq[i] - U[i])[2] for i ∈ CartesianIndices(geo.dΩ)]
 end

@@ -33,7 +33,7 @@ settings = Settings(; zones=Dict("sand" => vals(area(sand) - 0.01, 0.0), "inflow
                       options=Dict("mesh" => Dict("element" => "T7straight"),
                                    "material" => Dict("behaviour" => "plastic", "model" => "DP")))
 B  = case_body(Case(layout, settings))                  # the sand's mechanics, by zone; its water described below
-Pc = B.physics
+Pc = B.continuum
 nv = B.mesh.nv
 println("mesh: $nv vertices, $(size(B.mesh.e2n, 2)) elements, Sw0 = $(round(Sw0, digits=4))")
 B.pw .= p0
@@ -41,17 +41,22 @@ B.pw .= p0
 # the water, described as data: the inflow face held at the tank's head (its surface rising to 0.62 m over 120 s: a
 # `head` group, scaled by the stage's load), the free surface a seepage face (held at zero where saturated); the other
 # sides impermeable. A later group wins: the inflow over the seepage face.
-water(groups; deforming=true) = Physics(; zones=Pc.zones, L=Pc.L, tol=Pc.tol, G=g, mechanics=Pc.mechanics,
+water(groups; deforming=true) = Physics(; G=g, mechanics=Pc.physics.mechanics,
                                         hydraulic=Hydraulic(; n=n0, deforming, k, Kw, ρw, retention=ret, groups))
-surface = Group(Block([1e-4, 1e-4], [0.6 - 1e-4, 1.0]), "seepage"; name="free surface")   # the boundary off the tank's sides
-inflow  = Group(Block([-1.0, -1.0], [0.0, 0.05]), "head"; hw=0.62, name="inflow")        # the back face's lowest 50 mm
+# the water's groups join the case's space: the boundary off the tank's sides, the back face's lowest 50 mm, and every point
+space = Space(; L=Pc.space.L, zones=Pc.space.zones, tol=Pc.space.tol,
+                groups=[Group("free surface", Block([1e-4, 1e-4], [0.6 - 1e-4, 1.0])), Group("inflow", Block([-1.0, -1.0], [0.0, 0.05])),
+                        Group("all", Block([-1e3, -1e3], [1e3, 1e3]); boundary=false)])
+B.continuum = Continuum(space, Pc.physics)
+surface = GroupCondition("free surface", "seepage")
+inflow  = GroupCondition("inflow", "head"; hw=0.62)
 # the initial state: gravity ramped over 2 s on the unsaturated sand, every vertex held at p0
 init = @sprintf("hidano_init_h%.3f.jls", h)                  # cached: ~2 min
 state(B) = (B.mesh.x, B.u, B.v, B.pw, B.ϵ, B.τ, B.ϵp, B.J, B.ρ₀)   # the arrays only
 if isfile(init)
     foreach(copyto!, state(B), deserialize(init))
 else
-    held = water([Group(Block([-1e3, -1e3], [1e3, 1e3]), "pressure"; p=p0, boundary=false)]; deforming=false)
+    held = water([GroupCondition("all", "pressure"; p=p0)]; deforming=false)
     st0 = Stage((:u, :pw), Solver(; analysis="quasi-static", t_end=4.0, Δt=1.0); ramp=2.0, plastic=true, physics=held)
     w = @elapsed its0 = only(solve!(Problem(B, [st0]))).iterations
     println("initial state: DR its $its0, $(round(w, digits=1)) s, max |u| $(round(1e3 * maximum(norm, B.u), sigdigits=3)) mm, ",

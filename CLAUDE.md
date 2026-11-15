@@ -115,21 +115,36 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     (`relax!`/`step!` take `solver=`, the tests call them as step units through `P.relax!`). Tests and scripts use
     `test/stage.jl`'s `body(mesh, model, ρ; G, sides, groups, thermal, hydraulic…)` and `solve_stage!(B, U, analysis;
     plastic, ramp, load, after, options…)`, a one-stage `solve!(Problem(…))`.
-  - The descriptions, **plain data** (the user chose data only: no `x -> …` anywhere): `Physics`
-    (`src/physics/physics.jl`): zones (values by zone: a number, a `Dict` by zone name or a vector), `L`, `tol`, `G`, one
-    **part per field** (`Mechanics`: models and density by zone, law, `Sides`, mechanical groups; `Thermal`;
-    `Hydraulic`) and the **couplings** (`ThermoMechanics`, `ThermoHydraulic`); no `Mechanics` = a rigid body (model
-    `nothing`). `Group(shape, kind; values…, boundary, name)` checks its values (`get_group_values`). `Discretization`
-    (`src/physics/discretization.jl`): a PFEMDraw `Layout` (zones, domain), the element, elements per zone (or one
-    `h`), `min_angle`; `discretize(D)` meshes it (`triangulate_zones`, `case_mesh`'s former body), `Body(D, P)`.
+  - The descriptions, **plain data** (the user chose data only: no `x -> …` anywhere). **Since
+    `refactor-physics-agnostic` (2026-11-15): Continuum → Discretization → Body**, the user's model: "a Continuum is
+    always space and time governed by physics"; "Discretization is a discretization of a Continuum"; physics and
+    geometry agnostic of the numerical method ("really important"). Time joins the continuum in a later refactor.
+    - `src/continuum/` knows no mesh, no element, no body: `Space(; L, zones, groups, tol)` (`space.jl`: the domain,
+      named zones, named `Group(name, shape; boundary)` targets; groups are *material* targets, picked in the reference
+      configuration; the sides are *spatial* ones, walls tested at the current positions; `on_sides`, `zone_index`),
+      `Physics(; G, mechanics, thermal, hydraulic, thermomechanics, thermohydraulic)` (`physics.jl`: values by zone
+      name, a number, a `Dict` or a vector; conditions by name: `GroupCondition(group, kind; values…)`, checked by
+      `get_group_values`; `Mechanics.sides` a kind by side name; no `Mechanics` = a rigid body), the laws
+      (`freezing.jl`, `retention.jl`), `Continuum(space, physics)` (`continuum.jl`: checks every zone, group and side
+      named exists, one value per zone).
+    - `src/fem/discretization.jl`: `Discretization(C; element, elements | h, min_angle)`; `discretize(D)` meshes the
+      space's zones (`triangulate_zones`; PFEMDraw's `partition(L, zones)`). fem's quadrature data is
+      `FiniteElements(mesh)` (was `Geometry`).
+    - `src/solver/evaluate.jl`: the continuum on a mesh (`thermal_points(C, B)`, `hydraulic_points(C, B)`,
+      `body_groups`, `side_fixity` → `Sides`, now `src/solver/sides.jl`) and `Body(mesh, C)`, `Body(D)`;
+      `B.continuum` (was `B.physics`); a `Stage`'s `physics` replaces the body's on the same space. The `Solver`'s
+      remesh `h` is gone: the spacing is the discretization's. Case layer: `case_continuum` (was `case_physics`),
+      `case_space`, `case_discretization(case, C)`. Tests: `test/stage.jl`'s `body(…; sides=Dict, L, groups=targets)`,
+      `target(name, shape, kind; values…)`, `continuum(physics; L, groups)`.
+    - Load order, a strict stack: constitutive → continuum → finite elements → solver → PFEM, post → case.
     Things over time are tables: `LoadHistory(t, f)` (`src/solver/stage.jl`).
   - **Hydraulic groups** (2026-11-14): `drained`, `pressure` (`p`), `head` (free water at the level `hw`: held at
     `ρw G (hw − z)` below it, at the current z, free above), `seepage` (held at zero where `pw ≥ 0` at the step's start,
     impermeable where not; Hidano et al. 2024 §5.3). A stage's `load` scales the held `p` and `hw` (and the forces);
-    `hydraulic_points(P, B; f)`; the points of a rigid body's stage are evaluated each step only when they vary
+    `hydraulic_points(C, B; f)`; the points of a rigid body's stage are evaluated each step only when they vary
     (`water_varies`). `hidano_slope.jl` is now data (a `head` and a `seepage` group, `load=LoadHistory([0,120]…)`).
-  - `Body(mesh, P)` builds a body on a given mesh (`body_groups`; `B.physics` keeps P); `Body(mesh, model, ρ; fixed,
-    …)` is the low-level form (no physics: a `Problem` refuses it). `thermal_points`/`hydraulic_points` evaluate the T
+  - `Body(mesh, C)` builds a body on a given mesh (`body_groups`; `B.continuum` keeps C); `Body(mesh, model, ρ; fixed,
+    …)` is the low-level form (no continuum: a `Problem` refuses it). `thermal_points`/`hydraulic_points` evaluate the T
     and H parts on a mesh at the initial positions `x − u` (`ThermalPoints`, `HydraulicPoints`, formerly `Thermal`/
     `Darcy`).
   - `Solver` (`src/solver/solver.jl`): every numerical option, the stage's `t_end`/`Δt`, `analysis`; an option not
@@ -159,7 +174,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     (`plastic`, `ramp`, `load`: a `LoadHistory` for the old `load(t)`); `G` is the physics', `force=F` a `traction` or
     `force` group.
   - **A stage's physics** (`refactor-readability`): `Stage(…; physics)` sets the physics in force from that stage on
-    (`solve!` assigns `B.physics`; `Problem` checks each stage against the physics in force then and refuses a stage's
+    (`solve!` sets `B.continuum = Continuum(B.continuum.space, physics)`; `Problem` checks each stage against the physics in force then and refuses a stage's
     physics that adds or removes the mechanics); the unsaturated test, Liakopoulos and Hidano use it instead of
     assigning `B.physics` by hand. The parts check their values by zone when made (`by_zone`, `models_by_zone`).
   - **Files by role** (`refactor-readability`): `src/solver/static.jl` split into `body.jl`, `step.jl` (`Step`,

@@ -19,11 +19,12 @@ cv   = k / (ρw * 9.81) * E                                    # ν = 0: the oed
 mesh = TriMesh(rectangle_triangles((0.1, H), (2, 20))...; element=T7Element())
 mech = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=(1 - n0) * ρs + n0 * ρw,
                  law=lawn == "hypo" ? HypoelasticSolid() : HenckySolid(),
-                 sides=Sides((0.1, Inf); left="roller", right="roller", bottom="fixed"),
-                 groups=[Group(Block([-1e3, H], [1e3, H]), "traction"; tz=-q)])   # q on the top, consistent forces
+                 sides=Dict("left" => "roller", "right" => "roller", "bottom" => "fixed"),
+                 groups=[GroupCondition("load", "traction"; tz=-q)])   # q on the top, consistent forces
 hyd  = Hydraulic(; n=n0, deforming=true, k, kJ=kλ2 ? 2 : 0, Kw=2.2e9, ρw,   # the porosity from the volume change;
-                 groups=[Group(Block([-1e3, H], [1e3, H]), "drained")])     # drained: the initial top
-B    = Body(mesh, Physics(; G=0.0, mechanics=mech, hydraulic=hyd))
+                 groups=[GroupCondition("drain", "drained")])     # drained: the initial top
+space = Space(; L=[0.1, Inf], groups=[Group("load", Block([-1e3, H], [1e3, H])), Group("drain", Block([-1e3, H], [1e3, H]))])
+B    = Body(mesh, Continuum(space, Physics(; G=0.0, mechanics=mech, hydraulic=hyd)))
 B.pw .= q
 X    = copy(B.mesh.x[1:B.mesh.nv])
 col  = sort(filter(i -> X[i][1] < 1e-9, 1:B.mesh.nv), by=i -> X[i][2])

@@ -4,7 +4,7 @@
     @testset "cases: mesh, body, checks and the Mesh page (without Qt)" begin
         c = block_case(h=1.0)
         xv, tri, zone = case_mesh(c)
-        geo = Geometry(TriMesh(xv, tri))
+        geo = FiniteElements(TriMesh(xv, tri))
         @test sum(geo.dΩ) ≈ 64.0                                            # the block's area, 8 × 8 m
         @test all(==(1), zone) && min_angle(TriMesh(xv, tri)) ≥ 25.0 - 1e-9
         B = case_body(c)                                                    # rollers: left fixes x, bottom fixes z
@@ -126,7 +126,7 @@
         function column(file)
             c   = load_case(joinpath(cases, "column", file))
             B   = case_body(c)
-            geo = Geometry(B.mesh)
+            geo = FiniteElements(B.mesh)
             Z, V = vec(getindex.(geo.xq, 2)), vec(geo.dΩ)
             solve_stage!(B, (:u,), "static"; lstps=Int(stage_option(c, only(case_stages(c)), "lstps")))   # G: the case's
             σzz = [get_tensor(B.τ[i], Val(2))[2, 2] / B.J[i] for i ∈ eachindex(B.τ)]
@@ -151,7 +151,7 @@
         @test all(n -> side(xd[n])[1] && !side(xd[n])[3] && !side(xd[n])[4] ? !Bd.fixed[n][2] : true, eachindex(xd))   # free slip
         solve_stage!(Bd, (:u,), "static"; lstps=2)                 # G = 0: the case's
         @test all(n -> side(xd[n] - Bd.u[n])[2] ? isapprox(Bd.u[n][1], -3.5; atol=1e-9) : true, 1:Bd.mesh.nv)
-        far = [i for i ∈ CartesianIndices(Bd.τ) if norm(Geometry(Bd.mesh).xq[i] - SVector(Lx / 2, Lz / 2)) > 1500]
+        far = [i for i ∈ CartesianIndices(Bd.τ) if norm(FiniteElements(Bd.mesh).xq[i] - SVector(Lx / 2, Lz / 2)) > 1500]
         Gd  = Bd.cmp[first(far)].Gc
         @test maximum(i -> abs(get_τII(Bd.τ[i]) / Bd.J[i] / (2Gd * 1.75e-3) - 1), far) < 0.02
         # Coombs & Augarde's AMPLE cantilever (2020 §5.2) from its file: the end face a force group (a dead load shared by
@@ -175,7 +175,7 @@
                                   "1/100 of its load, deformed (exaggerated, tip shown 0.5 m down), the tip against " *
                                   "Timoshenko's beam (within 3 %).") do
             fig = Figure(size=(1100, 700))
-            geo = Geometry(case_body(load_case(joinpath(cases, "column", "column_case.toml"))).mesh)   # the reference Z
+            geo = FiniteElements(case_body(load_case(joinpath(cases, "column", "column_case.toml"))).mesh)   # the reference Z
             Z   = vec(getindex.(geo.xq, 2))
             ax  = Axis(fig[1, 1]; xlabel="σzz [kPa]", ylabel="Z, initial [m]", title="Coombs' column")
             lines!(ax, [-0.8 * 50, 0.0], [0.0, 50.0]; color=:black)

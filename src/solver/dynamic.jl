@@ -45,7 +45,7 @@ end
 `½ vᵀMv` with the consistent mass on the current mesh [J/m].
 """
 function kinetic_energy(B::Body{T2}) where {T2}
-    geo = Geometry(B.mesh)
+    geo = FiniteElements(B.mesh)
     e2n = B.mesh.e2n
     NN  = size(e2n, 1)
     E   = zero(T2)
@@ -78,7 +78,7 @@ function step!(B::Body{T2}, g::SVector{2,T2}, Δt::Real; admissible=nothing, sol
     fₙ  = θ₁ < 1 ? internal_force(B) : SVector{2,T2}[]
     dyn = Dynamic{T2}(T2(Δt), T2(θ₁), T2(θ₂), copy(B.v), fₙ)
     guess = predict ? dyn.v .* T2(Δt) : nothing
-    if guess !== nothing && strain_increment(Geometry(B.mesh), B.mesh.e2n, guess) === nothing
+    if guess !== nothing && strain_increment(FiniteElements(B.mesh), B.mesh.e2n, guess) === nothing
         guess = nothing                                      # the predictor inverts an element
     end
     checked = Ref(false)                                     # whether the iteration converged (admissible was asked)
@@ -97,7 +97,7 @@ end
 The largest displacement-gradient increment `‖∇Δu‖` (Frobenius norm, on the step's start configuration `geo`) over the
 quadrature points, or `nothing` if `Δu` inverts one (`det(I + ∇Δu) ≤ 0`).
 """
-function strain_increment(geo::Geometry{T2,NN,NQ,L}, e2n::Matrix{Int}, Δu) where {T2,NN,NQ,L}
+function strain_increment(geo::FiniteElements{T2,NN,NQ,L}, e2n::Matrix{Int}, Δu) where {T2,NN,NQ,L}
     big = zero(T2)
     for e ∈ axes(e2n, 2)
         U = SMatrix{NN,2,T2,L}(ntuple(k -> Δu[e2n[(k - 1) % NN + 1, e]][(k - 1) ÷ NN + 1], Val(L)))
@@ -171,7 +171,7 @@ displacement [m] of the vertex nearest each `monitor` point (one vector of `SVec
 and again after a remesh).
 """
 function run!(B::Body{T2}, st::Stage; t0::Real=0, after=nothing) where {T2}
-    B.physics isa Physics || throw(ArgumentError("run!: the body has no physics (Body(mesh, P::Physics))"))
+    B.continuum isa Continuum || throw(ArgumentError("run!: the body has no continuum (Body(D), Body(mesh, C::Continuum))"))
     kind = time_kind(st.unknowns)
     o    = solver_options(st.solver, kind)
     t_end, Δt = run_span(o)
@@ -194,7 +194,7 @@ function run!(B::Body{T2}, st::Stage; t0::Real=0, after=nothing) where {T2}
     pos  = [B.mesh.x[i] for i ∈ mon]                         # the monitored vertices' positions, to find them again
     out  = (; t=T2[t0], Δt=T2[], iterations=Int[], kinetic=T2[kinetic()], vmax=T2[fastest()], u=[[B.u[i]] for i ∈ mon])
     t, dt = zero(T2), T2(Δt)
-    hsize() = sqrt(2 * sum(Geometry(B.mesh).dΩ) / size(B.mesh.e2n, 2))
+    hsize() = sqrt(2 * sum(FiniteElements(B.mesh).dΩ) / size(B.mesh.e2n, 2))
     λv   = power_start(SVector{2,T2}, length(B.mesh.x))     # the power iteration's start, kept between steps
     isnothing(after) || after(B, (; step=0, t=t0 + t))
     bar  = progress_bar("run!", progress)
@@ -318,13 +318,14 @@ bar shows. A method per kind of step (`MechanicsStep`, `ConsolidationStep`, `Hea
 """
 function advance!(k::MechanicsStep{<:Body{T2}}, t, dt, cap, admissible, λv) where {T2}
     B, st = k.body, k.stage
-    P  = B.physics
+    C  = B.continuum
+    P  = C.physics
     tn = t + dt
     g  = SVector(zero(T2), -T2(P.G) * ramp_factor(st, tn))
     F  = node_force(B)                                       # the groups' forces, at their full value
     fl = load_factor(st, tn)
     force = any(!iszero, F) ? (isone(fl) ? F : fl .* F) : nothing
-    th = k.thermal ? thermal_points(P, B) : nothing
+    th = k.thermal ? thermal_points(C, B) : nothing
     sk = with(st.solver; tol=k.tol, itmax=cap)
     it, ok = k.inertia ? step!(B, g, dt; solver=sk, admissible, λstart=λv, force, thermal=th, plastic=st.plastic) :
                          relax!(B, g; solver=sk, admissible, λstart=λv, force, thermal=th, Δt=dt, plastic=st.plastic)

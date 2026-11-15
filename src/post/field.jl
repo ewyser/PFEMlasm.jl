@@ -32,12 +32,12 @@ function stress(B, a::Int, b::Int)
 end
 # a vertex field (the temperature, the pore pressure) at the quadrature points, linear in each element (`point_value`)
 function p1_at_points(B, x)
-    geo = Geometry(B.mesh)
+    geo = FiniteElements(B.mesh)
     return [point_value(x, B.mesh.e2n, geo, e, q) for q ∈ axes(B.J, 1), e ∈ axes(B.J, 2)]
 end
 # the nodes' total displacement interpolated to the quadrature points
 function displacement(B)
-    geo = Geometry(B.mesh)
+    geo = FiniteElements(B.mesh)
     e2n = B.mesh.e2n
     return [sum(geo.N[q][a] * B.u[e2n[a, e]] for a ∈ axes(e2n, 1)) for q ∈ axes(geo.dΩ, 1), e ∈ axes(e2n, 2)]
 end
@@ -72,7 +72,7 @@ function recover(B::Union{Body{T2},Frame{T2}}, v::AbstractMatrix; smooth::Bool=t
     NQ = length(ip.ω)
     size(v, 1) == NQ || throw(ArgumentError("recover: v must be $NQ × elements, got $(size(v))"))
     if mean                                                  # one value per element: its quadrature values' mean
-        geo = Geometry(B.mesh)
+        geo = FiniteElements(B.mesh)
         m   = [sum(geo.dΩ[q, e] * v[q, e] for q ∈ 1:NQ) / sum(view(geo.dΩ, :, e)) for e ∈ axes(v, 2)]
         return repeat(permutedims(m), 6)
     end
@@ -86,7 +86,7 @@ function recover(B::Union{Body{T2},Frame{T2}}, v::AbstractMatrix; smooth::Bool=t
     end
     w6 = P * v                                               # 6 × elements
     smooth || return w6
-    geo = Geometry(B.mesh)
+    geo = FiniteElements(B.mesh)
     id  = display_nodes(B.mesh)                              # a T3 mesh's midpoints numbered by edge
     s   = zeros(T2, maximum(id))
     a   = zeros(T2, maximum(id))

@@ -6,7 +6,7 @@ const P = PFEMlasm
 case = load_case(joinpath(@__DIR__, "..", "..", "case", "duretz", "duretz_case.toml"))
 case.settings.options["plot"]["status"] = "off"
 t = @elapsed B, its = run_case(case; verbose=false)
-geo = P.Geometry(B.mesh)
+geo = P.FiniteElements(B.mesh)
 V = sum(geo.dΩ)
 σ̄ = sum(get_τII(B.τ[i]) / B.J[i] * geo.dΩ[i] for i ∈ eachindex(B.τ)) / V
 ϵ̄p = sum(B.ϵp[i] * geo.dΩ[i] for i ∈ eachindex(B.ϵp)) / V

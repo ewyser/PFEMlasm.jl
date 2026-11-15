@@ -23,12 +23,12 @@ struct Mixed{T2}
 end
 
 """
-    Step(B; g=0, force=nothing, dynamic=nothing, mixed=nothing, plastic=false, geo=Geometry(B.mesh))
+    Step(B; g=0, force=nothing, dynamic=nothing, mixed=nothing, plastic=false, geo=FiniteElements(B.mesh))
 
 One load or time step of the body `B`: what its residual reads besides the iterate, and the trial state it writes.
 
 # Fields
-- `geo ::G`: the step's start configuration (`Geometry`), fixed during the iterations.
+- `geo ::G`: the step's start configuration (`FiniteElements`), fixed during the iterations.
 - `g ::SVector{2,T2}`: gravity [m/s²].
 - `force ::F`: nodal forces [N/m] (`node_force`), or `nothing`.
 - `dynamic ::DY`: a `Dynamic` (inertia), or `nothing`.
@@ -54,7 +54,7 @@ struct Step{T2,G,F,DY,MX,ST,W}
     work     ::W
 end
 function Step(B::Body{T2}; g=zero(SVector{2,T2}), force=nothing, dynamic=nothing, mixed=nothing, plastic::Bool=false,
-              geo=Geometry(B.mesh)) where {T2}
+              geo=FiniteElements(B.mesh)) where {T2}
     work = residual_work(geo, size(B.mesh.e2n, 2))
     return Step(geo, SVector{2,T2}(g), force, dynamic, mixed, plastic, copy(B.ϵ), copy(B.τ), copy(B.ϵp), copy(B.J),
                 Ref(false), work)
@@ -93,7 +93,7 @@ With `dynamic` (a `Dynamic`), one implicit time step of Zhang et al.'s θ-scheme
 (`element_mass`) and `fⁱⁿᵗₙ` the internal force at the step's start (`dynamic.fₙ`, used only if `θ₁ < 1`). `work`, if
 given, holds the buffers (`residual_work`), so that repeated calls allocate nothing.
 """
-function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, S::Step{T2,<:Geometry{T2,NN,NQ,L}}, Δu; pore=nothing,
+function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, S::Step{T2,<:FiniteElements{T2,NN,NQ,L}}, Δu; pore=nothing,
                    retention::Retention=Saturated(), heat=nothing) where {T2,NN,NQ,L}
     geo, g, force, dynamic, mixed, plastic = S.geo, S.g, S.force, S.dynamic, S.mixed, S.plastic
     ϵ, τ, ϵp, J = S.ϵ, S.τ, S.ϵp, S.J
@@ -198,7 +198,7 @@ function quasistatic_velocity!(B::Body{T2}, Δu, Δt) where {T2}
 end
 
 # residual!'s buffers, `work`: the element forces and the inverted flags, reused across the calls of one solve
-function residual_work(::Geometry{T2,NN}, ne::Int) where {T2,NN}
+function residual_work(::FiniteElements{T2,NN}, ne::Int) where {T2,NN}
     return Matrix{SVector{2,T2}}(undef, NN, ne), zeros(Bool, ne)
 end
 
@@ -211,14 +211,14 @@ element zero or negative corner masses. For `T6StraightElement`, whose 3-point r
 element's mass times the exact matrix of a straight quadratic triangle (the density's variation within the element
 dropped, a stated choice; the mass exact).
 """
-function element_mass(B::Body{T2}, geo::Geometry{T2,NN,NQ}, e::Int) where {T2,NN,NQ}
+function element_mass(B::Body{T2}, geo::FiniteElements{T2,NN,NQ}, e::Int) where {T2,NN,NQ}
     M = zero(SMatrix{NN,NN,T2,NN * NN})
     for q ∈ 1:NQ
         M += (B.ρ₀[q, e] / B.J[q, e] * geo.dΩ[q, e]) * (geo.N[q] * geo.N[q]')
     end
     return M
 end
-function element_mass(B::Body{T2,<:TriMesh{T2,T6StraightElement}}, geo::Geometry{T2,6,NQ}, e::Int) where {T2,NQ}
+function element_mass(B::Body{T2,<:TriMesh{T2,T6StraightElement}}, geo::FiniteElements{T2,6,NQ}, e::Int) where {T2,NQ}
     m = zero(T2)                                             # the element's mass, exact with its 3-point rule
     for q ∈ 1:NQ
         m += B.ρ₀[q, e] / B.J[q, e] * geo.dΩ[q, e]
@@ -255,7 +255,7 @@ Projecting the whole pressure instead (`Π(s)`, until the audit of 2026-11-08) r
 step: the same while `pₙ` is linear in each element, not after a Drucker–Prager return that moves the pressure or after
 a remesh.
 """
-function mixed_pressure(geo::Geometry{T2,NN,NQ}, e::Int, π::NTuple{NQ,T2}, pt::NTuple{NQ,T2}, pn::NTuple{NQ,T2},
+function mixed_pressure(geo::FiniteElements{T2,NN,NQ}, e::Int, π::NTuple{NQ,T2}, pt::NTuple{NQ,T2}, pn::NTuple{NQ,T2},
                         K::NTuple{NQ,T2}, γ::T2) where {T2,NN,NQ}
     s  = ntuple(q -> isinf(γ) ? pt[q] : (π[q] + γ / K[q] * pt[q]) / (one(T2) + γ / K[q]), Val(NQ))
     Δp = project_p1(geo, e, ntuple(q -> s[q] - pn[q], Val(NQ)))
@@ -270,7 +270,7 @@ an `SVector{NQ}`) of element `e` by linear functions `c₁ + c₂(x − x_c) + c
 `x_c`: the coefficients `C` (`3 × fields`) and `x_c`. The L2 projection onto P1 (each element's rule integrates the
 products exactly where the field is a polynomial of its degree); used by the mixed pressure (`project_p1`) and the remesh's state mapping (`remesh!`).
 """
-function p1_fit(geo::Geometry{T2,NN,NQ}, e::Int, V) where {T2,NN,NQ}
+function p1_fit(geo::FiniteElements{T2,NN,NQ}, e::Int, V) where {T2,NN,NQ}
     w  = SVector{NQ,T2}(ntuple(q -> geo.dΩ[q, e], Val(NQ)))
     xc = sum(q -> w[q] * geo.xq[q, e], 1:NQ) / sum(w)
     A  = SMatrix{NQ,3,T2}(ntuple(k -> k ≤ NQ ? one(T2) : geo.xq[(k - 1) % NQ + 1, e][(k - 1) ÷ NQ] - xc[(k - 1) ÷ NQ], Val(3NQ)))
@@ -284,7 +284,7 @@ end
 The L2 projection of element `e`'s quadrature-point values `s` onto its linear functions (`p1_fit`), evaluated at the
 quadrature points.
 """
-function project_p1(geo::Geometry{T2,NN,NQ}, e::Int, s::NTuple{NQ,T2}) where {T2,NN,NQ}
+function project_p1(geo::FiniteElements{T2,NN,NQ}, e::Int, s::NTuple{NQ,T2}) where {T2,NN,NQ}
     c, xc = p1_fit(geo, e, SVector{NQ,T2}(s))
     return ntuple(q -> c[1] + c[2] * (geo.xq[q, e][1] - xc[1]) + c[3] * (geo.xq[q, e][2] - xc[2]), Val(NQ))
 end

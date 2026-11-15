@@ -23,24 +23,24 @@ for f ∈ ["models.jl", "tensor.jl", "elasticity.jl", "laws.jl", "drucker_prager
 end
 export drucker_prager, von_mises
 
-# finite elements: FEMTools' reference elements, then the mesh and its geometry
-for f ∈ ["elements.jl", "shape_functions.jl", "integration_points.jl", "triangles.jl", "mesh.jl", "geometry.jl", "p1.jl"]
+# the continuum: what is modelled, described as data and agnostic of the numerics (no mesh, no body): the space (the
+# domain, its zones and groups), the materials' laws (freezing, retention), the physics by part and coupling
+for f ∈ ["space.jl", "freezing.jl", "retention.jl", "physics.jl", "continuum.jl"]
+    include(joinpath(@__DIR__, "continuum", f))
+end
+
+# finite elements: FEMTools' reference elements, the mesh and its elements' quadrature data, the discretization
+for f ∈ ["elements.jl", "shape_functions.jl", "integration_points.jl", "triangles.jl", "mesh.jl", "finite_elements.jl", "p1.jl",
+         "discretization.jl"]
     include(joinpath(@__DIR__, "fem", f))
 end
 export LinearElement, QuadraticElement, ReferenceElement, ShapeFunctions, IntegrationPoints
 
-# the domain's sides, as data (a body's fixity)
-include(joinpath(@__DIR__, "physics", "sides.jl"))
-
-# solver
-for f ∈ ["progress.jl", "solver.jl", "dyrel.jl", "retention.jl", "unknowns.jl", "stage.jl", "body.jl", "step.jl", "relax.jl", "load.jl", "dynamic.jl", "hydro.jl", "thermal.jl", "thermohydro.jl"]
+# solver: the body, the steps, the continuum evaluated on a mesh (evaluate.jl), a body and its stages (problem.jl)
+for f ∈ ["progress.jl", "solver.jl", "dyrel.jl", "unknowns.jl", "stage.jl", "sides.jl", "body.jl", "step.jl", "relax.jl", "load.jl", "dynamic.jl",
+         "hydro.jl", "thermal.jl", "thermohydro.jl", "evaluate.jl", "problem.jl"]
     include(joinpath(@__DIR__, "solver", f))
 end
-
-# the physics, described as data (parts by field, couplings), evaluated on a body's mesh
-include(joinpath(@__DIR__, "physics", "physics.jl"))
-include(joinpath(@__DIR__, "physics", "discretization.jl"))   # how a body is meshed, as data
-include(joinpath(@__DIR__, "solver", "problem.jl"))           # a body and its stages, solved
 
 # PFEM: the particles remeshed
 include(joinpath(@__DIR__, "pfem", "remesh.jl"))

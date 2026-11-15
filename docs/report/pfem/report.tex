@@ -462,6 +462,94 @@ stress paths in the meridional plane. From \code{test/testset/mechanics.jl}, whi
 %======================================================================================================================
 \section{Porous media}\label{sec:porous}
 
+\subsection{Water in the ground}\label{sec:groundwater}
+
+\paragraph{A soil as a porous medium.} A soil is a skeleton of grains and the pores between them. Its porosity $n$ is
+the pore volume per unit volume (soil mechanics also uses the void ratio $e = n/(1 - n)$, pore volume per grain
+volume), and the water fills a fraction $S_w$ of the pores, the degree of saturation \citep{bear1972}. Below the
+ground the water is organised in two zones \citep{bear1972,freezecherry1979}: the \emph{saturated zone}, where water
+fills every pore and its pressure is above the atmosphere's, and above it the \emph{unsaturated} (vadose) zone, where
+the pores hold both water and air and the water is held by capillarity at a pressure below the air's (a suction,
+§\ref{sec:unsat}). The surface between them, where the pore pressure is atmospheric ($p_w = 0$), is the \emph{water
+table} (the phreatic surface): the level water stands at in a well or a piezometer open to the ground there
+\citep[§3.2.3]{deblasio2011}. Just above it a \emph{capillary fringe} stays saturated though under suction, its height
+the larger the finer the pores. A layer that stores and transmits water well (gravel, sand, fractured rock) is an
+\emph{aquifer}, one that barely transmits it (clay) an aquitard; an aquifer is \emph{unconfined} when the water table
+is its upper surface, \emph{confined} when it lies under an aquitard and its water is under pressure, its head
+possibly above the ground (artesian) \citep{freezecherry1979}. Water reaches the ground as rain and snowmelt,
+infiltrates the unsaturated zone, recharges the saturated one and flows towards springs, rivers and the sea, at speeds
+of metres per day in gravel and of millimetres per year in clay.
+
+\paragraph{Permeability.} How easily water flows through a soil is its permeability. The intrinsic permeability
+$\kappa$ [m²] is a property of the pore network alone, the square of a length that scales the pores
+\citep[§3.3.1]{coussy2004}; with the water's density $\rho_w$ and viscosity $\mu$ it gives the hydraulic conductivity
+$k = \kappa\rho_wg_0/\mu$ [m/s] of Darcy's law (§\ref{sec:porous}), about $10^7\kappa$ for water at 20~°C
+($\mu = 10^{-3}$~Pa~s). It spans more orders of magnitude than any other property of a soil
+\citep[Table~3.1]{coussy2004}:
+\begin{center}\small
+\begin{tabular}{lll}\toprule
+soil & $\kappa$ [m²] & $k$ [m/s], water at 20~°C\\\midrule
+gravels and sands & $10^{-9}$--$10^{-12}$ & $10^{-2}$--$10^{-5}$\\
+fine sands, silts, loess & $10^{-12}$--$10^{-16}$ & $10^{-5}$--$10^{-9}$\\
+clays & $10^{-16}$--$10^{-20}$ & $10^{-9}$--$10^{-13}$\\\bottomrule
+\end{tabular}
+\end{center}
+It grows with the porosity and the grain size; for a packing of spheres the Kozeny--Carman formula gives
+$\kappa\propto\ell^2n^3/(1-n)^2$, $\ell$ a grain size \citep[Eq.~3.48]{coussy2004}, and it falls as the soil is
+compacted (the \code{kJ} option, a conductivity following the volume change $J$). It depends on the temperature
+through the viscosity (water's halves between 0 and 30~°C), and on the direction: a soil deposited in layers conducts
+better along them than across. For layers of thicknesses $d_i$ and conductivities $k_i$, the flow along them sees the
+arithmetic mean $\sum d_ik_i/\sum d_i$, the flow across them the harmonic mean $\sum d_i/\sum(d_i/k_i)$, dominated by
+the least permeable layer (the report's derivation, as for conductors in parallel and in series); the conductivity is
+then a tensor, which the code does not model (isotropic $k$ by zone).
+
+\paragraph{Flux and pore velocity.} Darcy's flux $\vec q$ is a volume of water per unit area of soil per unit time;
+the water moves through the pores only, faster by $1/n$: $\vec v_w - \vec v_s = \vec q/n$. Darcy's law is linear
+because the flow is laminar: the Reynolds number built on the pore size, $\mathrm{Re} = \rho_w|\vec q|\sqrt\kappa/\mu$
+\citep[Eq.~3.50]{coussy2004}, is small in every soil but the coarsest gravels at high gradients, where inertia makes
+the resistance grow faster than the flux.
+
+\paragraph{Water and the skeleton's strength.} The water carries part of the load: below a water table the pore
+pressure is hydrostatic, and the effective stress (§\ref{sec:porous}), the stress the grain contacts carry and on
+which the friction acts, is the total stress less it. A rising water table thus weakens a slope without changing its
+weight. On an infinite slope of angle $\beta$, a slip plane at depth $D$ and a water table parallel to the surface at
+depth $D_W < D$, the factor of safety is \citep[Eq.~2.24]{deblasio2011}
+\begin{equation}
+F = \frac{\tan\phi}{\tan\beta}\left(\frac{\rho - \rho_w}{\rho} + \frac{\rho_w D_W}{\rho D}\right)
++ \frac{c}{\rho gD\sin\beta\cos\beta},
+\end{equation}
+$\rho$ the soil's density, $\phi$ and $c$ its friction angle and cohesion: dry to the slip plane ($D_W = D$) the
+frictional part is $\tan\phi/\tan\beta$, saturated to the surface ($D_W = 0$) it falls by $(\rho - \rho_w)/\rho$,
+about half. This is why rain triggers landslides: infiltration raises the pore pressure, from the surface down or by
+lifting the water table, until the effective stress no longer holds the slope
+(\citealp{bandara2016}, with a material point method).
+
+\paragraph{Seepage force and the critical gradient.} Flowing water drags the skeleton: the head lost along the flow
+is a force on the grains, $-\rho_wg_0\nabla h$ per unit volume (the seepage force, Darcy's law read as a balance of
+the water's momentum, \citealp[Eq.~3.49]{coussy2004}). Flowing upwards, it lifts the grains against their buoyant
+weight; in a layer of saturated density $\rho_{sat} = (1-n)\rho_s + n\rho_w$ under an upward hydraulic gradient
+$i = -\partial h/\partial z$, the vertical effective stress at depth $d$ is $(\rho_{sat} - \rho_w - i\rho_w)g_0d$, and it
+vanishes at the \emph{critical gradient}
+\begin{equation}
+i_c = \frac{\rho_{sat} - \rho_w}{\rho_w} = (1 - n)\frac{\rho_s - \rho_w}{\rho_w},
+\end{equation}
+about 1 for a sand ($n = 0.4$, $\rho_s = 2650$~kg/m³; the report's derivation): the sand then loses its strength and
+behaves as a heavy liquid (a quick condition, boiling at the toe of a dam, the fluidisation of
+\citealp[§3.2.3]{deblasio2011}).
+
+\paragraph{Steady flow and storage.} With the water and the skeleton incompressible, or once a flow has settled, the
+storage equation \eqref{eq:storage} below reduces to $\Div\vec q = 0$, and with Darcy's law
+\begin{equation}
+\Div(k\nabla h) = 0,
+\end{equation}
+Laplace's equation for a uniform $k$: steady seepage, under a dam or towards a well, is a potential flow, the head the
+potential and the flow lines orthogonal to its contours (the flow nets of soil mechanics; the report's derivation).
+Hydrogeology writes the transient balance with the \emph{specific storage} $S_s$ [1/m], the water volume released per
+unit volume of soil per unit fall of head, $S_s\,\partial h/\partial t = \Div(k\nabla h)$ \citep{freezecherry1979}; in
+the one-dimensional consolidation of the next subsection $S_s = \rho_wg_0(n/K_w + 1/M)$, the water's compressibility and
+the skeleton's together, and the consolidation coefficient is $c_v = k/S_s$ (the report's identification). A soft clay
+stores much (large $1/M$) and conducts little: its pore pressures change over years; a sand over seconds.
+
 \subsection{Mixture, effective stress and Darcy's law}
 
 A saturated soil is a mixture of a solid skeleton and pore water, each a continuum over the whole volume, with volume
@@ -565,7 +653,7 @@ The initial condition is the pore pressure everywhere (hydrostatic, or a suction
 momentum the conditions are the skeleton's: held displacements, or total tractions; on a drained face loaded by
 water, the water's pressure is a traction too.
 
-\subsection{Unsaturated soils}
+\subsection{Unsaturated soils}\label{sec:unsat}
 
 With air at zero pressure (pseudo-triphasic), the water fills a fraction $S_w$ of the pores, a function of the suction
 $s = -p_w$ (the retention curve), and the skeleton feels Bishop's effective stress with $\chi = S_w$,
@@ -592,6 +680,63 @@ $S_w = 1 - 1.9722\times10^{-11}s^{2.4279}$, $k_r = \max(1 - 2.207(1 - S_w)^{1.01
 
 %======================================================================================================================
 \section{Heat transport with freezing and thawing}\label{sec:heat}
+
+\subsection{Heat in the ground}\label{sec:groundheat}
+
+\paragraph{How heat moves.} Heat crosses a soil by conduction through the grains and the pore fluids, by advection
+with the flowing water, and, negligibly at the temperatures here, by radiation and vapour transport in the pores.
+Conduction follows Fourier's law, $\vec q_T = -\kappa\nabla T$, the heat flux down the temperature gradient, with the
+thermal conductivity $\kappa$ [W/(m~K)], a tensor in a layered soil \citep[§3.3.2]{coussy2004}. A soil's conductivity
+is set by its grains and, strongly, by what fills its pores \citep[Table~3.2]{coussy2004}:
+\begin{center}\small
+\begin{tabular}{llll}\toprule
+material & $\kappa$ [W/(m K)] & material & $\kappa$ [W/(m K)]\\\midrule
+dry sand & 0.4--0.8 & rock, granite & 2.5--3.8\\
+wet sand & 2.5--3.5 & water (0~°C) & 0.6\\
+dry clay & 0.8--2 & ice & 2.2 \citep{yu2024}\\
+wet clay & 1.2--1.7 & air & 0.026\\\bottomrule
+\end{tabular}
+\end{center}
+Water conducts 25 times better than air, so a wet soil conducts several times better than a dry one, and ice nearly
+four times better than water, so a frozen soil better than a thawed one. The volumetric heat capacity $C = \rho c$, the
+heat stored per unit volume and kelvin, is about 2~MJ/(m³~K) for mineral grains ($2650\times835$), 4.2 for water and
+1.9 for ice \citep{yu2024}: water stores the most heat and conducts it least. The ratio, the thermal diffusivity
+$D = \kappa/C$ \citep[Eq.~9.12]{gerya2010}, is about $10^{-6}$~m²/s for most soils and rocks (a wet sand: 3~W/(m~K)
+over 2.5~MJ/(m³~K), from the values above).
+
+\paragraph{The ground's thermal regime.} The surface temperature follows the air's, with a daily and a yearly cycle
+around a mean. Conducted downwards, a periodic surface temperature $T_m + A\cos\omega t$ gives in a uniform half-space
+\begin{equation}
+T(z,t) = T_m + A\,e^{-z/d}\cos(\omega t - z/d),\qquad d = \sqrt{2D/\omega}
+\end{equation}
+\citep{carslaw1959}: the oscillation decays by $e$ every depth $d$ and lags by $z/d$ radians. With $D = 10^{-6}$~m²/s,
+$d = 0.17$~m for the daily cycle and $3.2$~m for the yearly one (the report's numbers): a day's warming is felt over
+tens of centimetres, a season's over a few metres, and below about 10--15~m (where the yearly amplitude has fallen
+below a few percent) the temperature is constant, the mean annual surface temperature plus the geothermal gradient
+(heat rising from the Earth's interior, a few hundredths of a kelvin per metre).
+
+\paragraph{Frozen ground and permafrost.} Where the mean annual ground temperature is below 0~°C, the ground below the
+reach of the seasons stays frozen: \emph{permafrost}, ground at or below 0~°C for at least two consecutive years,
+which underlies about half of the land surface of the Northern Hemisphere \citep[§1]{yu2024}. Above it the \emph{active
+layer} thaws each summer and refreezes each winter; an unfrozen body within or below permafrost is a \emph{talik}
+(under a lake or a river, kept warm by the water; the Interfrost TH3 benchmark, Section~\ref{sec:validation}). The pore
+ice cements the grains and keeps an ice-rich soil standing; as the climate warms, the active layer deepens and the
+permafrost thaws, the ice melts into water the soil cannot drain at once, the pore pressure rises and the cementation
+is lost: ground collapse, retrogressive thaw slumps and active-layer detachments \citep[§1]{yu2024}, the hazards the
+thermo-hydro-mechanical model of this report is aimed at (the thaw slump case, Section~\ref{sec:validation}).
+
+\paragraph{The latent heat and the thaw front.} Freezing the pore water releases its latent heat $L_f = 334$~kJ/kg,
+melting it takes as much: in a wet soil far more heat than warming it by a few kelvin (the Stefan number, below).
+When the latent heat dominates, a thaw front advances as the square root of time: with the surface held $\Delta T$
+above the melting point, a front at depth $X$ draws the conducted flux $\kappa\Delta T/X$ through the thawed layer and
+spends it melting the ice, $\rho_cL_fn\,\dot X$, so that
+\begin{equation}
+X(t) = \sqrt{\frac{2\kappa\Delta T\,t}{\rho_cL_fn}}
+\end{equation}
+(Stefan's solution for a small Stefan number, the thawed layer's temperature linear; \citealp{carslaw1959}, the
+report's derivation). With $\kappa = 1.5$~W/(m~K), $\Delta T = 5$~K and $n = 0.37$, the front thaws 1.2~m in a 100-day
+summer. In a soil the water freezes over a range of temperatures rather than at one, which the enthalpy formulation
+below handles.
 
 \subsection{Energy balance of the mixture}
 
@@ -2870,7 +3015,10 @@ is now, with the worked example of the bar (§\ref{sec:dr-example}) and its scri
 \bibitem[Alkhimenkov \& Podladchikov(2025)]{alkhimenkov2025} † Alkhimenkov, Y., Podladchikov, Y.~Y. (2025). Accelerated pseudo-transient method for elastic, viscoelastic, and coupled hydromechanical problems with applications. \textit{Geoscientific Model Development} 18, 563--583.
 \bibitem[Belytschko et~al.(2014)]{belytschko2014} † Belytschko, T., Liu, W.~K., Moran, B., Elkhodary, K.~I. (2014). \textit{Nonlinear Finite Elements for Continua and Structures}, 2nd ed. Wiley.
 \bibitem[Biot(1941)]{biot1941} † Biot, M.~A. (1941). General theory of three-dimensional consolidation. \textit{Journal of Applied Physics} 12, 155--164.
+\bibitem[Bandara et~al.(2016)]{bandara2016} † Bandara, S., Ferrari, A., Laloui, L. (2016). Modelling landslides in unsaturated slopes subjected to rainfall infiltration using material point method. \textit{International Journal for Numerical and Analytical Methods in Geomechanics} 40, 1358--1380.
+\bibitem[Bear(1972)]{bear1972} Bear, J. (1972). \textit{Dynamics of Fluids in Porous Media}. Elsevier.
 \bibitem[Borja(2013)]{borja2013} † Borja, R.~I. (2013). \textit{Plasticity: Modeling \& Computation}. Springer.
+\bibitem[Carslaw \& Jaeger(1959)]{carslaw1959} Carslaw, H.~S., Jaeger, J.~C. (1959). \textit{Conduction of Heat in Solids}, 2nd ed. Oxford University Press.
 \bibitem[Bower(2010)]{bower2010} † Bower, A.~F. (2010). \textit{Applied Mechanics of Solids}. CRC Press.
 \bibitem[Bonet \& Wood(2008)]{bonet2008} Bonet, J., Wood, R.~D. (2008). \textit{Nonlinear Continuum Mechanics for Finite Element Analysis}, 2nd ed. Cambridge University Press.
 \bibitem[Brezzi \& Fortin(1991)]{brezzi1991} Brezzi, F., Fortin, M. (1991). \textit{Mixed and Hybrid Finite Element Methods}. Springer.
@@ -2879,6 +3027,7 @@ is now, with the worked example of the bar (§\ref{sec:dr-example}) and its scri
 \bibitem[Coombs et~al.(2018)]{coombs2018} Coombs, W.~M., Charlton, T.~J., Cortis, M., Augarde, C.~E. (2018). Overcoming volumetric locking in material point methods. \textit{Computer Methods in Applied Mechanics and Engineering} 333.
 \bibitem[Coombs \& Augarde(2020)]{coombs2020} Coombs, W.~M., Augarde, C.~E. (2020). AMPLE: a material point learning environment. \textit{Advances in Engineering Software} 139, 102748.
 \bibitem[Coussy(2004)]{coussy2004} † Coussy, O. (2004). \textit{Poromechanics}. Wiley.
+\bibitem[De Blasio(2011)]{deblasio2011} † De Blasio, F.~V. (2011). \textit{Introduction to the Physics of Landslides}. Springer.
 \bibitem[Crouzeix \& Raviart(1973)]{crouzeix1973} Crouzeix, M., Raviart, P.-A. (1973). Conforming and nonconforming finite element methods for solving the stationary Stokes equations~I. \textit{RAIRO Analyse Numérique} 7, 33--75.
 \bibitem[de Souza Neto et~al.(2008)]{desouza2008} † de~Souza Neto, E.~A., Perić, D., Owen, D.~R.~J. (2008). \textit{Computational Methods for Plasticity: Theory and Applications}. Wiley.
 \bibitem[del Castillo et~al.(2026)]{sph2026} † del Castillo, E.~M., et~al. (2026). A coupled $u$--$p_w$ SPH formulation for hydromechanical modeling of retrogressive landslides and comparison with a penalty-based approach. \textit{International Journal for Numerical and Analytical Methods in Geomechanics}.
@@ -2888,7 +3037,9 @@ is now, with the worked example of the bar (§\ref{sec:dr-example}) and its scri
 \bibitem[Duretz et~al.(2018)]{duretz2018} † Duretz, T., Souche, A., de~Borst, R., Le~Pourhiet, L. (2018). The benefits of using a consistent tangent operator for viscoelastoplastic computations in geodynamics. \textit{Geochemistry, Geophysics, Geosystems} 19, 4904--4924.
 \bibitem[Duretz et~al.(2026)]{duretz2026} † Duretz, T., de~Montserrat, A., Sevilla, R., Räss, L., Utkin, I., Spang, A. (2026). Automatic tuning of iterative pseudo-transient solvers for modeling the deformation of heterogeneous media. \textit{Geoscientific Model Development} 19, 5343.
 \bibitem[Frankel(1950)]{frankel1950} Frankel, S.~P. (1950). Convergence rates of iterative treatments of partial differential equations. \textit{Mathematical Tables and Other Aids to Computation} 4, 65--75.
+\bibitem[Freeze \& Cherry(1979)]{freezecherry1979} Freeze, R.~A., Cherry, J.~A. (1979). \textit{Groundwater}. Prentice-Hall.
 \bibitem[Fortin \& Glowinski(1983)]{fortin1983} Fortin, M., Glowinski, R. (1983). \textit{Augmented Lagrangian Methods: Applications to the Numerical Solution of Boundary-Value Problems}. North-Holland.
+\bibitem[Gerya(2010)]{gerya2010} † Gerya, T. (2010). \textit{Introduction to Numerical Geodynamic Modelling}. Cambridge University Press.
 \bibitem[Grenier et~al.(2018)]{grenier2018} Grenier, C., et~al. (2018). Groundwater flow and heat transport for systems undergoing freeze-thaw: intercomparison of numerical simulators for 2D test cases. \textit{Advances in Water Resources} 114, 196--218.
 \bibitem[Hashiguchi \& Yamakawa(2012)]{hashiguchi2012} † Hashiguchi, K., Yamakawa, Y. (2012). \textit{Introduction to Finite Strain Theory for Continuum Elasto-Plasticity}. Wiley.
 \bibitem[Hidano et~al.(2024)]{hidano2024} Hidano, S., Yamaguchi, Y., et~al. (2024). Semi-implicit material point method for simulating infiltration-induced failure of unsaturated soil structures. \textit{International Journal for Numerical and Analytical Methods in Geomechanics} 48, 2659--. doi:10.1002/nag.3750.

@@ -1018,6 +1018,27 @@ default 20°) stops near g = 6 m/s²: after a remesh, element 566 has `det J < 0
 `a15bfbc`, before the readability refactor. Without remeshing it runs (the report's worked example,
 `docs/report/pfem/example/block.jl`).
 
+**Open bug (found 2026-11-15, not fixed):** a step of a stage in time whose load vanishes cannot converge: the DR
+test is `‖r‖/‖fᵉˣᵗ‖ < tol` (`external_norm`, `displacement_setup`), and with no gravity and the groups' forces at a
+`LoadHistory` factor near zero, `‖fᵉˣᵗ‖` is near zero but not zero (so the held-displacement or absolute fallback does
+not apply), while the residual keeps the round-off of the body's internal forces (the pore pressure still balancing
+the skeleton). Seen with Verruijt's periodic load `q sin²(πt/t0)`: the step ending at `t = t0` hit the iteration cap.
+`hydro/periodic_load.jl` superposes a constant load instead. A fix needs a scale that does not vanish with the load,
+e.g. the internal forces of the step's start (as a dynamic step already adds its inertia's), which changes every
+step's test (digests); not done unsupervised.
+
+**Open bug (found 2026-11-15, not fixed): a consolidation step loaded by held displacements alone does not converge.**
+`relax!` with a pore pressure (`solve!(Δu, B, S, p::PorePressure)`), the only load a `displacement` group's values put
+in `guess` (no gravity, no forces): at 1/1000 of Mandel's plate settlement or the full one, Δt from 1e-3 to 100 s, it
+runs to the iteration cap (300k) or diverges (NaN after 53 iterations); the same step without the fluid (`mixed`, no
+`fluid`) converges in 1,332 iterations, and the same body under a traction converges in ~10k. Probably the scales of
+the two fields (`nu` the residual at the guess, `np` from it). Found while setting up Mandel's problem driven by its
+rigid plate's settlement (`dump/mandel/`: the script, `mandel_dbg*.jl`); Mandel's references (series with the
+corrected coefficient, Talbot's inversion, the plate's strain) are in `test/validation/hydro/verruijt.jl`, checked.
+Mandel then needs either this fixed or a rigid-plate condition (the plate's nodes tied to one vertical displacement
+under a total force). Meanwhile held displacements follow a stage's `LoadHistory` (`held_increment`) in quasi-static
+stages of the mechanics only.
+
 ## Branches
 
 `main` (skeleton) / `dev` (work). Commit only when asked.

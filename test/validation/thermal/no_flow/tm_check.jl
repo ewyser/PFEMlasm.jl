@@ -22,8 +22,9 @@ roll = Sides(; left="roller", bottom="roller")                     # left: x hel
 m  = TriMesh(rectangle_triangles((1.0, 1.0), (4, 4))...; element=T6Element())
 B  = Body(m, model, 1000.0; fixed=roll)
 ΔT = 50.0
-th = Physics(; thermal=Thermal(; Cs=2.0e6, κs=2.0, groups=[Group(Block([-1e3, -1e3], [1e3, 1e3]), "temperature"; T=ΔT, boundary=false)]),
-             thermomechanics=ThermoMechanics(; β))
+th = Continuum(Space(; groups=[Group("all", Block([-1e3, -1e3], [1e3, 1e3]); boundary=false)]),
+               Physics(; thermal=Thermal(; Cs=2.0e6, κs=2.0, groups=[GroupCondition("all", "temperature"; T=ΔT)]),
+                       thermomechanics=ThermoMechanics(; β)))
 it, ok, _ = P.relax!(B, g0; thermal=th, Δt=1.0)
 b  = β * ΔT
 ux = maximum(getindex.(B.u, 1))
@@ -53,8 +54,9 @@ lines!(ax3, τs, 1e3 .* utop.(τs); color=:black)
 for (el, mixed, mk) ∈ ((T6Element(), false, :circle), (T7Element(), true, :utriangle))
     mc = TriMesh(rectangle_triangles((0.1, H), (1, 20))...; element=el)
     Bc = Body(mc, VonMises{Float64,2}(G, K, 0.0, 1.0e12, 1.0e12), 1000.0; fixed=Sides((0.1, Inf); left="roller", right="roller", bottom="roller"))
-    thc = Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[Group(Block([-1e3, H], [1e3, H]), "temperature"; T=100.0)]),
-                  thermomechanics=ThermoMechanics(; β))
+    thc = Continuum(Space(; groups=[Group("top", Block([-1e3, H], [1e3, H]))]),
+                    Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[GroupCondition("top", "temperature"; T=100.0)]),
+                            thermomechanics=ThermoMechanics(; β)))
     top = findfirst(i -> mc.x[i][2] > H - 1e-9, 1:mc.nv)
     ts, us, its = [0.0], [0.0], Int[]
     Δt = 0.005H^2 / D
@@ -74,7 +76,7 @@ c0 = 2.0e4
 mv = VonMises{Float64,2}(G, K, 0.0, c0, c0)
 m4 = TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...; element=T6Element())
 B4 = Body(m4, mv, 1000.0; fixed=Sides((Inf, 1); left="roller", bottom="roller", top="roller"))
-th4 = Physics(; thermal=Thermal(; Cs=2.0e6, κs=0.0), thermomechanics=ThermoMechanics(; χ=1.0))
+th4 = Continuum(Space(), Physics(; thermal=Thermal(; Cs=2.0e6, κs=0.0), thermomechanics=ThermoMechanics(; χ=1.0)))
 H4, rows = 1.0, []
 for k ∈ 1:30
     Hn = 1 - (k - 1) * 0.002

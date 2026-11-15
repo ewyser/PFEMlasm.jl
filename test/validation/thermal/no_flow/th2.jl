@@ -15,7 +15,7 @@ case = load_case(joinpath(@__DIR__, "..", "..", "..", "case", "th2", "th2_case1_
 case.settings.options["mesh"]["h"] = h
 B   = case_body(case)                                         # its mesh, its thermal properties, its initial temperature:
 m   = B.mesh                                                  # 268.15 K in the inclusion, 278.15 K outside, the edge at the mean
-th  = thermal_points(case_physics(case), B)                                   # heat content (`case_temperature`, a stated choice: with its
+th  = thermal_points(case_continuum(case), B)                                   # heat content (`case_temperature`, a stated choice: with its
 T   = copy(B.T)                                               # edge at 268.15 K the elements around it froze too, delaying
                                                               # the thaw by 15–30 %; at 273.15 K it came 14–25 % early)
 geo = FiniteElements(m)

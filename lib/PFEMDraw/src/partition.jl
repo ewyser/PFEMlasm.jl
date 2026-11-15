@@ -48,6 +48,7 @@ end
 """
     partition(layout; ngon=32, background=true) -> Partition
     partition(case; kwargs...) -> Partition
+    partition(L, zones; kwargs...) -> Partition
 
 The layout as disjoint regions, as a finite-element mesher needs them:
 
@@ -75,10 +76,14 @@ julia> sort([r.zone for r in p.regions])
 
 See also [`write_geo`](@ref).
 """
-function partition(l::Layout; ngon::Integer=32, background::Bool=true)
+function partition(l::Layout; kwargs...)
     L, _ = xz_domain(l)
+    return partition(L, l.zones; kwargs...)
+end
+# PFEM: the domain's x–z size and its zones, without a layout (PFEMlasm's space, which has no sampling grid)
+function partition(L::AbstractVector{<:Real}, zones::AbstractVector{Zone}; ngon::Integer=32, background::Bool=true)
     scale = maximum(L); tol, ε = 1e-9scale, 1e-7scale
-    zr = [outlines(z.shape, ngon) for z ∈ l.zones]
+    zr = [outlines(z.shape, ngon) for z ∈ zones]
     shapes = Polygon.(zr)                                    # their inside rule, a circle as its polygon
     box = [[0.0, 0.0], [L[1], 0.0], [L[1], L[2]], [0.0, L[2]]]
     rings = [[box]; reduce(vcat, zr; init=Vector{Vector{Float64}}[])]

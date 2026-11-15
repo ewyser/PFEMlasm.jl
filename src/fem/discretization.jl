@@ -1,16 +1,15 @@
 export Discretization, discretize
 
 """
-    Discretization(layout; element=T7Element(), elements=nothing, h=nothing, min_angle=25.0)
+    Discretization(C::Continuum; element=T7Element(), elements=nothing, h=nothing, min_angle=25.0)
 
-How a body is meshed, as a description (plain data): the zones of `layout` (PFEMDraw's: the domain and the zones'
-shapes; their values are the physics') triangulated into elements `element`, each zone asked for a number of elements,
-`elements` (a number for every zone, a `Dict` by zone name, or a vector in the zones' order) or one element size `h`
-[m] (each zone's count `2A/h²` from its area `A`), and no angle below `min_angle`. `discretize(D)` meshes it;
-`Body(D, P)` is a body of it made of the physics `P`.
+How the continuum `C` is discretized, as a description (plain data): its space's zones triangulated into elements
+`element`, each zone asked for a number of elements, `elements` (a number for every zone, a `Dict` by zone name, or a
+vector in the zones' order) or one element size `h` [m] (each zone's count `2A/h²` from its area `A`), and no angle
+below `min_angle`. `discretize(D)` meshes it; `Body(D)` is the body it makes.
 
 # Fields
-- `layout ::Layout`: the domain (`L`, lower corner at the origin) and the zones to mesh.
+- `continuum ::Continuum`: what is discretized; its space's domain (`L`, lower corner at the origin) and zones meshed.
 - `element ::E`: the element (`T3Element()`, `T6Element()`, `T6StraightElement()`, `T7Element()`, `T7StraightElement()`).
 - `elements ::Vector{Float64}`: the number of elements asked of each zone, in the zones' order (at least 1).
 - `min_angle ::Float64`: the smallest angle of the triangles [°] (Ruppert's refinement).
@@ -18,42 +17,42 @@ shapes; their values are the physics') triangulated into elements `element`, eac
 `E` is the element's type.
 
 # Throws
-- `ArgumentError`: a layout not 2D; both or neither of `elements` and `h`.
+- `ArgumentError`: both or neither of `elements` and `h`.
 
 # Examples
 ```julia
-D = Discretization(Layout(; L=[20, 10], nel=[20, 10], zones=[Zone("soil", Block([0, 0], [20, 6]))]); h=0.5)
-B = Body(D, P)                                       # P a Physics
+C = Continuum(Space(; L=[20, 10], zones=[Zone("soil", Block([0, 0], [20, 6]))]), P)   # P a Physics
+B = Body(Discretization(C; h=0.5))
 ```
 """
 struct Discretization{E}
-    layout    ::Layout
+    continuum ::Continuum
     element   ::E
     elements  ::Vector{Float64}
     min_angle ::Float64
 end
-function Discretization(layout::Layout; element=T7Element(), elements=nothing, h=nothing, min_angle::Real=25.0)
-    length(layout.L) == 2 || throw(ArgumentError("PFEMlasm is 2D (x–z): this layout is $(length(layout.L))D"))
+function Discretization(C::Continuum; element=T7Element(), elements=nothing, h=nothing, min_angle::Real=25.0)
+    space = C.space
     (elements === nothing) == (h === nothing) &&
         throw(ArgumentError("Discretization: the elements per zone, or one element size h (one of the two)"))
     N = if h === nothing
-        max.(1.0, zone_values(elements, layout.zones, "Discretization elements"))
+        max.(1.0, zone_values(elements, space.zones, "Discretization elements"))
     else
-        area = PFEMDraw.zone_areas(PFEMDraw.partition(layout; background=false), length(layout.zones))
+        area = PFEMDraw.zone_areas(PFEMDraw.partition(space.L, space.zones; background=false), length(space.zones))
         max.(1.0, 2 .* area ./ Float64(h)^2)
     end
-    return Discretization(layout, element, N, Float64(min_angle))
+    return Discretization(C, element, N, Float64(min_angle))
 end
 
 """
-    zone_sizes(D, p=partition(D.layout)) -> (; h, area, N)
+    zone_sizes(D, p=partition(D's space)) -> (; h, area, N)
 
 Each zone's element size `h` [m] and number of elements `N` (`D.elements`), from its area `A` where it applies
 (`zone_areas`: the partition's regions, holes taken out), a right triangle of legs `h` having area `h²/2`:
 `h = √(2A/N)`.
 """
-function zone_sizes(D::Discretization, p=PFEMDraw.partition(D.layout; background=false))
-    area = PFEMDraw.zone_areas(p, length(D.layout.zones))
+function zone_sizes(D::Discretization, p=PFEMDraw.partition(D.continuum.space.L, D.continuum.space.zones; background=false))
+    area = PFEMDraw.zone_areas(p, length(D.continuum.space.zones))
     return (; h=sqrt.(2 .* area ./ D.elements), area, N=D.elements)
 end
 
@@ -71,7 +70,7 @@ end
 """
     triangulate_zones(D) -> (xv, tri, zone, spacing)
 
-The zones meshed: the partition of the layout into disjoint regions (`PFEMDraw.partition`, without the background), its
+The zones meshed: the partition of the space into disjoint regions (`PFEMDraw.partition`, without the background), its
 edges as constraints of a Delaunay triangulation (DelaunayTriangulation.jl), refined (Ruppert's refinement, its
 `refine!`) until each zone's triangles have an area of at most `a`, and angles of at least `D.min_angle` (25°); the
 triangles outside every zone dropped. `a` starts at the zone's `h²/2` (`zone_sizes`: its area over its count), but the
@@ -83,12 +82,12 @@ outlines are edges of the mesh. The area rule and the angle are a stated choice;
 mesh is reproducible.
 """
 function triangulate_zones(D::Discretization)
-    layout = D.layout
-    p   = PFEMDraw.partition(layout; background=false)
+    space = D.continuum.space
+    p   = PFEMDraw.partition(space.L, space.zones; background=false)
     isempty(p.regions) && throw(ArgumentError("no zone to mesh: draw a zone"))
     zs  = zone_sizes(D, p)
     hz  = zs.h
-    L   = layout.L
+    L   = space.L
     tol = 1.0e-9 * maximum(L)
     side(x, l) = abs(x) < tol ? 0.0 : abs(x - l) < tol ? Float64(l) : Float64(x)
     # a vertex within round-off of a side put on it: a circle's point at sin(π) = 1.2e-16 r left a sliver between the
@@ -103,7 +102,7 @@ function triangulate_zones(D::Discretization)
         tri = triangulate(copy(pts); segments=copy(seg), rng=Random.Xoshiro(0))   # refine! adds to both
         function coarse(tri, T)
             P = get_points(tri)
-            z = PFEMDraw.zone_at(layout, centroid(P, T))
+            z = PFEMDraw.zone_at(space.zones, centroid(P, T))
             z == 0 && return false
             i, j, k = triangle_vertices(T)
             return abs((P[j][1] - P[i][1]) * (P[k][2] - P[i][2]) - (P[k][1] - P[i][1]) * (P[j][2] - P[i][2])) / 2 > amax[z]
@@ -115,7 +114,7 @@ function triangulate_zones(D::Discretization)
         P = get_points(tri)
         keep, zone = NTuple{3,Int}[], Int[]
         for T ∈ each_solid_triangle(tri)
-            z = PFEMDraw.zone_at(layout, centroid(P, T))
+            z = PFEMDraw.zone_at(space.zones, centroid(P, T))
             z == 0 && continue
             push!(keep, triangle_vertices(T)); push!(zone, z)
         end

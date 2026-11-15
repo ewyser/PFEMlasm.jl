@@ -42,7 +42,7 @@ One stage of a `Problem`: the fields it solves (`unknowns`, a subset of what the
 read as they are), how (`solver`, its `analysis` and options; `t_end` the stage's duration), and what of the physics
 changes when it starts (`plastic`: the return map on or off; `ramp`: the gravity and the groups' forces ramped over it
 [s]; `load`: the groups' forces scaled by a `LoadHistory` instead, the gravity still ramped; `physics`: the physics in
-force from this stage on, a `Physics` set on the body when it starts, e.g. a drained boundary opened, a zone's values
+force from this stage on, a `Physics` set on the body's continuum (its space kept) when it starts, e.g. a drained boundary opened, a zone's values
 changed; its mechanics as the body's, since the body is built from it: the conditions a stage changes are the other
 parts' and the groups' values).
 

@@ -235,8 +235,8 @@ end
 
 # the unknowns a step solves besides the displacement, from the physics given for them, over `Δt`
 function step_unknowns(B::Body, geo, thermal, fluid, Δt)
-    thermal isa Physics && (thermal = thermal_points(thermal, B))
-    fluid isa Physics && (fluid = hydraulic_points(fluid, B))
+    thermal isa Continuum && (thermal = thermal_points(thermal, B))
+    fluid isa Continuum && (fluid = hydraulic_points(fluid, B))
     thermal !== nothing && fluid !== nothing &&
         throw(ArgumentError("relax!: the temperature and the pore pressure together are not solved"))
     (thermal !== nothing || fluid !== nothing) && Δt === nothing &&

@@ -155,15 +155,16 @@ mutable struct DarcyStep{BD,ST,D,G,T2}
     tol   ::T2
 end
 function time_step(::Val{:darcy}, B::Body{T2}, st::Stage, o) where {T2}
-    P = B.physics
-    d = hydraulic_points(P, B)
+    C = B.continuum
+    P = C.physics
+    d = hydraulic_points(C, B)
     hold!(B.pw, d.drained, d.held)
     return DarcyStep(B, st, d, FiniteElements(B.mesh), SVector{2,T2}(0, -P.G), T2(o.tol))
 end
 function advance!(k::DarcyStep{<:Body{T2}}, t, dt, cap, admissible, λv) where {T2}
     B, st = k.body, k.stage
-    if water_varies(B.physics, st)                           # its held values at the step's end
-        k.d = hydraulic_points(B.physics, B; f=water_factor(st, t + dt))
+    if water_varies(B.continuum.physics, st)                           # its held values at the step's end
+        k.d = hydraulic_points(B.continuum, B; f=water_factor(st, t + dt))
         hold!(B.pw, k.d.drained, k.d.held)
     end
     it = darcy_step!(B.pw, B.mesh, k.geo, k.d, dt, k.g; tol=k.tol, itmax=cap)
@@ -401,9 +402,10 @@ function time_step(::Val{:consolidate}, B::Body{T2}, st::Stage, o) where {T2}
 end
 function advance!(k::ConsolidationStep{<:Body{T2}}, t, dt, cap, admissible, λv) where {T2}
     B, st, dynamic, F = k.body, k.stage, k.dynamic, k.F
-    P = B.physics
+    C = B.continuum
+    P = C.physics
     θ₁, θ₂, γ, tol, tol_c, outer_max = k.o.θ₁, k.o.θ₂, k.o.γ, k.o.tol, k.o.tol_c, k.o.outer_max
-    d    = hydraulic_points(P, B; f=water_factor(st, t + dt))
+    d    = hydraulic_points(C, B; f=water_factor(st, t + dt))
     γm   = γ === nothing ? hydro_penalty(B, d, dynamic) : T2(γ)
     g    = SVector(zero(T2), -T2(P.G) * ramp_factor(st, t + dt))
     f    = load_factor(st, t + dt)

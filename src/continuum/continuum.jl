@@ -1,0 +1,71 @@
+# The continuum: a space governed by physics, what is modelled, whatever the method solving it.
+
+export Continuum
+
+"""
+    Continuum(space, physics)
+
+What is modelled: the `Space` (the domain, its zones and groups, in the reference configuration) governed by the
+`Physics` (the laws by part and coupling, the gravity, the conditions). Agnostic of the numerics: a `Discretization`
+discretizes it, a body is built from that (`Body(D)`), stages solve it. The two are checked against each other when
+the continuum is made.
+
+# Fields
+- `space ::Space`: where.
+- `physics ::Physics`: what laws.
+
+# Throws
+- `ArgumentError`: a value by zone naming no zone of the space, or not one per zone; a condition on a group the space
+  does not have; a held or loaded side the domain does not have (its size infinite there).
+
+# Examples
+```julia
+space   = Space(; L=[20, 10], zones=[Zone("soil", Block([0, 0], [20, 6]))], groups=[Group("top", Block([0, 6], [20, 6]))])
+physics = Physics(; mechanics=Mechanics(; model=vm, ρ=2000.0, sides=Dict("bottom" => "fixed")),
+                  thermal=Thermal(; Cs=2.0e6, κs=2.0, groups=[GroupCondition("top", "temperature"; T=263.15)]))
+C = Continuum(space, physics)
+```
+"""
+struct Continuum
+    space   ::Space
+    physics ::Physics
+    function Continuum(space::Space, physics::Physics)
+        check_continuum(space, physics)
+        return new(space, physics)
+    end
+end
+
+# the values by zone checked against the space's zones, the conditions against its groups and sides
+function check_continuum(space::Space, P::Physics)
+    zones = space.zones
+    byzone(v, what) = zone_values(v, zones, what)
+    groups = GroupCondition[]
+    sides  = String[]
+    if (m = P.mechanics) !== nothing
+        zone_models(m.model, zones)
+        byzone(m.ρ, "Mechanics ρ")
+        append!(groups, m.groups)
+        append!(sides, [sd for (sd, k) ∈ m.sides if k != "free"])
+    end
+    if (th = P.thermal) !== nothing
+        byzone(th.n, "Thermal n"); byzone(th.Cs, "Thermal Cs"); byzone(th.κs, "Thermal κs")
+        append!(groups, th.groups)
+    end
+    if (tm = P.thermomechanics) !== nothing
+        byzone(tm.β, "ThermoMechanics β"); byzone(tm.dc, "ThermoMechanics dc")
+        byzone(tm.dφ, "ThermoMechanics dφ"); byzone(tm.ηc, "ThermoMechanics ηc")
+    end
+    if (hy = P.hydraulic) !== nothing
+        byzone(hy.n, "Hydraulic n"); byzone(hy.k, "Hydraulic k")
+        append!(groups, hy.groups)
+        append!(sides, hy.sides)
+    end
+    for g ∈ groups
+        space_group(space, g.group)
+    end
+    for sd ∈ sides
+        far = (sd == "right" && !isfinite(space.L[1])) || (sd == "top" && !isfinite(space.L[2]))
+        far && throw(ArgumentError("Continuum: a condition on the $sd side, but the domain has none there (L = $(space.L))"))
+    end
+    return nothing
+end

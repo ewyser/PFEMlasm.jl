@@ -24,7 +24,7 @@
     @testset "self-weight column, uniaxial strain: σzz = −ρ₀g(H − Z) exactly" begin
         W, H, ρ, g = 1.0, 8.0, 1000.0, 10.0
         xv, tri = rectangle_triangles((W, H), (1, 8))
-        B   = body(TriMesh(xv, tri), vm, ρ; G=g, sides=roll(W))
+        B   = body(TriMesh(xv, tri), vm, ρ; G=g, rollers(W)...)
         Z   = vec(getindex.(FiniteElements(B.mesh).xq, 2))
         its = solve_stage!(B, (:u,), "static"; lstps=1)
         σzz = [get_tensor(B.τ[i], Val(2))[2, 2] / B.J[i] for i ∈ eachindex(B.τ)]
@@ -42,13 +42,13 @@
         end
         # the cap of a step: `stall` times the most an accepted step took. Elastic steps all take about as many
         # iterations, so a cap of half of that refuses every later step and its splits; a fixed `itmax` overrides it.
-        Bc = body(TriMesh(xv, tri), vm, ρ; G=g, sides=roll(W))
+        Bc = body(TriMesh(xv, tri), vm, ρ; G=g, rollers(W)...)
         @test length(solve_stage!(Bc, (:u,), "static"; lstps=2)) == 2
-        Bc = body(TriMesh(xv, tri), vm, ρ; G=g, sides=roll(W))
+        Bc = body(TriMesh(xv, tri), vm, ρ; G=g, rollers(W)...)
         @test_throws ErrorException redirect_stderr(devnull) do
             solve_stage!(Bc, (:u,), "static"; lstps=2, stall=0.5, split=2)
         end
-        Bc = body(TriMesh(xv, tri), vm, ρ; G=g, sides=roll(W))
+        Bc = body(TriMesh(xv, tri), vm, ρ; G=g, rollers(W)...)
         @test length(solve_stage!(Bc, (:u,), "static"; lstps=2, stall=0.5, itmax=1_000_000)) == 2
     end
 
@@ -62,13 +62,13 @@
         # from their nodes, the corners held by two groups, the diagonals' middle nodes between the two walls' groups left
         # free; then the same nodes held and the same stresses, bit for bit
         e = 1.0e-6
-        rollers = [Group(Block([-e, -e], [e, l0 + e]), "roller"; name="left"),
-                   Group(Block([W - e, -e], [W + e, l0 + e]), "roller"; name="right"),
-                   Group(Block([-e, -e], [W + e, e]), "roller"; name="base")]
+        walls   = [target("left", Block([-e, -e], [e, l0 + e]), "roller"),
+                   target("right", Block([W - e, -e], [W + e, l0 + e]), "roller"),
+                   target("base", Block([-e, -e], [W + e, e]), "roller")]
         function coombs_column(el, nz; groups=false)
             xv, tri = rectangle_triangles((W, l0), (1, nz))
             mesh = TriMesh(xv, tri; element=el)
-            B   = groups ? body(mesh, el_model, ρ; groups=rollers) : body(mesh, el_model, ρ; sides=roll(W))
+            B   = groups ? body(mesh, el_model, ρ; groups=walls) : body(mesh, el_model, ρ; rollers(W)...)
             geo = FiniteElements(B.mesh)
             Z, V = vec(getindex.(geo.xq, 2)), vec(geo.dΩ)
             solve_stage!(B, (:u,), "static"; lstps=50)
@@ -314,29 +314,34 @@
         @test_throws ArgumentError Unknowns(:u, :u)                   # twice
         @test_throws ArgumentError Unknowns()                         # none
         B  = Body(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...), vm, 1000.0; fixed=roll(1.0))
-        th = Physics(; thermal=Thermal(; Cs=2.0e6, κs=2.0))
-        fl = Physics(; hydraulic=Hydraulic(; n=0.3, k=1e-6))
+        th = continuum(Physics(; thermal=Thermal(; Cs=2.0e6, κs=2.0)))
+        fl = continuum(Physics(; hydraulic=Hydraulic(; n=0.3, k=1e-6)))
         @test_throws ArgumentError P.relax!(B, SVector(0.0, -10.0); thermal=th)                  # no duration
         @test_throws ArgumentError P.relax!(B, SVector(0.0, -10.0); thermal=th, Δt=1.0, fluid=fl)  # THM: not solved
-        Bt = body(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...), vm, 1000.0; sides=roll(1.0),
+        Bt = body(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...), vm, 1000.0; rollers(1.0)...,
                   thermal=Thermal(; Cs=2.0e6, κs=2.0), hydraulic=Hydraulic(; n=0.3, k=1e-6))
         @test_throws ArgumentError Problem(Bt, [Stage((:u, :T, :pw), Solver(; analysis="quasi-static", t_end=1.0, Δt=1.0))])
         @test_throws ArgumentError Problem(Bt, [Stage((:T,), Solver(; analysis="static"))])   # no time: nothing evolves
-        B3 = body(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...; element=T3Element()), vm, 1000.0; sides=roll(1.0),
+        B3 = body(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...; element=T3Element()), vm, 1000.0; rollers(1.0)...,
                   hydraulic=Hydraulic(; n=0.3, k=1e-6))
         @test_throws ArgumentError solve_stage!(B3, (:u, :pw), "quasi-static"; t_end=1.0, Δt=1.0)   # T3: no total pressure
     end
 
-    @testset "a problem: a body from its physics, its stages, solved in order" begin
-        Pm = Physics(; G=10.0, mechanics=Mechanics(; model=vm, ρ=1000.0, sides=roll(1.0)))
-        mk = () -> Body(TriMesh(rectangle_triangles((1.0, 2.0), (2, 4))...), Pm)
+    @testset "a problem: a body from its continuum, its stages, solved in order" begin
+        Pm = Physics(; G=10.0, mechanics=Mechanics(; model=vm, ρ=1000.0, sides=rollers(1.0).sides))
+        mk = () -> Body(TriMesh(rectangle_triangles((1.0, 2.0), (2, 4))...), continuum(Pm; L=[1.0, Inf]))
         @test_throws ArgumentError Stage((:u,), Solver(; analysis="steady"))                     # no such analysis
         @test_throws ArgumentError Problem(mk(), [Stage((:u, :T), Solver(; analysis="quasi-static"))])   # no thermal part
         @test_throws ArgumentError Problem(Body(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...), vm, 1000.0),
-                                           [Stage((:u,), Solver(; analysis="static"))])              # a body without physics
+                                           [Stage((:u,), Solver(; analysis="static"))])              # a body without continuum
         @test_throws ArgumentError Solver(; lstep=2)                                              # not an option
         @test_throws ArgumentError Mechanics(; model=vm, ρ="heavy")                               # by zone: numbers
         @test_throws ArgumentError Thermal(; Cs=Dict("soil" => "a lot"), κs=2.0)
+        soil = Space(; L=[1.0, 2.0], zones=[Zone("soil", Block([0, 0], [1, 2]))])                # the continuum's checks:
+        @test_throws ArgumentError Continuum(soil, Physics(; mechanics=Mechanics(; model=vm, ρ=Dict("sand" => 1.0))))   # no such zone
+        @test_throws ArgumentError Continuum(soil, Physics(; mechanics=Mechanics(; model=vm, ρ=[1.0, 2.0])))            # one per zone
+        @test_throws ArgumentError Mechanics(; model=vm, ρ=1.0, sides=Dict("north" => "fixed"))                         # no such side
+        @test_throws ArgumentError Space(; zones=[Zone("a", Block([0, 0], [1, 1])), Zone("a", Block([0, 0], [1, 1]))])  # names twice
         th = Physics(; G=10.0, mechanics=Pm.mechanics, thermal=Thermal(; Cs=2.0e6, κs=2.0))         # a stage's physics:
         @test Problem(mk(), [Stage((:u, :T), Solver(; analysis="quasi-static", t_end=1.0, Δt=1.0); physics=th)]) isa Problem
         @test_throws ArgumentError Problem(mk(), [Stage((:T,), Solver(; analysis="quasi-static", t_end=1.0, Δt=1.0);
@@ -348,8 +353,9 @@
         h = LoadHistory([0.0, 1.0, 2.0], [0.0, 2.0, 2.0])                                      # data: linear, then held
         @test h(-1.0) == 0.0 && h(0.5) == 1.0 && h(3.0) == 2.0
         @test_throws ArgumentError LoadHistory([1.0, 0.0], [0.0, 1.0])
+        top = target("top", at_z(1.0), "temperature"; T=1.0)
         Br = Body(TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...),                          # rigid: no mechanics
-                  Physics(; thermal=Thermal(; Cs=2.0e6, κs=2.0, groups=[Group(at_z(1.0), "temperature"; T=1.0)])))
+                  continuum(Physics(; thermal=Thermal(; Cs=2.0e6, κs=2.0, groups=[top.condition])); groups=[top]))
         @test_throws ArgumentError Problem(Br, [Stage((:u,), Solver(; analysis="static"))])
         solve_stage!(Br, (:T,), "quasi-static"; t_end=1.0e12, Δt=1.0e12)                        # one step: the steady state
         @test all(T -> isapprox(T, 1.0; atol=1e-6), Br.T) && all(iszero, Br.u)                   # heated through, still

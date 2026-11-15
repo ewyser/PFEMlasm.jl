@@ -171,7 +171,7 @@ displacement [m] of the vertex nearest each `monitor` point (one vector of `SVec
 and again after a remesh).
 """
 function run!(B::Body{T2}, st::Stage; t0::Real=0, after=nothing) where {T2}
-    B.physics isa Physics || throw(ArgumentError("run!: the body has no physics (Body(mesh, P::Physics))"))
+    B.continuum isa Continuum || throw(ArgumentError("run!: the body has no continuum (Body(D), Body(mesh, C::Continuum))"))
     kind = time_kind(st.unknowns)
     o    = solver_options(st.solver, kind)
     t_end, Δt = run_span(o)
@@ -318,13 +318,14 @@ bar shows. A method per kind of step (`MechanicsStep`, `ConsolidationStep`, `Hea
 """
 function advance!(k::MechanicsStep{<:Body{T2}}, t, dt, cap, admissible, λv) where {T2}
     B, st = k.body, k.stage
-    P  = B.physics
+    C  = B.continuum
+    P  = C.physics
     tn = t + dt
     g  = SVector(zero(T2), -T2(P.G) * ramp_factor(st, tn))
     F  = node_force(B)                                       # the groups' forces, at their full value
     fl = load_factor(st, tn)
     force = any(!iszero, F) ? (isone(fl) ? F : fl .* F) : nothing
-    th = k.thermal ? thermal_points(P, B) : nothing
+    th = k.thermal ? thermal_points(C, B) : nothing
     sk = with(st.solver; tol=k.tol, itmax=cap)
     it, ok = k.inertia ? step!(B, g, dt; solver=sk, admissible, λstart=λv, force, thermal=th, plastic=st.plastic) :
                          relax!(B, g; solver=sk, admissible, λstart=λv, force, thermal=th, Δt=dt, plastic=st.plastic)

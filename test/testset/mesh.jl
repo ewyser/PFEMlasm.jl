@@ -39,7 +39,7 @@
             @test maximum(norm, r[inner]) < 1e-6 * K * 1e-3
             @test sum(FiniteElements(B.mesh).dΩ) ≈ 1.0
             xv, tri = rectangle_triangles((1.0, 8.0), (1, 8))         # the column: σzz against −ρ₀g(H − Z)
-            B  = body(TriMesh(xv, tri; element=el), vm, 1000.0; sides=roll(1.0))
+            B  = body(TriMesh(xv, tri; element=el), vm, 1000.0; rollers(1.0)...)
             Z  = vec(getindex.(FiniteElements(B.mesh).xq, 2))
             solve_stage!(B, (:u,), "static"; lstps=1)
             σ  = vec(quadrature_field(B, :σzz))
@@ -66,7 +66,7 @@
 
     @testset "remesh" begin
         xv, tri = rectangle_triangles((2.0, 2.0), (4, 4))
-        B  = body(TriMesh(xv, tri), vm, 1000.0; sides=roll(2.0))
+        B  = body(TriMesh(xv, tri), vm, 1000.0; rollers(2.0)...)
         solve_stage!(B, (:u,), "static"; lstps=1)
         m0 = body_mass(B)
         τ0 = copy(B.τ)
@@ -74,7 +74,7 @@
         @test body_mass(B) ≈ m0 rtol=1e-8                                     # same area; flipped elements fit ρ₀, J (2e-10)
         @test size(B.mesh.e2n, 2) == 32 && B.mesh.nv == 25
         for el ∈ get_elements()                                               # every element: its own quadrature points
-            Bk = body(TriMesh(xv, tri; element=el), vm, 1000.0; sides=roll(2.0))
+            Bk = body(TriMesh(xv, tri; element=el), vm, 1000.0; rollers(2.0)...)
             solve_stage!(Bk, (:u,), "static"; lstps=1)
             mk = body_mass(Bk)
             remesh!(Bk; h=0.5, smooth=0.0)
@@ -143,22 +143,23 @@
             fig
         end
         steps = Int[]                                                  # a problem's `after`: the initial state, then each step
-        Bs = body(TriMesh(xv, tri), VonMises{Float64,2}(Gr, Kr, 0.0, 1e12, 1e12), 1000.0; sides=roll(4.0))
+        Bs = body(TriMesh(xv, tri), VonMises{Float64,2}(Gr, Kr, 0.0, 1e12, 1e12), 1000.0; rollers(4.0)...)
         solve_stage!(Bs, (:u,), "static"; lstps=2, after=(B, s) -> push!(steps, s.step))
         @test steps == [0, 1, 2]
     end
-    @testset "a discretization, as data: Body(D, P) as a case builds it" begin
-        lay = Layout(; L=[4.0, 2.0], nel=[4, 2], zones=[Zone("soil", Block([0, 0], [4, 2])), Zone("core", Block([1, 0.5], [2, 1.5]))])
-        @test_throws ArgumentError Discretization(lay)                              # neither elements nor h
-        @test_throws ArgumentError Discretization(lay; elements=10, h=0.5)          # both
-        @test_throws ArgumentError Discretization(lay; elements=Dict("soil" => 10)) # a zone without
-        Dh = Discretization(lay; h=0.5, element=T6Element())
+    @testset "a discretization of a continuum, as data: Body(D) as a case builds it" begin
+        sp  = Space(; L=[4.0, 2.0], zones=[Zone("soil", Block([0, 0], [4, 2])), Zone("core", Block([1, 0.5], [2, 1.5]))])
+        Pm  = Physics(; mechanics=Mechanics(; model=vm, ρ=Dict("soil" => 1800.0, "core" => 2400.0)))
+        C   = Continuum(sp, Pm)
+        @test_throws ArgumentError Discretization(C)                              # neither elements nor h
+        @test_throws ArgumentError Discretization(C; elements=10, h=0.5)          # both
+        @test_throws ArgumentError Discretization(C; elements=Dict("soil" => 10)) # a zone without
+        Dh = Discretization(C; h=0.5, element=T6Element())
         @test Dh.elements ≈ [2 * 7.0 / 0.25, 2 * 1.0 / 0.25]                        # 2A/h², the core taken out of the soil
-        De = Discretization(lay; elements=Dict("soil" => 40, "core" => 12))
+        De = Discretization(C; elements=Dict("soil" => 40, "core" => 12))
         m  = discretize(De)
         @test m.mesh.element === T7Element() && length(m.spacing) == m.mesh.nv && sort(unique(m.zone)) == [1, 2]
-        Pm = Physics(; zones=lay.zones, L=lay.L, mechanics=Mechanics(; model=vm, ρ=Dict("soil" => 1800.0, "core" => 2400.0)))
-        B  = Body(De, Pm)
+        B  = Body(De)
         @test B.mesh.x == m.mesh.x && B.spacing == m.spacing && extrema(B.ρ₀) == (1800.0, 2400.0)
     end
 end

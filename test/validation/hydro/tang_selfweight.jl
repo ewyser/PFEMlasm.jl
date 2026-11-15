@@ -13,10 +13,11 @@ E, ν, n0, ρs, ρw, k = 1.0e5, 0.3, 0.4, 2650.0, 1000.0, 1.0e-4
 K, G = get_elastic_moduli(E, ν)
 mesh = TriMesh(rectangle_triangles((2.0, 2.0), (16, 16))...; element=T7Element())
 mech = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=(1 - n0) * ρs + n0 * ρw,
-                 sides=Sides(; left="roller", bottom="roller"))
+                 sides=Dict("left" => "roller", "bottom" => "roller"))
 hyd  = Hydraulic(; n=n0, deforming=true, k, Kw=2.2e9, ρw,           # drained: the top and the right
-                 groups=[Group(Block([-1e3, 2.0], [1e3, 2.0]), "drained"), Group(Block([2.0, -1e3], [2.0, 1e3]), "drained")])
-B    = Body(mesh, Physics(; G=9.81, mechanics=mech, hydraulic=hyd))
+                 groups=[GroupCondition("top", "drained"), GroupCondition("right", "drained")])
+space = Space(; groups=[Group("top", Block([-1e3, 2.0], [1e3, 2.0])), Group("right", Block([2.0, -1e3], [2.0, 1e3]))])
+B    = Body(mesh, Continuum(space, Physics(; G=9.81, mechanics=mech, hydraulic=hyd)))
 X    = copy(B.mesh.x)
 i1, i2 = nearest_vertex(B.mesh, (1.0, 0.0)), nearest_vertex(B.mesh, (1.0, 1.0))
 out  = [0.0 0.0 0.0]

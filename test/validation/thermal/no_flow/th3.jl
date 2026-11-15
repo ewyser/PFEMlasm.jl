@@ -13,7 +13,7 @@ case = load_case(joinpath(@__DIR__, "..", "..", "..", "case", "th3", "th3_case1_
 case.settings.options["mesh"]["h"] = h
 B   = case_body(case)                                         # the mesh, the thermal properties (top and base held at
 m   = B.mesh                                                  # 268.15 K, corners too; the left at 278.15 K), the initial field
-th  = thermal_points(case_physics(case), B)                                   # (the discs −5, the talik 5, shared vertices at the mean heat
+th  = thermal_points(case_continuum(case), B)                                   # (the discs −5, the talik 5, shared vertices at the mean heat
 T   = copy(B.T)                                               # content, `case_temperature`)
 for i ∈ 1:m.nv
     th.held[i] && (T[i] = th.Tb[i])

@@ -17,7 +17,8 @@ ax  = Axis(fig[1, 1]; xlabel="T [K]", ylabel="z [m]", title="(a) conduction from
 τs  = [0.02, 0.1, 0.3]
 for (nz, el) ∈ ((10, T6Element()), (20, T6Element()), (20, T7Element()), (20, T3Element()))
     m  = TriMesh(rectangle_triangles((0.1, H), (1, nz))...; element=el)
-    th = Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[Group(Block([-1e3, H], [1e3, H]), "temperature"; T=1.0)]))
+    top = target("top", Block([-1e3, H], [1e3, H]), "temperature"; T=1.0)
+    th = continuum(Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[top.condition])); groups=[top])
     B  = Body(m, th)                                                  # rigid: no mechanics
     snaps = Dict{Float64,Vector{Float64}}()
     its = solve_stage!(B, (:T,), "quasi-static"; t_end=0.3H^2 / D, Δt=0.002H^2 / D,
@@ -41,7 +42,8 @@ m  = TriMesh(rectangle_triangles((0.1, H), (1, 40))...; element=T6Element())
 z  = getindex.(m.x[1:m.nv], 2)
 dts, errs = Float64[], Float64[]
 for dτ ∈ (0.01, 0.005, 0.0025, 0.00125)
-    th = Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[Group(Block([-1e3, H], [1e3, H]), "temperature"; T=1.0)]))
+    top = target("top", Block([-1e3, H], [1e3, H]), "temperature"; T=1.0)
+    th = continuum(Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[top.condition])); groups=[top])
     B  = Body(m, th)
     solve_stage!(B, (:T,), "quasi-static"; t_end=0.1H^2 / D, Δt=dτ * H^2 / D)
     T  = B.T
@@ -55,8 +57,8 @@ axislegend(axdt; position=:lt)
 # (b) steady state: the bottom held at 0 K, the top convective (h = 10, Ta = 1 K): T = Ta h z/(κ + h H)
 hc, Ta = 10.0, 1.0
 m  = TriMesh(rectangle_triangles((0.1, H), (1, 10))...; element=T6Element())
-th = Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[Group(Block([-1e3, 0.0], [1e3, 0.0]), "temperature"; T=0.0),
-                                                 Group(Block([-1e3, H], [1e3, H]), "convection"; h=hc, Ta)]))
+base, conv = target("base", Block([-1e3, 0.0], [1e3, 0.0]), "temperature"; T=0.0), target("top", Block([-1e3, H], [1e3, H]), "convection"; h=hc, Ta)
+th = continuum(Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[base.condition, conv.condition])); groups=[base, conv])
 B  = Body(m, th)
 its = solve_stage!(B, (:T,), "quasi-static"; t_end=1.0e12, Δt=1.0e12).iterations
 T  = B.T
@@ -68,8 +70,9 @@ scatter!(axb, T, z); lines!(axb, Ta * hc .* zz ./ (κ + hc * H), zz; color=:blac
 
 # (c) energy: a 1 × 1 m frozen block (n = 0.37, the Interfrost curve), every side convective (h = 50, Ta = 278.15 K), from 268.15 K
 m   = TriMesh(rectangle_triangles((1.0, 1.0), (8, 8))...; element=T6Element())
-Pc  = Physics(; thermal=Thermal(; n=0.37, Cs=2650 * 835.0, κs=9.0, ρc=920.0, cl=4182.0, κc=2.14,
-                                 sfcc=ExponentialSFCC(), groups=[Group(Block([-1e3, -1e3], [1e3, 1e3]), "convection"; h=50.0, Ta=278.15)]))
+all_ = target("all", Block([-1e3, -1e3], [1e3, 1e3]), "convection"; h=50.0, Ta=278.15)
+Pc  = continuum(Physics(; thermal=Thermal(; n=0.37, Cs=2650 * 835.0, κs=9.0, ρc=920.0, cl=4182.0, κc=2.14,
+                                           sfcc=ExponentialSFCC(), groups=[all_.condition])); groups=[all_])
 th  = thermal_points(Pc, m)
 geo = FiniteElements(m)
 W   = p1_weights(Val(6), Float64)

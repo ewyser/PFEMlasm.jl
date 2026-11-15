@@ -64,7 +64,7 @@ for (name, cs) in (("column", [2.0, 1.0, 0.5, 0.25]), ("slump", [3.0, 2.0, 1.5, 
         try
             B, st, γ = first_stage(case)
             ne = size(B.mesh.e2n, 2)
-            g = SVector(0.0, -B.physics.G / st.solver.lstps)
+            g = SVector(0.0, -B.continuum.physics.G / st.solver.lstps)
             sp = spectrum(deepcopy(B), g; plastic=st.plastic)
             it, λ0, rec = step_run(deepcopy(B), g, st.plastic)
             κ = sp.λmax / sp.λmin; κu = sp.λused / sp.λmin

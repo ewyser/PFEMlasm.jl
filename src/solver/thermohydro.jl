@@ -229,16 +229,17 @@ mutable struct ThermoFlowStep{BD,ST,TH,D,G,T2,SR,W}
     outer_max ::Int
 end
 function time_step(::Val{:thermo_flow}, B::Body{T2}, st::Stage, o) where {T2}
-    P   = B.physics
+    C   = B.continuum
+    P   = C.physics
     geo = FiniteElements(B.mesh)
     Ω   = T2(something(P.thermohydraulic, ThermoHydraulic()).impedance)
-    return ThermoFlowStep(B, st, thermal_points(P, B), hydraulic_points(P, B), geo, Ω, SVector{2,T2}(0, -P.G),
+    return ThermoFlowStep(B, st, thermal_points(C, B), hydraulic_points(C, B), geo, Ω, SVector{2,T2}(0, -P.G),
                           similar(geo.dΩ), Vector{SVector{3,T2}}(undef, size(B.mesh.e2n, 2)), T2(o.tol), Int(o.ncheck),
                           Int(o.outer_max))
 end
 function advance!(k::ThermoFlowStep, t, dt, cap, admissible, λv)
     B, st = k.body, k.stage
-    water_varies(B.physics, st) && (k.d = hydraulic_points(B.physics, B; f=water_factor(st, t + dt)))   # at the step's end
+    water_varies(B.continuum.physics, st) && (k.d = hydraulic_points(B.continuum, B; f=water_factor(st, t + dt)))   # at the step's end
     it = thermo_flow_step!(B.T, B.pw, B.mesh, k.geo, k.th, k.d, k.Ω, dt, k.g; tol=k.tol, itmax=cap, k.ncheck, k.outer_max,
                            k.src, k.work)
     return it, true, "relax $it"

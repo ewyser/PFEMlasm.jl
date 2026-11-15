@@ -13,10 +13,11 @@ E, ν, n0, ρs, ρw, k, q, L = 1.0e7, 0.3, 0.3, 2700.0, 1000.0, 1.0e-4, 2.0e4, 1
 K, G = get_elastic_moduli(E, ν)
 mesh = TriMesh(rectangle_triangles((L, L), (20, 20))...; element=T7Element())
 mech = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=(1 - n0) * ρs + n0 * ρw,
-                 sides=Sides((L, Inf); left="roller", right="roller", bottom="roller"),
-                 groups=[Group(Block([-1e3, L], [3.0, L]), "traction"; tz=-q)])   # the strip, x ≤ 3 m, consistent forces
-hyd  = Hydraulic(; n=n0, deforming=true, k, Kw=2.2e9, ρw, groups=[Group(Block([-1e3, L], [1e3, L]), "drained")])
-B    = Body(mesh, Physics(; G=0.0, mechanics=mech, hydraulic=hyd))
+                 sides=Dict("left" => "roller", "right" => "roller", "bottom" => "roller"),
+                 groups=[GroupCondition("strip", "traction"; tz=-q)])   # the strip, x ≤ 3 m, consistent forces
+hyd  = Hydraulic(; n=n0, deforming=true, k, Kw=2.2e9, ρw, groups=[GroupCondition("top", "drained")])
+space = Space(; L=[L, Inf], groups=[Group("strip", Block([-1e3, L], [3.0, L])), Group("top", Block([-1e3, L], [1e3, L]))])
+B    = Body(mesh, Continuum(space, Physics(; G=0.0, mechanics=mech, hydraulic=hyd)))
 X    = copy(B.mesh.x)
 stage = Stage((:u, :pw), Solver(; analysis=mode == "dynamic" ? "dynamic" : "quasi-static", t_end=0.1, Δt))
 t = @elapsed its = only(solve!(Problem(B, [stage]))).iterations

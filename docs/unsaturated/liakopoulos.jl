@@ -25,13 +25,15 @@ tprof = [300.0, 600.0, 1200.0, 1800.0, 3600.0, 7200.0]          # 5, 10, 20, 30,
 # ---- PFEMlasm
 mesh = TriMesh(rectangle_triangles((0.1, H), (2, nz))...; element=T7Element())
 mech = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=ρ0, law=HenckySolid(),
-                 sides=Sides((0.1, Inf); left="roller", right="roller", bottom="fixed"))
-function column(drained::Group)                              # the porosity from the volume change
-    return Physics(; G=g, mechanics=mech, hydraulic=Hydraulic(; n=n0, deforming=true, k, Kw, ρw, retention=ret, groups=[drained]))
+                 sides=Dict("left" => "roller", "right" => "roller", "bottom" => "fixed"))
+space = Space(; L=[0.1, Inf], groups=[Group("all", Block([-1e3, -1e3], [1e3, 1e3]); boundary=false), Group("base", Block([-1e3, 0.0], [1e3, 0.0]))])
+function column(drained)                                     # the porosity from the volume change; drained: a group's name
+    return Physics(; G=g, mechanics=mech, hydraulic=Hydraulic(; n=n0, deforming=true, k, Kw, ρw, retention=ret,
+                                                              groups=[GroupCondition(drained, "drained")]))
 end
 stage(t_end, Δt; physics=nothing) = Stage((:u, :pw), Solver(; analysis="quasi-static", t_end, Δt); physics)
 # the initial state: gravity on the saturated column, every vertex drained (pw = 0: the steady downward flow)
-B    = Body(mesh, column(Group(Block([-1e3, -1e3], [1e3, 1e3]), "drained"; boundary=false)))
+B    = Body(mesh, Continuum(space, column("all")))
 nv   = B.mesh.nv
 solve!(Problem(B, [stage(1.0, 1.0)]))
 B.u .= Ref(zero(SVector{2,Float64}))
@@ -49,7 +51,7 @@ after = (B, s) -> begin
     end
 end
 starts = [0.0; first.(segs)[1:end-1]]                          # the segments as stages, time running on
-base   = column(Group(Block([-1e3, 0.0], [1e3, 0.0]), "drained"))   # then drained through its base only
+base   = column("base")                                         # then drained through its base only
 stages = [stage(tend - t0, Δt * scale; physics=k == 1 ? base : nothing) for (k, ((tend, Δt), t0)) ∈ enumerate(zip(segs, starts))]
 wall = @elapsed r = solve!(Problem(B, stages; after))
 its  = reduce(vcat, [x.iterations for x ∈ r])

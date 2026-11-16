@@ -7,10 +7,10 @@ period(a; kw...) = Dict{String,Any}("analysis" => a, (String(k) => v for (k, v) 
 # the run's gravity and its periods, as settings: each period an entry of the sequence, its settings (analysis,
 # elastic, duration, ramp) and its time discretization (load_steps, dt) in its table `steps`
 function workflow(G, all)
-    period = ("analysis", "elastic", "duration", "ramp")
-    function entry(st)
-        e = Dict{String,Any}(k => v for (k, v) ∈ st if k ∈ period)
-        steps = Dict{String,Any}(k => v for (k, v) ∈ st if k ∉ period)
+    steps_keys = ("load_steps", "dt")
+    function entry(p)
+        e = Dict{String,Any}(k => v for (k, v) ∈ p if k ∉ steps_keys)
+        steps = Dict{String,Any}(k => v for (k, v) ∈ p if k ∈ steps_keys)
         isempty(steps) || (e["steps"] = steps)
         return e
     end

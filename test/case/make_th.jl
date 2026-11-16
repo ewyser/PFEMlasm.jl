@@ -8,7 +8,7 @@ soil = Dict{String,Any}("n0" => 0.37, "rho_s" => 2650.0, "cs" => 835.0, "kappa_s
 thermal = Dict{String,Any}("status" => "on", "sfcc" => "exponential", "Tf" => 273.15, "M" => 0.5, "Sres" => 0.05,
                            "rho_l" => 1000.0, "cl" => 4182.0, "kappa_l" => 0.6, "rho_c" => 920.0, "cc" => 2060.0,
                            "kappa_c" => 2.14, "Lf" => 3.34e5)                # Table 1 [1, 2]
-function settings(zones, groups, values, p1, h, t_end, dt)
+function settings(zones, groups, values, p1, h, duration, dt)
     wet = p1 > 0
     options = Dict{String,Any}("mechanical" => Dict{String,Any}("status" => "off"), "thermal" => thermal,
                                "mesh" => Dict{String,Any}("element" => "T3", "sizing" => "h", "h" => h),
@@ -17,7 +17,7 @@ function settings(zones, groups, values, p1, h, t_end, dt)
                                                     "drained" => ["right"]))
     wet || (groups = filter(((k, v),) -> v != "pressure", groups))
     return Settings(; zones, groups, group_values=filter(((k, _),) -> haskey(groups, k), values), options,
-                      sequence=[Dict{String,Any}("analysis" => "quasi-static", "duration" => t_end, "steps" => Dict{String,Any}("dt" => dt))],
+                      sequence=[Dict{String,Any}("analysis" => "quasi-static", "duration" => duration, "steps" => Dict{String,Any}("dt" => dt))],
                       run=Dict{String,Any}("G" => 0.0))
 end
 band(lo, hi) = Block(lo, hi)

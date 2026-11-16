@@ -29,8 +29,8 @@ What PFEMlasm's drawing window offers, as plain data shaped like PFEMDraw's cata
 - the sequence, the model's periods (`settings.sequence`, the continuum's `Time`; an entry is a `"period"`), each with
   how it is discretized in time in its table `steps`, edited on the Workflow page (`run_case`): a period's `analysis`
   (`static`: an equilibrium, load steps, no time; `quasi-static`: in time, without inertia; `dynamic`: in time, with
-  inertia), `elastic` (plasticity off over it; shown when plastic), for a period in time its `duration` [s] and, with
-  pore water, `ramp` [s] (the load's ramp, the first period only); its `steps.load_steps` (an equilibrium's) or
+  inertia), `elastic` (plasticity off over it; shown when plastic), for a period in time its `duration` [s] and `ramp`
+  [s] (the gravity's and the groups' load ramped over it, the first period only); its `steps.load_steps` (an equilibrium's) or
   `steps.dt` [s] (a period in time's first and largest time step).
 
 Hydraulic (`hydraulic.status` on): zone properties `n0`, `kw` [m/s]; options `hydraulic.Kw`, `hydraulic.rho_w`, and on the
@@ -149,7 +149,7 @@ function get_catalog()
                        Dict("key" => "elastic", "kind" => "menu", "label" => "elastic (plasticity off)", "values" => [false, true],
                             "names" => ["no", "yes"], "default" => false, "show_if" => plastic),
                        Dict("key" => "duration", "label" => "duration [s]", "default" => 1.0, "min" => 0.0, "show_if" => intime),
-                       Dict("key" => "ramp", "label" => "load ramp [s]", "default" => 0.0, "min" => 0.0, "show_if" => merge(intime, wet)),
+                       Dict("key" => "ramp", "label" => "load ramp [s] (first period only)", "default" => 0.0, "min" => 0.0, "show_if" => intime),
                        Dict("key" => "steps.load_steps", "kind" => "integer", "label" => "load steps", "default" => 10, "min" => 1,
                             "show_if" => Dict("analysis" => ["static"])),
                        Dict("key" => "steps.dt", "label" => "Δt [s] (largest)", "default" => 0.05, "min" => 0.0, "show_if" => intime)],

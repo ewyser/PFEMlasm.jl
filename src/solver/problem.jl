@@ -1,4 +1,4 @@
-export Problem, solve!, extend!
+export Problem, solve!, extend!, get_solvable_periods
 
 """
     Problem(body, solver=Solver(); after=nothing)
@@ -6,7 +6,7 @@ export Problem, solve!, extend!
 
 What is solved and how: a body (the continuum it discretizes in space and time, and its state) and the solver of each
 period of its continuum's time it has not yet gone through: one `Solver` for all of them, or one per period
-(`solvers`, a vector), in order. What each period solves for is the continuum's (`period_unknowns`). `solve!(problem)`
+(`solvers`, a vector), in order. What each period solves for is the continuum's (`period_unknowns`, `period_plan`). `solve!(problem)`
 runs them on the body, from the state it stands in, time running on across the periods with a duration;
 `after(B, (; step, t, …))` is called on the initial state and after each step (`record_frames`). To go on from there,
 `extend!` the body's history and make another problem.
@@ -21,9 +21,8 @@ runs them on the body, from the state it stands in, time running on across the p
 `B` is the body's type.
 
 # Throws
-- `ArgumentError`: a body not built from a `Discretization`; not one solver per period left; a period whose unknowns
-  the physics in force has no part for, a combination of unknowns and period (equilibrium, quasi-static, dynamic) no
-  driver solves (`get_period_drivers`).
+- `ArgumentError`: a body not built from a `Discretization`; not one solver per period left; a combination of unknowns
+  and analysis (static, quasi-static, dynamic) that cannot be solved yet (`get_solvable_periods`).
 """
 struct Problem{B<:Body}
     body    ::B
@@ -33,30 +32,32 @@ struct Problem{B<:Body}
 end
 function Problem(body::Body, solvers::AbstractVector; after=nothing)
     body.discretization === nothing && throw(ArgumentError("Problem: the body has no discretization (build it with Body(D))"))
-    left = periods_left(body)
-    length(solvers) == length(left) ||
-        throw(ArgumentError("Problem: $(length(solvers)) solver(s) for the $(length(left)) period(s) the body has not solved"))
-    P = body.physics
-    for (k, p) ∈ enumerate(left)
-        j = body.solved + k
-        p.physics === nothing || (P = p.physics)             # the physics in force from this period on
-        U = period_unknowns(p, P)
-        for n ∈ U.names
-            field_part(P, n) === nothing && throw(ArgumentError("Problem: period $j evolves $n, but the physics has no part for it"))
-        end
-        haskey(get_period_drivers(), (U.names, period_analysis(p))) ||
-            throw(ArgumentError("Problem: period $j, a $(period_analysis(p)) analysis of a $(physics_name(U.names)) problem: not yet"))
+    plan = period_plan(body)
+    length(solvers) == length(plan) ||
+        throw(ArgumentError("Problem: $(length(solvers)) solver(s) for the $(length(plan)) period(s) the body has not solved"))
+    for q ∈ plan
+        (q.unknowns.names, period_analysis(q.period)) ∈ get_solvable_periods() ||
+            throw(ArgumentError("Problem: period $(q.index), a $(period_analysis(q.period)) analysis of a " *
+                                "$(physics_name(q.unknowns.names)) problem: not yet"))
     end
     return Problem(body, body.solved, collect(Solver, solvers), after)
 end
 function Problem(body::Body, solver::Solver=Solver(); after=nothing)
-    left = body.discretization === nothing ? 0 : length(periods_left(body))
+    left = body.discretization === nothing ? 0 : length(period_plan(body))
     return Problem(body, fill(solver, left); after)
 end
 
-# the periods of the body's continuum's time it has not yet gone through
-function periods_left(B::Body)
-    return B.discretization.continuum.time.periods[B.solved + 1:end]
+"""
+    period_plan(B) -> Vector{NamedTuple}
+
+The periods of the body's continuum's time it has not gone through, in order, each as `(; index, period, physics,
+unknowns)`: its index in the time, the `Period`, the physics in force over it (`physics_in_force`, from the body's) and
+the fields that evolve over it (`period_unknowns`). What `Problem` checks and `solve!` runs.
+"""
+function period_plan(B::Body)
+    periods = B.discretization.continuum.time.periods[B.solved + 1:end]
+    return [(; index=B.solved + k, period=p, physics=P, unknowns=period_unknowns(p, P))
+            for (k, (p, P)) ∈ enumerate(zip(periods, physics_in_force(periods, B.physics)))]
 end
 
 """
@@ -91,32 +92,29 @@ function extend!(B::Body, periods; steps=nothing)
 end
 
 """
-    get_period_drivers() -> Dict
+    get_solvable_periods() -> Vector{Tuple}
 
-What solves a period, by the fields that evolve over it (`period_unknowns`, `Unknowns`' names) and its analysis
-(`period_analysis`): `load!` (static, an equilibrium in load steps, of the displacement alone) or `run!` (in time; the
-kind of step from the fields, `time_kind`). A pair not listed cannot run yet: the thermo-hydro-mechanical coupling,
-load steps with pore water, an equilibrium of anything but the displacement (no time, nothing diffuses).
+The periods that can be solved, as `(unknowns, analysis)`: the fields that evolve over it (`period_unknowns`,
+`Unknowns`' names) and its analysis (`period_analysis`). An equilibrium (`"static"`) is solved in load steps (`load!`),
+of the displacement alone; a period in time by `run!`, its kind of step from the fields (`time_kind`). Not listed,
+not yet: the thermo-hydro-mechanical coupling, load steps with pore water, an equilibrium of anything but the
+displacement (no time passes, nothing diffuses), the temperature or the pore pressure with inertia but no displacement.
 """
-function get_period_drivers()
+function get_solvable_periods()
     M, MT, T, MH, H, TH = (:u,), (:u, :T), (:T,), (:u, :pw), (:pw,), (:T, :pw)
-    return Dict((M, "static") => load!, (M, "quasi-static") => run!, (M, "dynamic") => run!,
-                (MT, "quasi-static") => run!, (MT, "dynamic") => run!,
-                (T, "quasi-static") => run!,
-                (MH, "quasi-static") => run!, (MH, "dynamic") => run!,
-                (H, "quasi-static") => run!, (TH, "quasi-static") => run!)
+    return [(M, "static"), (M, "quasi-static"), (M, "dynamic"), (MT, "quasi-static"), (MT, "dynamic"),
+            (T, "quasi-static"), (MH, "quasi-static"), (MH, "dynamic"), (H, "quasi-static"), (TH, "quasi-static")]
 end
 
 """
     solve!(problem) -> Vector{Any}
 
-The periods the problem was made for (from `problem.start`, one per solver), in order, each with its solver
-(`get_period_drivers`: `load!` for an equilibrium, `run!` for a period in time), for the fields that evolve over it
-(`period_unknowns`), on its time or load steps (the body's discretization's), from the state the previous one left:
-the physics in force set first when the period gives one (`B.physics`), time running on across the periods in time
-from the time the body has reached (`run!`'s `t0`; each period's steps, ramp and load on its own time). Each period
-solved is counted on the body (`B.solved`, `B.t`). Each period's result (`load!`'s DR iterations per load step,
-`run!`'s time series).
+The periods the problem was made for (`period_plan`, from `problem.start`, one per solver), in order, each with its
+solver: an equilibrium by `load!` in its load steps, a period in time by `run!` in its time steps (the body's
+discretization's), for the fields that evolve over it, from the state the previous one left: the physics in force set
+first when the period gives one (`B.physics`), time running on across the periods in time from the time the body has
+reached (`run!`'s `t0`; each period's steps, ramp and load on its own time). Each period solved is counted on the body
+(`B.solved`, `B.t`). Each period's result (`load!`'s DR iterations per load step, `run!`'s time series).
 
 # Throws
 - `ArgumentError`: the body has gone through periods since the problem was made (solved already, or by another
@@ -128,15 +126,12 @@ function solve!(P::Problem)
         throw(ArgumentError("solve!: the body has gone through $(B.solved) period(s), the problem was made at $(P.start): make another"))
     D = B.discretization
     n = length(D.steps)
-    for (k, s) ∈ enumerate(P.solvers)
-        j = P.start + k
-        p = D.continuum.time.periods[j]
-        p.physics === nothing || (B.physics = p.physics)    # in force from now on
-        U = period_unknowns(p, B.physics)
-        @info "solve!: period $j of $n, $(period_analysis(p)) ($(physics_name(U.names)))"
-        r      = PeriodRun(U, s, p, D.steps[j], D.mixed)
-        driver = get_period_drivers()[(U.names, period_analysis(p))]
-        if driver === load!
+    for (q, s) ∈ zip(period_plan(B), P.solvers)
+        p, j = q.period, q.index
+        B.physics = q.physics                                # in force from now on
+        @info "solve!: period $j of $n, $(period_analysis(p)) ($(physics_name(q.unknowns.names)))"
+        r = PeriodRun(q.unknowns, s, p, D.steps[j], D.mixed)
+        if p.duration === nothing
             push!(results, load!(B, r; after=P.after))
         else
             push!(results, run!(B, r; t0=B.t, after=P.after))

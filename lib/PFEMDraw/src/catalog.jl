@@ -91,14 +91,15 @@ step.
 - `sequence::Vector{Field}`: the settings of one entry of the sequence (PFEM: an ordered list of entries the model goes
   through, `Settings.sequence`, each edited on the Workflow page); a key with a dot (`"steps.dt"`) is stored in a
   table of the entry (`entry["steps"]["dt"]`); none: no sequence.
-- `entry::String`: what an entry of the sequence is called in the window (PFEM; `"period"`); `"entry"` by default.
+- `entry::String`: what an entry of the sequence is called in the window, a noun whose plural takes an `s` (the page's
+  heading; PFEM: `"period"`); `"item"` by default.
 - `groups::Vector{String}`: the kinds a group of picked nodes may be (PFEM); none: the Mesh page picks no nodes.
 - `group_fields::Vector{Field}`: the values a group may set (PFEM), each shown for the kinds its `show_if` lists under
   `"kind"` (`Field("ux"; show_if=Dict("kind" => ["displacement"]))`); a blank value is not set.
 - `group_colors::Vector{String}`: the colour each group kind is drawn in, or none.
 
 # Constructors
-    Catalog(; zone=[], boundary=[], colors=[], side="", options=[], run=[], sequence=[], entry="entry", sections=[],
+    Catalog(; zone=[], boundary=[], colors=[], side="", options=[], run=[], sequence=[], entry="item", sections=[],
               combinations=[], groups=[], group_colors=[], group_fields=[])
     Catalog(dict)   # plain data shaped like the catalog's TOML (write_catalog), so a host builds no PFEMDraw type
     Catalog(file)   # that TOML file, as read_catalog
@@ -133,7 +134,7 @@ struct Catalog
     group_fields :: Vector{Field}
 end
 function Catalog(; zone=Field[], boundary=String[], colors=String[], side="", options=Field[], run=Field[], sequence=Field[],
-                   entry="entry", sections=[], combinations=[], groups=String[], group_colors=String[], group_fields=Field[])
+                   entry="item", sections=[], combinations=[], groups=String[], group_colors=String[], group_fields=Field[])
     length(colors) ∈ (0, length(boundary)) || throw(ArgumentError("a colour per boundary kind, or none"))
     length(group_colors) ∈ (0, length(groups)) || throw(ArgumentError("a colour per group kind, or none"))
     side = isempty(side) && !isempty(boundary) ? first(boundary) : String(side)
@@ -148,7 +149,7 @@ function Catalog(d::AbstractDict)
     b = get(d, "boundary", Dict{String,Any}())
     g = get(d, "group", Dict{String,Any}())
     return Catalog(; zone=parse_field.(get(d, "zone", [])), options=parse_field.(get(d, "options", [])), run=parse_field.(get(d, "run", [])),
-                     sequence=parse_field.(get(d, "sequence", [])), entry=get(d, "entry", "entry"), sections=get(d, "sections", []),
+                     sequence=parse_field.(get(d, "sequence", [])), entry=get(d, "entry", "item"), sections=get(d, "sections", []),
                      combinations=get(d, "combinations", []),
                      boundary=get(b, "kinds", String[]), colors=get(b, "colors", String[]), side=get(b, "default", ""),
                      groups=get(g, "kinds", String[]), group_colors=get(g, "colors", String[]),

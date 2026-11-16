@@ -175,17 +175,18 @@ and again after a remesh).
 function run!(B::Body{T2}, r::PeriodRun; t0::Real=0, after=nothing) where {T2}
     kind = time_kind(r.unknowns)
     o    = run_options(r, kind)
-    duration, Δt = run_span(o)
-    adaptive, limit, stall, itmax = o.adaptive, o.limit, o.stall, o.itmax
+    duration, Δt = o.duration, o.Δt
+    moves  = :u ∈ r.unknowns
+    adaptive = o.adaptive && moves                            # the size control measures the displacement's increment
+    limit, stall, itmax = o.limit, o.stall, o.itmax
     β      = something(o.β, limit === :strain ? 0.02 : 0.1)
     Δt_max, Δt_min = o.Δt_max, o.Δt_min
     monitor, remesh_angle, α, smooth, verbose, progress = o.monitor, o.remesh_angle, o.α, o.smooth, o.verbose, o.progress
-    moves  = :u ∈ r.unknowns
     limit ∈ (:displacement, :strain) || throw(ArgumentError("run!: limit is :displacement or :strain, not :$limit"))
     remesh_angle > 0 && kind !== :run &&
         throw(ArgumentError("run!: remeshing a $(physics_name(r.unknowns.names)) period: not yet"))
     remesh_angle > 0 && !all(isfinite, B.spacing) &&
-        throw(ArgumentError("run!: remeshing needs the particles' spacing (a body from case_body)"))
+        throw(ArgumentError("run!: remeshing needs the particles' spacing: a body from a Discretization (Body(D))"))
     stepper = time_step(Val(kind), B, r, o)
     nearest(p) = argmin([norm(B.mesh.x[i] - p) for i ∈ 1:B.mesh.nv])
     kinetic()  = moves ? kinetic_energy(B) : zero(T2)
@@ -269,22 +270,54 @@ end
 function load_factor(p::Period, t::T2) where {T2}
     return p.load === nothing ? ramp_factor(p, t) : T2(p.load(t))
 end
-# the held displacements' increment over a step from the period's time `t` to `t + dt`: the displacement groups' values
-# at full load (`node_shift`) times the change of the groups' forces' factor (`load_factor`) over it, so that they
-# follow the period's `load` (or its `ramp`) as the forces do; `nothing` when nothing moves. At once (no ramp, no load)
-# the factor does not change within the period: a held displacement is then applied by an equilibrium (`load!`), as
-# before. Applied by the quasi-static periods (`MechanicsStep`, `ConsolidationStep`); a dynamic step's held components
-# stay as they start.
-function held_increment(B::Body{T2}, p::Period, t, dt) where {T2}
-    df = load_factor(p, T2(t + dt)) - load_factor(p, T2(t))
+"""
+    step_load(B, gravity, f; F=node_force(B)) -> (; g, force, held)
+
+The load a step applies to the body `B`, at the gravity `gravity` [m/s²] and the factor `f` of the groups' forces and
+held displacements: the body force `g`, the groups' forces `f F` (`F` their full value; `nothing` when there is none)
+and the held displacements' increment from the load the body has reached (`held_increment`). What `load!` and the
+mechanical steps in time apply; `reached!` records it once the step is accepted.
+"""
+function step_load(B::Body{T2}, gravity::Real, f::Real; F=node_force(B)) where {T2}
+    g     = SVector(zero(T2), -T2(gravity))
+    force = any(!iszero, F) ? (isone(f) ? F : T2(f) .* F) : nothing
+    return (; g, force, held=held_increment(B, f))
+end
+
+"""
+    held_increment(B, f) -> Vector{SVector{2,T2}} or nothing
+
+The held displacements' increment that brings the body `B` from the factor it has reached (`B.factor`) to `f`: the
+displacement groups' values at full load (`node_shift`) times the difference, given to `relax!` as its start (`guess`),
+which DR keeps on the held components; `nothing` when nothing moves. So a held displacement follows the period's load
+(its `ramp`, its `load`, or at once) and is applied once whatever the periods: a later equilibrium, at full load
+already, adds nothing (each added it again until the audit of 2026-11-16).
+"""
+function held_increment(B::Body{T2}, f::Real) where {T2}
+    df = T2(f) - T2(B.factor)
     iszero(df) && return nothing
     U  = node_shift(B)
     any(!iszero, U) || return nothing
     return df .* U
 end
+
+# the load an accepted step brought the body to (`step_load`): its gravity and its groups' factor
+function reached!(B::Body, gravity::Real, f::Real)
+    B.gravity = Float64(gravity)
+    B.factor  = Float64(f)
+    return B
+end
+
+# a dynamic step keeps its held components as they start: one that would move them is refused
+function no_held_change(held)
+    held === nothing ||
+        throw(ArgumentError("run!: a held displacement that changes in a dynamic period: not yet (apply it in an " *
+                            "equilibrium or a quasi-static period before)"))
+    return nothing
+end
 # the held pore pressures' and heads' factor (`hydraulic_points`' `f`): the period's load, else 1 (held as given)
 function water_factor(p::Period, t)
-    return p.load === nothing ? 1 : p.load(t)
+    return p.load === nothing ? 1.0 : p.load(t)
 end
 # whether the hydraulic part's held values change within a period (a load over time, a seepage face): its points then
 # evaluated at each step of a rigid body's period, else once
@@ -313,7 +346,7 @@ period), `relax!` over `Δt` without it; the gravity ramped and the groups' forc
 """
 struct MechanicsStep{BD,R,TL}
     body    ::BD
-    run   ::R
+    run     ::R
     tol     ::TL
     inertia ::Bool
     thermal ::Bool
@@ -334,18 +367,17 @@ bar shows. A method per kind of step (`MechanicsStep`, `ConsolidationStep`, `Hea
 """
 function advance!(k::MechanicsStep{<:Body{T2}}, t, dt, cap, admissible, λv) where {T2}
     B, r = k.body, k.run
-    P  = B.physics
-    tn = t + dt
     p  = r.period
-    g  = SVector(zero(T2), -T2(P.G) * ramp_factor(p, tn))
-    F  = node_force(B)                                       # the groups' forces, at their full value
-    fl = load_factor(p, tn)
-    force = any(!iszero, F) ? (isone(fl) ? F : fl .* F) : nothing
+    tn = t + dt
+    gravity, f = B.physics.G * ramp_factor(p, tn), load_factor(p, tn)
+    ld = step_load(B, gravity, f)
     th = k.thermal ? thermal_points(B) : nothing
     sk = with(r.solver; tol=k.tol, itmax=cap)
-    it, ok = k.inertia ? step!(B, g, dt; k.θ₁, k.θ₂, solver=sk, admissible, λstart=λv, force, thermal=th,
+    k.inertia && no_held_change(ld.held)
+    it, ok = k.inertia ? step!(B, ld.g, dt; k.θ₁, k.θ₂, solver=sk, admissible, λstart=λv, ld.force, thermal=th,
                                plastic=p.plastic, mixed=r.mixed) :
-                         relax!(B, g; solver=sk, admissible, λstart=λv, force, thermal=th, Δt=dt, plastic=p.plastic,
-                                mixed=r.mixed, guess=held_increment(B, p, t, dt))
+                         relax!(B, ld.g; solver=sk, admissible, λstart=λv, ld.force, thermal=th, Δt=dt, plastic=p.plastic,
+                                mixed=r.mixed, guess=ld.held)
+    ok && reached!(B, gravity, f)
     return it, ok, "relax $it"
 end

@@ -28,7 +28,7 @@ end
 
 The options of a period run for the kind of step `kind` (`solver_options`), with the period's `duration` and its
 steps': `Δt`, `Δt_min`, `Δt_max` and the θ-scheme (`θ₁`, `θ₂`, `step_theta`) for a period in time, `load_steps` for an
-equilibrium; and `mixed`.
+equilibrium. The mixed formulation is read from the run (`r.mixed`).
 """
 function run_options(r::PeriodRun, kind::Symbol)
     o = solver_options(r.solver, kind)
@@ -38,5 +38,5 @@ function run_options(r::PeriodRun, kind::Symbol)
     else
         (; load_steps=s.n)
     end
-    return merge(o, time, (; r.mixed))
+    return merge(o, time)
 end

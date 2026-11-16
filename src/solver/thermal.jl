@@ -295,7 +295,7 @@ end
 function advance!(k::HeatStep, t, dt, cap, admissible, λv)
     B  = k.body
     it = heat_step!(B.T, B.mesh, k.geo, k.th, dt; tol=k.tol, itmax=cap, k.ncheck)
-    return it, true, "relax $it"
+    return it, it < cap, "relax $it"
 end
 
 # a scalar field for `dyrel!` whose preconditioner `op(x) -> (dg, λmax)` is evaluated again at the iterate every `ncheck`

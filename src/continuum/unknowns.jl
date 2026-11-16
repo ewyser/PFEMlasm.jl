@@ -54,7 +54,7 @@ are; once discretized, the unknowns a step solves for. Only fields of `get_unkno
 kept in that order whatever the order given, so `Unknowns(:T, :u) == Unknowns(:u, :T)`. A tuple of names given to a
 `Period` is converted, so checked too.
 
-Which combinations can be solved is the `Problem`'s to check (`get_period_drivers`); the kind of step each takes,
+Which combinations can be solved is the `Problem`'s to check (`get_solvable_periods`); the kind of step each takes,
 `time_kind`'s.
 
 # Fields

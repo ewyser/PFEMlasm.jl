@@ -90,7 +90,7 @@ end
 
 # what a displacement solve (`solve!`, with or without other unknowns) relaxes with, given its residual `res!(r, x)` and the load's
 # scale `nf`: the Jacobi preconditioner `dg`, the residual's scale (`nf`, the inertia of vₙ at Δu = 0 in a dynamic
-# step, else the force the held displacements alone need, else 1), `λnow(x)` (`λmax_estimate` at the iterate) and the
+# step, else the force the held displacements alone need or the body's stresses exert, else 1), `λnow(x)` (`λmax_estimate` at the iterate) and the
 # `stop` test (an inverted element, or the residual `diverge` times its start)
 function displacement_setup(B::Body{T2}, S::Step, Δu, res!, r, nf::T2; λstart, λmax_safety, diverge, diverged) where {T2}
     dg, rs = stiffness_estimate(B, S.geo; γ=S.mixed === nothing ? Inf : S.mixed.γ, S.dynamic)
@@ -102,7 +102,9 @@ function displacement_setup(B::Body{T2}, S::Step, Δu, res!, r, nf::T2; λstart,
     end
     if iszero(nf)                                            # loaded only by held displacements (the start's values on
         res!(r, [Δu[n] .* B.fixed[n] for n ∈ 1:nn])          # the held components): the scale is the force they need,
-        nf = field_norm(r)                 # their values alone against a body otherwise at rest
+        nf = field_norm(r)                 # their values alone against a body otherwise at rest; at least the force
+        rs0 = residual!(similar(r), B, S, zero(Δu); masked=false)   # the body's stresses exert, reactions included (a
+        nf = max(nf, field_norm(rs0))      # later equilibrium at the load reached: else round-off, never reached)
     end
     iszero(nf) && (nf = one(T2))                             # no load at all: an absolute tolerance (0/0 never passes)
     λg     = maximum(n -> maximum(rs[n] ./ dg[n]), 1:nn)
@@ -178,8 +180,8 @@ quasi-static one started from the velocities of the dynamic period before).
 `guess`, if given, is the iteration's starting `Δu` (only the start: the solution is the same to the tolerance).
 `admissible(Δu, geo)`, if given, may refuse the converged increment (`B` unchanged; the dynamic time step's size control).
 What is solved is the displacement, with the temperature `B.T` when its physics `thermal` is given (thermo-mechanics,
-a `ThermalPoints` or a `Physics`) or the pore pressure `B.pw` when `fluid` is (hydro-mechanics, a `HydraulicPoints` or
-a `Physics`), each relaxed with the displacement (`Temperature`, `PorePressure`; `solve!(Δu, B, S, x)`) and accepted
+a `ThermalPoints`, or a `Continuum` evaluated on the body, `thermal_points`) or the pore pressure `B.pw` when `fluid` is
+(hydro-mechanics, a `HydraulicPoints`, or a `Continuum`, `hydraulic_points`), each relaxed with the displacement (`Temperature`, `PorePressure`; `solve!(Δu, B, S, x)`) and accepted
 with it, over the step's duration (`dynamic`'s, else `Δt`): the fields that evolve over the period decide which is given (`run!`). Both,
 or one without a duration, is an `ArgumentError`.
 `γ` defaults to `10 G_max`, a stated choice (Duretz et al. take 15 times the mean viscosity, §6.1.1, whose elastic

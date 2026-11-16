@@ -141,8 +141,3 @@ function solver_options(s::Solver, driver::Symbol)
     o = NamedTuple{names}(vals)
     return merge(o, (; progress=something(o.progress, show_progress())))
 end
-
-# a period in time: its period's duration and its first step (`run_options`)
-function run_span(o)
-    return o.duration, o.Δt
-end

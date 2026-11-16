@@ -7,10 +7,13 @@ What the drawing window's Create page lists, without meshing (the Mesh page mesh
 mixed formulation on an element without a pressure (T3, T6), for a 3D layout, for nothing to mesh, for a group of nodes
 of an unknown kind and for a roller group picked by a click (one node: no direction; a box or lasso holding one node is
 found only once meshed, by `case_groups`); for no physics, for a period whose analysis the problem's physics cannot
-run yet (`get_period_drivers`, for what evolves over it as the problem derives it, `derived_unknowns`; an equilibrium
-of heat or flow alone: nothing evolves; with pore water: not separated from the flow), no period, not one entry of steps per period, `run.stage` (an older format, `case_periods`),
-and the old keys `run.analysis`, `options.hydro` and `options.mechanics` (now `hydraulic`, `mechanical`); a warning
-for a period's settings nothing reads; each zone's number of elements asked and its element size.
+run yet (`get_solvable_periods`, for what evolves over it as the problem derives it, `derived_unknowns`; an equilibrium
+of heat or flow alone: nothing evolves; with pore water: not separated from the flow), for a period's value not of its
+field's type (`period_option`), `run.stage` or `run.steps` (older formats, `case_periods`), the old keys
+`run.analysis`, `options.hydro` and `options.mechanics` (now `hydraulic`, `mechanical`), and what the continuum and its
+discretization refuse (`case_discretization`: a ramp after the first period, a step that is not positive, …); a warning
+for a period's settings nothing reads (a key the catalog does not have, the steps of the other kind of period); each
+zone's number of elements asked and its element size.
 """
 function check_case(case::Case)
     errors, warnings, info = String[], String[], String[]
@@ -31,24 +34,25 @@ function check_case(case::Case)
         err isa ArgumentError || rethrow()
         push!(errors, err.msg); Dict{String,Any}[]
     end
-    isempty(periods) && isempty(errors) && push!(errors, "no period: add one (Workflow page)")
-    solvers = get_period_drivers()
+    fields = case_catalog().sequence
     for (k, p) ∈ enumerate(periods)
-        analysis = period_option(case, p, "analysis")
-        if analysis ∉ ("static", "quasi-static", "dynamic")
-            push!(errors, "period $k: analysis \"$analysis\" is not static, quasi-static or dynamic")
-        elseif !haskey(solvers, (derived_unknowns(physics, analysis != "static"), analysis))
-            U   = derived_unknowns(physics, analysis != "static")    # what the problem derives (`period_unknowns`)
-            why = analysis == "static" && :u ∉ physics ? ": no time elapses in an equilibrium, so nothing evolves" : ""
-            isempty(physics) || push!(errors, "period $k: a $analysis analysis of a $(physics_name(U)) problem: not yet$why")
-        end
-        unknown = setdiff(dotted_keys(p), [f.key for f ∈ case_catalog().sequence])
-        isempty(unknown) || push!(warnings, "period $k: $(join(sort(collect(unknown)), ", ")) not read")
-    end
-    if isempty(errors) && !isempty(physics) && !isempty(case.layout.zones) && length(case.layout.L) == 2   # the history as built
-        try case_discretization(case) catch err
+        try
+            analysis = period_option(case, p, "analysis")
+            U = derived_unknowns(physics, analysis != "static")    # what the problem derives (`period_unknowns`)
+            if !isempty(physics) && (U, analysis) ∉ get_solvable_periods()
+                why = analysis == "static" && :u ∉ physics ? ": no time elapses in an equilibrium, so nothing evolves" : ""
+                push!(errors, "period $k: a $analysis analysis of a $(physics_name(U)) problem: not yet$why")
+            end
+            for f ∈ fields                                    # each value of its field's type
+                period_option(case, p, f.key)
+            end
+            unread = setdiff(dotted_keys(p), [f.key for f ∈ fields])
+            unused = analysis == "static" ? "steps.dt" : "steps.load_steps"    # the other kind of period's steps
+            unused ∈ dotted_keys(p) && push!(unread, unused)
+            isempty(unread) || push!(warnings, "period $k: $(join(sort(collect(unread)), ", ")) not read ($analysis)")
+        catch err
             err isa ArgumentError || rethrow()
-            push!(errors, err.msg)
+            push!(errors, "period $k: $(err.msg)")
         end
     end
     for g ∈ case.layout.groups                                # what case_groups refuses, as far as known without the mesh
@@ -60,6 +64,12 @@ function check_case(case::Case)
             push!(errors, "group \"$(g.name)\": kind \"$kind\" is not one of $(join(get_group_kinds(), ", "))")
         elseif kind == "roller" && g.shape isa Spot
             push!(errors, "group \"$(g.name)\": a roller on one node has no direction to slide along (use fixed, or pick several nodes)")
+        end
+    end
+    if isempty(errors) && !isempty(physics) && !isempty(case.layout.zones) && length(case.layout.L) == 2   # the history as built
+        try case_discretization(case) catch err
+            err isa ArgumentError || rethrow()
+            push!(errors, err.msg)
         end
     end
     hot = case_option(case, "thermal.status") == "on"

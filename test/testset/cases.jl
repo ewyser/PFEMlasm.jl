@@ -133,6 +133,14 @@
         @test any(occursin("ramp", e) for e ∈ check_case(bad).errors)
         bad = deepcopy(sl); bad.settings.sequence[2]["steps"]["lstps"] = 3     # a key nothing reads: a warning
         @test any(occursin("steps.lstps not read", w) for w ∈ check_case(bad).warnings)
+        bad = deepcopy(sl); bad.settings.sequence[2]["steps"]["load_steps"] = 3   # the other kind of period's steps
+        @test any(occursin("steps.load_steps not read", w) for w ∈ check_case(bad).warnings)
+        for (k, v) ∈ (("elastic", "yes"), ("duration", "abc"))                          # a value not of its field's type:
+            bad = deepcopy(sl); bad.settings.sequence[2][k] = v                           # listed, not thrown
+            @test any(occursin("period 2: $k", e) for e ∈ check_case(bad).errors)
+        end
+        bad = deepcopy(sl); get!(bad.settings.sequence[1], "steps", Dict{String,Any}())["load_steps"] = 10.5
+        @test any(occursin("not an integer", e) for e ∈ check_case(bad).errors)
         @test sl.settings.options == slump_case().settings.options                    # the file is slump_case()'s
         @test all(i -> Bs.fixed[i] == SVector(x[i][1] < 1e-9 || x[i][1] > sl.layout.L[1] - 1e-9, x[i][2] < 1e-9), eachindex(x))
         # Coombs' column (2018 §4.1) from its files: the error of Eq 44 (measured 1.74e-6, 128 T6), and the same held nodes

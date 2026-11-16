@@ -50,18 +50,17 @@ function check_time(space::Space, time::Time, P::Physics)
         throw(ArgumentError("Continuum: an initial pore pressure, but the physics has no hydraulic part"))
     ini.T isa Function || ini.T === nothing || zone_values(ini.T, space.zones, "Initial T")
     ini.pw isa Function || ini.pw === nothing || zone_values(ini.pw, space.zones, "Initial pw")
-    Pk = P                                                   # the physics in force over each period
     for (k, p) ∈ enumerate(time.periods)
         k > 1 && p.ramp > 0 &&
             throw(ArgumentError("Continuum: period $k ramps the load from zero, but it is in full after period $(k - 1) " *
                                 "(a ramp only on the first period)"))
-        if p.physics !== nothing
-            same_data(p.physics.mechanics, Pk.mechanics) ||
-                throw(ArgumentError("Continuum: period $k's physics changes the mechanics (the body's model, density, sides " *
-                                    "and groups are built once): give a Mechanics of the same values"))
-            check_continuum(space, p.physics)
-            Pk = p.physics
-        end
+        p.physics === nothing && continue
+        same_data(p.physics.mechanics, P.mechanics) ||
+            throw(ArgumentError("Continuum: period $k's physics changes the mechanics (the body's model, density, sides " *
+                                "and groups are built once): give a Mechanics of the same values"))
+        check_continuum(space, p.physics)
+    end
+    for (k, (p, Pk)) ∈ enumerate(zip(time.periods, physics_in_force(time.periods, P)))
         p.unknowns === nothing && continue
         for n ∈ p.unknowns.names
             field_part(Pk, n) === nothing &&

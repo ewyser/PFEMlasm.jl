@@ -74,7 +74,7 @@ gradient `∇ₓN = ∇N ΔF⁻¹` and volume `dΩ = det ΔF dΩₙ` from the st
 groups, `node_force`). With `pore`, a pore pressure per vertex [Pa] (linear in each element, `p1_weights`): the stress
 `τ` is then the effective stress, and `fⁱⁿᵗ` uses the total `σ' − Sw pw I` (Biot coefficient 1, Bishop's `χ = Sw` with
 the degree of saturation `Sw` of the `retention` model, `Saturated()` by default; `hydro.jl`, `retention.jl`). (Pulled back to the step's start, the same integral is `∫ P̂ ∇N dΩₙ` with
-`P̂ = τ ΔF⁻ᵀ/Jₙ`, as ElastoPlasm's `dr_fint` writes it.) Components held fixed get `r = 0`. If `Δu`
+`P̂ = τ ΔF⁻ᵀ/Jₙ`, as ElastoPlasm's `dr_fint` writes it.) Components held fixed get `r = 0` (with `masked`; without, they keep theirs: the reactions). If `Δu`
 inverts a quadrature point (`det ΔF ≤ 0`, where the Hencky strain has no logarithm), `inverted[]` is set and `r` is
 NaN: the increment is too large for the step's start mesh.
 
@@ -94,7 +94,7 @@ With `dynamic` (a `Dynamic`), one implicit time step of Zhang et al.'s θ-scheme
 given, holds the buffers (`residual_work`), so that repeated calls allocate nothing.
 """
 function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, S::Step{T2,<:FiniteElements{T2,NN,NQ,L}}, Δu; pore=nothing,
-                   retention::Retention=Saturated(), heat=nothing) where {T2,NN,NQ,L}
+                   retention::Retention=Saturated(), heat=nothing, masked::Bool=true) where {T2,NN,NQ,L}
     geo, g, force, dynamic, mixed, plastic = S.geo, S.g, S.force, S.dynamic, S.mixed, S.plastic
     ϵ, τ, ϵp, J = S.ϵ, S.τ, S.ϵp, S.J
     e2n = B.mesh.e2n
@@ -182,8 +182,10 @@ function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, S::Step{T2,<:FiniteEle
             r[n] += force[n] / θ
         end
     end
-    for n ∈ eachindex(r)
-        r[n] = r[n] .* .!B.fixed[n]
+    if masked
+        for n ∈ eachindex(r)
+            r[n] = r[n] .* .!B.fixed[n]
+        end
     end
     return r
 end

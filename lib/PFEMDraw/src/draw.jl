@@ -34,7 +34,7 @@ changing it, see [`assign`](@ref). See [Drawing in the window](@ref). The first 
   Boundaries page draws on each boundary node.
 - `title`: the window's title.
 - `shots`: `(dir, pages)`: instead of waiting, save a picture of each listed page (`:layout`, `:physics`, `:mesh`,
-  `:boundaries`, `:options`, `:create`) into `dir` (`layout.png`, …) and close. For tests and documentation, offscreen
+  `:boundaries`, `:options`, `:workflow`, `:create`) into `dir` (`layout.png`, …) and close. For tests and documentation, offscreen
   (`QT_QPA_PLATFORM=offscreen`).
 - `startdir`: the folder the file and folder dialogs start in.
 

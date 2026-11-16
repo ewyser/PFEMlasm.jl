@@ -7,18 +7,19 @@
 The case solved, period after period (`case_periods`, each with its steps), on one body (`case_body`),
 each from the state the previous one left: what evolves over a period is the problem's physics (`case_unknowns`:
 mechanical, thermal, hydraulic; the displacement alone in an equilibrium, `derived_unknowns`) under its analysis, through
-`get_period_drivers()`; `results` holds each period's, in order. Time runs on across the periods in time (an equilibrium
+`get_solvable_periods()`; `results` holds each period's, in order. Time runs on across the periods in time (an equilibrium
 takes none). `kwargs` are `Solver` options set over every period's own (`case_solver`; `run_case(case; verbose=true)`);
 an option a period's driver does not use is ignored by it.
 
-- `static`: an equilibrium, the self-weight `G` in its `load_steps` (`load!`), the temperature and pore
-  pressure as they are; the period's result the DR iterations of each load step.
+- `static`: an equilibrium, the load in its `load_steps` from the load the body has reached (`load!`: the
+  self-weight `G` at first), the temperature and pore pressure as they are; the period's result the DR iterations of
+  each load step.
 - `quasi-static`, `dynamic` (in time, for the period's `duration` from its step `Δt = dt`, also the largest;
   `run!`): the mechanics (with inertia when dynamic; adaptive, the strain increment limited to `β = 0.05`, `limit =
   :strain`, the plastic slump's), thermo-mechanical with the temperature (`case_continuum`'s thermal part); heat alone
   through the rigid body; heat and water through the rigid body together (thermal and hydraulic, no mechanics: frozen
-  soil's flow, `hydraulic.impedance`); with pore water, the consolidation (`ramp`: the load ramped over it, on the
-  first period only); the period's result `run!`'s time series.
+  soil's flow, `hydraulic.impedance`); with pore water, the consolidation; the load ramped over `ramp` (the first period only); the period's
+  result `run!`'s time series.
 
 Plastic as `material.behaviour` says, unless the period is `elastic` (the plastic slump's start: its static state found
 elastic, a stated choice, plastic flow then happening in time); displacement or mixed (`solver.formulation`, `γ =
@@ -46,7 +47,7 @@ function run_case(case::Case; kwargs...)
     folder = isempty(case.layout.folder) ? joinpath(pwd(), "run") : case.layout.folder
     frames = joinpath(folder, "frames.jld2")
     timed  = [Float64(period_option(case, p, "duration")) for p ∈ flow if period_in_time(case, p)]
-    after  = record ? record_frames(frames; every=Float64(case_option(case, "plot.every")), t_end=isempty(timed) ? Inf : sum(timed)) : nothing
+    after  = record ? record_frames(frames; every=Float64(case_option(case, "plot.every")), until=isempty(timed) ? Inf : sum(timed)) : nothing
     ctx    = (; γ, after,
                remesh=(; remesh_angle=Float64(case_option(case, "mesh.remesh")), α=Float64(case_option(case, "mesh.alpha"))),
                overrides=Solver(; kwargs...))
@@ -72,12 +73,12 @@ end
 """
     physics_combinations() -> Vector{Vector{String}}
 
-The physics a problem may have together: those a period can be solved for (`get_period_drivers`), as the catalog's section
+The physics a problem may have together: those a period can be solved for (`get_solvable_periods`), as the catalog's section
 keys (`"mechanical"`, `"thermal"`, `"hydraulic"`); the drawing window refuses switching to another set.
 """
 function physics_combinations()
     names = Dict(:u => "mechanical", :T => "thermal", :pw => "hydraulic")
-    return sort(unique([sort([names[n] for n ∈ U]) for (U, _) ∈ keys(get_period_drivers())]))
+    return sort(unique([sort([names[n] for n ∈ U]) for (U, _) ∈ get_solvable_periods()]))
 end
 """
     case_periods(case) -> Vector{Dict{String,Any}}
@@ -103,11 +104,16 @@ end
     period_option(case, p, key) -> value
 
 A period's setting `key` (a key of the catalog's `sequence`; its steps' as `"steps.load_steps"`, `"steps.dt"`): the
-period's value, else the catalog's default.
+period's value as its field reads it (`PFEMDraw.field_value`: one of a menu's values, a number at least its minimum,
+an integer), else the catalog's default.
+
+# Throws
+- `ArgumentError`: a value its field does not take (a hand-written `load_steps = 10.5`, `elastic = "yes"`).
 """
 function period_option(case::Case, p::AbstractDict, key::AbstractString)
+    f = PFEMDraw.field(case_catalog().sequence, key)
     x = PFEMDraw.getoption(p, PFEMDraw.key_path(key)...)
-    return isnothing(x) ? PFEMDraw.field(case_catalog().sequence, key).default : x
+    return isnothing(x) ? f.default : PFEMDraw.field_value(f, x)
 end
 
 # whether the period is plastic: the material's behaviour, unless the period is elastic

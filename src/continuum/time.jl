@@ -114,12 +114,27 @@ function period_unknowns(p::Period, P::Physics)
 end
 
 """
+    physics_in_force(periods, P) -> Vector{Physics}
+
+The physics in force over each of `periods`, `P` the one before the first: a period's own `physics` from it on, else
+the one before. What the continuum's checks, the problem and its run read (`check_time`, `period_plan`).
+"""
+function physics_in_force(periods::AbstractVector{Period}, P::Physics)
+    in_force = Physics[]
+    for p ∈ periods
+        p.physics === nothing || (P = p.physics)
+        push!(in_force, P)
+    end
+    return in_force
+end
+
+"""
     derived_unknowns(names, in_time) -> Tuple{Vararg{Symbol}}
 
 What evolves over a period whose physics has parts for the fields `names`, when not given: in time (`in_time`) every
 one; in an equilibrium the displacement alone, the temperature held (no time passes, so nothing diffuses), unless the
 body holds pore water: its equilibrium is not separated from the flow (an undrained or a drained one is a modelling
-choice not made), so all its fields, which no driver solves (`get_period_drivers`). The rule `period_unknowns` and the case layer
+choice not made), so all its fields, which cannot be solved yet (`get_solvable_periods`). The rule `period_unknowns` and the case layer
 (`check_case`) both follow.
 """
 function derived_unknowns(names::Tuple, in_time::Bool)

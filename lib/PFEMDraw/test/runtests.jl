@@ -314,7 +314,7 @@ end
         @test ED.sections(c, "physics") == ["physics"] && ED.sections(c, "options") == ["model", "grid", "plot"] && ED.sections(c, "boundaries") == ["bc"]
         back = read_catalog(write_catalog(joinpath(mktempdir(), "c.toml"), c))             # pages, the sequence, conditions: as written
         @test all(k -> ED.field_dict.(getfield(back, k)) == ED.field_dict.(getfield(c, k)), (:options, :sequence)) && back.entry == "period"
-        @test Catalog().entry == "entry"                                                      # what an entry is called: by default
+        @test Catalog().entry == "item"                                                      # what an entry is called: by default
         l = Layout(; L=[4.0, 2.0], nel=[4, 2], zones=[Zone("soil", Block([0, 0], [4, 2]))])
         e = ED.Editor(Case(l); pages=[ED.PhysicsPage(), ED.OptionsPage(), ED.WorkflowPage(), ED.CreatePage()], catalog=c)
         rows(page) = [r.key for g ∈ ED.option_groups(e.values, page) for r ∈ g.rows]

@@ -400,8 +400,15 @@
         solve_period!(Bd, (:u,), "quasi-static"; duration=1.0, Δt=0.25, load=LoadHistory([0.0, 1.0], [0.0, 0.5]))
         @test all(i -> Bd.u[i][2] ≈ -0.005, itop)                                                # follows the load: half
         Bd    = mkd()
-        solve_period!(Bd, (:u,), "quasi-static"; duration=1.0, Δt=0.5)                                # at once: not applied
-        @test all(iszero, Bd.u)
+        solve_period!(Bd, (:u,), "quasi-static"; duration=1.0, Δt=0.5)                           # at once: at the first step
+        @test all(i -> Bd.u[i][2] ≈ -0.01, itop) && Bd.factor == 1.0
+        Bd    = mkd()
+        solve_period!(Bd, (:u,), "static"; load_steps=2)                                         # applied once, whatever
+        solve_period!(Bd, (:u,), "static"; load_steps=2)                                         # the periods (each added
+        @test all(i -> Bd.u[i][2] ≈ -0.01, itop)                                                 # it again before)
+        solve_period!(Bd, (:u,), "quasi-static"; duration=1.0, Δt=0.5)
+        @test all(i -> Bd.u[i][2] ≈ -0.01, itop)
+        @test_throws ArgumentError solve_period!(mkd(), (:u,), "dynamic"; duration=1.0, Δt=0.5)   # dynamic: held as they start
         top = target("top", at_z(1.0), "temperature"; T=1.0)
         Br = mesh_body(TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...),                     # rigid: no mechanics
                        continuum(Physics(; thermal=Thermal(; Cs=2.0e6, κs=2.0, groups=[top.condition])); groups=[top]))

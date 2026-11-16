@@ -76,7 +76,7 @@
               Dict{String,Any}("analysis" => "dynamic", "duration" => 0.3, "steps" => Dict{String,Any}("dt" => 0.05)))
         B   = case_body(c)
         f   = joinpath(mktempdir(), "rec", "frames.jld2")
-        rec = record_frames(f; every=0.1, t_end=0.3)
+        rec = record_frames(f; every=0.1, until=0.3)
         solve!(Problem(B; after=rec))
         F = load_frames(f)
         @test [x.step for x ∈ F[1:3]] == [0, 1, 2] && F[3].g ≈ B.physics.G && isnan(F[3].t)  # the load steps

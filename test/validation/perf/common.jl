@@ -37,7 +37,7 @@ function measure(name; coarsen=nothing, compile=true)
     ne_end = size(B.mesh.e2n, 2)
     (; name, ne, nv, ne_end, wall=stats.time, gc=stats.gctime, alloc=stats.bytes, steps=length(its), total=sum(its),
        mean=isempty(its) ? 0.0 : mean(its), max=isempty(its) ? 0 : maximum(its),
-       us_per_it_el=1e6 * stats.time / (max(sum(its),1) * ne), nstages=nst)
+       us_per_it_el=1e6 * stats.time / (max(sum(its),1) * ne), nperiods=nst)
 end
 
 function report(m)

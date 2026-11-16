@@ -1,32 +1,57 @@
-export Discretization, discretize, TimeSteps, LoadSteps
+export Discretization, discretize, TimeSteps, LoadSteps, Meshing, GivenMesh
 
 """
-    TimeSteps(Δt; Δt_min=nothing, Δt_max=nothing, θ₁=nothing, θ₂=nothing)
+    TimeSteps(Δt; Δt_min=Δt/1024, Δt_max=Δt, θ₁=nothing, θ₂=nothing)
 
 How a period with a duration is discretized in time: its first step `Δt` [s], the bounds an adaptive step stays within
-(`Δt_min`, default `Δt/1024`; `Δt_max`, default `Δt`), and the θ-scheme's parameters of a step with inertia (`nothing`:
-the kind of step's, `get_solver_defaults`: ½ for the mechanics, 0.6 for a consolidation). Whether the step adapts, and
-how, is the solver's (`adaptive`, `β`, `limit`), as the remeshing is.
+(`Δt_min ≤ Δt ≤ Δt_max`), and the θ-scheme's parameters of a step with inertia (`nothing`: the kind of step's,
+`step_theta`). Whether the step adapts, and how, is the solver's (`adaptive`, `β`, `limit`), as the remeshing is.
 
 # Fields
 - `Δt ::Float64`: the first step [s].
-- `Δt_min`, `Δt_max`: its bounds [s], or `nothing`.
-- `θ₁`, `θ₂`: the θ-scheme's parameters, or `nothing`.
+- `Δt_min ::Float64`, `Δt_max ::Float64`: its bounds [s].
+- `θ₁ ::Union{Float64,Nothing}`, `θ₂ ::Union{Float64,Nothing}`: the θ-scheme's parameters, or `nothing`.
 
 # Throws
-- `ArgumentError`: a step that is not positive.
+- `ArgumentError`: a step that is not positive, or not within its bounds.
 """
 struct TimeSteps
     Δt     ::Float64
-    Δt_min ::Union{Float64,Nothing}
-    Δt_max ::Union{Float64,Nothing}
+    Δt_min ::Float64
+    Δt_max ::Float64
     θ₁     ::Union{Float64,Nothing}
     θ₂     ::Union{Float64,Nothing}
 end
 function TimeSteps(Δt::Real; Δt_min=nothing, Δt_max=nothing, θ₁=nothing, θ₂=nothing)
     Δt > 0 || throw(ArgumentError("TimeSteps: a step of $Δt s"))
+    h   = Float64(Δt)
+    lo  = Float64(something(Δt_min, h / 1024))
+    hi  = Float64(something(Δt_max, h))
+    0 < lo ≤ h ≤ hi || throw(ArgumentError("TimeSteps: the step $h s is not within its bounds [$lo, $hi] s"))
     f(x) = x === nothing ? nothing : Float64(x)
-    return TimeSteps(Float64(Δt), f(Δt_min), f(Δt_max), f(θ₁), f(θ₂))
+    return TimeSteps(h, lo, hi, f(θ₁), f(θ₂))
+end
+
+"""
+    step_theta(s::TimeSteps, kind) -> NamedTuple
+
+The θ-scheme's parameters `(; θ₁, θ₂)` of the steps `s` for the kind of step in time `kind` (`time_kind`): those `s`
+gives, else the kind's (`get_theta_defaults`), else `nothing` (a kind without inertia).
+"""
+function step_theta(s::TimeSteps, kind::Symbol)
+    d = get(get_theta_defaults(), kind, (; θ₁=nothing, θ₂=nothing))
+    return (; θ₁=something(s.θ₁, d.θ₁, Some(nothing)), θ₂=something(s.θ₂, d.θ₂, Some(nothing)))
+end
+
+"""
+    get_theta_defaults() -> NamedTuple
+
+The θ-scheme's parameters a `TimeSteps` leaves to the kind of step in time (`time_kind`): ½ for the mechanics (`run`,
+Newmark's average acceleration, no numerical damping), 0.6 for a consolidation (`consolidate`); the other kinds have
+no inertia.
+"""
+function get_theta_defaults()
+    return (; run=(; θ₁=0.5, θ₂=0.5), consolidate=(; θ₁=0.6, θ₂=0.6))
 end
 
 """
@@ -47,30 +72,59 @@ struct LoadSteps
 end
 
 """
+    Meshing{E}
+
+The continuum's space to be meshed: its zones triangulated (`triangulate_zones`) into elements `element`, each zone
+asked for a number of elements, with no angle below `min_angle`. One of the two discretizations in space
+(`Discretization`; the other `GivenMesh`).
+
+# Fields
+- `element ::E`: the element (`T3Element()`, `T6Element()`, `T6StraightElement()`, `T7Element()`, `T7StraightElement()`).
+- `elements ::Vector{Float64}`: the number of elements asked of each zone, in the zones' order (at least 1).
+- `min_angle ::Float64`: the smallest angle of the triangles [°] (Ruppert's refinement).
+"""
+struct Meshing{E}
+    element   ::E
+    elements  ::Vector{Float64}
+    min_angle ::Float64
+end
+
+"""
+    GivenMesh{M}
+
+A mesh given for the continuum's space, its particles' spacing given or not. One of the two discretizations in space
+(`Discretization`; the other `Meshing`).
+
+# Fields
+- `mesh ::M`: the mesh, a `TriMesh`.
+- `spacing ::Union{Vector{Float64},Nothing}`: each particle's spacing [m] (what the remesh keeps), or `nothing`.
+"""
+struct GivenMesh{M}
+    mesh    ::M
+    spacing ::Union{Vector{Float64},Nothing}
+end
+
+"""
     Discretization(C::Continuum; element=T7Element(), elements=nothing, h=nothing, min_angle=25.0, mixed=false, steps=nothing)
     Discretization(C::Continuum, mesh; spacing=nothing, mixed=false, steps=nothing)
 
 How the continuum `C` is discretized in space and in time, as a description (plain data). In space: its space's zones
-triangulated into elements `element`, each zone asked for a number of elements, `elements` (a number for every zone, a
-`Dict` by zone name, or a vector in the zones' order) or one element size `h` [m] (each zone's count `2A/h²` from its
-area `A`), and no angle below `min_angle`; or a mesh given (`mesh`, a `TriMesh`, its particles' `spacing` given or
-none). With `mixed`, the P2+/P1disc mixed formulation (the pressure an unknown, linear in each element: a
-`T7Element`/`T7StraightElement`); a consolidation always takes it. In time: one entry of `steps` per period of
-`C.time`, `TimeSteps` for a period with a duration, `LoadSteps` for an equilibrium (default `LoadSteps()` there; a period
-in time needs its `TimeSteps`). `discretize(D)` meshes it; `Body(D)` is the body it makes.
+to be meshed (`Meshing`) into elements `element`, each zone asked for a number of elements, `elements` (a number for
+every zone, a `Dict` by zone name, or a vector in the zones' order) or one element size `h` [m] (each zone's count
+`2A/h²` from its area `A`), and no angle below `min_angle`; or a mesh given (`GivenMesh`: `mesh`, a `TriMesh`, its
+particles' `spacing` given or none). With `mixed`, the P2+/P1disc mixed formulation (the pressure an unknown, linear
+in each element: a `T7Element`/`T7StraightElement`); a consolidation always takes it. In time: one entry of `steps`
+per period of `C.time`, `TimeSteps` for a period with a duration, `LoadSteps` for an equilibrium (default
+`LoadSteps()` there; a period in time needs its `TimeSteps`). `discretize(D)` meshes it; `Body(D)` is the body it
+makes.
 
 # Fields
-- `continuum ::Continuum`: what is discretized; its space's domain (`L`, lower corner at the origin) and zones meshed.
-- `element ::E`: the element (`T3Element()`, `T6Element()`, `T6StraightElement()`, `T7Element()`, `T7StraightElement()`).
-- `elements ::Vector{Float64}`: the number of elements asked of each zone, in the zones' order (at least 1); empty
-  with a mesh given.
-- `min_angle ::Float64`: the smallest angle of the triangles [°] (Ruppert's refinement).
+- `continuum ::Continuum`: what is discretized; its space's domain (`L`, lower corner at the origin) and zones.
+- `meshing ::S`: in space, a `Meshing` or a `GivenMesh`.
 - `mixed ::Bool`: the mixed formulation.
-- `steps ::Vector{Union{TimeSteps,LoadSteps}}`: the time discretization, one per period.
-- `mesh`: the mesh given, or `nothing` (meshed from the zones).
-- `spacing`: the particles' spacing given with the mesh, or `nothing`.
+- `steps ::Vector{Union{TimeSteps,LoadSteps}}`: in time, one per period.
 
-`E` is the element's type.
+`S` is the discretization in space's type.
 
 # Throws
 - `ArgumentError`: both or neither of `elements` and `h`; not one entry of `steps` per period, or one of the wrong
@@ -83,15 +137,11 @@ C = Continuum(Space(; L=[20, 10], zones=[Zone("soil", Block([0, 0], [20, 6]))]),
 B = Body(Discretization(C; h=0.5, steps=[LoadSteps(10), TimeSteps(0.01)]))
 ```
 """
-struct Discretization{E}
+struct Discretization{S}
     continuum ::Continuum
-    element   ::E
-    elements  ::Vector{Float64}
-    min_angle ::Float64
+    meshing   ::S
     mixed     ::Bool
     steps     ::Vector{Union{TimeSteps,LoadSteps}}
-    mesh      ::Any
-    spacing   ::Any
 end
 function Discretization(C::Continuum; element=T7Element(), elements=nothing, h=nothing, min_angle::Real=25.0,
                         mixed::Bool=false, steps=nothing)
@@ -105,11 +155,12 @@ function Discretization(C::Continuum; element=T7Element(), elements=nothing, h=n
         max.(1.0, 2 .* area ./ Float64(h)^2)
     end
     check_mixed(element, mixed)
-    return Discretization(C, element, N, Float64(min_angle), mixed, time_steps(C.time, steps), nothing, nothing)
+    return Discretization(C, Meshing(element, N, Float64(min_angle)), mixed, time_steps(C.time, steps))
 end
 function Discretization(C::Continuum, mesh::TriMesh; spacing=nothing, mixed::Bool=false, steps=nothing)
     check_mixed(mesh.element, mixed)
-    return Discretization(C, mesh.element, Float64[], NaN, mixed, time_steps(C.time, steps), mesh, spacing)
+    sp = spacing === nothing ? nothing : Float64.(collect(spacing))
+    return Discretization(C, GivenMesh(mesh, sp), mixed, time_steps(C.time, steps))
 end
 
 # the mixed formulation needs a P2+ element (its pressure linear in each element)
@@ -141,30 +192,35 @@ end
 """
     zone_sizes(D, p=partition(D's space)) -> (; h, area, N)
 
-Each zone's element size `h` [m] and number of elements `N` (`D.elements`), from its area `A` where it applies
+Each zone's element size `h` [m] and number of elements `N` (the `Meshing`'s), from its area `A` where it applies
 (`zone_areas`: the partition's regions, holes taken out), a right triangle of legs `h` having area `h²/2`:
 `h = √(2A/N)`.
+
+# Throws
+- `ArgumentError`: a discretization on a given mesh (no number of elements asked).
 """
 function zone_sizes(D::Discretization, p=PFEMDraw.partition(D.continuum.space.L, D.continuum.space.zones; background=false))
+    D.meshing isa Meshing || throw(ArgumentError("zone_sizes: the discretization is on a given mesh, no element count asked"))
     area = PFEMDraw.zone_areas(p, length(D.continuum.space.zones))
-    return (; h=sqrt.(2 .* area ./ D.elements), area, N=D.elements)
+    N    = D.meshing.elements
+    return (; h=sqrt.(2 .* area ./ N), area, N)
 end
 
 """
     discretize(D) -> (; mesh, zone, spacing)
 
-The zones of `D` meshed (`triangulate_zones`), as a `TriMesh` of `D.element`, or the mesh `D` was given; `zone` each
+The zones of `D` meshed (`triangulate_zones`), as a `TriMesh` of its element, or the mesh `D` was given; `zone` each
 element's zone (its centroid's), `spacing` each particle's (what the remesh keeps; with a mesh given, the spacing given
 with it, or `nothing`).
 """
-function discretize(D::Discretization)
-    if D.mesh !== nothing
-        m    = D.mesh
-        zone = [zone_index(D.continuum.space.zones, sum(m.x[m.e2n[1:3, e]]) / 3) for e ∈ axes(m.e2n, 2)]
-        return (; mesh=m, zone, spacing=D.spacing)
-    end
+function discretize(D::Discretization{<:GivenMesh})
+    m    = D.meshing.mesh
+    zone = [zone_index(D.continuum.space.zones, sum(m.x[m.e2n[1:3, e]]) / 3) for e ∈ axes(m.e2n, 2)]
+    return (; mesh=m, zone, spacing=D.meshing.spacing)
+end
+function discretize(D::Discretization{<:Meshing})
     xv, t, zone, sp = triangulate_zones(D)
-    return (; mesh=TriMesh(xv, t; element=D.element), zone, spacing=sp)
+    return (; mesh=TriMesh(xv, t; element=D.meshing.element), zone, spacing=sp)
 end
 
 """
@@ -172,7 +228,7 @@ end
 
 The zones meshed: the partition of the space into disjoint regions (`PFEMDraw.partition`, without the background), its
 edges as constraints of a Delaunay triangulation (DelaunayTriangulation.jl), refined (Ruppert's refinement, its
-`refine!`) until each zone's triangles have an area of at most `a`, and angles of at least `D.min_angle` (25°); the
+`refine!`) until each zone's triangles have an area of at most `a`, and angles of at least the `Meshing`'s `min_angle` (25°); the
 triangles outside every zone dropped. `a` starts at the zone's `h²/2` (`zone_sizes`: its area over its count), but the
 refinement stops below that bound (1.5 times the elements asked on the §4.3 block), so the zone is meshed again with
 `a` scaled by the count it got over the count asked: then within about 10% of the count. `xv` the vertices (the
@@ -208,7 +264,7 @@ function triangulate_zones(D::Discretization)
             return abs((P[j][1] - P[i][1]) * (P[k][2] - P[i][2]) - (P[k][1] - P[i][1]) * (P[j][2] - P[i][2])) / 2 > amax[z]
         end
         cap = 10 * round(Int, sum(zs.N)) + 1000   # vertices: ~5 times what the counts asked need
-        refine!(tri; min_angle=D.min_angle, custom_constraint=coarse, max_points=cap, rng=Random.Xoshiro(0))
+        refine!(tri; min_angle=D.meshing.min_angle, custom_constraint=coarse, max_points=cap, rng=Random.Xoshiro(0))
         num_solid_vertices(tri) ≥ cap && throw(ArgumentError("the mesh did not converge ($cap vertices): " *
                                                                "zones' edges nearly touch or meet at a very small angle"))
         P = get_points(tri)

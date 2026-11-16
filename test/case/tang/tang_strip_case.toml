@@ -38,17 +38,17 @@ status = "off"
 [settings.run]
 G = 0.0
 
-    [[settings.run.stage]]
+[[settings.sequence]]
+analysis = "dynamic"
+duration = 0.1
+
+    [settings.sequence.steps]
     dt = 0.001
 
 [settings.sides]
 bottom = "roller"
 left = "roller"
 right = "roller"
-
-[[settings.time.period]]
-analysis = "dynamic"
-duration = 0.1
 
 [settings.zones.soil]
 E = 1.0e7

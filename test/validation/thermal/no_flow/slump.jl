@@ -8,19 +8,19 @@ mkpath(joinpath(@__DIR__, "out"))
 # η_c = 0.05 (their Eqs 34–37, on Drucker–Prager's plane-strain Mohr–Coulomb fit, stated), no softening, no thermal
 # expansion (none given); Eq 25 with λ = 0.4, P0 = 100 kPa. Gravity by load steps (elastic, frozen), then 20 s of
 # implicit dynamics, thermo-mechanical. The body's density: grains and ice/water, (1 − n0)ρs + n0·1000 (stated).
-# julia -t 4 --project=.. slump.jl [h=0.1] [dt=0.05] [t_end=20]
+# julia -t 4 --project=.. slump.jl [h=0.1] [dt=0.05] [duration=20]
 using PFEMlasm, StaticArrays, LinearAlgebra
 h     = length(ARGS) ≥ 1 ? parse(Float64, ARGS[1]) : 0.1
 dt    = length(ARGS) ≥ 2 ? parse(Float64, ARGS[2]) : 0.05
-t_end = length(ARGS) ≥ 3 ? parse(Float64, ARGS[3]) : 20.0
+duration = length(ARGS) ≥ 3 ? parse(Float64, ARGS[3]) : 20.0
 c0   = load_case(joinpath(@__DIR__, "..", "..", "..", "case", "thaw_slump", "thaw_slump_case.toml"))   # the case file
 l    = c0.layout                                             # its geometry, recorded into out/slump_h<h>/
 case = Case(Layout(; L=l.L, nel=l.nel, ni=l.ni, zones=l.zones, groups=l.groups, folder=joinpath(@__DIR__, "out", "slump_h$(h)")),
             c0.settings)
 case.settings.options["mesh"]["h"] = h
 case.settings.options["plot"] = Dict{String,Any}("status" => "on", "every" => 1.0)
-case.settings.time["period"][2]["duration"] = t_end         # static (elastic) load steps, then the dynamics
-case.settings.run["stage"][2]["dt"] = dt
+case.settings.sequence[2]["duration"] = duration              # static (elastic) load steps, then the dynamics
+case.settings.sequence[2]["steps"]["dt"] = dt
 println(check_case(case))
 t = @elapsed B, res = run_case(case)
 println("done in $(round(t, digits=1)) s: max |u| ", round(maximum(norm, B.u), sigdigits=3), " m, max ϵp ", round(maximum(B.ϵp), sigdigits=3),

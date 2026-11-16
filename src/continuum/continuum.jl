@@ -8,7 +8,7 @@ export Continuum
 What is modelled: the `Space` (the domain, its zones and groups, in the reference configuration) and its `Time` (the
 initial state, the periods it goes through) governed by the `Physics` (the laws by part and coupling, the gravity, the
 conditions; a period may change it). Agnostic of the numerics: a `Discretization` discretizes it in space and time, a
-body is built from that (`Body(D)`), stages solve it. The three are checked against each other when the continuum is
+body is built from that (`Body(D)`), a `Problem` solves it. The three are checked against each other when the continuum is
 made. `Time()` is no initial state and no history yet (`extend!` adds to it once a body is built).
 
 # Fields
@@ -19,7 +19,8 @@ made. `Time()` is no initial state and no history yet (`extend!` adds to it once
 # Throws
 - `ArgumentError`: a value by zone naming no zone of the space, or not one per zone; a condition on a group the space
   does not have; a held or loaded side the domain does not have (its size infinite there); an initial temperature or
-  pore pressure without the thermal or hydraulic physics; a period's physics adding or removing the mechanics.
+  pore pressure without the thermal or hydraulic physics; a ramp on a period after the first; a period's physics
+  with another mechanics; a period evolving a field its physics has no part for.
 
 # Examples
 ```julia
@@ -50,12 +51,38 @@ function check_time(space::Space, time::Time, P::Physics)
     ini.T isa Function || ini.T === nothing || zone_values(ini.T, space.zones, "Initial T")
     ini.pw isa Function || ini.pw === nothing || zone_values(ini.pw, space.zones, "Initial pw")
     for (k, p) ∈ enumerate(time.periods)
+        k > 1 && p.ramp > 0 &&
+            throw(ArgumentError("Continuum: period $k ramps the load from zero, but it is in full after period $(k - 1) " *
+                                "(a ramp only on the first period)"))
         p.physics === nothing && continue
-        (p.physics.mechanics === nothing) == (P.mechanics === nothing) ||
-            throw(ArgumentError("Continuum: period $k's physics adds or removes the mechanics"))
+        same_data(p.physics.mechanics, P.mechanics) ||
+            throw(ArgumentError("Continuum: period $k's physics changes the mechanics (the body's model, density, sides " *
+                                "and groups are built once): give a Mechanics of the same values"))
         check_continuum(space, p.physics)
     end
+    for (k, (p, Pk)) ∈ enumerate(zip(time.periods, physics_in_force(time.periods, P)))
+        p.unknowns === nothing && continue
+        for n ∈ p.unknowns.names
+            field_part(Pk, n) === nothing &&
+                throw(ArgumentError("Continuum: period $k evolves $n, but its physics has no part for it"))
+        end
+    end
     return nothing
+end
+
+# whether two descriptions hold the same values: the same object, or of one type with equal fields, entries and
+# elements, compared through containers (a `Mechanics` made again from the same values is the same)
+function same_data(a, b)
+    a === b && return true
+    typeof(a) == typeof(b) || return false
+    if a isa AbstractDict
+        return keys(a) == keys(b) && all(k -> same_data(a[k], b[k]), keys(a))
+    elseif a isa AbstractArray
+        return size(a) == size(b) && all(same_data(x, y) for (x, y) ∈ zip(a, b))
+    elseif isstructtype(typeof(a)) && !(a isa Number || a isa AbstractString || a isa Symbol)
+        return all(n -> same_data(getfield(a, n), getfield(b, n)), fieldnames(typeof(a)))
+    end
+    return isequal(a, b)
 end
 
 # the values by zone checked against the space's zones, the conditions against its groups and sides

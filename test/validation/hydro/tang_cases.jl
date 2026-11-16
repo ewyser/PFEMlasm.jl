@@ -13,7 +13,7 @@ P  = Dict{Float64,Tuple{Float64,Float64}}()
 nearest(B, x) = argmin([norm(B.mesh.x[k] - B.u[k] - x) for k ∈ 1:B.mesh.nv])
 B0 = case_body(c); i1, i2 = nearest(B0, [1.0, 0.0]), nearest(B0, [1.0, 1.0])
 for te ∈ (0.1, 0.5)
-    c.settings.time["period"][1]["duration"] = te
+    c.settings.sequence[1]["duration"] = te
     t = @elapsed B, r = run_case(c)
     println("self-weight, t = $te s: P1 $(round(B.pw[i1] / 1e3, digits=1)) kPa, P2 $(round(B.pw[i2] / 1e3, digits=1)) kPa, $(round(t)) s")
 end

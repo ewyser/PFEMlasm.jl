@@ -20,17 +20,17 @@ status = "off"
 [settings.run]
 G = 10.0
 
-    [[settings.run.stage]]
-    lstps = 50
+[[settings.sequence]]
+analysis = "static"
+
+    [settings.sequence.steps]
+    load_steps = 50
 
 [settings.sides]
 bottom = "roller"
 left = "roller"
 right = "roller"
 top = "free"
-
-[[settings.time.period]]
-analysis = "static"
 
 [settings.zones.column]
 E = 1.0e6

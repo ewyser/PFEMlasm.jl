@@ -1,13 +1,13 @@
 # Moved from dump/th/th_check.jl (audit FX.1): references in ref/, outputs in out/ (git-ignored).
 mkpath(joinpath(@__DIR__, "out"))
-# The thermo-hydraulic step's exact checks (a stage solving T and pw): (a) no ice, no flow: the temperature as the heat
+# The thermo-hydraulic step's exact checks (a period solving T and pw): (a) no ice, no flow: the temperature as the heat
 # alone gives it;
 # (b) unfrozen soil, uniform flow from a held inlet pressure: pw linear, q = K Δp/(ρw g₀ L), and a heated inlet's front
 # advected and diffused, against Ogata & Banks's (1961) solution of 1D advection–diffusion, first order in Δt.
 # julia -t 4 --project=.. th_check.jl
 using PFEMlasm, StaticArrays, SpecialFunctions, CairoMakie
 include(joinpath(@__DIR__, "..", "..", "common", "results.jl"))
-include(joinpath(@__DIR__, "..", "..", "..", "stage.jl"))
+include(joinpath(@__DIR__, "..", "..", "..", "period.jl"))
 d = @__DIR__
 L, H = 1.0, 0.05
 n, Cs, κs, K = 0.37, 2650 * 835.0, 9.0, 7.11e-4
@@ -18,8 +18,8 @@ ends = Space(; groups=[Group("left", Block([0.0, -1e3], [0.0, 1e3])), Group("rig
 th = Thermal(; n, Cs, κs, groups=[GroupCondition("left", "temperature"; T=1.0)])
 Ba = mesh_body(m, Continuum(ends, Time(), Physics(; G=0.0, thermal=th)))                     # rigid, a horizontal strip
 Bb = mesh_body(m, Continuum(ends, Time(), Physics(; G=0.0, thermal=th, hydraulic=Hydraulic(; n, k=K, Kw=1e8))))
-solve_stage!(Ba, (:T,), "quasi-static"; t_end=2e4, Δt=1e3)
-solve_stage!(Bb, (:T, :pw), "quasi-static"; t_end=2e4, Δt=1e3)
+solve_period!(Ba, (:T,), "quasi-static"; duration=2e4, Δt=1e3)
+solve_period!(Bb, (:T, :pw), "quasi-static"; duration=2e4, Δt=1e3)
 Ta, Tb = Ba.T, Bb.T
 println("(a) no flow: max |T(T + H) − T(T)| = ", maximum(abs.(Ta .- Tb)), " K")
 record_result(d, "th_check"; no_flow=maximum(abs.(Ta .- Tb)))
@@ -43,7 +43,7 @@ for (nx, nt) ∈ ((400, 50), (400, 100), (400, 200), (400, 400))
     th = Thermal(; n, Cs, κs, cl=4200.0, groups=[GroupCondition("left", "temperature"; T=1.0)])
     hy = Hydraulic(; n, k=K, Kw=1e8, groups=[GroupCondition("right", "drained"), GroupCondition("left", "pressure"; p=p1)])
     B  = mesh_body(m, Continuum(ends, Time(), Physics(; G=0.0, thermal=th, hydraulic=hy)))
-    its = solve_stage!(B, (:T, :pw), "quasi-static"; t_end=tend, Δt=tend / nt).iterations
+    its = solve_period!(B, (:T, :pw), "quasi-static"; duration=tend, Δt=tend / nt).iterations
     T, pw = B.T, B.pw
     x = getindex.(m.x[1:m.nv], 1)
     ep = maximum(abs.(pw .- p1 .* (1 .- x ./ L)))

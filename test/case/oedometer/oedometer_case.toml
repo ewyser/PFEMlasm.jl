@@ -30,16 +30,16 @@ status = "off"
 [settings.run]
 G = 0.0
 
-    [[settings.run.stage]]
-    lstps = 1
+[[settings.sequence]]
+analysis = "static"
+
+    [settings.sequence.steps]
+    load_steps = 1
 
 [settings.sides]
 bottom = "roller"
 left = "roller"
 right = "roller"
-
-[[settings.time.period]]
-analysis = "static"
 
 [settings.zones.soil]
 E = 1.0e7

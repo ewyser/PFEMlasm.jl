@@ -17,7 +17,7 @@ One entry of a [`Catalog`](@ref): a zone property, an option or a run setting, a
 - `min::Union{Nothing,Float64}`: for an option or a run setting, the smallest number the window accepts.
 - `show_if::Vector{Dict{String,Vector{Any}}}`: show the field only while one of these conditions holds (PFEM: several,
   any of them; given as one `Dict` or a vector of them), a condition holding while each of its options or run settings
-  (for a stage's or a period's field, the values of that period and its stage first) has one of the listed values; none: always shown.
+  (for a field of the sequence, the values of that entry first) has one of the listed values; none: always shown.
 - `names::Vector{String}`: the names the window shows for `values`, one per value; none to show the values.
 - `page::String` (PFEM): for an option, the page showing it: `"options"` (the default), `"physics"` or `"boundaries"`.
 - `section::String` (PFEM): for a zone property or an option of the Physics page, the catalog's section it belongs to
@@ -88,18 +88,19 @@ step.
   `"off"`), shown as the heading's check box; its options and zone properties unroll while it is on.
 - `combinations::Vector{Vector{String}}`: the sets of sections that may be on together (PFEM; the host's, e.g. the
   couplings its solvers have); none: any set. The Physics page refuses a switch leading to another set.
-- `stage::Vector{Field}`: the settings of one stage of the run (PFEM), how a period is solved, the run's stages a list
-  of them (`settings.run["stage"]`, edited on the Workflow page); none: no stages.
-- `period::Vector{Field}`: the settings of one period of the model's time (PFEM), what happens over it, the periods a
-  list of them (`settings.time["period"]`), each edited on the Workflow page with its stage; none: no periods.
+- `sequence::Vector{Field}`: the settings of one entry of the sequence (PFEM: an ordered list of entries the model goes
+  through, `Settings.sequence`, each edited on the Workflow page); a key with a dot (`"steps.dt"`) is stored in a
+  table of the entry (`entry["steps"]["dt"]`); none: no sequence.
+- `entry::String`: what an entry of the sequence is called in the window, a noun whose plural takes an `s` (the page's
+  heading; PFEM: `"period"`); `"item"` by default.
 - `groups::Vector{String}`: the kinds a group of picked nodes may be (PFEM); none: the Mesh page picks no nodes.
 - `group_fields::Vector{Field}`: the values a group may set (PFEM), each shown for the kinds its `show_if` lists under
   `"kind"` (`Field("ux"; show_if=Dict("kind" => ["displacement"]))`); a blank value is not set.
 - `group_colors::Vector{String}`: the colour each group kind is drawn in, or none.
 
 # Constructors
-    Catalog(; zone=[], boundary=[], colors=[], side="", options=[], run=[], stage=[], period=[], sections=[], combinations=[], groups=[],
-              group_colors=[], group_fields=[])
+    Catalog(; zone=[], boundary=[], colors=[], side="", options=[], run=[], sequence=[], entry="item", sections=[],
+              combinations=[], groups=[], group_colors=[], group_fields=[])
     Catalog(dict)   # plain data shaped like the catalog's TOML (write_catalog), so a host builds no PFEMDraw type
     Catalog(file)   # that TOML file, as read_catalog
 
@@ -124,23 +125,23 @@ struct Catalog
     side     :: String
     options  :: Vector{Field}
     run      :: Vector{Field}
-    stage    :: Vector{Field}                                # PFEM
+    sequence :: Vector{Field}                                # PFEM
+    entry    :: String                                       # PFEM
     sections :: Vector{@NamedTuple{key::String, label::String, switch::String}}   # PFEM
     combinations :: Vector{Vector{String}}                    # PFEM
     groups       :: Vector{String}                           # PFEM
     group_colors :: Vector{String}
     group_fields :: Vector{Field}
-    period       :: Vector{Field}                            # PFEM
 end
-function Catalog(; zone=Field[], boundary=String[], colors=String[], side="", options=Field[], run=Field[], stage=Field[],
-                   period=Field[], sections=[], combinations=[], groups=String[], group_colors=String[], group_fields=Field[])
+function Catalog(; zone=Field[], boundary=String[], colors=String[], side="", options=Field[], run=Field[], sequence=Field[],
+                   entry="item", sections=[], combinations=[], groups=String[], group_colors=String[], group_fields=Field[])
     length(colors) ∈ (0, length(boundary)) || throw(ArgumentError("a colour per boundary kind, or none"))
     length(group_colors) ∈ (0, length(groups)) || throw(ArgumentError("a colour per group kind, or none"))
     side = isempty(side) && !isempty(boundary) ? first(boundary) : String(side)
     isempty(boundary) || side ∈ boundary || throw(ArgumentError("the default side \"$side\" is not one of $(boundary)"))
     return Catalog(collect(Field, zone), String.(boundary), String.(colors), side, collect(Field, options), collect(Field, run),
-                   collect(Field, stage), [section_tuple(x) for x ∈ sections], [sort(String.(x)) for x ∈ combinations], String.(groups), String.(group_colors), collect(Field, group_fields),
-                   collect(Field, period))
+                   collect(Field, sequence), String(entry), [section_tuple(x) for x ∈ sections], [sort(String.(x)) for x ∈ combinations],
+                   String.(groups), String.(group_colors), collect(Field, group_fields))
 end
 Catalog(c::Catalog) = c
 Catalog(file::AbstractString) = read_catalog(file)
@@ -148,7 +149,7 @@ function Catalog(d::AbstractDict)
     b = get(d, "boundary", Dict{String,Any}())
     g = get(d, "group", Dict{String,Any}())
     return Catalog(; zone=parse_field.(get(d, "zone", [])), options=parse_field.(get(d, "options", [])), run=parse_field.(get(d, "run", [])),
-                     stage=parse_field.(get(d, "stage", [])), period=parse_field.(get(d, "period", [])), sections=get(d, "sections", []),
+                     sequence=parse_field.(get(d, "sequence", [])), entry=get(d, "entry", "item"), sections=get(d, "sections", []),
                      combinations=get(d, "combinations", []),
                      boundary=get(b, "kinds", String[]), colors=get(b, "colors", String[]), side=get(b, "default", ""),
                      groups=get(g, "kinds", String[]), group_colors=get(g, "colors", String[]),
@@ -250,7 +251,8 @@ Write `catalog` (a [`Catalog`](@ref), or a `Dict` shaped like one) to `file` as 
 - `[boundary]`: `kinds`, `colors` and `default`;
 - `[group]` (PFEM): `kinds`, `colors` and `[[group.fields]]`, a table per field as below;
 - `[[sections]]` (PFEM): `key`, `label`, `switch` each; `combinations` (PFEM): a list of lists of section keys;
-- one `[[zone]]`, `[[options]]`, `[[run]]`, `[[stage]]` or `[[period]]` (PFEM) table per field: `key`, `kind`, `label`, `values`,
+- `entry` (PFEM): what an entry of the sequence is called;
+- one `[[zone]]`, `[[options]]`, `[[run]]` or `[[sequence]]` (PFEM) table per field: `key`, `kind`, `label`, `values`,
   `default`, `scale`, `min`, `show_if` (a table, or an array of tables: any of them), `names`, `page`, `section` (PFEM), all but
   `key` optional when written by hand.
 
@@ -269,8 +271,7 @@ See also [`read_catalog`](@ref).
 function write_catalog(file::AbstractString, catalog)
     c = Catalog(catalog)
     d = Dict{String,Any}("zone" => field_dict.(c.zone), "options" => field_dict.(c.options), "run" => field_dict.(c.run))
-    isempty(c.stage) || (d["stage"] = field_dict.(c.stage))
-    isempty(c.period) || (d["period"] = field_dict.(c.period))
+    isempty(c.sequence) || (d["sequence"] = field_dict.(c.sequence); d["entry"] = c.entry)
     isempty(c.sections) || (d["sections"] = [Dict{String,Any}("key" => x.key, "label" => x.label, "switch" => x.switch) for x ∈ c.sections])
     isempty(c.combinations) || (d["combinations"] = c.combinations)
     isempty(c.boundary) || (d["boundary"] = Dict{String,Any}("kinds" => c.boundary, "colors" => c.colors, "default" => c.side))

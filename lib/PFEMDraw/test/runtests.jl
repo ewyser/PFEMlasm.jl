@@ -301,18 +301,20 @@ end
         c = Catalog(d); @test only(c.zone).default == 3300.0 && c.side == "b" && only(c.run).kind == :integer && Catalog(c) === c
         @test ED.Editor(Case(Layout(; L=[1, 1], nel=[1, 1])); pages=PAGES, catalog=d).values.catalog.side == "b"     # the window takes it as is
     end
-    @testset "option pages, conditions any of, stages (PFEM)" begin
+    @testset "option pages, conditions any of, the sequence (PFEM)" begin
         c = Catalog(; zone=CAT.zone, options=[CAT.options;
                         Field("physics.heat", :menu; values=["off", "on"], default="off", page="physics");
                         Field("physics.k"; default=1.0, page="physics", show_if=[Dict("physics.heat" => ["on"]), Dict("model.kind" => ["cohesive"])]);
                         Field("bc.drained", :list; values=["left", "top"], default=String[], page="boundaries")],
-                    stage=[Field("analysis", :menu; values=["static", "dynamic"], default="static"),
-                           Field("steps", :integer; default=5, min=1, show_if=Dict("analysis" => ["static"])),
-                           Field("t_end"; default=1.0, show_if=[Dict("analysis" => ["dynamic"]), Dict("physics.heat" => ["on"])])])
+                    sequence=[Field("analysis", :menu; values=["static", "dynamic"], default="static"),
+                              Field("t_end"; default=1.0, show_if=[Dict("analysis" => ["dynamic"]), Dict("physics.heat" => ["on"])]),
+                              Field("steps.n", :integer; default=5, min=1, show_if=Dict("analysis" => ["static"]))],
+                    entry="period")
         @test_throws ArgumentError Field("x"; page="nowhere")
         @test ED.sections(c, "physics") == ["physics"] && ED.sections(c, "options") == ["model", "grid", "plot"] && ED.sections(c, "boundaries") == ["bc"]
-        back = read_catalog(write_catalog(joinpath(mktempdir(), "c.toml"), c))             # pages, stages, conditions: as written
-        @test all(k -> ED.field_dict.(getfield(back, k)) == ED.field_dict.(getfield(c, k)), (:options, :stage))
+        back = read_catalog(write_catalog(joinpath(mktempdir(), "c.toml"), c))             # pages, the sequence, conditions: as written
+        @test all(k -> ED.field_dict.(getfield(back, k)) == ED.field_dict.(getfield(c, k)), (:options, :sequence)) && back.entry == "period"
+        @test Catalog().entry == "item"                                                      # what an entry is called: by default
         l = Layout(; L=[4.0, 2.0], nel=[4, 2], zones=[Zone("soil", Block([0, 0], [4, 2]))])
         e = ED.Editor(Case(l); pages=[ED.PhysicsPage(), ED.OptionsPage(), ED.WorkflowPage(), ED.CreatePage()], catalog=c)
         rows(page) = [r.key for g ∈ ED.option_groups(e.values, page) for r ∈ g.rows]
@@ -322,44 +324,32 @@ end
         @test rows("physics") == ["physics.heat", "physics.k"]                                # … or the other
         ED.set_page!(e, :physics); @test occursin("\"physics.heat\"", ED.panel_json(e))      # shown on the Physics page
         ED.set_page!(e, :options); @test !occursin("physics.heat", ED.panel_json(e))           # not on Options
-        ED.set_page!(e, :workflow); @test occursin("\"stages\":[]", ED.panel_json(e))
+        ED.set_page!(e, :workflow); @test occursin("\"entries\":[]", ED.panel_json(e)) && occursin("+ Add period", ED.panel_json(e))
         v = e.values
-        ED.add_stage!(v); ED.add_stage!(v)                                                   # their drop-downs at their defaults
-        @test ED.stages(v) == [Dict("analysis" => "static"), Dict("analysis" => "static")]
-        ED.pick_stage!(v, 2, "analysis", 2); ED.set_stage!(v, 2, "t_end", "3"); ED.set_stage!(v, 2, "t_end", "x")   # invalid: ignored
-        @test ED.stages(v)[2] == Dict("analysis" => "dynamic", "t_end" => 3.0)
-        shown(i) = [f.key for f ∈ c.stage if ED.stage_shown(v, i, f)]
-        @test shown(1) == ["analysis", "steps"] && shown(2) == ["analysis", "t_end"]           # by the stage's own analysis
-        ED.set_option!(v, "physics.heat", 2); @test shown(1) == ["analysis", "steps", "t_end"]   # or an option
-        ED.move_stage!(v, 2, -1); @test ED.stages(v)[1]["analysis"] == "dynamic"
-        ED.move_stage!(v, 1, -1); @test ED.stages(v)[1]["analysis"] == "dynamic"               # nowhere to go
-        ED.set_stage!(v, 1, "t_end", " "); @test !haskey(ED.stages(v)[1], "t_end")             # blank: the default
-        st = ED.current_settings(e).run["stage"]
-        @test st == [Dict("analysis" => "dynamic"), Dict("analysis" => "static")]
-        f = save_settings(joinpath(mktempdir(), "s.toml"), ED.current_settings(e))
-        @test load_settings(f).run["stage"] == st                                            # as TOML: an array of tables
-        st[1]["analysis"] = "static"; @test ED.stages(v)[1]["analysis"] == "dynamic"          # the settings: a copy
-        ED.remove_stage!(v, 1); @test ED.stages(v) == [Dict("analysis" => "static")]
-        @test occursin("\"title\":\"Stage 1\"", ED.panel_json(e))
-        # periods (PFEM): the model's time, paired with the stages; a stage's field shown by its period's values
-        cp = Catalog(; period=[Field("analysis", :menu; values=["static", "dynamic"], default="static"),
-                               Field("t_end"; default=1.0, show_if=Dict("analysis" => ["dynamic"]))],
-                       stage=[Field("steps", :integer; default=5, min=1, show_if=Dict("analysis" => ["static"])),
-                              Field("dt"; default=0.1, show_if=Dict("analysis" => ["dynamic"]))])
-        @test ED.field_dict.(read_catalog(write_catalog(joinpath(mktempdir(), "p.toml"), cp)).period) == ED.field_dict.(cp.period)
-        ep = ED.Editor(Case(l); pages=[ED.WorkflowPage(), ED.CreatePage()], catalog=cp)
-        w  = ep.values
-        ED.add_stage!(w); ED.add_stage!(w)                                                    # a period and its stage each
-        @test ED.periods(w) == [Dict("analysis" => "static"), Dict("analysis" => "static")] && ED.stages(w) == [Dict(), Dict()]
-        ED.pick_stage!(w, 2, "analysis", 2); ED.set_stage!(w, 2, "dt", "0.5"); ED.set_stage!(w, 2, "t_end", "3")
-        @test ED.periods(w)[2] == Dict("analysis" => "dynamic", "t_end" => 3.0) && ED.stages(w)[2] == Dict("dt" => 0.5)   # each to its list
-        boxed(i) = [f.key for f ∈ [cp.period; cp.stage] if ED.stage_shown(w, i, f)]
-        @test boxed(1) == ["analysis", "steps"] && boxed(2) == ["analysis", "t_end", "dt"]    # the stage's by its period
-        ED.move_stage!(w, 2, -1); @test ED.periods(w)[1]["analysis"] == "dynamic" && ED.stages(w)[1] == Dict("dt" => 0.5)   # together
-        sp = ED.current_settings(ep)
-        @test load_settings(save_settings(joinpath(mktempdir(), "p.toml"), sp)).time == sp.time   # as TOML: [[settings.time.period]]
-        ED.remove_stage!(w, 1); @test length(ED.periods(w)) == length(ED.stages(w)) == 1
-        ED.set_page!(ep, :workflow); @test occursin("\"title\":\"Period 1\"", ED.panel_json(ep))
+        ED.add_entry!(v); ED.add_entry!(v)                                                     # two entries,
+        @test v.sequence == [Dict("analysis" => "static"), Dict("analysis" => "static")]      # their drop-downs at their defaults
+        ED.pick_entry!(v, 2, "analysis", 2); ED.set_entry!(v, 2, "t_end", "3"); ED.set_entry!(v, 2, "t_end", "x")   # invalid: ignored
+        ED.set_entry!(v, 1, "steps.n", "4")                                                    # a dotted key: in a table of the entry
+        @test v.sequence[2] == Dict("analysis" => "dynamic", "t_end" => 3.0) && v.sequence[1]["steps"] == Dict("n" => 4)
+        @test ED.entry_value(v.sequence[2], c.sequence[3]) == 5                               # not set: the default
+        shown(i) = [f.key for f ∈ c.sequence if ED.entry_shown(v, i, f)]
+        @test shown(1) == ["analysis", "steps.n"] && shown(2) == ["analysis", "t_end"]         # by the entry's own values
+        ED.set_option!(v, "physics.heat", 2); @test shown(1) == ["analysis", "t_end", "steps.n"]   # or an option
+        ED.move_entry!(v, 2, -1)
+        @test v.sequence[1]["analysis"] == "dynamic" && v.sequence[2]["steps"] == Dict("n" => 4)
+        ED.move_entry!(v, 1, -1); @test v.sequence[1]["analysis"] == "dynamic"                # nowhere to go
+        ED.set_entry!(v, 1, "t_end", " "); @test !haskey(v.sequence[1], "t_end")              # blank: the default
+        ED.set_entry!(v, 2, "steps.n", ""); @test !haskey(v.sequence[2], "steps")             # and an emptied table goes
+        ED.set_entry!(v, 2, "steps.n", "4")
+        cs = ED.current_settings(e)
+        @test cs.sequence == [Dict("analysis" => "dynamic"), Dict("analysis" => "static", "steps" => Dict("n" => 4))]
+        f = save_settings(joinpath(mktempdir(), "s.toml"), cs)
+        @test load_settings(f).sequence == cs.sequence                                         # as TOML: an array of tables
+        cs.sequence[1]["analysis"] = "static"; @test v.sequence[1]["analysis"] == "dynamic"   # the settings: a copy
+        ED.remove_entry!(v, 1); @test v.sequence == [Dict("analysis" => "static", "steps" => Dict("n" => 4))]
+        @test occursin("\"title\":\"Period 1\"", ED.panel_json(e))
+        old = joinpath(mktempdir(), "old.toml"); write(old, "[settings.time]\nperiod = [{analysis = \"static\"}]\n")
+        @test_throws ArgumentError load_settings(old)                                         # the older format: refused
         # the Physics page by sections: the zone's values in none, then each section a switch unrolling its own
         cs = Catalog(; zone=[Field("E"; section="m"), Field("rho"; default=1.0)],
                      options=[Field("m.status", :menu; values=["on", "off"], default="on", page="physics", section="m"),
@@ -721,7 +711,7 @@ end
         @test ED.current_settings(a).zones == Dict("soil" => Dict("E" => 1e6)) && length(a.geometry.regions) == 2
         names(e) = sort(collect(keys(ED.qml_calls(e))))
         @test :set_prop ∈ names(a) && :new_zone ∉ names(a) && :new_zone ∈ names(g) && :set_prop ∉ names(g)   # only its pages' calls
-        ALL = [PAGES; ED.MeshPage(); ED.BoundariesPage(); ED.WorkflowPage()]                  # PFEM: and the mesh's pages, the stages'
+        ALL = [PAGES; ED.MeshPage(); ED.BoundariesPage(); ED.WorkflowPage()]                  # PFEM: and the mesh's pages, the periods'
         @test allunique(reduce(vcat, collect.(keys.([ED.frame_calls(); ED.page_calls.(ALL)]))))   # names: unique across pages
         qcalls(file) = Set(Symbol.(m.captures[1] for m ∈ eachmatch(r"Julia\.(\w+)\(", read(file, String))))   # what a QML file calls:
         @test all(p -> qcalls(ED.page_qml(p)) ⊆ Set([keys(ED.frame_calls())...; keys(ED.page_calls(p))...]), ALL)   # registered

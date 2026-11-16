@@ -225,7 +225,7 @@ Needs a Makie backend loaded (`using CairoMakie` or `GLMakie`); `run_case` uses 
 # Examples
 ```julia
 using PFEMlasm, CairoMakie
-solve!(Problem(B, [Stage((:u,))]; after=plot_steps([:p, :ϵp]; folder="run")))   # B's one period, an equilibrium
+solve!(Problem(B; after=plot_steps([:p, :ϵp]; folder="run")))   # B's one period, an equilibrium
 ```
 """
 function plot_steps end

@@ -89,7 +89,6 @@ end
 # dyrel!/solve!: a concrete Relaxing from a real solve (types as built)
 ty_solve = (typeof(Δu), typeof(B), typeof(S))
 ls = warn_lines(PF.solve!, ty_solve); println("-- solve!: $(length(ls)) lines with Any/Union"); foreach(l -> println("     ", first(l, 160)), first(ls, 12))
-st = PF.Stage((:u,))
 ls = warn_lines(PF.relax!, (typeof(B), typeof(g))); println("-- relax! (kw-less sig): $(length(ls)) lines with Any/Union")
 println("   (relax!'s keyword body: see Body type; Solver fields are untyped `Any`: struct Solver has no field types)")
 println("Solver fieldtypes all Any: ", all(==(Any), fieldtypes(PF.Solver)))
@@ -107,7 +106,7 @@ t_ma = tmin(() -> PF.min_angle(B.mesh), 50); println("min_angle: $(round(1e6t_ma
 for nm in ("th2_case2", "thaw_slump", "tang_selfweight")
     println("\n### $nm: point evaluation")
     try
-        c = perf_case(nm); Bt = case_body(c); C = Bt.continuum; P = C.physics
+        c = perf_case(nm); Bt = case_body(c); C = Bt.discretization.continuum; P = C.physics
         ne_t = size(Bt.mesh.e2n, 2); println("ne=$ne_t")
         if P.thermal !== nothing
             tp = tmin(() -> PF.thermal_points(C, Bt), 10); println("thermal_points(P,B): $(round(1e3tp,digits=3)) ms ($(round(1e6tp/ne_t,digits=2)) us/element)")

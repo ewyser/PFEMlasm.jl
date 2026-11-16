@@ -10,7 +10,7 @@ const P = PFEMlasm
 
 W, l0, E, ν, ρ0, g = 2.0, 50.0, 1.0e6, 0.0, 80.0, 10.0
 K, G = get_elastic_moduli(E, ν)
-model = VonMises{Float64,2}(G, K, 0.0, 1.0e12, 1.0e12)            # elastic: never reached (the stage elastic anyway)
+model = VonMises{Float64,2}(G, K, 0.0, 1.0e12, 1.0e12)            # elastic: never reached (the period elastic anyway)
 roll = Dict("left" => "roller", "right" => "roller", "bottom" => "roller")
 nzs = [1, 2, 4, 8, 16, 32, 64]
 res = Dict{String,Any}("nz" => nzs, "h" => l0 ./ nzs)
@@ -23,7 +23,7 @@ for (name, el) ∈ pairs(get_elements())
         geo = P.FiniteElements(B.mesh)
         Z   = getindex.(geo.xq, 2)                                 # the points' initial height
         V   = copy(geo.dΩ)                                         # and initial volume
-        t   = @elapsed it = only(solve!(Problem(B, [Stage((:u,))])))
+        t   = @elapsed it = only(solve!(Problem(B)))
         σ   = [get_tensor(B.τ[i], Val(2)) / B.J[i] for i ∈ CartesianIndices(B.τ)]
         e   = sum(abs(σ[i][2, 2] + ρ0 * g * (l0 - Z[i])) * V[i] for i ∈ eachindex(σ)) / (ρ0 * g * l0 * W * l0)
         push!(err, e); push!(sxx, maximum(s -> abs(s[1, 1]), σ) / (ρ0 * g * l0)); push!(its, sum(it)); push!(wall, t)

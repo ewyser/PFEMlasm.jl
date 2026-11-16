@@ -44,8 +44,7 @@ after = (B, s) -> s.step > 0 && begin
     s.step % 10 == 0 && (println("t $(round(s.t, digits=3)) P1 $(round(B.pw[i1] / 1e3, sigdigits=4)) kPa P2 $(round(B.pw[i2] / 1e3, sigdigits=4)) kPa, max|u| $(round(maximum(norm.(B.u)), sigdigits=3)) m, $(round(time() - t0)) s"); flush(stdout))
     writedlm(joinpath(@__DIR__, "out", "selfweight_$(mode)_dt$(Δt).csv"), out, ',')
 end
-stage = Stage((:u, :pw))
-its = only(solve!(Problem(B, [stage]; after))).iterations
+its = only(solve!(Problem(B; after))).iterations
 println("selfweight $mode Δt = $Δt: $(length(its)) steps, $(round(time() - t0)) s, mean DR its $(round(Int, sum(its) / length(its))); ",
         "max |u| $(round(maximum(norm.(B.u)), sigdigits=3)) m")
 # fields: pore pressure (Fig 17) and deviatoric stress (Fig 18) at 0.1, 0.3, 0.5 s, displacement at 0.5 s (Fig 20)

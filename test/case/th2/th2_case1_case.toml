@@ -49,12 +49,12 @@ status = "on"
 [settings.run]
 G = 0.0
 
-    [[settings.run.stage]]
-    dt = 200.0
-
-[[settings.time.period]]
+[[settings.sequence]]
 analysis = "quasi-static"
 duration = 200000.0
+
+    [settings.sequence.steps]
+    dt = 200.0
 
 [settings.zones.inclusion]
 T0 = 268.15

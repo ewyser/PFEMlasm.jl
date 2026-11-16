@@ -5,8 +5,8 @@ export Body, vertex_pins, node_shift, node_force
 """
     Body{T2,M,ST,CM,EL,FX}
 
-A solid discretised by triangles (`mesh.element`), its state stored at the quadrature points, solved quasi-statically in
-load steps (updated Lagrangian: each step's configuration is the reference of the next).
+A continuum discretized by triangles (`mesh.element`): its state at the nodes and the quadrature points, updated
+Lagrangian (each step's configuration the reference of the next), and the history it has gone through.
 
 # Fields
 - `mesh ::M`: the current configuration, a `TriMesh` of one element.
@@ -25,7 +25,7 @@ load steps (updated Lagrangian: each step's configuration is the reference of th
 - `fixity ::FX`: the domain's sides (`Sides`, data): a node's fixed components from its position; applied again after
   a remesh.
 - `spacing ::Vector{T2}`: each particle's (vertex's) spacing [m], what the remesh keeps (`remesh!`); NaN until set
-  (`Body(D, P)` sets each zone's element size, a `Solver`'s `h` one value in `load!`).
+  (`Body(D)` sets each zone's element size, or the spacing given with a mesh).
 - `member ::Vector{UInt64}`: the groups of nodes each particle (vertex) belongs to, bit `g` for group `g` (a case's
   groups, `case_groups`), kept through every remesh, whatever its position.
 - `held ::Vector{SVector{2,Bool}}`: the components each group holds (`member`'s bit `g`: `held[g]`); at most 64 groups.
@@ -39,14 +39,18 @@ load steps (updated Lagrangian: each step's configuration is the reference of th
 - `pw ::Vector{T2}`: the pore pressure [Pa] at each vertex (particle), positive in compression, linear in each element
   (saturated hydro-mechanics, a consolidation); zero for a dry body. The particles keep it through a remesh.
 - `T ::Vector{T2}`: the temperature [K] at each vertex (particle), linear in each element (`thermal.jl`); it changes
-  only in a stage solving it (`Stage((:u, :T), …)`, `Stage((:T,), …)`). The particles keep it through a remesh.
-- `continuum`: what the body discretizes (`Continuum`, `Body(D)`; the physics in force, a period may change it), which the stages read (the
-  thermal and hydraulic parts, the gravity, the space); `nothing` for a body built from its model and density alone,
-  which a `Problem` refuses.
-- `discretization`: the `Discretization` it was built from (`Body(D)`), whose time steps the stages take; `nothing`
-  otherwise.
+  only in a period it evolves over (`unknowns = (:u, :T)`, `(:T,)`). The particles keep it through a remesh.
+- `physics ::Union{Physics,Nothing}`: the physics in force (`Body(D)`: the continuum's; `solve!` sets a period's,
+  which the periods read: the thermal and hydraulic parts, the gravity); `nothing` for a body built from its model and
+  density alone, which a `Problem` refuses.
+- `discretization ::Union{Discretization,Nothing}`: the `Discretization` it was built from (`Body(D)`): the continuum
+  (its space, its history), the periods' time steps; `nothing` otherwise.
 - `solved ::Int`: how many periods of its continuum's time it has gone through (`solve!`; `extend!` adds periods).
 - `t ::Float64`: the time it has reached [s] (the periods solved' durations).
+- `gravity ::Float64`: the gravity it stands under [m/s²], and `factor ::Float64` the factor of its groups' forces and
+  held displacements (`node_force`, `node_shift`): the load reached, 0 at first. Each step applies the load from there
+  (`load!`, `run!`): a later equilibrium starts from the full load, not from zero, and a held displacement is applied
+  once, whatever the periods (`held_increment`).
 
 Mutable: a remesh (`remesh!`) replaces the mesh and the quadrature-point arrays. `T2` is the float type, `M` the mesh's
 type, `ST` the strain's, `CM` the constitutive model's, `EL` the elastic law's, `FX` the fixity's (`Sides`).
@@ -58,33 +62,35 @@ type, `ST` the strain's, `CM` the constitutive model's, `EL` the elastic law's, 
   through; `model` and `ρ₀` are one value, or one per quadrature point (`NQ × elements` matrices; data, no functions);
   `fixed` the domain's sides (`Sides`); `spacing` the particles' (one per vertex); `groups` a `(; member, held)`
   (`body_groups`; none: no group); the element is the mesh's (`TriMesh(…; element)`). A step can be taken on it
-  (`relax!`, `step!`: the unit tests'), not a stage.
+  (`relax!`, `step!`: the unit tests'), not a period.
 """
 mutable struct Body{T2,M,ST,CM,EL,FX}
-    mesh  ::M
-    ϵ     ::Matrix{ST}
-    τ     ::Matrix{KirchhoffStress{T2}}
-    ϵp    ::Matrix{T2}
-    J     ::Matrix{T2}
-    ρ₀    ::Matrix{T2}
-    cmp   ::Matrix{CM}
-    law   ::EL
-    fixed ::Vector{SVector{2,Bool}}
-    u     ::Vector{SVector{2,T2}}
-    v     ::Vector{SVector{2,T2}}
-    fixity::FX
-    spacing::Vector{T2}
-    member ::Vector{UInt64}
-    held   ::Vector{SVector{2,Bool}}
-    shift  ::Vector{SVector{2,T2}}
-    force  ::Vector{SVector{2,T2}}
-    traction ::Vector{Bool}
-    pw     ::Vector{T2}
-    T      ::Vector{T2}
-    continuum ::Any
-    discretization ::Any
-    solved ::Int
-    t      ::Float64
+    mesh           ::M
+    ϵ              ::Matrix{ST}
+    τ              ::Matrix{KirchhoffStress{T2}}
+    ϵp             ::Matrix{T2}
+    J              ::Matrix{T2}
+    ρ₀             ::Matrix{T2}
+    cmp            ::Matrix{CM}
+    law            ::EL
+    fixed          ::Vector{SVector{2,Bool}}
+    u              ::Vector{SVector{2,T2}}
+    v              ::Vector{SVector{2,T2}}
+    fixity         ::FX
+    spacing        ::Vector{T2}
+    member         ::Vector{UInt64}
+    held           ::Vector{SVector{2,Bool}}
+    shift          ::Vector{SVector{2,T2}}
+    force          ::Vector{SVector{2,T2}}
+    traction       ::Vector{Bool}
+    pw             ::Vector{T2}
+    T              ::Vector{T2}
+    physics        ::Union{Physics,Nothing}
+    discretization ::Union{Discretization,Nothing}
+    solved         ::Int
+    t              ::Float64
+    gravity        ::Float64
+    factor         ::Float64
 end
 
 function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed::Sides=Sides(), spacing=nothing,
@@ -115,7 +121,7 @@ function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed::Sides=S
                                                                                  zeros(SVector{2,T2}, length(mesh.x)), fixed,
                                                                                  isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing),
                                                                                  mb, hd, sh, fg, tr, zeros(T2, mesh.nv), zeros(T2, mesh.nv),
-                                                                                 nothing, nothing, 0, 0.0)
+                                                                                 nothing, nothing, 0, 0.0, 0.0, 0.0)
 end
 
 """

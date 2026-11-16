@@ -1,11 +1,11 @@
 # Moved from dump/thermal/heat_check.jl (audit FX.1): references in ref/, outputs in out/ (git-ignored).
 mkpath(joinpath(@__DIR__, "out"))
-# Thermal step 1 checks on a rigid body (a stage solving the temperature alone): (a) conduction from a held face against the series solution, the error's
+# Thermal step 1 checks on a rigid body (a period solving the temperature alone): (a) conduction from a held face against the series solution, the error's
 # order in Δt; (b) the steady state with a convective face (linear profile, exact); (c) the energy balance with latent
 # heat: the heat taken up equals the heat in through convective faces, step by step.
 using PFEMlasm, StaticArrays, LinearAlgebra, CairoMakie
 include(joinpath(@__DIR__, "..", "..", "common", "results.jl"))
-include(joinpath(@__DIR__, "..", "..", "..", "stage.jl"))
+include(joinpath(@__DIR__, "..", "..", "..", "period.jl"))
 const P = PFEMlasm
 
 # (a) H = 1 m, κ = 2 W/(m K), C = 2e6 J/(m³ K): D = 1e-6 m²/s; T = 0, the top held at 1 K
@@ -21,7 +21,7 @@ for (nz, el) ∈ ((10, T6Element()), (20, T6Element()), (20, T7Element()), (20, 
     th = continuum(Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[top.condition])); groups=[top])
     B  = mesh_body(m, th)                                                  # rigid: no mechanics
     snaps = Dict{Float64,Vector{Float64}}()
-    its = solve_stage!(B, (:T,), "quasi-static"; t_end=0.3H^2 / D, Δt=0.002H^2 / D,
+    its = solve_period!(B, (:T,), "quasi-static"; duration=0.3H^2 / D, Δt=0.002H^2 / D,
                        after=(B, s) -> for τ ∈ τs; abs(s.t - τ * H^2 / D) < 1e-6 * H^2 / D && (snaps[τ] = copy(B.T)); end).iterations
     z = getindex.(m.x[1:m.nv], 2)
     for τ ∈ τs
@@ -45,7 +45,7 @@ for dτ ∈ (0.01, 0.005, 0.0025, 0.00125)
     top = target("top", Block([-1e3, H], [1e3, H]), "temperature"; T=1.0)
     th = continuum(Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[top.condition])); groups=[top])
     B  = mesh_body(m, th)
-    solve_stage!(B, (:T,), "quasi-static"; t_end=0.1H^2 / D, Δt=dτ * H^2 / D)
+    solve_period!(B, (:T,), "quasi-static"; duration=0.1H^2 / D, Δt=dτ * H^2 / D)
     T  = B.T
     push!(dts, dτ); push!(errs, maximum(abs.(T .- (1 .- series.(H .- z, 0.1)))))
     println("Δτ = $dτ: error $(round(errs[end], sigdigits=3))")
@@ -60,7 +60,7 @@ m  = TriMesh(rectangle_triangles((0.1, H), (1, 10))...; element=T6Element())
 base, conv = target("base", Block([-1e3, 0.0], [1e3, 0.0]), "temperature"; T=0.0), target("top", Block([-1e3, H], [1e3, H]), "convection"; h=hc, Ta)
 th = continuum(Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[base.condition, conv.condition])); groups=[base, conv])
 B  = mesh_body(m, th)
-its = solve_stage!(B, (:T,), "quasi-static"; t_end=1.0e12, Δt=1.0e12).iterations
+its = solve_period!(B, (:T,), "quasi-static"; duration=1.0e12, Δt=1.0e12).iterations
 T  = B.T
 z  = getindex.(m.x[1:m.nv], 2)
 println("(b) steady convective top: max |T − exact| = ", maximum(abs.(T .- Ta * hc .* z ./ (κ + hc * H))), " K, ", its, " iterations")
@@ -83,7 +83,7 @@ T   = Bc.T
 ts, Es, Qs = Float64[0.0], Float64[0.0], Float64[0.0]
 for k ∈ 1:60
     Tn = copy(T)
-    solve_stage!(Bc, (:T,), "quasi-static"; t_end=Δt, Δt)
+    solve_period!(Bc, (:T,), "quasi-static"; duration=Δt, Δt)
     E = heat_content(m, geo, th, T, Tn)
     Q = Δt * sum(th.h[k] * norm(m.x[a] - m.x[b]) * (th.Ta[k] - (T[a] + T[b]) / 2) for (k, (a, b)) ∈ enumerate(th.edges))
     push!(ts, k * Δt); push!(Es, Es[end] + E); push!(Qs, Qs[end] + Q)

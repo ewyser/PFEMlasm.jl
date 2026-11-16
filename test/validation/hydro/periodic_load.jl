@@ -43,9 +43,8 @@ function run_periodic(steps)
     later = Period(; duration=periods * t0, load)
     C     = Continuum(space, Time(; periods=[first, later]), Physics(; G=0.0, mechanics=mech, hydraulic=hydro))
     B     = Body(Discretization(C, mesh; steps=[TimeSteps(t1), TimeSteps(t0 / steps)]))
-    stage = Stage((:u, :pw))
     t, pw = Float64[], Vector{Float64}[]
-    solve!(Problem(B, [stage, stage]; after=(B, s) -> (push!(t, s.t); push!(pw, copy(B.pw)))))
+    solve!(Problem(B; after=(B, s) -> (push!(t, s.t); push!(pw, copy(B.pw)))))
     return (; t, pw, z=getindex.(B.mesh.x[1:B.mesh.nv], 2))
 end
 

@@ -25,7 +25,7 @@ export drucker_prager, von_mises
 
 # the continuum: what is modelled, described as data and agnostic of the numerics (no mesh, no body): the space (the
 # domain, its zones and groups), the materials' laws (freezing, retention), the physics by part and coupling
-for f ∈ ["space.jl", "freezing.jl", "retention.jl", "physics.jl", "time.jl", "continuum.jl"]
+for f ∈ ["space.jl", "freezing.jl", "retention.jl", "physics.jl", "unknowns.jl", "time.jl", "continuum.jl"]
     include(joinpath(@__DIR__, "continuum", f))
 end
 
@@ -36,8 +36,8 @@ for f ∈ ["elements.jl", "shape_functions.jl", "integration_points.jl", "triang
 end
 export LinearElement, QuadraticElement, ReferenceElement, ShapeFunctions, IntegrationPoints
 
-# solver: the body, the steps, the continuum evaluated on a mesh (evaluate.jl), a body and its stages (problem.jl)
-for f ∈ ["progress.jl", "solver.jl", "dyrel.jl", "unknowns.jl", "stage.jl", "sides.jl", "body.jl", "step.jl", "relax.jl", "load.jl", "dynamic.jl",
+# solver: the body, the steps, the continuum evaluated on a mesh (evaluate.jl), a body and its periods solved (problem.jl)
+for f ∈ ["progress.jl", "solver.jl", "dyrel.jl", "period_run.jl", "sides.jl", "body.jl", "step.jl", "relax.jl", "load.jl", "dynamic.jl",
          "hydro.jl", "thermal.jl", "thermohydro.jl", "evaluate.jl", "problem.jl"]
     include(joinpath(@__DIR__, "solver", f))
 end

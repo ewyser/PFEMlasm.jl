@@ -114,7 +114,7 @@ end
 
 PFEMDraw's window on a case, with PFEMlasm's catalog (`get_catalog`), checks (`check_case`), mesh (`mesh_preview`) and
 boundary conditions on the mesh (`boundary_preview`): the pages Layout, Physics, Mesh (the element picked and drawn,
-`element_preview`; the mesh on the canvas once generated), Boundaries, Options, Workflow (the stages) and Create. `kwargs` go to
+`element_preview`; the mesh on the canvas once generated), Boundaries, Options, Workflow (the periods and their steps) and Create. `kwargs` go to
 `PFEMDraw.draw` (`shots`, `startdir`, …).
 
 # Examples

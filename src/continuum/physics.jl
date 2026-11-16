@@ -49,7 +49,7 @@ likewise, held at its value `p` [Pa] (shown in kPa); `head`, an inflow from free
 `hw` [m]: its nodes below it held at the hydrostatic `ρw G (hw − z)` (z their current height), those above it left
 free (no flux); `seepage`, a seepage face: its nodes held at zero where saturated (`pw ≥ 0` at the step's start),
 free (no flux) where not (Hidano et al. 2024, §5.3: their free surface, impermeable while unsaturated); for all four the skeleton's
-conditions left to the sides. A stage's `load` (`LoadHistory`) scales the held values `p` and `hw` over its time, as
+conditions left to the sides. A period's `load` (`LoadHistory`) scales the held values `p` and `hw` over its time, as
 the forces. A group replaces what the
 sides give its nodes (`node_fixed`), so a `free` group releases nodes on a held side. Thermal kinds (`Thermal`):
 `temperature`, the group's nodes held at the temperature `T` [K], and `convection`, the boundary edges between the

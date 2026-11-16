@@ -30,16 +30,16 @@ function run_layers(k1, k2)
     hydro  = Hydraulic(; n, k=Dict("upper" => k1, "lower" => k2), Kw=Inf, groups=[GroupCondition("drain", "drained")])
     space  = Space(; L=[1.0, Inf], zones, groups=[Group("load", top), Group("drain", top)])
     # the steps: one undrained step of 1e-6 tslow, then 50 steps per decade from 1e-3 tslow to the last snapshot
-    stages = [(1.0e-6, 1.0e-6), (1.0e-3, 2.0e-5), (1.0e-2, 2.0e-4), (0.1, 2.0e-3), (0.3, 4.0e-3)]
-    starts = [0.0; [Tend for (Tend, _) ∈ stages[1:end-1]]]
-    history = Time(; periods=[Period(; duration=(Tend - T0) * tslow) for ((Tend, _), T0) ∈ zip(stages, starts)])
+    periods = [(1.0e-6, 1.0e-6), (1.0e-3, 2.0e-5), (1.0e-2, 2.0e-4), (0.1, 2.0e-3), (0.3, 4.0e-3)]
+    starts = [0.0; [Tend for (Tend, _) ∈ periods[1:end-1]]]
+    history = Time(; periods=[Period(; duration=(Tend - T0) * tslow) for ((Tend, _), T0) ∈ zip(periods, starts)])
     C      = Continuum(space, history, Physics(; G=0.0, mechanics=mech, hydraulic=hydro))
-    B      = Body(Discretization(C, mesh; steps=[TimeSteps(dT * tslow) for (_, dT) ∈ stages]))
+    B      = Body(Discretization(C, mesh; steps=[TimeSteps(dT * tslow) for (_, dT) ∈ periods]))
     snaps  = Dict{Float64,Tuple{Float64,Vector{Float64}}}()
-    solve!(Problem(B, fill(Stage((:u, :pw)), length(stages)); after=(B, s) -> begin
+    solve!(Problem(B; after=(B, s) -> begin
                s.step == 0 && return
                j  = B.solved + 1                               # the period being solved, from B.t on
-               dT = stages[j][2]
+               dT = periods[j][2]
                T  = starts[j] + (s.t - B.t) / tslow
                for f ∈ fractions
                    (!haskey(snaps, f) && abs(T - f) < 1e-9 + 0.5dT) && (snaps[f] = (T * tslow, copy(B.pw)))

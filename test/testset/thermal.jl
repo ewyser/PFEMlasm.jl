@@ -8,7 +8,7 @@
         m  = TriMesh(rectangle_triangles((0.1, H), (1, 10))...; element=T6Element())
         top = target("top", at_z(H), "temperature"; T=1.0)
         Br = mesh_body(m, continuum(Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[top.condition])); groups=[top]))   # rigid
-        solve_stage!(Br, (:T,), "quasi-static"; t_end=0.1H^2 / D, Δt=0.002H^2 / D)
+        solve_period!(Br, (:T,), "quasi-static"; duration=0.1H^2 / D, Δt=0.002H^2 / D)
         T  = Br.T
         z  = getindex.(m.x[1:m.nv], 2)
         @test maximum(abs.(T .- (1 .- series.(H .- z, 0.1)))) < 6.0e-3              # measured 3.5e-3 (Δt's: first order)
@@ -16,7 +16,7 @@
         base, conv = target("base", at_z(0.0), "temperature"; T=0.0), target("top", at_z(H), "convection"; h=10.0, Ta=1.0)
         th = continuum(Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[base.condition, conv.condition])); groups=[base, conv])
         Br = mesh_body(m, th)                                           # steady state, a convective top: linear, exact
-        solve_stage!(Br, (:T,), "quasi-static"; t_end=1.0e12, Δt=1.0e12)
+        solve_period!(Br, (:T,), "quasi-static"; duration=1.0e12, Δt=1.0e12)
         T  = Br.T
         @test maximum(abs.(T .- 10 .* z ./ 12)) < 1.0e-6
         test_figure("heat_conduction", "Heat on a rigid column (T6, 10 elements), left: conduction from a held top at " *
@@ -41,7 +41,7 @@
         geo = FiniteElements(mb)
         Bb  = mesh_body(mb, Pb)
         Bb.T .= 268.15; Tn = copy(Bb.T)
-        solve_stage!(Bb, (:T,), "quasi-static"; t_end=2.0e4, Δt=2.0e4)
+        solve_period!(Bb, (:T,), "quasi-static"; duration=2.0e4, Δt=2.0e4)
         T   = Bb.T
         E   = heat_content(mb, geo, th, T, Tn)
         Q   = 2.0e4 * sum(th.h[k] * norm(mb.x[a] - mb.x[b]) * (th.Ta[k] - (T[a] + T[b]) / 2) for (k, (a, b)) ∈ enumerate(th.edges))
@@ -106,8 +106,7 @@
                                     options=Dict("mesh" => Dict("sizing" => "h", "h" => 0.05, "element" => "T3"),
                                                  "thermal" => Dict("status" => "on", "sfcc" => "exponential"), "plot" => Dict("status" => "off"),
                                                  "mechanical" => Dict("status" => "off")),   # thermal alone: heat through the rigid body
-                                    time=Dict("period" => [Dict("analysis" => "quasi-static", "duration" => 2000.0)]),
-                                    run=Dict("stage" => [Dict("dt" => 500.0)])))
+                                    sequence=[Dict("analysis" => "quasi-static", "duration" => 2000.0, "steps" => Dict("dt" => 500.0))]))
         @test isempty(check_case(case).errors)
         B = case_body(case)
         Te = sort(unique(B.T))                                       # the inclusion's edge at the mean heat content:
@@ -126,9 +125,9 @@
             fig
         end
         rigid = Dict("mechanical" => Dict("status" => "off"))
-        quasi = Dict("period" => [Dict("analysis" => "quasi-static")])
-        @test any(occursin("no physics", e) for e ∈ check_case(Case(lay, Settings(; options=rigid, time=quasi))).errors)
-        @test any(occursin("nothing evolves", e)                            # thermal alone: no static stage
+        quasi = [Dict("analysis" => "quasi-static")]
+        @test any(occursin("no physics", e) for e ∈ check_case(Case(lay, Settings(; options=rigid, sequence=quasi))).errors)
+        @test any(occursin("nothing evolves", e)                            # thermal alone: no static period
                   for e ∈ check_case(Case(lay, Settings(; options=merge(rigid, Dict("thermal" => Dict("status" => "on")))))).errors)
     end
 
@@ -139,12 +138,12 @@
         th = Thermal(; n, Cs, κs, cl=4200.0, groups=[GroupCondition("left", "temperature"; T=1.0), GroupCondition("right", "temperature"; T=0.0)])
         rigid(hydraulic) = mesh_body(m, Continuum(Space(; groups=ends), Time(), Physics(; G=0.0, thermal=th, hydraulic)))   # a horizontal strip
         Ba, Bb = rigid(nothing), rigid(Hydraulic(; n, k=Kh, Kw=1e8))  # no flow: the conduction alone, as the heat alone
-        solve_stage!(Ba, (:T,), "quasi-static"; t_end=2e4, Δt=1e3)
-        solve_stage!(Bb, (:T, :pw), "quasi-static"; t_end=2e4, Δt=1e3)
+        solve_period!(Ba, (:T,), "quasi-static"; duration=2e4, Δt=1e3)
+        solve_period!(Bb, (:T, :pw), "quasi-static"; duration=2e4, Δt=1e3)
         @test Ba.T == Bb.T
         p1 = 80.0                                             # uniform flow: pw linear, the steady advected profile (Pe ≈ 4.2)
         Bf = rigid(Hydraulic(; n, k=Kh, Kw=1e8, groups=[GroupCondition("right", "drained"), GroupCondition("left", "pressure"; p=p1)]))
-        solve_stage!(Bf, (:T, :pw), "quasi-static"; t_end=1e12, Δt=1e12)
+        solve_period!(Bf, (:T, :pw), "quasi-static"; duration=1e12, Δt=1e12)
         T, pw = Bf.T, Bf.pw
         x  = getindex.(m.x[1:m.nv], 1)
         Pe = 1000 * 4200.0 * Kh * p1 / (1000 * 9.81 * L) * L / ((1 - n) * κs + n * 0.6)

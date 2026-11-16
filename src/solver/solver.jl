@@ -3,13 +3,14 @@ export Solver, get_solver_defaults
 """
     Solver(; options...)
 
-How a stage is solved: the iterative method's options, the dynamic relaxation's, the mixed formulation's penalty and
+How a period is solved: the iterative method's options, the dynamic relaxation's, the mixed formulation's penalty and
 outer iterations, a step's predictor, the step-size control, the load steps' splitting and the remeshing. Plain values;
-a field not given is `nothing`, which is read as the default of the kind of step the stage takes
-(`get_solver_defaults`), so one `Solver` serves any stage. An option a kind of step does not use is ignored by it. What
+a field not given is `nothing`, which is read as the default of the kind of step the period takes
+(`get_solver_defaults`), so one `Solver` serves any period. An option a kind of step does not use is ignored by it. What
 a period is (its duration, inertia, plasticity, load) is the continuum's (`Period`), its time or load steps, the
-θ-scheme and the mixed formulation the discretization's (`TimeSteps`, `LoadSteps`, `Discretization`). A `Stage` holds
-one (`Stage(unknowns, solver)`), and `solve!(Problem(body, stages))` runs it: there is no other way to pass these
+θ-scheme and the mixed formulation the discretization's (`TimeSteps`, `LoadSteps`, `Discretization`), the fields that
+evolve the period's (`unknowns`, `period_unknowns`). A `Problem` takes one per period, or one for all (`Problem(body, solver)`), and
+`solve!` runs it: there is no other way to pass these
 options.
 
 # Fields
@@ -45,7 +46,7 @@ What is reported:
 ```julia
 s = Solver(; tol=1.0e-8, remesh_angle=20.0)
 s = with(s; split=10)                       # a copy, `split` changed
-solve!(Problem(B, [Stage((:u,), s)]))
+solve!(Problem(B, s))
 ```
 
 See also `get_solver_defaults`, `solver_options`.
@@ -99,19 +100,18 @@ end
     get_solver_defaults() -> NamedTuple
 
 The defaults of the `Solver`'s options by the kind of step they are read for: `relax` (a step: `relax!` and the
-`solve!` it calls), `step` (a dynamic step), `load` (`load!`, an equilibrium), then the kinds of a stage in time
+`solve!` it calls), `step` (a dynamic step), `load` (`load!`, an equilibrium), then the kinds of a period in time
 (`run!`, by the fields it solves, `time_kind`): `run` (the displacement, with the temperature or not), `consolidate`
 (with the pore pressure), `heat` (the temperature alone), `darcy` (the pore pressure alone), `thermo_flow` (the
 temperature and the pore pressure). They differ where the physics does (stated where each is): a step in time of the
 mechanics converged to 1e-6 and its size adapted, the others to 1e-9 at a fixed step; `load!`'s `diverge` 10; a
 consolidation's penalty. `nothing` is the step's own rule (`itmax` in `load!` and the mechanics in time, `β`,
-`progress`). Also, by kind, the θ-scheme's parameters `θ₁`, `θ₂` the discretization's `TimeSteps` leave to it (not
-`Solver` options): ½ for the mechanics, 0.6 for a consolidation.
+`progress`). The θ-scheme's parameters are the discretization's (`TimeSteps`, `step_theta`).
 """
 function get_solver_defaults()
     kernel = (; tol=1.0e-9, itmax=1_000_000, c_cfl=0.98, c_damp=0.9, ncheck=10, nλ=500, λmax_safety=1.2, diverge=Inf)
     relax  = (; kernel..., γ=nothing, tol_c=1.0e-9, outer_max=200)
-    step   = (; relax..., θ₁=0.5, θ₂=0.5, predict=true)
+    step   = (; relax..., predict=true)
     remesh = (; remesh_angle=0.0, α=1.2, smooth=0.2)
     time   = (; remesh..., adaptive=false, limit=:displacement, β=nothing, stall=5, monitor=SVector{2,Float64}[],
               verbose=false, progress=nothing)
@@ -119,7 +119,7 @@ function get_solver_defaults()
               load=(; relax..., remesh..., itmax=nothing, diverge=10.0, split=8, stall=5, soften=0.3, verbose=false,
                       progress=nothing),
               run=(; step..., time..., tol=1.0e-6, itmax=nothing, adaptive=true),
-              consolidate=(; time..., tol=1.0e-9, itmax=1_000_000, γ=nothing, tol_c=1.0e-9, outer_max=200, θ₁=0.6, θ₂=0.6),
+              consolidate=(; time..., tol=1.0e-9, itmax=1_000_000, γ=nothing, tol_c=1.0e-9, outer_max=200),
               heat=(; time..., tol=1.0e-9, itmax=1_000_000, ncheck=10),
               darcy=(; time..., tol=1.0e-9, itmax=1_000_000),
               thermo_flow=(; time..., tol=1.0e-9, itmax=1_000_000, ncheck=10, outer_max=200))
@@ -140,9 +140,4 @@ function solver_options(s::Solver, driver::Symbol)
     end
     o = NamedTuple{names}(vals)
     return merge(o, (; progress=something(o.progress, show_progress())))
-end
-
-# a stage in time: its period's duration and its first step (`stage_options`)
-function run_span(o)
-    return o.t_end, o.Δt
 end

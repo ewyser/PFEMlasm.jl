@@ -5,7 +5,7 @@
 # problem (q′ = ΔT) and p₁ = q′ sin²(πt/t0) its load-only part (Eq 2.138), u = p₁ − p satisfies u_t = D u_zz, u = p₁
 # at z = h, u_z = 0 at the base and u = 0 at t = 0, so T − T0 = ΔT [sin²(πt/t0) − p/q′].
 #
-# A held temperature is constant within a period, so the run is one period (and stage) per step, each holding the top at its end's
+# A held temperature is constant within a period, so the run is one period per step, each holding the top at its end's
 # value (backward Euler); twice, Δt = t0/100 and t0/200, for the error's order in Δt.
 #
 #     julia -t 4 --project=test/validation test/validation/thermal/no_flow/periodic_heat.jl [nz = 20]
@@ -35,9 +35,8 @@ function run_heat(steps)
     hist   = Time(; initial=Initial(; T=T0),
                   periods=[Period(; duration=dt, physics=heat_physics(surface(j * dt))) for j ∈ 1:n])
     B      = Body(Discretization(Continuum(space, hist, heat_physics(T0)), mesh; steps=fill(TimeSteps(dt), n)))
-    stages = [Stage((:T,)) for _ ∈ 1:n]
     t, T   = Float64[], Vector{Float64}[]
-    solve!(Problem(B, stages; after=(B, s) -> s.step == 0 || (push!(t, s.t); push!(T, copy(B.T)))))
+    solve!(Problem(B; after=(B, s) -> s.step == 0 || (push!(t, s.t); push!(T, copy(B.T)))))
     return (; t, T, z=getindex.(mesh.x[1:mesh.nv], 2))
 end
 

@@ -1,4 +1,4 @@
-export get_quantities, quadrature_field, recover, field_triangles, plot_field, plot_field!, plot_fields, plot_steps
+export get_quantities, quadrature_field, recover, field_triangles, plot_field, plot_field!, plot_fields
 
 """
     get_quantities() -> NamedTuple
@@ -201,7 +201,7 @@ function plot_field! end
     plot_fields(B, names; title="", size, ranges=Dict(), limits=nothing, logscale=[], raw=[], mean=[], edges=true) -> Figure
 
 Several quantities of `get_quantities()` side by side on the deformed mesh of a body or a recorded `Frame`, each with
-its colour bar in its unit (the figure `plot_steps` shows and saves, a frame of `animate_frames`); `ranges` a colour
+its colour bar in its unit (a frame of `animate_frames`); `ranges` a colour
 range by quantity (in its shown unit), `limits` the axes' `(x0, x1, z0, z1)`, `logscale` the quantities on a log colour
 scale (`plot_field!`'s `log`), `raw` those drawn per element (`plot_field!`'s `smooth = false`: each element's own fit
 of its quadrature values, not averaged at the nodes, so a jump across elements, such as the pressure in a shear band
@@ -213,19 +213,3 @@ Needs a Makie backend loaded.
 """
 function plot_fields end
 
-"""
-    plot_steps(what=[:p, :ϵp]; folder=nothing, show=true) -> Function
-
-What a `Problem`'s `after` is to plot after each accepted load step (`load!`), as ElastoPlasm plots at its
-checkpoints, or after each time step (`run!`): the quantities `what` (`get_quantities`) on the deformed mesh (`plot_fields`), titled with the
-step and the gravity or the time reached, shown (`show`, in the plot pane or window of the Makie backend) and saved as
-`<folder>/step_<k>.png` (a load step) or `<folder>/time_<k>.png` (a time step) (with a `folder`).
-Needs a Makie backend loaded (`using CairoMakie` or `GLMakie`); `run_case` uses it when the case's `plot.status` is on.
-
-# Examples
-```julia
-using PFEMlasm, CairoMakie
-solve!(Problem(B; after=plot_steps([:p, :ϵp]; folder="run")))   # B's one period, an equilibrium
-```
-"""
-function plot_steps end

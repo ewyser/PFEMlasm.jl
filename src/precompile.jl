@@ -3,7 +3,8 @@
 # No window opens (the editor needs no Qt). Before this, a session's first window spent ~30 s compiling these.
 @setup_workload begin
     PD = PFEMDraw
-    pages = [PD.LayoutPage(), PD.PhysicsPage(), PD.MeshPage(), PD.BoundariesPage(), PD.OptionsPage(), PD.CreatePage()]
+    pages = [PD.LayoutPage(), PD.PhysicsPage(), PD.MeshPage(), PD.BoundariesPage(), PD.OptionsPage(), PD.WorkflowPage(),
+             PD.CreatePage()]
     @compile_workload begin
         for element ∈ string.(keys(get_elements()))
             e = PD.Editor(block_case(; h=2.0, element); pages, catalog=get_catalog(), check=check_case, mesh=mesh_preview,

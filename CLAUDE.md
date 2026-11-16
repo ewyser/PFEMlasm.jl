@@ -82,7 +82,8 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     (`stiffness_estimate`), not ForwardDiff as the plan said: exact at rest, and the re-measure follows the nonlinear
     tangent.
   - `panic!(msg)` (`dyrel.jl`, asked for by the user) throws a `PanicError` when a relaxation's residual is not finite,
-    or (several fields, `dyrel!(fields, res!)`) grew `diverge` = 1e6 times its start: before, a NaN iterated to `itmax` (1e6 iterations per outer
+    or (several fields, `dyrel!(fields, res!)`) grew `panic_growth` = 1e6 times its start (named `diverge` until 2026-11-16, as the
+    `Solver`'s refusal still is): before, a NaN iterated to `itmax` (1e6 iterations per outer
     iteration: the "45 min without a step" of Tang's cyclic box and Juel's §5.3). `dyrel!` first asks the caller's
     `stop` (an inverted element in `load!`/`run!` stays a refused, retried step). The body is updated only after a
     converged step, so it stays at the last accepted one (Juel §5.3: step 13 caught in 30 s, `J` finite).
@@ -975,13 +976,18 @@ UEM, with `containing_element`, shared with `remesh_velocity`); what follows the
 (`particle_fields`: positions, displacement, spacing, groups, temperature, pore pressure), so a new vertex field is
 one entry there.
 
-Before a load step, when the smallest element angle is below `remesh_angle` (20°, ESPFEM2D's criterion), `remesh!`:
+Before a step, with `remesh` on (a `Solver` option, off by default; a case's `mesh.remesh`, on by default) and the
+smallest element angle below `remesh_angle` (20° by default, ESPFEM2D's criterion; at most 90°, before every step),
+`remesh!` (its docstring has the steps):
 1. Laplacian-smooths vertices closer than 0.2h (ESPFEM2D);
 2. removes one of two vertices closer than `rmin·h` (0.5);
-3. builds the Delaunay triangulation and alpha shape (circumradius ≤ 1.5h, ESPFEM2D and Zhang et al. 2018); the
-   insertion order is seeded (`Xoshiro(0)`): on a regular grid four particles lie on a circle and either diagonal is
-   Delaunay, so an unseeded remesh picked one at random (the block remeshed every step varied by 2e-5 between runs);
-4. adds vertices at the midpoints of edges longer than `lmax·h` (1.5) and retriangulates;
+3. adds vertices at the midpoints of the old mesh's edges longer than `lmax·h` (1.5), before the alpha shape (see "The
+   remesh near collapse");
+4. builds the Delaunay triangulation and alpha shape (circumradius ≤ α h, α = 1.2 by default, a stated choice; it was
+   ESPFEM2D's and Zhang et al.'s 1.5), adds vertices at the midpoints of its edges still longer than `lmax·h` and
+   retriangulates; the insertion order is seeded (`Xoshiro(0)`): on a regular grid four particles lie on a circle and
+   either diagonal is Delaunay, so an unseeded remesh picked one at random (the block remeshed every step varied by
+   2e-5 between runs);
 5. carries the state over:
    - an element whose vertices existed keeps its state, matched point by point by position (Delaunay may list its
      vertices from another corner), and its edge and bubble node positions;
@@ -1040,9 +1046,9 @@ all of it in three phases: bugs, then one rule each, then the data structures.
 - **A consolidation step that inverted an element panicked** (no `stop` in its `solve!`). It is now refused, so the
   step is halved; `diverge` is passed through to it too.
 - **Rigid-body steps (heat, Darcy, thermo-flow) relaxed `B.T`/`B.pw` in place**, so a refused step left its
-  unconverged (or NaN) iterate in the body. They now relax copies and write them back when accepted. Darcy keeps
-  holding its values at the period's start (`time_step`): the "held, then copied" convention, which Phase 2 extends
-  to every field.
+  unconverged (or NaN) iterate in the body. They now relax copies and write them back when accepted. Darcy then
+  still held the body's values at the period's start (`time_step`); Phase 2 made every field start from the body's
+  state, then held.
 - **A period stopped by an error** left the body moved but its `solved` and `t` not, so a new `Problem` ran the period
   again on the moved body. `solve!` now marks it `B.interrupted` (a new `Body` field), and `Problem`/`solve!` refuse
   such a body.
@@ -1075,6 +1081,52 @@ all of it in three phases: bugs, then one rule each, then the data structures.
 Checked: the suite at 455/455 with no warnings; the 7 digests identical; `check.jl` all ok. No digest case remeshes a
 quadratic element (the slump has `remesh = 0`, and the coarse thaw slump never falls below 20°), so the `u` fix shows
 in the new test only.
+
+**Phase 2, one rule each** (branch `refactor-audit-consistency`, from the integration branch `audit-2026-11-16`, where
+each phase is merged; `dev` gets the whole audit at the end, the user's choice):
+- **Options resolved once:** `load!`/`run!` resolve the period's options (`run_options`) and pass them down as
+  `relax!`'s and `step!`'s `options` (the steps in time keep them, `MechanicsStep.o`, `ConsolidationStep.o`); no more
+  `with(solver; …)` re-resolution in the drivers. Every kind of step's defaults now hold every option of the iteration.
+- **A step's status:** `relax!`, `step!` and `advance!` return `(iterations, status, …)`, `status` one of `:converged`,
+  `:inverted`, `:diverged`, `:capped`, `:inadmissible` (`step_status`, `status_text`); the `diverged` Ref is internal,
+  `step!`'s `checked` closure gone; the drivers' messages say why a step was refused. `dyrel!`'s panic threshold is
+  `panic_growth` (was `diverge`, the `Solver`'s refusal's name), and its cap is logged at `@debug` (the callers refuse
+  the step; the thermo-flow test printed ~400 warnings).
+- **Remeshing is a switch** (the user: "0 does not make sense… keep 20 by default if remesh is checked"): `Solver`'s
+  `remesh::Bool` (off by default) and `remesh_angle` (20°, in (0°, 90°]); a case's `mesh.remesh` (`on`/`off`, on by
+  default) and `mesh.remesh_angle`; a numeric `mesh.remesh` is refused by `check_case` with the translation; the case
+  files and `make_cases.jl` say `"on"`/`"off"`; `slump_case(; remesh::Bool)`.
+- **η_c** defaults to 0 in the catalog, as `ThermoMechanics` (the user's choice; no case result moves: only the thaw
+  slump cements, and it writes 0.05).
+- **One displacement setup:** the consolidation's `solve!` builds the displacement through `displacement_setup`
+  (`λmax` capped by the Gershgorin bound, `nλ`, `λmax_safety`, `c_cfl`, `c_damp`, `ncheck`, the stop), its scale
+  `max(‖fᵉˣᵗ‖, pore_force_norm)` (the residual at the starting iterate dropped); `kernel_options` has no special case.
+- **One scale rule for the scalar fields** (`scalar_scale(r, floor)`, `unit_floor(dg, held)`): heat (floor: 1 K through
+  the diagonal, the peak-slope latent capacity kept, stated), Darcy (new floor: 1 Pa through the diagonal), thermo-flow
+  water (its unassembled flux), consolidation water (`nf h/M`).
+- **One held-start convention** (the user's choice, 2026-11-16): a period in time holds its fields' held values on the
+  body before its first step (`hold_period_start!`, `run!`: a boundary condition applies from `t = 0⁺`, the held
+  values are the initial state there, as the diffusion series' drained face at 0); within the period every step starts
+  from the body's state, then holds, so a held value changing in time counts its change over the step (`PorePressure.pwn`
+  is `B.pw`, `darcy_step!` holds each step, the dynamic consolidation's start force reads `B.pw`). Before: the pore
+  pressure held at every step's start (a changing head's jump unseen), the temperature never (a heated face's jump at
+  a period's start gave thermal strain), Darcy at its period's start. A first version without the period's hold (the
+  body's state always) moved `darcy_check` past its tolerances (4.2e-3 → 6.2e-3 at T = 0.05): the series' drained face
+  is at 0 from `t = 0⁺`.
+- **Duplicates:** `iteration_cap`, `maybe_remesh!`, `can_remesh` (`load!`, `run!`); `flow_rows` under `flow_operator`
+  and `th_flow_operator`; `get_side_kinds()` (Mechanics, Sides, the catalog), `Sides` tests sides through `on_sides`;
+  `case_fixity` gone (`side_fixity(space, sides::Dict)`); the catalog's group fields and colours from
+  `get_group_values()`/`group_colors()`.
+- **Dead code and docs:** `plot_steps` (a stub with no method), `case_zone`, `case_porosity`, `initial_points`, the
+  thermal `resu!`'s unused argument; `dyrel.jl`'s header (no longer a verbatim copy); the Workflow page precompiled;
+  stale docstrings (`solve!`, `Body.fixed`, `T7Element`, `TriMesh`).
+- **Cost:** `initial_zones` reads the shape functions only (`quadrature_shapes`, no geometry); one `FiniteElements` per
+  mechanical step in time (`relax!`/`step!`'s `geo`, `internal_force(B; geo)`); the thermo-mechanical heat predictor
+  runs once per step (`Temperature.predicted`), not again in each Powell–Hestenes iteration.
+- **Left for Phase 3:** the one element→zone map on the body (with the `Body` split, 3.4), `ThermalPoints`/
+  `HydraulicPoints`' `held` + `value` (with the typed conditions, 3.1), the Points' boundary sets rebuilt only when they
+  vary, `vertex_pins` (kept: the groups' pins alone, used by the tests), `T2` where `Float64`, the catalog's other
+  defaults read from the constructors (only η_c and the remesh disagreed).
 
 ## Tests (`test/`)
 

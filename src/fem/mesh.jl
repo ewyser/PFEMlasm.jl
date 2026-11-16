@@ -12,7 +12,8 @@ nodes 4 (on 1–2), 5 (on 2–3), 6 (on 3–1), the bubble node 7 at the centroi
 - `e2n ::Matrix{Int}`: the nodes of each element, local nodes in rows, elements in columns (FEMTools' `el2n`
   convention), `nodes_per_element × elements`.
 - `nv ::Int`: the number of vertices.
-- `element ::K`: the element (`T3Element`, `T6Element`, `T7Element`, `T7StraightElement`).
+- `element ::K`: the element (`get_elements`: `T3Element`, `T6Element`, `T6StraightElement`, `T7Element`,
+  `T7StraightElement`).
 
 # Constructors
 - `TriMesh(xv, tri; element=T7Element())`: from vertex coordinates and triangles (3 × elements, vertex indices, either

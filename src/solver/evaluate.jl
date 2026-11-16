@@ -11,10 +11,13 @@ function group_vertices(c::GroupCondition, space::Space, X, bnd)
     return PFEMDraw.group_members(g.shape, X; tol=space.tol)
 end
 
-# the nodes' fixity from the domain's sides (`Sides`, at their current positions): the mechanics' side conditions on
-# the space's domain
+# the nodes' fixity from the domain's sides (`Sides`, at their current positions): the mechanics' side conditions (a
+# kind by side name, free where not given) on the space's domain
 function side_fixity(space::Space, m::Mechanics)
-    kind(sd) = get(m.sides, sd, "free")
+    return side_fixity(space, m.sides)
+end
+function side_fixity(space::Space, sides::AbstractDict)
+    kind(sd) = get(sides, sd, "free")
     return Sides((space.L[1], space.L[2]); left=kind("left"), right=kind("right"), bottom=kind("bottom"), top=kind("top"),
                  tol=space.tol)
 end
@@ -77,12 +80,12 @@ function body_groups(groups::AbstractVector{GroupCondition}, space::Space, xv, t
 end
 
 # the nodes' initial positions (`x − u`; the current ones without `u`) and the zone of each quadrature point there
-function initial_zones(space::Space, mesh::TriMesh, u)
-    geo = FiniteElements(mesh)
+function initial_zones(space::Space, mesh::TriMesh{T2}, u) where {T2}
+    N   = quadrature_shapes(mesh.element, T2)                # the shape functions only: no geometry of the mesh
     X   = u === nothing ? mesh.x : [mesh.x[i] - u[i] for i ∈ eachindex(mesh.x)]
     e2n = mesh.e2n
-    NN, NQ = size(e2n, 1), size(geo.dΩ, 1)
-    Xq  = [sum(geo.N[q][a] * X[e2n[a, e]] for a ∈ 1:NN) for q ∈ 1:NQ, e ∈ axes(e2n, 2)]
+    NN, NQ = size(e2n, 1), length(N)
+    Xq  = [sum(N[q][a] * X[e2n[a, e]] for a ∈ 1:NN) for q ∈ 1:NQ, e ∈ axes(e2n, 2)]
     return X, [zone_index(space.zones, x) for x ∈ Xq]
 end
 

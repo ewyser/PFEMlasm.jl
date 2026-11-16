@@ -13,7 +13,7 @@ model = "DP"
 
 [settings.options.mesh]
 element = "T7straight"
-remesh = 0.0
+remesh = "off"
 
 [settings.run]
 G = 9.81

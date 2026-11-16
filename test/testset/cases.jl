@@ -348,7 +348,7 @@
         Bm = case_body(dc)                                   # a moving body (audit F5.1): a step without inertia sets
         Bm.v .= [SVector(1.0, 0.0) .* .!Bm.fixed[n] for n ∈ eachindex(Bm.v)]   # its own velocity, keeping none of these
         u0 = copy(Bm.u)
-        @test P.relax!(Bm, SVector(0.0, -10.0); Δt=0.5)[2]                # accepted
+        @test P.relax!(Bm, SVector(0.0, -10.0); Δt=0.5)[2] === :converged   # accepted
         @test maximum(norm.(Bm.v .- (Bm.u .- u0) ./ 0.5)) < 1e-12           # in time: Δu/Δt
         Bm.v .= [SVector(1.0, 0.0) .* .!Bm.fixed[n] for n ∈ eachindex(Bm.v)]
         P.relax!(Bm, SVector(0.0, -10.0))

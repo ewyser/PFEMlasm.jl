@@ -10,19 +10,9 @@ function group_values(case::Case, g)
     return Dict{String,Any}(k => v for (k, v) ∈ get(case.settings.group_values, g.name, Dict{String,Any}()) if k ∈ keep)
 end
 
-# the zone at the point `x` (its index; the first zone where none contains it)
-function case_zone(case::Case, x)
-    return max(PFEMDraw.zone_at(case, (x[1], x[2])), 1)
-end
-
 # the geometric tolerance: 1e-9 of the domain's size
 function case_tol(case::Case)
     return 1.0e-9 * maximum(case.layout.L)
-end
-
-# the porosity at the quadrature points, from each point's zone (`zq`) and volume ratio `J`: 1 − (1 − n₀)/J, clamped
-function case_porosity(case::Case, zq, J)
-    return [clamp(1 - (1 - zone_value(case, zq[i], "n0")) / J[i], 0.0, 1 - 1e-12) for i ∈ CartesianIndices(J)]
 end
 
 """
@@ -141,13 +131,6 @@ function case_sides(case::Case)
     return Dict{String,String}(sd => get(case.settings.sides, sd, case_catalog().side) for sd ∈ get_side_names())
 end
 
-# a node's fixed components from the domain's sides it lies on (`Sides`): a roller side fixes the normal component, a
-# fixed one both, a free one none
-function case_fixity(case::Case)
-    kind = case_sides(case)
-    return Sides(case.layout.L; left=kind["left"], right=kind["right"], bottom=kind["bottom"], top=kind["top"],
-                 tol=case_tol(case))
-end
 
 """
     case_space(case) -> Space
@@ -250,10 +233,4 @@ function case_sfcc(case::Case)
     kind == "exponential" && return ExponentialSFCC(; Sres=opt("Sres"), Tf=opt("Tf"), M=opt("M"))
     kind == "vanGenuchten" && return VanGenuchtenSFCC(; λ=opt("lambda"), P0=opt("P0"), ρc=opt("rho_c"), Lf=opt("Lf"))
     return NoFreezing()
-end
-
-# the quadrature points' initial positions: the element's shape functions on its nodes' initial positions
-function initial_points(B, geo::FiniteElements{T2,NN,NQ}, X) where {T2,NN,NQ}
-    e2n = B.mesh.e2n
-    return [sum(geo.N[q][a] * X[e2n[a, e]] for a ∈ 1:NN) for q ∈ 1:NQ, e ∈ axes(e2n, 2)]
 end

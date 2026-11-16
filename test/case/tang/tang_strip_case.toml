@@ -29,7 +29,7 @@ status = "on"
 [settings.options.mesh]
 element = "T7"
 h = 0.5
-remesh = 0.0
+remesh = "off"
 sizing = "h"
 
 [settings.options.plot]

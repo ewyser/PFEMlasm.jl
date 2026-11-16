@@ -1740,13 +1740,16 @@ Krylov method. This locality is what makes the method suited to GPUs and distrib
 external force, or, for a body loaded by held displacements only, the residual of the held values, at least the force the
 body's stresses exert, reactions included (a later equilibrium at the load already reached, whose residual is otherwise
 round-off) \stated; in a consolidation step
-the largest of the external force, the residual at the starting iterate and the pore pressure's force on the skeleton,
-the last of which does not vanish with the load (a periodic load at its zeros, a step driven by held displacements)
-\stated. It is also accepted at
+the larger of the external force and the pore pressure's force on the skeleton, which does not vanish with the load
+(a periodic load at its zeros, a step driven by held displacements), with the mechanics' rules besides: the
+displacement relaxes alike in every step, whatever is relaxed with it \stated. The scalar fields (the temperature, the
+pore pressure) follow one rule: the residual at the step's start, at least that of a physical change of the field (1\,K
+or 1\,Pa over the free vertices through the operator's diagonal, or its unassembled flux) \stated. It is also accepted at
 a round-off floor, when the largest relative residual has not improved by 10\,\% over 20,000 iterations and is below
 10 times the tolerance \stated. An iterate that inverts a quadrature point ($\det\Delta\vec F\le0$) is refused; a load step
 that inverts an element, does not converge within a cap (5 times the most iterations an accepted step took), or whose
-residual grows 10 times beyond its start, is split, up to 8 times \stated. A residual that is not finite, or grown $10^6$
+residual grows 10 times beyond its start, is split, up to 8 times \stated; a step says which of these ended it (its
+status: converged, inverted, diverged, capped, or refused by the step-size test), and the drivers' messages name it. A residual that is not finite, or grown $10^6$
 times beyond its start, stops the calculation with an error (\code{panic!}), the body left at its last accepted step.
 
 \subsection{A worked example: the bar under its own weight}\label{sec:dr-example}
@@ -2259,7 +2262,7 @@ the period's load factor $f$, and evaluated again at every step when they change
 \node[mod, text width=46mm, align=left] (step) at (12.4,-2.2) {\code{relax!} (displacement, mixed or not)};
 \node[mod, text width=46mm, align=left] (kinds) at (12.4,-5.0) {\code{advance!} of a \code{MechanicsStep}, \code{ConsolidationStep}, \code{HeatStep}, \code{DarcyStep} or \code{ThermoFlowStep}};
 \node[mod, text width=46mm] (dr) at (12.4,-7.4) {\code{dyrel!}: the dynamic relaxation of the fields solved (Fig.~\ref{fig:dyrel})};
-\node[mod, text width=34mm] (rem) at (6.2,-7.4) {\code{remesh!} below \code{remesh_angle}, before a step of \code{load!} or \code{run!}};
+\node[mod, text width=34mm] (rem) at (6.2,-7.4) {\code{remesh!} below \code{remesh_angle} (\code{remesh} on), before a step of \code{load!} or \code{run!}};
 \node[fil, text width=34mm] (fr) at (0,-7.4) {\code{after(B, …)}: e.g.\ \code{record_frames}};
 \draw[call] (plan) -- (chk); \draw[call] (chk) -- (sv);
 \draw[call] (sv.east) -- ++(0.6,0) |- node[lab, pos=0.7, above]{no duration} (load.west);
@@ -2346,7 +2349,7 @@ iteration cap of a step is \code{stall} times the most an accepted step has take
 secant stiffness falls below \code{soften} times the first step's.
 
 \paragraph{A period in time: \code{run!}.} From the period's start to its duration, step by step: a remesh first when
-the smallest angle is below \code{remesh_angle} (the mechanics only), then \code{advance!} of the period's kind of step
+the smallest angle is below \code{remesh_angle} with \code{remesh} on (the mechanics only), then \code{advance!} of the period's kind of step
 (Table~\ref{tab:unknownmethods}) from the period's time $t$ to $t + \Delta t$. Its gravity is ramped over \code{ramp},
 its groups' forces and held displacements follow \code{load} (else the ramp), its hydraulic held values follow
 \code{load}. A step that does not converge within its cap is refused: an error at a fixed step, the step halved when
@@ -2355,7 +2358,8 @@ dynamic period is refused (it is applied in an equilibrium or a quasi-static per
 
 \subsection{Inside a step}
 
-A mechanical step is one call of \code{relax!} or \code{step!} on the body, which build a \code{Step} (the gravity, the
+A mechanical step is one call of \code{relax!} or \code{step!} on the body, with the period's options resolved once by
+the driver (\code{run_options}), which build a \code{Step} (the gravity, the
 groups' forces, the inertia's terms when dynamic, the mixed formulation's pressure when mixed, the plasticity) and
 relax the displacement increment. The temperature and the pore pressure are relaxed with it when they evolve
 (\code{Temperature}, \code{PorePressure}: \code{thermal}, \code{fluid}); the converged increment can still be refused by
@@ -2379,7 +2383,7 @@ then the fields that read its stress or plastic work) is one pass. The fields co
 \node[mod, text width=64mm] (res) at (0,0) {\code{res!(fields)}: every field's residual\\ from every field's iterate};
 \node[mod, text width=64mm, below=of res] (err) {$e_i = \|\vec r_i\|/n_i$ for each field};
 \node[mod, text width=64mm, below=of err] (conv) {every $e_i < \mathrm{tol}$?};
-\node[mod, align=left, text width=64mm, below=of conv] (guard) {not finite, or $\max_i e_i >$ \code{diverge} $\cdot\,e^0$: the caller's \code{stop}, else an error;\\ stalled at a round-off floor: accepted;\\ \code{itmax} reached: stopped (the caller refuses the step)};
+\node[mod, align=left, text width=64mm, below=of conv] (guard) {not finite, or $\max_i e_i >$ \code{panic_growth} $\cdot\,e^0$: the caller's \code{stop}, else an error;\\ stalled at a round-off floor: accepted;\\ \code{itmax} reached: stopped (the caller refuses the step)};
 \node[mod, align=left, text width=64mm, below=of guard] (chk) {every \code{ncheck} iterations:\\ 1.\ the damping $c_i$ from the update just made\\ 2.\ \code{refresh!}: each field's operator bounds\\ 3.\ the coefficients $\alpha_i$, $\beta_i$ from $\Delta\tilde t_i$, $c_i$};
 \node[mod, text width=64mm, below=of chk] (upd) {each field:\\ $\vec p_i\leftarrow\beta_i\vec p_i + \vec r_i/\vec d_i$,\quad $\vec x_i\leftarrow\vec x_i + \alpha_i\vec p_i$};
 \node[right=10mm of conv, font=\small\bfseries] (done) {converged};

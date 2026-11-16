@@ -132,7 +132,7 @@
         state = deepcopy((Bc.mesh.x, Bc.u, Bc.pw, Bc.τ, Bc.J))
         flip  = [SVector(0.0, -2x[2]) for x ∈ Bc.mesh.x]             # every element turned upside down
         it, ok, _ = P.relax!(Bc, SVector(0.0, -10.0); fluid=P.hydraulic_points(Bc), Δt=1.0, mixed=true, guess=flip)
-        @test !ok
+        @test ok === :inverted
         @test (Bc.mesh.x, Bc.u, Bc.pw, Bc.τ, Bc.J) == state
     end
 

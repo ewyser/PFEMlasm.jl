@@ -16,7 +16,7 @@ snaps  = Dict{Int,Any}()
 for k ∈ 1:35
     guess = [SVector(-Δε * (x[1] - L / 2), Δε * (x[2] - H / 2)) for x ∈ B.mesh.x]
     wall  = @elapsed it, ok = P.relax!(B, SVector(0.0, 0.0); plastic=true, guess, solver=Solver(; itmax=2_000_000))
-    ok || error("increment $k not accepted after $it iterations")
+    ok === :converged || error("increment $k not accepted after $it iterations ($ok)")
     geo = P.FiniteElements(B.mesh)
     V   = sum(geo.dΩ)
     σ̄   = sum(get_τII(B.τ[i]) / B.J[i] * geo.dΩ[i] for i ∈ eachindex(B.τ)) / V

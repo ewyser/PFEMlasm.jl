@@ -27,17 +27,16 @@ struct Sides
 end
 function Sides(L=(Inf, Inf); left="free", right="free", bottom="free", top="free", tol::Real=1.0e-9)
     for k ∈ (left, right, bottom, top)
-        k ∈ ("free", "roller", "fixed") || throw(ArgumentError("Sides: a side is free, roller or fixed, not \"$k\""))
+        k ∈ get_side_kinds() || throw(ArgumentError("Sides: a side is $(join(get_side_kinds(), ", ", " or ")), not \"$k\""))
     end
     return Sides(SVector{2,Float64}(L[1], L[2]), (String(left), String(right), String(bottom), String(top)), Float64(tol))
 end
 
 function (s::Sides)(x)
-    L, tol = s.L, s.tol
     fx, fz = false, false
-    for (k, on, normal) ∈ ((s.kinds[1], x[1] < tol, 1), (s.kinds[2], x[1] > L[1] - tol, 1),
-                           (s.kinds[3], x[2] < tol, 2), (s.kinds[4], x[2] > L[2] - tol, 2))
-        on || continue
+    for (sd, k, normal) ∈ zip(get_side_names(), s.kinds, (1, 1, 2, 2))   # left, right (normal x), bottom, top (z)
+        k == "free" && continue
+        on_sides(x, (sd,), s.L, s.tol) || continue                 # the space's side test
         if k == "fixed" || (k == "roller" && normal == 1)
             fx = true
         end

@@ -23,7 +23,7 @@ an option a period's driver does not use is ignored by it.
 
 Plastic as `material.behaviour` says, unless the period is `elastic` (the plastic slump's start: its static state found
 elastic, a stated choice, plastic flow then happening in time); displacement or mixed (`solver.formulation`, `γ =
-solver.gamma · G_max`); remeshed below the smallest angle `mesh.remesh` with the alpha shape's `mesh.alpha` and each
+solver.gamma · G_max`); remeshed with `mesh.remesh` on, below the smallest angle `mesh.remesh_angle`, with the alpha shape's `mesh.alpha` and each
 particle's zone's element size as spacing. The initial temperature is each zone's `T0` (`initial_state!`).
 
 With `plot.status` on, the run is recorded (`record_frames`) into `<folder>/frames.jld2`, `folder` the case's (its
@@ -49,7 +49,7 @@ function run_case(case::Case; kwargs...)
     timed  = [Float64(period_option(case, p, "duration")) for p ∈ flow if period_in_time(case, p)]
     after  = record ? record_frames(frames; every=Float64(case_option(case, "plot.every")), until=isempty(timed) ? Inf : sum(timed)) : nothing
     ctx    = (; γ, after,
-               remesh=(; remesh_angle=Float64(case_option(case, "mesh.remesh")), α=Float64(case_option(case, "mesh.alpha"))),
+               remesh=case_remesh(case),
                overrides=Solver(; kwargs...))
     results = solve!(Problem(B, [case_solver(case, p, ctx) for p ∈ flow]; after))
     if record
@@ -145,6 +145,12 @@ end
 function case_time_steps(case::Case, p::AbstractDict)
     period_in_time(case, p) || return LoadSteps(Int(period_option(case, p, "steps.load_steps")))
     return TimeSteps(Float64(period_option(case, p, "steps.dt")))
+end
+
+# a case's remeshing, as `Solver` options: on or off (`mesh.remesh`), below which angle, the alpha shape's factor
+function case_remesh(case::Case)
+    return (; remesh=case_option(case, "mesh.remesh") == "on", remesh_angle=Float64(case_option(case, "mesh.remesh_angle")),
+              α=Float64(case_option(case, "mesh.alpha")))
 end
 
 # a case's period's solver: a `Solver` with the penalty and the remeshing from `ctx` and, for the mechanics in time (the

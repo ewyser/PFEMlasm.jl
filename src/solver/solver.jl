@@ -32,7 +32,9 @@ The load steps (`load!`):
 - `split`: how many times a refused step may be halved below its nominal size; `soften`: the secant stiffness, relative
   to the first step's, below which a warning says a limit load nears.
 The remeshing (`remesh!`, from `load!` and `run!`, the displacement alone or with the temperature):
-- `remesh_angle`: remesh before a step when the smallest element angle is below it [°] (0: never).
+- `remesh ::Bool`: remesh before a step when the smallest element angle is below `remesh_angle` [°] (in (0°, 90°];
+  20° by default, ESPFEM2D's criterion; 90° remeshes before every step). Off by default in a `Solver` (scripts and
+  tests remesh only when asked); a drawn case's `mesh.remesh` is on by default (PFEM remeshes), a stated difference.
 - `α`, `smooth`: the alpha shape's factor and the smoothing. The particles' spacing is the body's (`B.spacing`, from
   its `Discretization`).
 What is reported:
@@ -44,7 +46,7 @@ What is reported:
 
 # Examples
 ```julia
-s = Solver(; tol=1.0e-8, remesh_angle=20.0)
+s = Solver(; tol=1.0e-8, remesh=true)
 s = with(s; split=10)                       # a copy, `split` changed
 solve!(Problem(B, s))
 ```
@@ -70,6 +72,7 @@ struct Solver
     stall
     split
     soften
+    remesh
     remesh_angle
     α
     smooth
@@ -83,6 +86,9 @@ function Solver(; options...)
     for k ∈ keys(options)
         k ∈ names || throw(ArgumentError("Solver: $k is not an option ($(join(names, ", ")))"))
     end
+    a = get(options, :remesh_angle, nothing)
+    a === nothing || 0 < a ≤ 90 ||
+        throw(ArgumentError("Solver: remesh_angle = $a° is not in (0°, 90°] (to remesh never, remesh = false)"))
     return Solver((get(options, n, nothing) for n ∈ names)...)
 end
 
@@ -106,23 +112,25 @@ The defaults of the `Solver`'s options by the kind of step they are read for: `r
 temperature and the pore pressure). They differ where the physics does (stated where each is): a step in time of the
 mechanics converged to 1e-6 and its size adapted, the others to 1e-9 at a fixed step; `load!`'s `diverge` 10; a
 consolidation's penalty. `nothing` is the step's own rule (`itmax` in `load!` and the mechanics in time, `β`,
-`progress`). The θ-scheme's parameters are the discretization's (`TimeSteps`, `step_theta`).
+`progress`). Every kind has every option of the iteration (`relax`'s), so its resolved options (`solver_options`,
+`run_options`) are what its steps take, resolved once per period (`load!`, `run!`, passed down as `relax!`'s and
+`step!`'s `options`). The θ-scheme's parameters are the discretization's (`TimeSteps`, `step_theta`).
 """
 function get_solver_defaults()
     kernel = (; tol=1.0e-9, itmax=1_000_000, c_cfl=0.98, c_damp=0.9, ncheck=10, nλ=500, λmax_safety=1.2, diverge=Inf)
     relax  = (; kernel..., γ=nothing, tol_c=1.0e-9, outer_max=200)
     step   = (; relax..., predict=true)
-    remesh = (; remesh_angle=0.0, α=1.2, smooth=0.2)
-    time   = (; remesh..., adaptive=false, limit=:displacement, β=nothing, stall=5, monitor=SVector{2,Float64}[],
+    remesh = (; remesh=false, remesh_angle=20.0, α=1.2, smooth=0.2)
+    time   = (; relax..., remesh..., adaptive=false, limit=:displacement, β=nothing, stall=5, monitor=SVector{2,Float64}[],
               verbose=false, progress=nothing)
     return (; relax, step,
               load=(; relax..., remesh..., itmax=nothing, diverge=10.0, split=8, stall=5, soften=0.3, verbose=false,
                       progress=nothing),
               run=(; step..., time..., tol=1.0e-6, itmax=nothing, adaptive=true),
-              consolidate=(; time..., tol=1.0e-9, itmax=1_000_000, γ=nothing, tol_c=1.0e-9, outer_max=200),
-              heat=(; time..., tol=1.0e-9, itmax=1_000_000, ncheck=10),
+              consolidate=(; time..., tol=1.0e-9, itmax=1_000_000),
+              heat=(; time..., tol=1.0e-9, itmax=1_000_000),
               darcy=(; time..., tol=1.0e-9, itmax=1_000_000),
-              thermo_flow=(; time..., tol=1.0e-9, itmax=1_000_000, ncheck=10, outer_max=200))
+              thermo_flow=(; time..., tol=1.0e-9, itmax=1_000_000))
 end
 
 """

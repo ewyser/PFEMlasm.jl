@@ -32,7 +32,7 @@ model = "DP"
 [settings.options.mesh]
 element = "T6straight"
 h = 0.1
-remesh = 20.0
+remesh = "on"
 sizing = "h"
 
 [settings.options.plot]

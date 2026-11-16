@@ -31,7 +31,12 @@ function check_case(case::Case)
             push!(errors, "zone $(case.layout.zones[k].name): $(err.msg)")
         end
     end
+    remesh = get(get(case.settings.options, "mesh", Dict()), "remesh", "on")
+    remesh isa Real && pushfirst!(errors, "mesh.remesh is now on or off, and the angle below which it remeshes " *
+                                          "mesh.remesh_angle (20° by default): $remesh° was " *
+                                          (remesh > 0 ? "mesh.remesh = \"on\", mesh.remesh_angle = $remesh" : "mesh.remesh = \"off\""))
     isempty(errors) || return (; errors, warnings, info)
+    case_option(case, "mesh.remesh_angle") ≤ 90 || push!(errors, "mesh.remesh_angle = $(case_option(case, "mesh.remesh_angle"))° is above 90°")
     el = case_element(case)
     if case_option(case, "solver.formulation") == "mixed" && !has_pressure(el)
         push!(errors, "the mixed formulation needs a P2+ element (T7 or T7straight), not $(element_label(el))")

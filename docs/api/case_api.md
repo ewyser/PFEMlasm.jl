@@ -64,7 +64,7 @@ BEFORE                                                   AFTER
 │ layout   ::Layout   geometry     │                     │ continuum      ::Continuum     space, time, physics │
 │ settings ::Settings flat keys    │                     │ discretization ::Discretization element, steps      │
 └────────────────┬─────────────────┘                     │ solvers        ::Vector{Solver} one per period      │
-                 │ case_continuum, case_steps            │ output         ::Output         recording           │
+                 │ case_continuum, case_discretization   │ output         ::Output         recording           │
                  │ (by hand, a subset)                   └──────┬────────────────────────────▲─────────────────┘
                  ▼                                   case_dict  │  field tables      Case(d) │
 ┌─ Continuum ─┐ ┌─ Discretization ─┐ ┌─ Solver[] ┐              ▼                            │
@@ -304,5 +304,5 @@ Lens laws, tested on every example:
   - the keyword constructors and checks of `Space`, `Group`, `Physics` and its parts, `Period`, `Initial`, `Time`,
     `Continuum`, `Discretization`, `Solver`;
   - `zone_values`/`by_zone` (`physics.jl`);
-  - `case_continuum`, `case_discretization`, `case_steps`, `case_solver` for `Case(drawing)`;
+  - `case_continuum`, `case_discretization` (with `case_time_steps`), `case_solver` for `Case(drawing)`;
   - `record_frames` (`src/post/record.jl`).

@@ -376,7 +376,7 @@ preview(case)      -> (; points) | (; vertices, triangles)   # optional: for the
 ```toml
 code      = "pfemlasm"
 dims      = [2]
-variables = [["u"], ["u","T"], ["T"], ["u","pw"], ["pw"], ["T","pw"]]   # sets that can be solved (get_period_drivers)
+variables = [["u"], ["u","T"], ["T"], ["u","pw"], ["pw"], ["T","pw"]]   # sets that can be solved (get_solvable_periods)
 analyses  = { "u" = ["static","quasi_static","dynamic"], "u,pw" = ["quasi_static","dynamic"], … }
 laws      = { elastic = ["hencky","hypoelastic"], plastic = ["none","von_mises","drucker_prager","capped_drucker_prager"] }
 conditions = { u = ["held","flux"], T = ["held","exchange"], pw = ["held","one_sided"] }
@@ -389,7 +389,7 @@ properties = ["E","nu","rho_s","n0","c0","phi","psi","sigma_t","k_h", …, "pfem
 ```
 
 The window and `supports` read the catalog. Every key list in it derives from the code's own tables (PF's
-`get_period_drivers`, `get_group_kinds`; EP's `get_option`), as `get_catalog` does today.
+`get_solvable_periods`, `get_group_kinds`; EP's `get_option`), as `get_catalog` does today.
 
 ### 4.2 Who checks what
 

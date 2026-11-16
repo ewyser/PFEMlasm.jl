@@ -230,6 +230,45 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
       `R` (was `ST`, the strain's letter). `docs/api/problem_api.md` (the set-aside proposal) calls its stages periods.
     - Not done (the case API's, `docs/api/case_api.md`): a case file cannot write a period's `unknowns`, `physics` or
       `load` (`LoadHistory`).
+  - **The second audit** (still `refactor-evolves`, 2026-11-16; "rerun an even deeper audit: consistency, readability,
+    implementation logic and overall simplicity", then "go ahead"). Bugs fixed, results unchanged (the 7 digests):
+    - **Held displacements applied once**: `load!` applied `(f − done)·U` from zero in every equilibrium, so a second
+      one added `U` again (3.5 → 7.0 on a small Duretz shear; pre-existing on dev, reachable through `extend!`), as did
+      a ramped or `LoadHistory` period after another; a period in time with neither never applied them, silently. Now
+      the body records **the load it stands under**, `B.gravity` and `B.factor` (the groups' forces' and held
+      displacements' factor), and every step applies the load from there: `step_load(B, gravity, f)` → `(; g, force,
+      held)`, `held_increment(B, f) = (f − B.factor)·node_shift(B)`, `reached!` after an accepted step. `load!` goes from
+      the load reached to the full load (`g0 + (G − g0)s`), so a later equilibrium starts at full load. A dynamic step
+      keeps its held components, so a held displacement that would move in a dynamic period is refused
+      (`no_held_change`). Bit-identical for a first period (`0 + G·s == G·s`).
+    - **A later equilibrium with nothing changed converged never**: no load and no held increment left the residual's
+      scale at round-off. `displacement_setup` (`relax.jl`) now takes at least the force the body's stresses exert,
+      reactions included (`residual!(…; masked=false)` at `Δu = 0`): zero at a first period's start, so nothing moves.
+    - **Rigid-body steps** (`heat`, `darcy`, `thermo_flow`): a step at its iteration cap is refused (`it < cap`;
+      `thermo_flow_step!` returns `(it, converged)`, its warning gone), the gravity is ramped as the period says
+      (`DarcyStep`/`ThermoFlowStep` lost their fixed `g`), and `adaptive` applies only when the displacement evolves (it
+      grew Δt by 1.25 every step, measuring nothing). The consolidation passes `admissible` and `ld.held`; it stays
+      mixed whatever `D.mixed` (stated in the code: `D.mixed` is the mechanics' periods'; the terzaghi case has no
+      `formulation = "mixed"`, so requiring it would break the case files).
+    - **`check_case`**: a period's value is read through its catalog field (`period_option` → `PFEMDraw.field_value`),
+      so `load_steps = 10.5`, `elastic = "yes"` are listed errors, not a crash; the groups are checked before the
+      discretization is built (an error was listed twice); the other kind of period's steps key warns as not read.
+      The catalog's `ramp` shows on every period in time, labelled "first period only" (it was wet-only, though `run!`
+      ramps the dry mechanics).
+    - **Simpler**: `physics_in_force(periods, P)` is the one walk of the physics in force (`check_time`,
+      `period_plan(B)`, which `Problem` and `solve!` both read; `periods_left` gone; `Problem`'s unknowns check, which
+      could not fail, gone). `get_period_drivers()` (a `Dict` used as a set) became `get_solvable_periods()`, a list of
+      `(unknowns, analysis)`; `solve!` picks `load!`/`run!` by `duration === nothing`. `mixed` read from `r.mixed` only
+      (not in `run_options`), `run_span` gone, `water_factor` a `Float64`.
+    - **Names and docs**: `record_frames(…; until)` (was `t_end`); PFEMDraw's `Catalog.entry` defaults to `"item"`
+      (the heading pluralises with an `s`: "Entrys"); `Body` fields aligned and its docstring current; `relax!`'s
+      `thermal`/`fluid` take a `Continuum` (it said `Physics`); `make_cases.jl` splits an entry by the steps' keys.
+    - **Left, the user's to decide**: the evaluators' four entry points each (`(C, mesh)`, `(space, P, mesh)`,
+      `(C, B)`, `(B)`; the drivers use only `(B)`); `same_data`, needed only because a period carries a whole `Physics`
+      whose mechanics must not change; `case_catalog()` rebuilt per read; `Problem.after`, `Initial`'s `::Any`.
+    - **The report's Part 3 (Implementation) was rewritten from scratch** for the code as it stands: packages and
+      layers, the data model (one class diagram), solving (`period_plan`, the solvable periods, the kinds of step,
+      `load!` from the load reached), the case layer and the catalog, the window, the tests.
   - **Hydraulic groups** (2026-11-14): `drained`, `pressure` (`p`), `head` (free water at the level `hw`: held at
     `ρw G (hw − z)` below it, at the current z, free above), `seepage` (held at zero where `pw ≥ 0` at the step's start,
     impermeable where not; Hidano et al. 2024 §5.3). A stage's `load` scales the held `p` and `hw` (and the forces);
@@ -718,7 +757,7 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   the deformed mesh (`plot_fields`), titled with the step and `g`, displayed and saved as `<folder>/step_<k>.png`.
   `run_case` no longer uses it (below); it stays for use by hand.
 - **Recorded runs and videos** (asked for: a video rather than images shown during the run, then "save data that are
-  needed, and then create the video"; the user chose JLD2 over HDF5): `record_frames(file; every, t_end)`
+  needed, and then create the video"; the user chose JLD2 over HDF5): `record_frames(file; every, until)`
   (`src/post/record.jl`) is an `after` writing one `Frame` (mesh as it is, `u`, `τ`, `J`, `ϵp`, step, `t` or `g`) per
   load step and per `every` seconds of a dynamic run (the first step at or past each mark, and the last; frames are
   about evenly spaced, not exactly: a stated choice, `run!` does not stop at the marks); `load_frames(file)`; the plots

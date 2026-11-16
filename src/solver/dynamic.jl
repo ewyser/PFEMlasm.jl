@@ -257,11 +257,11 @@ start, as here).
 function hold_period_start!(B::Body, r::PeriodRun)
     if :T ∈ r.unknowns
         th = thermal_points(B)
-        hold!(B.T, th.held, th.Tb)
+        hold!(B.T, th.held, th.value)
     end
     if :pw ∈ r.unknowns
         d = hydraulic_points(B; f=water_factor(r.period, 0.0))
-        hold!(B.pw, d.drained, d.held)
+        hold!(B.pw, d.held, d.value)
     end
     return B
 end
@@ -343,7 +343,7 @@ end
 # evaluated at each step of a rigid body's period, else once
 function water_varies(P, p::Period)
     P.hydraulic === nothing && return false
-    return p.load !== nothing || any(g -> g.kind == "seepage", P.hydraulic.groups)
+    return p.load !== nothing || any(g -> g.condition isa Seepage, P.hydraulic.groups)
 end
 
 """

@@ -19,7 +19,7 @@ only(case_periods(case))["duration"] = 60month; only(case_steps(case))["dt"] = �
 B   = case_body(case)
 m   = B.mesh
 th  = thermal_points(case_continuum(case), B)                                   # top 293.15 K, right and base 268.15 K (they win at the corners)
-T   = [th.held[i] ? th.Tb[i] : B.T[i] for i ∈ 1:m.nv]
+T   = [th.held[i] ? th.value[i] : B.T[i] for i ∈ 1:m.nv]
 zs  = collect(range(6, 0, 601))
 axis = locate(m, [SVector(0.0, z) for z ∈ zs])
 AB   = locate(m, [SVector(0.0, 3.0), SVector(0.0, 1.6)])

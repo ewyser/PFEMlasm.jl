@@ -154,18 +154,18 @@ end
 function group_colors()
     return Dict("free" => "#cccccc", "roller" => "#4682b4", "fixed" => "#b22222", "displacement" => "#2e8b57",
                 "force" => "#d2691e", "traction" => "#8b4513", "drained" => "#1e90ff", "pressure" => "#00008b",
-                "head" => "#00ced1", "seepage" => "#5f9ea0", "temperature" => "#ff8c00", "convection" => "#9932cc")
+                "hydrostatic" => "#00ced1", "seepage" => "#5f9ea0", "temperature" => "#ff8c00", "convection" => "#9932cc")
 end
 
 # the values a group takes, one field each, shown for its kind: the kinds and keys from the conditions' table
-# (`get_group_values`), the labels and display scales from here
+# (`get_condition_kinds`), the labels and display scales from here
 function group_fields()
     shown = Dict("ux" => ("ux [m]", 1.0), "uz" => ("uz [m]", 1.0), "fx" => ("fx [kN/m]", 1.0e-3), "fz" => ("fz [kN/m]", 1.0e-3),
                  "tx" => ("tx [kPa]", 1.0e-3), "tz" => ("tz [kPa]", 1.0e-3), "p" => ("p [kPa]", 1.0e-3),
-                 "hw" => ("water surface hw [m]", 1.0), "T" => ("T [K]", 1.0), "h" => ("h [W/(m² K)]", 1.0),
+                 "surface" => ("water surface [m]", 1.0), "T" => ("T [K]", 1.0), "h" => ("h [W/(m² K)]", 1.0),
                  "Ta" => ("Tₐ [K]", 1.0))
     fields = Dict{String,Any}[]
-    for (kind, t) ∈ pairs(get_group_values()), k ∈ t.keys
+    for (kind, t) ∈ pairs(get_condition_kinds()), k ∈ t.keys
         label, scale = shown[k]
         f = Dict{String,Any}("key" => k, "label" => label, "show_if" => Dict("kind" => [String(kind)]))
         isone(scale) || (f["scale"] = scale)

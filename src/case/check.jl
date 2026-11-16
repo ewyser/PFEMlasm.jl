@@ -80,11 +80,12 @@ function check_case(case::Case)
         vals = group_values(case, g)
         odd  = setdiff(keys(get(case.settings.group_values, g.name, Dict{String,Any}())), keys(vals))
         isempty(odd) || push!(warnings, "group \"$(g.name)\": $(join(sort(collect(odd)), ", ")) not read (a $kind group)")
-        msg  = missing_group_values(g.name, kind, vals)
-        isnothing(msg) || push!(errors, msg)
-        if kind ∉ get_group_kinds()
-            push!(errors, "group \"$(g.name)\": kind \"$kind\" is not one of $(join(get_group_kinds(), ", "))")
-        elseif kind == "roller" && g.shape isa Spot
+        try group_condition(case, g) catch err               # an unknown kind, a value missing (the condition's own)
+            err isa ArgumentError || rethrow()
+            push!(errors, err.msg)
+            continue
+        end
+        if kind == "roller" && g.shape isa Spot
             push!(errors, "group \"$(g.name)\": a roller on one node has no direction to slide along (use fixed, or pick several nodes)")
         end
     end
@@ -95,7 +96,7 @@ function check_case(case::Case)
         end
     end
     hot = case_option(case, "thermal.status") == "on"
-    if !hot && any(g -> group_kind(case, g) ∈ thermal_group_kinds(), case.layout.groups)
+    if !hot && any(g -> group_kind(case, g) ∈ condition_kinds(ThermalCondition), case.layout.groups)
         push!(warnings, "thermal groups (temperature, convection) are ignored with thermal.status off")
     end
     try

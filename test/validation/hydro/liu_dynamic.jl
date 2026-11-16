@@ -18,11 +18,11 @@ f1   = LoadHistory(ts, [t ≤ 0.02 ? t / 0.02 : 1 + 0.25 * sin(20π * (t - 0.02)
 mesh = TriMesh(rectangle_triangles((2.0, 10.0), (2, 10))...; element=T7Element())
 top  = Block([-1e3, 10.0], [1e3, 10.0])
 mech = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=(1 - n) * ρs + n * ρw,
-                 sides=Dict("left" => "roller", "right" => "roller", "bottom" => "fixed"),
-                 groups=[GroupCondition("load", "traction"; tz=-q)])         # q on the top edge, consistent nodal forces
+                 sides=Dict("left" => Roller(), "right" => Roller(), "bottom" => Fixed()),
+                 groups=[GroupCondition("load", Traction(; tz=-q))])         # q on the top edge, consistent nodal forces
 space = Space(; L=[2.0, Inf], groups=[Group("load", top), Group("drain", top)])
 C  = Continuum(space, Time(; periods=[Period(; duration=1.0, inertia=mode == "dynamic", load=f1)]),
-               Physics(; G=0.0, mechanics=mech, hydraulic=Hydraulic(; n, k, Kw, ρw, groups=[GroupCondition("drain", "drained")])))
+               Physics(; G=0.0, mechanics=mech, hydraulic=Hydraulic(; n, k, Kw, ρw, groups=[GroupCondition("drain", Drained())])))
 B  = Body(Discretization(C, mesh; steps=[TimeSteps(Δt; θ₁=θ, θ₂=θ)]))
 nv = B.mesh.nv
 iA = argmin([norm(x - SVector(1.0, 10.0)) for x ∈ B.mesh.x[1:nv]])

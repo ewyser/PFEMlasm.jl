@@ -3,8 +3,8 @@
 @testset "thermal" begin
     @testset "a refused rigid-body step (heat, Darcy, thermo-flow) leaves the body as it was" begin
         m   = TriMesh(rectangle_triangles((0.1, 1.0), (1, 4))...; element=T6Element())
-        top = target("top", at_z(1.0), "temperature"; T=1.0)
-        dr  = target("drain", at_z(1.0), "drained")
+        top = target("top", at_z(1.0), HeldTemperature(; T=1.0))
+        dr  = target("drain", at_z(1.0), Drained())
         th  = Thermal(; Cs=2.0e6, κs=2.0, groups=[top.condition])
         hy  = Hydraulic(; n=0.3, k=1.0e-4, Kw=1.0e7, groups=[dr.condition])
         for (U, physics, groups) ∈ (((:T,), Physics(; thermal=th), [top]), ((:pw,), Physics(; G=0.0, hydraulic=hy), [dr]),
@@ -26,14 +26,14 @@
         D  = κ / C
         series(ζ, τ) = sum(2 / M * sin(M * ζ / H) * exp(-M^2 * τ) for M ∈ (π * (2j + 1) / 2 for j ∈ 0:400))
         m  = TriMesh(rectangle_triangles((0.1, H), (1, 10))...; element=T6Element())
-        top = target("top", at_z(H), "temperature"; T=1.0)
+        top = target("top", at_z(H), HeldTemperature(; T=1.0))
         Br = mesh_body(m, continuum(Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[top.condition])); groups=[top]))   # rigid
         solve_period!(Br, (:T,), "quasi-static"; duration=0.1H^2 / D, Δt=0.002H^2 / D)
         T  = Br.T
         z  = getindex.(m.x[1:m.nv], 2)
         @test maximum(abs.(T .- (1 .- series.(H .- z, 0.1)))) < 6.0e-3              # measured 3.5e-3 (Δt's: first order)
         Tc = copy(T)
-        base, conv = target("base", at_z(0.0), "temperature"; T=0.0), target("top", at_z(H), "convection"; h=10.0, Ta=1.0)
+        base, conv = target("base", at_z(0.0), HeldTemperature(; T=0.0)), target("top", at_z(H), Convection(; h=10.0, Ta=1.0))
         th = continuum(Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[base.condition, conv.condition])); groups=[base, conv])
         Br = mesh_body(m, th)                                           # steady state, a convective top: linear, exact
         solve_period!(Br, (:T,), "quasi-static"; duration=1.0e12, Δt=1.0e12)
@@ -54,7 +54,7 @@
             fig
         end
         mb  = TriMesh(rectangle_triangles((1.0, 1.0), (4, 4))...; element=T6Element())   # energy, with latent heat
-        all_ = target("all", everywhere(), "convection"; h=50.0, Ta=278.15)
+        all_ = target("all", everywhere(), Convection(; h=50.0, Ta=278.15))
         Pb  = continuum(Physics(; thermal=Thermal(; n=0.37, Cs=2650 * 835.0, κs=9.0, sfcc=ExponentialSFCC(),
                                                   groups=[all_.condition])); groups=[all_])
         th  = thermal_points(Pb, mb)
@@ -75,8 +75,8 @@
         β, b = 1.0e-4, 1.0e-4 * 50                                   # free heating, rollers on the left and the base
         mesh() = TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...; element=T6Element())   # one per body: relax! moves it
         m  = mesh()
-        B  = Body(m, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; fixed=Sides(; left="roller", bottom="roller"))
-        all_ = target("all", everywhere(), "temperature"; T=50.0, boundary=false)
+        B  = Body(m, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; fixed=Sides(; left=Roller(), bottom=Roller()))
+        all_ = target("all", everywhere(), HeldTemperature(; T=50.0); boundary=false)
         th = continuum(Physics(; thermal=Thermal(; Cs=2.0e6, κs=2.0, groups=[all_.condition]), thermomechanics=ThermoMechanics(; β));
                        groups=[all_])
         _, ok, _ = P.relax!(B, SVector(0.0, 0.0); thermal=th, Δt=1.0)
@@ -84,11 +84,11 @@
         @test ok === :converged && isapprox(maximum(n -> n[1], B.u), exp((1 + ν) * b) - 1; rtol=1e-7) && all(==(50.0), B.T)
         @test isapprox(sum(t -> get_tensor(t)[3, 3], B.τ) / length(B.τ), -2G * (1 + ν) * b; rtol=1e-7)
         B2 = Body(mesh(), VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0;    # all sides rollers: p = 3KβΔT, at rest
-                  fixed=Sides((1, 1); left="roller", right="roller", bottom="roller", top="roller"))
+                  fixed=Sides((1, 1); left=Roller(), right=Roller(), bottom=Roller(), top=Roller()))
         _, ok, _ = P.relax!(B2, SVector(0.0, 0.0); thermal=th, Δt=1.0)
         @test ok === :converged && all(t -> isapprox(t.p, 3K * b; rtol=1e-10), B2.τ)
         m4 = mesh()
-        B4 = Body(m4, vm, 1000.0; fixed=Sides((Inf, 1); left="roller", bottom="roller", top="roller"))   # adiabatic shear heating
+        B4 = Body(m4, vm, 1000.0; fixed=Sides((Inf, 1); left=Roller(), bottom=Roller(), top=Roller()))   # adiabatic shear heating
         th4 = continuum(Physics(; thermal=Thermal(; Cs=2.0e6, κs=0.0), thermomechanics=ThermoMechanics(; χ=1.0)))
         heating = Tuple{Float64,Float64}[]                            # (measured, expected) ΔT of each step
         for k ∈ 1:15
@@ -155,14 +155,14 @@
         L, n, Cs, κs, Kh = 1.0, 0.37, 2650 * 835.0, 9.0, 7.11e-4
         m  = TriMesh(rectangle_triangles((L, 0.05), (40, 1))...; element=T3Element())
         ends = [Group("left", at_x(0.0)), Group("right", at_x(L))]
-        th = Thermal(; n, Cs, κs, cl=4200.0, groups=[GroupCondition("left", "temperature"; T=1.0), GroupCondition("right", "temperature"; T=0.0)])
+        th = Thermal(; n, Cs, κs, cl=4200.0, groups=[GroupCondition("left", HeldTemperature(; T=1.0)), GroupCondition("right", HeldTemperature(; T=0.0))])
         rigid(hydraulic) = mesh_body(m, Continuum(Space(; groups=ends), Time(), Physics(; G=0.0, thermal=th, hydraulic)))   # a horizontal strip
         Ba, Bb = rigid(nothing), rigid(Hydraulic(; n, k=Kh, Kw=1e8))  # no flow: the conduction alone, as the heat alone
         solve_period!(Ba, (:T,), "quasi-static"; duration=2e4, Δt=1e3)
         solve_period!(Bb, (:T, :pw), "quasi-static"; duration=2e4, Δt=1e3)
         @test Ba.T == Bb.T
         p1 = 80.0                                             # uniform flow: pw linear, the steady advected profile (Pe ≈ 4.2)
-        Bf = rigid(Hydraulic(; n, k=Kh, Kw=1e8, groups=[GroupCondition("right", "drained"), GroupCondition("left", "pressure"; p=p1)]))
+        Bf = rigid(Hydraulic(; n, k=Kh, Kw=1e8, groups=[GroupCondition("right", Drained()), GroupCondition("left", HeldPressure(; p=p1))]))
         solve_period!(Bf, (:T, :pw), "quasi-static"; duration=1e12, Δt=1e12)
         T, pw = Bf.T, Bf.pw
         x  = getindex.(m.x[1:m.nv], 1)

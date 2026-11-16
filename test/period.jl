@@ -2,9 +2,9 @@
 # model and density, the sides' conditions by name on a domain of size `L`, the groups (`target`s: their shapes join the
 # space, the mechanical conditions the mechanics; the other parts given with theirs), the gravity `G`, and the other
 # parts; no history yet (`solve_period!` extends it)
-function body(mesh, model, ρ; G=10.0, sides=Dict{String,String}(), L=[Inf, Inf], groups=[], law=HenckySolid(), spacing=nothing,
+function body(mesh, model, ρ; G=10.0, sides=Dict{String,SideCondition}(), L=[Inf, Inf], groups=[], law=HenckySolid(), spacing=nothing,
               thermal=nothing, hydraulic=nothing, thermomechanics=nothing, thermohydraulic=nothing, mixed=false)
-    mech      = [t.condition for t ∈ groups if t.condition.kind ∈ PFEMlasm.mechanical_group_kinds()]
+    mech      = [t.condition for t ∈ groups if t.condition.condition isa MechanicalCondition]
     mechanics = Mechanics(; model, ρ, law, sides, groups=mech)
     physics   = Physics(; G, mechanics, thermal, hydraulic, thermomechanics, thermohydraulic)
     C = Continuum(Space(; L, groups=[t.group for t ∈ groups]), Time(), physics)
@@ -12,8 +12,8 @@ function body(mesh, model, ρ; G=10.0, sides=Dict{String,String}(), L=[Inf, Inf]
 end
 
 # a group with one condition on it: its target (`Group`, the space's) and the condition (`GroupCondition`, the physics')
-function target(name, shape, kind; boundary::Bool=true, values...)
-    return (; group=Group(name, shape; boundary), condition=GroupCondition(name, kind; values...))
+function target(name, shape, c::AbstractCondition; boundary::Bool=true)
+    return (; group=Group(name, shape; boundary), condition=GroupCondition(name, c))
 end
 
 # a continuum of one zone on a domain of size `L` (unbounded by default), its groups the `target`s' shapes, no history

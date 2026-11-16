@@ -96,7 +96,8 @@ function node_kinds(case::Case, xv, tri)
     bnd   = PFEMDraw.boundary_vertices(tri, length(xv))
     tol   = case_tol(case)
     hot, wet = case_option(case, "thermal.status") == "on", case_option(case, "hydraulic.status") == "on"
-    shown(kind) = kind ∈ load_group_kinds() || (hot && kind ∈ thermal_group_kinds()) || (wet && kind ∈ hydraulic_group_kinds())
+    shown(kind) = kind ∈ condition_kinds(LoadCondition) || (hot && kind ∈ condition_kinds(ThermalCondition)) ||
+                  (wet && kind ∈ condition_kinds(HydraulicCondition))
     for g ∈ case.layout.groups
         kind = group_kind(case, g)
         shown(kind) || continue

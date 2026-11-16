@@ -640,7 +640,7 @@ both \citep[Eqs.~19, 22]{yu2024}:
 \item \emph{held pressure}, $p_w = \hat p$: a drained face ($\hat p = 0$, open to the air), or a prescribed pressure
   (an inflow at a known pressure; the \code{drained} and \code{pressure} groups);
 \item \emph{free water}, a face in contact with a reservoir whose surface is at $h_w$: hydrostatic below it,
-  $p_w = \rho_wg(h_w - z)$, and nothing held above it (the \code{head} group; the reservoir's level may change in
+  $p_w = \rho_wg(h_w - z)$, and nothing held above it (the \code{hydrostatic} group, \code{HydrostaticPressure}; the reservoir's level may change in
   time, Hidano's rising tank);
 \item \emph{impermeable}, $\vec q\cdot\vec n = 0$: the natural condition, so every face not held (walls, symmetry
   planes, a base on rock);
@@ -1129,8 +1129,8 @@ $\rho_l c_l\ldots$, $L_f$, $\chi$ & water's and ice's constants, latent heat, Ta
 \multicolumn{6}{l}{\emph{Conditions and loads}}\\
 fixed & held displacement components of each node & \code{B.fixed} & nodes & kept & given; rebuilt after a remesh\\
 groups & each particle's groups (bits), each group's held components, shift, force, traction & \code{B.member}, \code{.held}, \code{.shift}, \code{.force}, \code{.traction} & vertices; per group & kept & given\\
-drained, $p_w^b$ & drained vertices and the value they are held at & \code{HydraulicPoints.drained}, \code{.held} & vertices & step & given\\
-held, $T^b$; $h$, $T_a$ & held temperatures; convective edges & \code{ThermalPoints.held}, \code{.Tb}; \code{.edges}, \code{.h}, \code{.Ta} & vertices; edges & step & given\\
+drained, $p_w^b$ & drained vertices and the value they are held at & \code{HydraulicPoints.held}, \code{.value} & vertices & step & given\\
+held, $T^b$; $h$, $T_a$ & held temperatures; convective edges & \code{ThermalPoints.held}, \code{.value}; \code{.edges}, \code{.h}, \code{.Ta} & vertices; edges & step & given\\
 $\vec g$, $\vec f$ & gravity [m/s²], nodal forces [N/m] & \code{S.g}, \code{S.force} & ---; nodes & step & given (ramped by the driver)\\
 $g$, $f$ & the load reached: gravity [m/s²], the groups' factor & \code{B.gravity}, \code{B.factor} & --- & kept & derived (each accepted step)\\
 \multicolumn{6}{l}{\emph{Discretisation and solver}}\\
@@ -2149,7 +2149,13 @@ period on; the body holds the one in force (\code{B.physics}), its discretisatio
   (\code{left}, \code{right}, \code{bottom}, \code{top}) are the spatial targets.
 \item The \code{Physics} is one part per field that can evolve and the couplings between them, each part's values by
   zone (a number, a \code{Dict} by zone name, or a vector in the zones' order) and its conditions by group or side name;
-  a part absent is \code{nothing}. One table relates a field to its part (\code{get_unknown_fields()},
+  a part absent is \code{nothing}. A condition is a type of its own, under its physics' abstract type
+  (\code{MechanicalCondition}: \code{Free}, \code{Roller}, \code{Fixed}, \code{Displacement}, \code{Force},
+  \code{Traction}; \code{ThermalCondition}: \code{HeldTemperature}, \code{Convection}; \code{HydraulicCondition}:
+  \code{Drained}, \code{HeldPressure}, \code{HydrostaticPressure}, \code{Seepage}), checking its values when made; a
+  \code{GroupCondition} puts one on a group, each part takes those of its type, and the evaluation on a mesh dispatches
+  on them. The case layer's kind names (\code{free}, \code{hydrostatic}, \ldots) map to the types through one table
+  (\code{get_condition_kinds()}). One table relates a field to its part (\code{get_unknown_fields()},
   Table~\ref{tab:fields}); every check, every derived set of unknowns and every name reads it.
 \item The \code{Time} is the initial state (\code{Initial}: the temperature and the pore pressure by zone, or as a
   function of the point; the initial stress is not given, an equilibrium finds it) and the \code{Period}s the
@@ -2548,7 +2554,7 @@ fields.}\label{fig:pages}
 \item[Mesh.] The formulation, the element (drawn with its nodes and quadrature points), the size per zone or one $h$;
   the mesh generated on request, on another thread.
 \item[Boundaries.] The sides (free, roller, fixed) and groups of nodes picked on the mesh by a box or a lasso, of any
-  kind the catalog lists (fixed, roller, displacement, force, traction, drained, pressure, head, seepage, temperature,
+  kind the catalog lists (fixed, roller, displacement, force, traction, drained, pressure, hydrostatic, seepage, temperature,
   convection), the held components drawn on each boundary node.
 \item[Options.] The numerical options, by section.
 \item[Workflow.] The sequence, one box per entry, added, removed and reordered; each shows the catalog's sequence fields

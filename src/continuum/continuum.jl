@@ -26,8 +26,8 @@ made. `Time()` is no initial state and no history yet (`extend!` adds to it once
 # Examples
 ```julia
 space   = Space(; L=[20, 10], zones=[Zone("soil", Block([0, 0], [20, 6]))], groups=[Group("top", Block([0, 6], [20, 6]))])
-physics = Physics(; mechanics=Mechanics(; model=vm, ρ=2000.0, sides=Dict("bottom" => "fixed")),
-                  thermal=Thermal(; Cs=2.0e6, κs=2.0, groups=[GroupCondition("top", "temperature"; T=263.15)]))
+physics = Physics(; mechanics=Mechanics(; model=vm, ρ=2000.0, sides=Dict("bottom" => Fixed())),
+                  thermal=Thermal(; Cs=2.0e6, κs=2.0, groups=[GroupCondition("top", HeldTemperature(263.15))]))
 C = Continuum(space, Time(; periods=[Period(; duration=3600.0)]), physics)
 ```
 """
@@ -96,7 +96,7 @@ function check_continuum(space::Space, P::Physics)
         zone_models(m.model, zones)
         byzone(m.ρ, "Mechanics ρ")
         append!(groups, m.groups)
-        append!(sides, [sd for (sd, k) ∈ m.sides if k != "free"])
+        append!(sides, [sd for (sd, k) ∈ m.sides if !(k isa Free)])
     end
     if (th = P.thermal) !== nothing
         byzone(th.n, "Thermal n"); byzone(th.Cs, "Thermal Cs"); byzone(th.κs, "Thermal κs")

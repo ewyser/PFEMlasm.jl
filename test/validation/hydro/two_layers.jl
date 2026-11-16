@@ -25,9 +25,9 @@ function run_layers(k1, k2)
     top    = Block([-1e3, H], [1e3, H])
     zones  = [Zone("lower", Block([-1e3, -1e3], [1e3, h2])), Zone("upper", Block([-1e3, h2], [1e3, 1e3]))]
     mech   = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=2000.0,
-                       sides=Dict("left" => "roller", "right" => "roller", "bottom" => "roller"),
-                       groups=[GroupCondition("load", "traction"; tz=-q)])
-    hydro  = Hydraulic(; n, k=Dict("upper" => k1, "lower" => k2), Kw=Inf, groups=[GroupCondition("drain", "drained")])
+                       sides=Dict("left" => Roller(), "right" => Roller(), "bottom" => Roller()),
+                       groups=[GroupCondition("load", Traction(; tz=-q))])
+    hydro  = Hydraulic(; n, k=Dict("upper" => k1, "lower" => k2), Kw=Inf, groups=[GroupCondition("drain", Drained())])
     space  = Space(; L=[1.0, Inf], zones, groups=[Group("load", top), Group("drain", top)])
     # the steps: one undrained step of 1e-6 tslow, then 50 steps per decade from 1e-3 tslow to the last snapshot
     periods = [(1.0e-6, 1.0e-6), (1.0e-3, 2.0e-5), (1.0e-2, 2.0e-4), (0.1, 2.0e-3), (0.3, 4.0e-3)]

@@ -1,13 +1,35 @@
 # A case read into PFEMlasm's descriptions: its options and zone values, its discretisation, its physics, its body.
 
-# a group of nodes' kind (`""` when none is set) and its values: those its kind takes (`group_value_keys`; the window
+# a group of nodes' kind (`""` when none is set) and its values: those its kind takes (`condition_keys`; the window
 # keeps a group's values when its kind changes, `check_case` warns of the others)
 function group_kind(case::Case, g)
     return get(case.settings.groups, g.name, "")
 end
 function group_values(case::Case, g)
-    keep = group_value_keys(group_kind(case, g))
+    keep = condition_keys(group_kind(case, g))
     return Dict{String,Any}(k => v for (k, v) ∈ get(case.settings.group_values, g.name, Dict{String,Any}()) if k ∈ keep)
+end
+
+"""
+    group_condition(case, g) -> GroupCondition
+
+A group of the case's layout with its condition: its kind and values (`group_kind`, `group_values`) as a condition (an `AbstractCondition`)
+(`condition`, through `get_condition_kinds`, the one table of the case's strings). `head` (with `hw`) was renamed
+`hydrostatic` (with `surface`) on 2026-11-16 and is refused with that message.
+
+# Throws
+- `ArgumentError`: an unknown kind, or a value its kind needs missing, the group named.
+"""
+function group_condition(case::Case, g)
+    kind = group_kind(case, g)
+    kind == "head" && throw(ArgumentError("group \"$(g.name)\": the kind head is now hydrostatic, its value hw now surface"))
+    c = try
+        condition(kind, group_values(case, g))
+    catch err
+        err isa ArgumentError || rethrow()
+        throw(ArgumentError("group \"$(g.name)\": $(err.msg)"))
+    end
+    return GroupCondition(g.name, c)
 end
 
 # the geometric tolerance: 1e-9 of the domain's size
@@ -106,7 +128,7 @@ as bits (group `g`: bit `g`), found among the boundary vertices as the window sh
 round-off, a `Polygon`'s inside): a node held inside the material is not a boundary condition, so a group never holds
 one; `held`, the components each group holds; `shift`, the displacement [m] each holds them at, at full load (zero but
 for a `displacement` group); `force`, the force [N/m] on each at full load (zero but for a `force` group), or its traction [Pa] (a `traction`
-group, flagged in `traction`). The
+group, flagged in `traction`): `body_groups` of the case's mechanical conditions (`group_condition`). The
 particles keep their groups through every remesh:
 a group follows the material. A group's nodes take its condition instead of their sides' (`node_fixed`).
 
@@ -115,7 +137,7 @@ x than in z (nodes on a horizontal surface), z is held; otherwise (a vertical on
 held separately, so a roller slides along x or z only; a group along a slope takes the nearer one (a stated choice).
 
 # Throws
-- `ArgumentError`: when a group's kind is not one of `get_group_kinds()`, a roller group has fewer than two nodes
+- `ArgumentError`: when a group's kind is not one of `get_group_kinds()` (`group_condition`), a roller group has fewer than two nodes
   (no direction: use `fixed`), a displacement group has neither `ux` nor `uz`, a force group neither `fx` nor `fz`, or
   there are more than 64 groups.
 """
@@ -126,9 +148,11 @@ function case_groups(case::Case, xv, tri)
     return body_groups(m === nothing ? GroupCondition[] : m.groups, C.space, xv, tri)
 end
 
-# each side's condition by name (`Mechanics`'s `sides`): the case's, else the catalog's default
+# each side's condition by name (`Mechanics`'s `sides`): the case's kind, else the catalog's default, as a
+# `SideCondition` (`condition`)
 function case_sides(case::Case)
-    return Dict{String,String}(sd => get(case.settings.sides, sd, case_catalog().side) for sd ∈ get_side_names())
+    return Dict{String,SideCondition}(sd => condition(get(case.settings.sides, sd, case_catalog().side))
+                                      for sd ∈ get_side_names())
 end
 
 
@@ -154,7 +178,8 @@ porosity following the volume change, `rho_s`·`cs`, `kappa_s`; the freezing cur
 ice's constants `thermal.*`; the `temperature` and `convection` groups) and its coupling (`ThermoMechanics`: `beta_s`,
 `dc_max`, `dphi_max`, `eta_c`, `thermal.chi`); with `hydraulic.status` the pore water's (`Hydraulic`: each zone's
 `n0`, following the volume change, and `kw`; `hydraulic.Kw`, `hydraulic.rho_w`; the drained sides
-`hydraulic.drained`, the `drained`, `pressure`, `head` and `seepage` groups). Its time: the initial temperature, each
+`hydraulic.drained`, the `drained`, `pressure`, `hydrostatic` and `seepage` groups); each group's condition by its
+kind (`group_condition`), given to the part its type belongs to. Its time: the initial temperature, each
 zone's `T0`, with the thermal physics, and its periods (`case_periods`, `case_period`). Sides, groups and zones are found at each point's initial
 position, `x − u` (the material's, as the case describes it): at the current one, a column that settled 1 cm had no
 vertex left on its drained top, which then stopped draining after the first step.
@@ -162,13 +187,9 @@ vertex left on its drained top, which then stopped draining after the first step
 function case_continuum(case::Case)
     zones  = case.layout.zones
     isempty(zones) && throw(ArgumentError("no zone"))
-    for g ∈ case.layout.groups
-        kind = group_kind(case, g)
-        kind ∈ get_group_kinds() || throw(ArgumentError("group \"$(g.name)\": kind \"$kind\" is not one of $(get_group_kinds())"))
-    end
+    conditions = [group_condition(case, g) for g ∈ case.layout.groups]
     byzone(key) = [zone_value(case, k, key) for k ∈ eachindex(zones)]
-    groups(kinds) = [GroupCondition(g.name, kind; (Symbol(k) => v for (k, v) ∈ group_values(case, g))...)
-                     for g ∈ case.layout.groups for kind ∈ (group_kind(case, g),) if kind ∈ kinds]
+    groups(::Type{C}) where {C} = [g for g ∈ conditions if g.condition isa C]   # those of one physics part
     on(key) = case_option(case, key) == "on"
     law   = case_option(case, "material.law") == "hypoelastic" ? HypoelasticSolid() : HenckySolid()
     kind  = case_option(case, "material.model")
@@ -188,22 +209,20 @@ function case_continuum(case::Case)
     end
     mechanics = on("mechanical.status") ?                     # off: a rigid body, no mechanics (what evolves follows)
         Mechanics(; model=[model(k) for k ∈ eachindex(zones)], ρ=[density(k) for k ∈ eachindex(zones)], law,
-                  sides=case_sides(case), groups=groups(mechanical_group_kinds())) : nothing
+                  sides=case_sides(case), groups=groups(MechanicalCondition)) : nothing
     thermal, tm = nothing, nothing
     if on("thermal.status")
         opt(k) = Float64(case_option(case, "thermal.$k"))
         thermal = Thermal(; n=byzone("n0"), deforming=true, Cs=byzone("rho_s") .* byzone("cs"), κs=byzone("kappa_s"),
                           ρl=opt("rho_l"), cl=opt("cl"), κl=opt("kappa_l"), ρc=opt("rho_c"), cc=opt("cc"), κc=opt("kappa_c"),
-                          Lf=opt("Lf"), sfcc=case_sfcc(case), groups=groups(thermal_group_kinds()))
+                          Lf=opt("Lf"), sfcc=case_sfcc(case), groups=groups(ThermalCondition))
         mechanics === nothing ||
             (tm = ThermoMechanics(; β=byzone("beta_s"), dc=byzone("dc_max"), dφ=byzone("dphi_max"), ηc=byzone("eta_c"), χ=opt("chi")))
     end
     hydraulic = nothing
     if on("hydraulic.status")
-        hg = [GroupCondition(g.name, kind; (Symbol(k) => Float64(v) for (k, v) ∈ group_values(case, g))...)
-              for g ∈ case.layout.groups for kind ∈ (group_kind(case, g),) if kind ∈ hydraulic_group_kinds()]
         hydraulic = Hydraulic(; n=byzone("n0"), deforming=true, k=byzone("kw"), Kw=Float64(case_option(case, "hydraulic.Kw")),
-                              ρw, sides=String.(case_option(case, "hydraulic.drained")), groups=hg)
+                              ρw, sides=String.(case_option(case, "hydraulic.drained")), groups=groups(HydraulicCondition))
     end
     th = thermal !== nothing && hydraulic !== nothing ?
          ThermoHydraulic(; impedance=Float64(case_option(case, "hydraulic.impedance"))) : nothing

@@ -62,9 +62,9 @@
         # from their nodes, the corners held by two groups, the diagonals' middle nodes between the two walls' groups left
         # free; then the same nodes held and the same stresses, bit for bit
         e = 1.0e-6
-        walls   = [target("left", Block([-e, -e], [e, l0 + e]), "roller"),
-                   target("right", Block([W - e, -e], [W + e, l0 + e]), "roller"),
-                   target("base", Block([-e, -e], [W + e, e]), "roller")]
+        walls   = [target("left", Block([-e, -e], [e, l0 + e]), Roller()),
+                   target("right", Block([W - e, -e], [W + e, l0 + e]), Roller()),
+                   target("base", Block([-e, -e], [W + e, e]), Roller())]
         function coombs_column(el, nz; groups=false)
             xv, tri = rectangle_triangles((W, l0), (1, nz))
             mesh = TriMesh(xv, tri; element=el)
@@ -104,7 +104,7 @@
 
     @testset "loaded by held displacements only: pure shear of a box, free slip" begin
         xv, tri = rectangle_triangles((2.0, 1.0), (6, 3))
-        box = Sides((2.0, 1.0); left="roller", right="roller", bottom="roller", top="roller")
+        box = Sides((2.0, 1.0); left=Roller(), right=Roller(), bottom=Roller(), top=Roller())
         Bp = Body(TriMesh(xv, tri), VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; fixed=box)
         ε  = 1.0e-4                                                    # held components only; the inside starts at 0
         Δu = [SVector(-ε * (x[1] - 1.0), ε * (x[2] - 0.5)) .* Bp.fixed[n] for (n, x) ∈ enumerate(Bp.mesh.x)]
@@ -338,8 +338,12 @@
     end
 
     @testset "the descriptions refuse what nothing would read (audit of 2026-11-16)" begin
-        @test_throws ArgumentError GroupCondition("g", "displacement"; ux=0.0, uy=1.0)          # uy: not a value of it
-        @test_throws ArgumentError GroupCondition("g", "fixed"; ux=0.0)                          # fixed takes none
+        @test_throws ArgumentError P.condition("displacement", Dict("ux" => 0.0, "uy" => 1.0))   # uy: not a value of it
+        @test_throws ArgumentError P.condition("fixed", Dict("ux" => 0.0))                       # fixed takes none
+        @test_throws ArgumentError Displacement()                                               # a value at least
+        @test_throws ArgumentError Mechanics(; model=vm, ρ=1.0, sides=Dict("bottom" => Drained()))   # a side's is a SideCondition
+        @test_throws ArgumentError Thermal(; Cs=2.0e6, κs=2.0, groups=[GroupCondition("g", Drained())])   # not thermal
+        @test P.kind_name(HydrostaticPressure(1.0)) == "hydrostatic" && P.condition("hydrostatic", Dict("surface" => 1.0)) == HydrostaticPressure(1.0)
         soil = Space(; L=[1.0, 2.0], zones=[Zone("soil", Block([0, 0], [1, 2]))])
         @test_throws ArgumentError Continuum(soil, Time(), Physics(; mechanics=Mechanics(; model=Dict("sand" => vm), ρ=1.0)))
         @test_throws ArgumentError Continuum(Space(), Time(), Physics(; mechanics=Mechanics(; model=Dict("sand" => vm), ρ=1.0)))
@@ -381,7 +385,7 @@
         soil = Space(; L=[1.0, 2.0], zones=[Zone("soil", Block([0, 0], [1, 2]))])                # the continuum's checks:
         @test_throws ArgumentError Continuum(soil, Time(), Physics(; mechanics=Mechanics(; model=vm, ρ=Dict("sand" => 1.0))))   # no such zone
         @test_throws ArgumentError Continuum(soil, Time(), Physics(; mechanics=Mechanics(; model=vm, ρ=[1.0, 2.0])))            # one per zone
-        @test_throws ArgumentError Mechanics(; model=vm, ρ=1.0, sides=Dict("north" => "fixed"))                         # no such side
+        @test_throws ArgumentError Mechanics(; model=vm, ρ=1.0, sides=Dict("north" => Fixed()))                         # no such side
         @test_throws ArgumentError Space(; zones=[Zone("a", Block([0, 0], [1, 1])), Zone("a", Block([0, 0], [1, 1]))])  # names twice
         th = Physics(; G=10.0, mechanics=Pm.mechanics, thermal=Thermal(; Cs=2.0e6, κs=2.0))         # a period's physics:
         @test Problem(mk([Period(; duration=1.0, physics=th)])) isa Problem                    # its fields: u and T
@@ -423,7 +427,7 @@
         h = LoadHistory([0.0, 1.0, 2.0], [0.0, 2.0, 2.0])                                      # data: linear, then held
         @test h(-1.0) == 0.0 && h(0.5) == 1.0 && h(3.0) == 2.0
         @test_throws ArgumentError LoadHistory([1.0, 0.0], [0.0, 1.0])
-        press = target("press", at_z(2.0), "displacement"; uz=-0.01)                             # a held displacement
+        press = target("press", at_z(2.0), Displacement(; uz=-0.01))                             # a held displacement
         mkd   = () -> body(TriMesh(rectangle_triangles((1.0, 2.0), (1, 2))...), vm, 1000.0; G=0.0, rollers(1.0)..., groups=[press])
         Bd    = mkd()
         itop  = findall(x -> x[2] > 2.0 - 1e-9, Bd.mesh.x)
@@ -439,7 +443,7 @@
         solve_period!(Bd, (:u,), "quasi-static"; duration=1.0, Δt=0.5)
         @test all(i -> Bd.u[i][2] ≈ -0.01, itop)
         @test_throws ArgumentError solve_period!(mkd(), (:u,), "dynamic"; duration=1.0, Δt=0.5)   # dynamic: held as they start
-        top = target("top", at_z(1.0), "temperature"; T=1.0)
+        top = target("top", at_z(1.0), HeldTemperature(; T=1.0))
         Br = mesh_body(TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...),                     # rigid: no mechanics
                        continuum(Physics(; thermal=Thermal(; Cs=2.0e6, κs=2.0, groups=[top.condition])); groups=[top]))
         extend!(Br, [Period()])                                                                 # an equilibrium: u alone

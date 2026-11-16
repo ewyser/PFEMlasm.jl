@@ -263,10 +263,10 @@
         @test any(e -> occursin("no direction", e), check_case(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "roller"))).errors)
         @test any(e -> occursin("slider", e), check_case(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "slider"))).errors)
         @test isempty(check_case(gc).errors)
-        # a group lacking the values its kind needs (get_group_values): a traction group without tx or tz
+        # a group lacking the values its kind needs (its condition's own check): a traction group without tx or tz
         tr = withgroups([Zone("wall", Block([7.9, 4.9], [8.1, 8.1]))], Dict("wall" => "traction"))
-        @test any(e -> occursin("a traction group needs a value for tx or tz", e), check_case(tr).errors)
-        @test_throws r"traction group needs" case_body(tr)
+        @test any(e -> occursin("group \"wall\": a traction condition needs a value for tx or tz", e), check_case(tr).errors)
+        @test_throws r"traction condition needs" case_body(tr)
         # a remesh that adds and drops particles inside groups: the top of a 4 × 1 strip, x = 0, 1, 2 fixed, x = 3, 4 a
         # roller (z held)
         function strip()

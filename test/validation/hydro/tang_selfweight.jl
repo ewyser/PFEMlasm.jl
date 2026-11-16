@@ -13,9 +13,9 @@ E, ν, n0, ρs, ρw, k = 1.0e5, 0.3, 0.4, 2650.0, 1000.0, 1.0e-4
 K, G = get_elastic_moduli(E, ν)
 mesh = TriMesh(rectangle_triangles((2.0, 2.0), (16, 16))...; element=T7Element())
 mech = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=(1 - n0) * ρs + n0 * ρw,
-                 sides=Dict("left" => "roller", "bottom" => "roller"))
+                 sides=Dict("left" => Roller(), "bottom" => Roller()))
 hyd  = Hydraulic(; n=n0, deforming=true, k, Kw=2.2e9, ρw,           # drained: the top and the right
-                 groups=[GroupCondition("top", "drained"), GroupCondition("right", "drained")])
+                 groups=[GroupCondition("top", Drained()), GroupCondition("right", Drained())])
 space = Space(; groups=[Group("top", Block([-1e3, 2.0], [1e3, 2.0])), Group("right", Block([2.0, -1e3], [2.0, 1e3]))])
 C    = Continuum(space, Time(; periods=[Period(; duration=0.5, inertia=mode == "dynamic", ramp=0.1)]),
                  Physics(; G=9.81, mechanics=mech, hydraulic=hyd))

@@ -33,10 +33,10 @@ function run_periodic(steps)
     mesh  = TriMesh(rectangle_triangles((1.0, h), (1, nz))...; element=T7Element())
     top   = Block([-1e3, h], [1e3, h])
     mech  = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=2000.0,
-                      sides=Dict("left" => "roller", "right" => "roller", "bottom" => "roller"),
-                      groups=[GroupCondition("load", "traction"; tz=-q)])
+                      sides=Dict("left" => Roller(), "right" => Roller(), "bottom" => Roller()),
+                      groups=[GroupCondition("load", Traction(; tz=-q))])
     space = Space(; L=[1.0, Inf], groups=[Group("load", top), Group("drain", top)])
-    hydro = Hydraulic(; n, k, Kw=Inf, groups=[GroupCondition("drain", "drained")])
+    hydro = Hydraulic(; n, k, Kw=Inf, groups=[GroupCondition("drain", Drained())])
     ts    = range(0, periods * t0, 40periods * steps + 1)
     load  = LoadHistory(ts, qc / q .+ sin.(π .* ts ./ t0) .^ 2)   # Eq 2.88, on qc
     first = Period(; duration=t1, load=LoadHistory([0.0], [qc / q]))

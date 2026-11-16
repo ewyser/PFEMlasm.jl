@@ -51,6 +51,9 @@ Lagrangian (each step's configuration the reference of the next), and the histor
   held displacements (`node_force`, `node_shift`): the load reached, 0 at first. Each step applies the load from there
   (`load!`, `run!`): a later equilibrium starts from the full load, not from zero, and a held displacement is applied
   once, whatever the periods (`held_increment`).
+- `interrupted ::Bool`: a period stopped by an error part way (`solve!`): the body has moved past where `solved` and `t`
+  say, so no `Problem` takes it any more (until 2026-11-16 a new problem ran that period again from its start on the
+  moved body).
 
 Mutable: a remesh (`remesh!`) replaces the mesh and the quadrature-point arrays. `T2` is the float type, `M` the mesh's
 type, `ST` the strain's, `CM` the constitutive model's, `EL` the elastic law's, `FX` the fixity's (`Sides`).
@@ -91,6 +94,7 @@ mutable struct Body{T2,M,ST,CM,EL,FX}
     t              ::Float64
     gravity        ::Float64
     factor         ::Float64
+    interrupted    ::Bool
 end
 
 function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed::Sides=Sides(), spacing=nothing,
@@ -121,7 +125,7 @@ function Body(mesh::TriMesh{T2}, model, ρ₀; law=HenckySolid(), fixed::Sides=S
                                                                                  zeros(SVector{2,T2}, length(mesh.x)), fixed,
                                                                                  isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing),
                                                                                  mb, hd, sh, fg, tr, zeros(T2, mesh.nv), zeros(T2, mesh.nv),
-                                                                                 nothing, nothing, 0, 0.0, 0.0, 0.0)
+                                                                                 nothing, nothing, 0, 0.0, 0.0, 0.0, false)
 end
 
 """

@@ -164,7 +164,8 @@ in `get_solver_defaults`), in the mixed formulation with `mixed` (the discretiza
 displacement calls (`load!`, `run!`); called directly, a unit of the tests. Accepted: the state at the quadrature points,
 the nodes moved by `Δu` (the step's end is the next step's reference; a straight element's edge and bubble nodes put
 back on its edges, `straighten!`), `B.u` accumulated. Not accepted, `B` unchanged, if an iterate inverted a quadrature
-point (the increment too large for the step's start mesh) or the iteration did not converge within `itmax`.
+point (the increment too large for the step's start mesh) or the iteration did not converge within `itmax` (the DR
+iterations summed over the outer iterations, as `iterations` counts them).
 
 With `mixed`, the P2+/P1disc mixed formulation (`mixed_pressure`; a `T7Element` or `T7StraightElement` mesh): the
 pressure `π`, linear in each element, is an unknown, in Popov et al.'s trial-pressure scheme (the return map starts from
@@ -211,10 +212,10 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; dynamic=nothing, admissible=nothi
     end
     S  = Step(B; g, force, dynamic, mixed=mx, plastic, geo)
     it, outer = 0, 0
-    while true
-        n   = solve!(Δu, B, S, others...; kernel...)
-        it += n
-        (S.inverted[] || dv[] || n ≥ itmax) && return it, false, outer
+    while true                                               # `itmax` the step's, over its outer iterations: each
+        n   = solve!(Δu, B, S, others...; merge(kernel, (; itmax=itmax - it))...)   # solve the rest (until 2026-11-16
+        it += n                                              # `itmax` each, so ~`outer_max` times looser mixed)
+        (S.inverted[] || dv[] || it ≥ itmax) && return it, false, outer
         residual!(r, B, S, Δu; couplings(others)...)        # the state of Δu
         outer += 1
         mixed || break
@@ -229,9 +230,10 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; dynamic=nothing, admissible=nothi
     return it, true, outer
 end
 
-# the options `solve!` takes, for the unknowns relaxed: the pore pressure's only its tolerance, cap and power start
+# the options `solve!` takes, for the unknowns relaxed: the pore pressure's only its tolerance, cap, divergence test
+# and power start
 function kernel_options(o, others::Tuple, diverged, λstart)
-    any(x -> x isa PorePressure, others) && return (; o.tol, o.itmax, λstart)
+    any(x -> x isa PorePressure, others) && return (; o.tol, o.itmax, o.diverge, diverged, λstart)
     return (; o.tol, o.itmax, o.c_cfl, o.c_damp, o.ncheck, o.nλ, o.λmax_safety, o.diverge, diverged, λstart)
 end
 

@@ -55,6 +55,11 @@ sides give its nodes (`node_fixed`), so a `free` group releases nodes on a held 
 `temperature`, the group's nodes held at the temperature `T` [K], and `convection`, the boundary edges between the
 group's nodes exchanging heat with the ambient temperature `Ta` [K] through the coefficient `h` [W/(m² K)] (Yu et al.
 2024, Eq 24); they hold no displacement and leave the sides' and other groups' conditions as they are.
+
+One rule within each physics: where groups of one physics share a vertex, the later one listed sets its whole
+condition (held, convective, free, …), and a group overrides that physics' sides; the physics are independent (a
+node fixed mechanically still drains or exchanges heat as its hydraulic and thermal groups say). For the mechanics,
+groups on one node add up their held components (`node_fixed`); a force or traction group holds nothing.
 """
 function get_group_kinds()
     return ["free", "roller", "fixed", "displacement", "force", "traction", "drained", "pressure", "head", "seepage", "temperature",
@@ -84,8 +89,18 @@ function get_group_values()
             pressure=(; keys=("p",), need=:all), head=(; keys=("hw",), need=:all), convection=(; keys=("h", "Ta"), need=:all))
 end
 
-# what a group of `kind` with the values `vals` lacks, as a message, or nothing
+# the keys of the values a group of `kind` takes (none for `free`, `roller`, `fixed`, `drained`, `seepage`)
+function group_value_keys(kind)
+    table = get_group_values()
+    return haskey(table, Symbol(kind)) ? table[Symbol(kind)].keys : ()
+end
+
+# what is wrong with a group of `kind` with the values `vals`, as a message, or nothing: a value its kind does not take
+# (`displacement` with `uy`: ignored until 2026-11-16), or one it needs missing
 function missing_group_values(name, kind, vals)
+    odd = sort([k for k ∈ keys(vals) if k ∉ group_value_keys(kind)])
+    isempty(odd) || return "group \"$name\": a $kind group takes no value $(join(odd, ", "))" *
+                           (isempty(group_value_keys(kind)) ? "" : " (its values: $(join(group_value_keys(kind), ", ")))")
     table = get_group_values()
     haskey(table, Symbol(kind)) || return nothing
     t   = table[Symbol(kind)]
@@ -223,7 +238,8 @@ compressibility and density, the retention, and the drained boundaries. Evaluate
 - `sides ::Vector{String}`: the domain's drained sides (`"left"`, `"right"`, `"bottom"`, `"top"`), the pore pressure
   held at zero there: spatial targets, every point on them (`Space`'s `L`).
 - `groups ::Vector{GroupCondition}`: drained boundaries (`"drained"`, held at zero), held pressures (`"pressure"`, `p` [Pa]),
-  inflows from free water (`"head"`, its surface `hw` [m]) and seepage faces (`"seepage"`), a later group winning
+  inflows from free water (`"head"`, its surface `hw` [m]) and seepage faces (`"seepage"`), a later group winning,
+  over the drained `sides` too: a head above its surface or a seepage face where unsaturated frees its vertex
   (`get_group_kinds`).
 
 See also `HydraulicPoints`, `Physics`.
@@ -298,11 +314,16 @@ function Mechanics(; model, ρ, law::AbstractElasticLaw=HenckySolid(), sides=Dic
                      collect(GroupCondition, groups))
 end
 
-# the models by zone, in the zones' order
+# the models by zone, in the zones' order (`zone_values`' checks: until 2026-11-16 a `Dict` naming no zone passed, and
+# with no zones gave no model, a `BoundsError` when the body was built)
 function zone_models(v, zones::AbstractVector{Zone})
     nz = max(length(zones), 1)
     v isa AbstractConstitutiveModel && return fill(v, nz)
     if v isa AbstractDict
+        isempty(zones) && throw(ArgumentError("Mechanics model: models by zone name, but there are no zones"))
+        for k ∈ keys(v)
+            any(z -> z.name == k, zones) || throw(ArgumentError("Mechanics model: no zone named \"$k\""))
+        end
         missing = [z.name for z ∈ zones if !haskey(v, z.name)]
         isempty(missing) || throw(ArgumentError("Mechanics model: no model for the zone(s) $(join(missing, ", "))"))
         return [v[z.name] for z ∈ zones]

@@ -294,8 +294,11 @@ function time_step(::Val{:heat}, B::Body{T2}, r::PeriodRun, o) where {T2}
 end
 function advance!(k::HeatStep, t, dt, cap, admissible, λv)
     B  = k.body
-    it = heat_step!(B.T, B.mesh, k.geo, k.th, dt; tol=k.tol, itmax=cap, k.ncheck)
-    return it, it < cap, "relax $it"
+    T  = copy(B.T)                                           # the body's only once accepted (a refused step leaves it)
+    it = heat_step!(T, B.mesh, k.geo, k.th, dt; tol=k.tol, itmax=cap, k.ncheck)
+    ok = it < cap
+    ok && copyto!(B.T, T)
+    return it, ok, "relax $it"
 end
 
 # a scalar field for `dyrel!` whose preconditioner `op(x) -> (dg, λmax)` is evaluated again at the iterate every `ncheck`

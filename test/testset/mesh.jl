@@ -100,6 +100,19 @@
             end
             fig
         end
+        # a rigid motion through a remesh that adds particles: every node's `x − u` stays its initial position (the edge
+        # and bubble nodes' `u` was zero after a remesh until 2026-11-16), for every element
+        R  = SMatrix{2,2,Float64}(cos(0.3), sin(0.3), -sin(0.3), cos(0.3))
+        c  = SVector(1.5, -0.7)
+        for el ∈ get_elements()
+            Br = Body(TriMesh(xs, P.alpha_triangles(xs, 10.0, 0.5); element=el), vm, 1000.0)
+            X0 = copy(Br.mesh.x)
+            Br.mesh.x .= [R * x + c for x ∈ X0]
+            Br.u      .= Br.mesh.x .- X0
+            remesh!(Br; h=0.5, smooth=0.0)
+            @test Br.mesh.nv > length(xs)
+            @test maximum(n -> norm(Br.mesh.x[n] - Br.u[n] - R' * (Br.mesh.x[n] - c)), eachindex(Br.mesh.x)) < 1e-12
+        end
         # a mesh already Delaunay with unique diagonals: an equilateral patch keeps every element's state
         xe = [SVector(i + 0.5 * isodd(k), k * √3 / 2) for k ∈ 0:3 for i ∈ 0:3]
         Be = Body(TriMesh(xe, P.alpha_triangles(xe, 1.5, 1.0)), vm, 1000.0)

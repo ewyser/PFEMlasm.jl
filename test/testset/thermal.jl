@@ -1,6 +1,27 @@
 # Heat, thermo-mechanics and thermo-hydraulics.
 
 @testset "thermal" begin
+    @testset "a refused rigid-body step (heat, Darcy, thermo-flow) leaves the body as it was" begin
+        m   = TriMesh(rectangle_triangles((0.1, 1.0), (1, 4))...; element=T6Element())
+        top = target("top", at_z(1.0), "temperature"; T=1.0)
+        dr  = target("drain", at_z(1.0), "drained")
+        th  = Thermal(; Cs=2.0e6, κs=2.0, groups=[top.condition])
+        hy  = Hydraulic(; n=0.3, k=1.0e-4, Kw=1.0e7, groups=[dr.condition])
+        for (U, physics, groups) ∈ (((:T,), Physics(; thermal=th), [top]), ((:pw,), Physics(; G=0.0, hydraulic=hy), [dr]),
+                                    ((:T, :pw), Physics(; G=0.0, thermal=th, hydraulic=hy), [top, dr]))
+            Bq = mesh_body(m, continuum(physics; groups))
+            Bq.pw .= 1.0e4
+            start = Ref{Any}(nothing)                                # the period's initial state (Darcy's held values set)
+            after = (B, s) -> s.step == 0 && (start[] = (copy(B.T), copy(B.pw)))
+            @test_logs (:warn,) match_mode=:any @test_throws ErrorException solve_period!(Bq, U, "quasi-static";
+                                                                                     duration=1.0e3, Δt=1.0e3, itmax=1, after)
+            @test (Bq.T, Bq.pw) == start[]                           # capped: refused, an error at a fixed step (until
+                                                                     # 2026-11-16 the unconverged iterate was left in the body)
+            @test Bq.interrupted && Bq.solved == 0                   # left part way: no problem takes it again (one
+            @test_throws ArgumentError Problem(Bq)                   # would have rerun the period on the moved body)
+        end
+    end
+
     @testset "heat transfer with freezing on a rigid body (thermal step 1, dump/thermal/heat_check.jl)" begin
         H, κ, C = 1.0, 2.0, 2.0e6                                   # conduction from a held top: the series solution
         D  = κ / C

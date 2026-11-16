@@ -15,6 +15,12 @@
         bad = Case(c.layout, Settings(; zones=c.settings.zones, sides=c.settings.sides,
                                         options=Dict("mesh" => Dict("element" => "T6"), "solver" => Dict("formulation" => "mixed"))))
         @test length(check_case(bad).errors) == 1                          # mixed needs a P2+ element
+        for (section, key, value) ∈ (("material", "model", "MC"), ("mesh", "element", "Q4"), ("thermal", "sfcc", "linear"))
+            odd = Case(c.layout, Settings(; zones=c.settings.zones, sides=c.settings.sides,   # a value the catalog does not offer:
+                                            options=Dict(section => Dict(key => value))))    # listed, not read as a default
+            @test occursin("$section.$key = $value is not one of", only(check_case(odd).errors))
+            @test_throws ArgumentError case_option(odd, "$section.$key")
+        end
         PD = P.PFEMDraw                                                     # the window's Mesh page, as a user drives it
         e  = PD.Editor(c; pages=[PD.LayoutPage(), PD.PhysicsPage(), PD.MeshPage(), PD.OptionsPage(), PD.CreatePage()],
                        catalog=get_catalog(), check=check_case, mesh=mesh_preview,

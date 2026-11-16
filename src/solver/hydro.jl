@@ -161,13 +161,16 @@ function time_step(::Val{:darcy}, B::Body{T2}, r::PeriodRun, o) where {T2}
 end
 function advance!(k::DarcyStep{<:Body{T2}}, t, dt, cap, admissible, λv) where {T2}
     B, r = k.body, k.run
+    pw   = copy(B.pw)                                        # the body's only once accepted (a refused step leaves it)
     if water_varies(B.physics, r.period)                                     # its held values at the step's end
         k.d = hydraulic_points(B; f=water_factor(r.period, t + dt))
-        hold!(B.pw, k.d.drained, k.d.held)
+        hold!(pw, k.d.drained, k.d.held)
     end
     g  = SVector(zero(T2), -T2(B.physics.G * ramp_factor(r.period, t + dt)))
-    it = darcy_step!(B.pw, B.mesh, k.geo, k.d, dt, g; tol=k.tol, itmax=cap)
-    return it, it < cap, "relax $it"
+    it = darcy_step!(pw, B.mesh, k.geo, k.d, dt, g; tol=k.tol, itmax=cap)
+    ok = it < cap
+    ok && copyto!(B.pw, pw)
+    return it, ok, "relax $it"
 end
 
 # ---- step 2: the coupled problem (consolidation): the skeleton's displacement, the total pressure and the pore
@@ -326,7 +329,7 @@ fall below the round-off of the forces in balance. Unsaturated, the fluid's diag
 its value at the start of this solve.
 """
 function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, S::Step, p::PorePressure{T2}; tol::Real=1.0e-9,
-                itmax::Int=1_000_000, λstart) where {T2}
+                itmax::Int=1_000_000, λstart, diverge::Real=Inf, diverged::Base.RefValue{Bool}=Ref(false)) where {T2}
     geo, d, dt = S.geo, p.d, p.Δt
     ret   = d.retention
     ru    = similar(Δu)
@@ -346,7 +349,12 @@ function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, S::Step, p::PorePressur
     rebuild = ret isa Saturated ? nothing : Rebuild(x -> flow_operator(B.mesh, geo, d, dt, x; B.cmp, floor=dg₀), 1)
     fu    = Relaxing(Δu, ru, dgu, λu(Δu), nu; refresh=Remeasure(λu, 500))
     fp    = Relaxing(p.x, rp, p.dg, p.λ, np; refresh=rebuild)
-    return dyrel!((fu, fp), F -> res!(ru, rp, Δu, p.x); tol=T2(tol), itmax, name="solve!")
+    rmax  = isfinite(diverge) ? T2(diverge) * field_norm(ru) : T2(Inf)   # `ru` at the start (`res!` above)
+    stop  = function (F)                                     # an inverted element or a diverging displacement: the
+        diverged[] = field_norm(ru) > rmax                   # step refused (`relax!`), not a `panic!` (until 2026-11-16)
+        return S.inverted[] || diverged[]
+    end
+    return dyrel!((fu, fp), F -> res!(ru, rp, Δu, p.x); tol=T2(tol), itmax, stop, name="solve!")
 end
 
 # the pore pressure `pw`'s share of the momentum residual at `Δu = 0`, over the free components: the force it puts on

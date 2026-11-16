@@ -21,8 +21,9 @@ runs them on the body, from the state it stands in, time running on across the p
 `B` is the body's type.
 
 # Throws
-- `ArgumentError`: a body not built from a `Discretization`; not one solver per period left; a combination of unknowns
-  and analysis (static, quasi-static, dynamic) that cannot be solved yet (`get_solvable_periods`).
+- `ArgumentError`: a body not built from a `Discretization`; a body a period left part way by an error
+  (`B.interrupted`); not one solver per period left; a combination of unknowns and analysis (static, quasi-static,
+  dynamic) that cannot be solved yet (`get_solvable_periods`).
 """
 struct Problem{B<:Body}
     body    ::B
@@ -32,6 +33,7 @@ struct Problem{B<:Body}
 end
 function Problem(body::Body, solvers::AbstractVector; after=nothing)
     body.discretization === nothing && throw(ArgumentError("Problem: the body has no discretization (build it with Body(D))"))
+    no_interruption(body, "Problem")
     plan = period_plan(body)
     length(solvers) == length(plan) ||
         throw(ArgumentError("Problem: $(length(solvers)) solver(s) for the $(length(plan)) period(s) the body has not solved"))
@@ -43,8 +45,15 @@ function Problem(body::Body, solvers::AbstractVector; after=nothing)
     return Problem(body, body.solved, collect(Solver, solvers), after)
 end
 function Problem(body::Body, solver::Solver=Solver(); after=nothing)
-    left = body.discretization === nothing ? 0 : length(period_plan(body))
+    left = body.discretization === nothing || body.interrupted ? 0 : length(period_plan(body))
     return Problem(body, fill(solver, left); after)
+end
+
+# a body a period left part way (`B.interrupted`) refused: its state is past what its count of periods and time say
+function no_interruption(B::Body, who)
+    B.interrupted && throw(ArgumentError("$who: the body was left part way through period $(B.solved + 1) by an error, " *
+                                         "its state past where its periods and time say: build it again"))
+    return nothing
 end
 
 """
@@ -114,14 +123,17 @@ solver: an equilibrium by `load!` in its load steps, a period in time by `run!` 
 discretization's), for the fields that evolve over it, from the state the previous one left: the physics in force set
 first when the period gives one (`B.physics`), time running on across the periods in time from the time the body has
 reached (`run!`'s `t0`; each period's steps, ramp and load on its own time). Each period solved is counted on the body
-(`B.solved`, `B.t`). Each period's result (`load!`'s DR iterations per load step, `run!`'s time series).
+(`B.solved`, `B.t`). Each period's result (`load!`'s DR iterations per load step, `run!`'s time series). A period
+stopped by an error marks the body `interrupted` (the error rethrown): its accepted steps have moved it, its count and
+time have not, so no problem takes it again.
 
 # Throws
 - `ArgumentError`: the body has gone through periods since the problem was made (solved already, or by another
-  problem).
+  problem), or was left part way through one (`B.interrupted`).
 """
 function solve!(P::Problem)
     B, results = P.body, Any[]
+    no_interruption(B, "solve!")
     B.solved == P.start ||
         throw(ArgumentError("solve!: the body has gone through $(B.solved) period(s), the problem was made at $(P.start): make another"))
     D = B.discretization
@@ -131,11 +143,16 @@ function solve!(P::Problem)
         B.physics = q.physics                                # in force from now on
         @info "solve!: period $j of $n, $(period_analysis(p)) ($(physics_name(q.unknowns.names)))"
         r = PeriodRun(q.unknowns, s, p, D.steps[j], D.mixed)
-        if p.duration === nothing
-            push!(results, load!(B, r; after=P.after))
-        else
-            push!(results, run!(B, r; t0=B.t, after=P.after))
-            B.t += p.duration
+        try
+            if p.duration === nothing
+                push!(results, load!(B, r; after=P.after))
+            else
+                push!(results, run!(B, r; t0=B.t, after=P.after))
+                B.t += p.duration
+            end
+        catch
+            B.interrupted = true                             # its steps so far accepted, its count and time not moved
+            rethrow()
         end
         B.solved = j
     end

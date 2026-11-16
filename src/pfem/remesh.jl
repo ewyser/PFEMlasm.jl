@@ -122,10 +122,9 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
     end
     P, ids = resample_particles(B, h; smooth, rmin, lmax)   # steps 1–3
     tri    = retriangulate!(P, ids, α, lmax)                # step 4
-    mesh, same = new_mesh(old, P.x, tri, ids, ix)           # step 5: the nodes
+    mesh, same, from = new_mesh(old, P.x, tri, ids, ix)     # step 5: the nodes
     ϵ, τ, ϵp, J, ρ₀, cmp = map_state(B, geo, fits, mesh, same, ids, ix.around)
-    u = zeros(SVector{2,T2}, length(mesh.x))
-    u[1:mesh.nv] .= P.u
+    u = remesh_displacement(B, old, mesh, ids, ix.around, P.u, from)
     v = remesh_velocity(B, old, mesh, ids, ix.around)
     B.mesh, B.ϵ, B.τ, B.ϵp, B.J, B.ρ₀, B.cmp = mesh, ϵ, τ, ϵp, J, ρ₀, cmp
     B.fixed  = node_fixed(mesh, B.fixity, P.member, B.held; force=B.force)
@@ -223,22 +222,30 @@ function retriangulate!(P, ids, α, lmax)
     return alpha_triangles(P.x, α, P.h)
 end
 
-# step 5: the new mesh, the positions of the edge and bubble nodes that existed kept (isoparametric elements), and for
-# each new element the old one with the same vertices (0 if none)
+# step 5: the new mesh, the positions of the edge and bubble nodes that existed kept (isoparametric elements), for
+# each new element the old one with the same vertices (0 if none), and for each new node the old node it is (0 if none:
+# a vertex is `ids`', an edge or bubble node one kept here)
 function new_mesh(old::TriMesh, xk, tri, ids, ix)
     mesh   = TriMesh(xk, tri; element=old.element)
     curved = !is_straight(old.element)                    # a straight element's nodes stay on its edges
     NN     = nodes_per_element(old.element)
     same   = zeros(Int, size(tri, 2))
+    from   = zeros(Int, length(mesh.x))
     for e ∈ eachindex(same)
         a, b, c = ids[mesh.e2n[1, e]], ids[mesh.e2n[2, e]], ids[mesh.e2n[3, e]]
         for (k, (i, j)) ∈ enumerate(((a, b), (b, c), (c, a)))
-            NN ≥ 6 && curved && i > 0 && j > 0 && haskey(ix.edge, minmax(i, j)) && (mesh.x[mesh.e2n[3 + k, e]] = old.x[ix.edge[minmax(i, j)]])
+            if NN ≥ 6 && curved && i > 0 && j > 0 && haskey(ix.edge, minmax(i, j))
+                n, no = mesh.e2n[3 + k, e], ix.edge[minmax(i, j)]
+                mesh.x[n], from[n] = old.x[no], no
+            end
         end
         same[e] = a > 0 && b > 0 && c > 0 ? get(ix.byset, Tuple(sort(SVector(a, b, c))), 0) : 0
-        curved && NN == 7 && same[e] > 0 && (mesh.x[mesh.e2n[7, e]] = old.x[old.e2n[7, same[e]]])
+        if curved && NN == 7 && same[e] > 0
+            n, no = mesh.e2n[7, e], old.e2n[7, same[e]]
+            mesh.x[n], from[n] = old.x[no], no
+        end
     end
-    return mesh, same
+    return mesh, same, from
 end
 
 # the old element around the new element `e`'s vertices (`around` the old ones) that the point `x` lies most inside
@@ -287,17 +294,37 @@ end
 # nodal counterpart of the UEM's step (c) (Zhang et al. 2017, §5: "similar steps apply for mapping variables at mesh
 # nodes"); a rigid motion (a linear field) is carried exactly
 function remesh_velocity(B, old::TriMesh{T2}, mesh::TriMesh{T2}, ids, around) where {T2}
-    v   = zeros(SVector{2,T2}, length(mesh.x))
+    v = zeros(SVector{2,T2}, length(mesh.x))
     any(!iszero, B.v) || return v
-    ref = ReferenceElement(shape_element(old.element, T2))
-    NN  = nodes_per_element(old.element)
     for k ∈ 1:mesh.nv                                     # particles keep theirs
         ids[k] > 0 && (v[k] = B.v[ids[k]])
     end
-    owner = zeros(Int, length(mesh.x))                    # the first new element listing a node interpolates it
+    return interpolate_nodes!(v, B.v, old, mesh, ids, around, n -> n ≤ mesh.nv && ids[n] > 0)
+end
+
+# each new node's total displacement: a particle's (`P.u`, an added one its edge's ends' mean), an edge or bubble node
+# kept from the old mesh (`from`, its position kept by `new_mesh`) its own, any other node the old field interpolated at
+# its position (as `remesh_velocity`), so that `x − u` stays its initial position (a rigid motion carried exactly).
+# Until 2026-11-16 the edge and bubble nodes got zero: their `x − u` was then their current position (`initial_zones`)
+function remesh_displacement(B, old::TriMesh{T2}, mesh::TriMesh{T2}, ids, around, uv, from) where {T2}
+    u = zeros(SVector{2,T2}, length(mesh.x))
+    u[1:mesh.nv] .= uv
+    for n ∈ mesh.nv+1:length(mesh.x)
+        from[n] > 0 && (u[n] = B.u[from[n]])
+    end
+    return interpolate_nodes!(u, B.u, old, mesh, ids, around, n -> n ≤ mesh.nv || from[n] > 0)
+end
+
+# the new nodes not `given(n)` take the old nodal field `f` at their position, interpolated in the old element
+# containing it (its shape functions, at the reference coordinates of the straight triangle: exact for a straight
+# element; for a curved one, the curvature neglected), found from the first new element listing the node
+function interpolate_nodes!(v, f, old::TriMesh{T2}, mesh::TriMesh{T2}, ids, around, given) where {T2}
+    ref   = ReferenceElement(shape_element(old.element, T2))
+    NN    = nodes_per_element(old.element)
+    owner = zeros(Int, length(mesh.x))
     for e ∈ axes(mesh.e2n, 2), a ∈ 1:size(mesh.e2n, 1)
         n = mesh.e2n[a, e]
-        (n ≤ mesh.nv && ids[n] > 0) || owner[n] > 0 || (owner[n] = e)
+        given(n) || owner[n] > 0 || (owner[n] = e)
     end
     Threads.@threads for n ∈ eachindex(owner)
         e = owner[n]
@@ -307,7 +334,7 @@ function remesh_velocity(B, old::TriMesh{T2}, mesh::TriMesh{T2}, ids, around) wh
         p, q, r = old.x[old.e2n[1, eo]], old.x[old.e2n[2, eo]], old.x[old.e2n[3, eo]]
         ξη   = SMatrix{2,2,T2}(hcat(q - p, r - p)) \ (x - p)
         N    = eval_shape_function(ref, (ξη[1], ξη[2]))
-        v[n] = sum(N[b] * B.v[old.e2n[b, eo]] for b ∈ 1:NN)
+        v[n] = sum(N[b] * f[old.e2n[b, eo]] for b ∈ 1:NN)
     end
     return v
 end

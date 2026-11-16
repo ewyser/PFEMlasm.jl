@@ -19,8 +19,9 @@ made. `Time()` is no initial state and no history yet (`extend!` adds to it once
 # Throws
 - `ArgumentError`: a value by zone naming no zone of the space, or not one per zone; a condition on a group the space
   does not have; a held or loaded side the domain does not have (its size infinite there); an initial temperature or
-  pore pressure without the thermal or hydraulic physics; a ramp on a period after the first; a period's physics
-  with another mechanics; a period evolving a field its physics has no part for.
+  pore pressure without the thermal or hydraulic physics; a coupling without the field parts it couples
+  (`ThermoMechanics` without `Thermal`, `ThermoHydraulic` without both `Thermal` and `Hydraulic`); a ramp on a period
+  after the first; a period's physics with another mechanics; a period evolving a field its physics has no part for.
 
 # Examples
 ```julia
@@ -101,7 +102,9 @@ function check_continuum(space::Space, P::Physics)
         byzone(th.n, "Thermal n"); byzone(th.Cs, "Thermal Cs"); byzone(th.κs, "Thermal κs")
         append!(groups, th.groups)
     end
-    if (tm = P.thermomechanics) !== nothing
+    if (tm = P.thermomechanics) !== nothing                  # a coupling needs the parts it couples, else nothing reads
+        P.thermal === nothing &&                             # it (accepted and ignored until 2026-11-16); the mechanics
+            throw(ArgumentError("Continuum: a ThermoMechanics coupling, but the physics has no thermal part"))   # may be a body's own
         byzone(tm.β, "ThermoMechanics β"); byzone(tm.dc, "ThermoMechanics dc")
         byzone(tm.dφ, "ThermoMechanics dφ"); byzone(tm.ηc, "ThermoMechanics ηc")
     end
@@ -110,6 +113,8 @@ function check_continuum(space::Space, P::Physics)
         append!(groups, hy.groups)
         append!(sides, hy.sides)
     end
+    P.thermohydraulic === nothing || (P.thermal !== nothing && P.hydraulic !== nothing) ||
+        throw(ArgumentError("Continuum: a ThermoHydraulic coupling needs both the thermal and the hydraulic part"))
     for g ∈ groups
         space_group(space, g.group)
     end

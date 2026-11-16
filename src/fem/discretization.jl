@@ -13,7 +13,7 @@ How a period with a duration is discretized in time: its first step `Δt` [s], t
 - `θ₁ ::Union{Float64,Nothing}`, `θ₂ ::Union{Float64,Nothing}`: the θ-scheme's parameters, or `nothing`.
 
 # Throws
-- `ArgumentError`: a step that is not positive, or not within its bounds.
+- `ArgumentError`: a step that is not positive, or not within its bounds; a θ not in (0, 1].
 """
 struct TimeSteps
     Δt     ::Float64
@@ -28,6 +28,9 @@ function TimeSteps(Δt::Real; Δt_min=nothing, Δt_max=nothing, θ₁=nothing, �
     lo  = Float64(something(Δt_min, h / 1024))
     hi  = Float64(something(Δt_max, h))
     0 < lo ≤ h ≤ hi || throw(ArgumentError("TimeSteps: the step $h s is not within its bounds [$lo, $hi] s"))
+    for (name, θ) ∈ (("θ₁", θ₁), ("θ₂", θ₂))                # the θ-scheme's (Zhang et al. 2013, Eqs 6–9): 1 backward Euler
+        θ === nothing || 0 < θ ≤ 1 || throw(ArgumentError("TimeSteps: $name = $θ, not in (0, 1]"))
+    end
     f(x) = x === nothing ? nothing : Float64(x)
     return TimeSteps(h, lo, hi, f(θ₁), f(θ₂))
 end
@@ -127,8 +130,9 @@ makes.
 `S` is the discretization in space's type.
 
 # Throws
-- `ArgumentError`: both or neither of `elements` and `h`; not one entry of `steps` per period, or one of the wrong
-  kind; `mixed` without a P2+ element.
+- `ArgumentError`: both or neither of `elements` and `h`; meshing a domain not bounded, or without a zone; `h` not
+  positive; `min_angle` not in (0°, 60°); a given mesh's `spacing` not one per particle; not one entry of `steps` per
+  period, or one of the wrong kind; `mixed` without a P2+ element.
 
 # Examples
 ```julia
@@ -148,6 +152,11 @@ function Discretization(C::Continuum; element=T7Element(), elements=nothing, h=n
     space = C.space
     (elements === nothing) == (h === nothing) &&
         throw(ArgumentError("Discretization: the elements per zone, or one element size h (one of the two)"))
+    all(isfinite, space.L) ||                                # what meshing needs, refused here rather than when meshed
+        throw(ArgumentError("Discretization: meshing needs a bounded domain, L = $(space.L) (Space(; L))"))
+    isempty(space.zones) && throw(ArgumentError("Discretization: meshing needs a zone (Space(; zones))"))
+    h === nothing || h > 0 || throw(ArgumentError("Discretization: an element size h = $h"))
+    0 < min_angle < 60 || throw(ArgumentError("Discretization: a smallest angle of $(min_angle)°"))
     N = if h === nothing
         max.(1.0, zone_values(elements, space.zones, "Discretization elements"))
     else
@@ -160,6 +169,8 @@ end
 function Discretization(C::Continuum, mesh::TriMesh; spacing=nothing, mixed::Bool=false, steps=nothing)
     check_mixed(mesh.element, mixed)
     sp = spacing === nothing ? nothing : Float64.(collect(spacing))
+    sp === nothing || length(sp) == mesh.nv ||
+        throw(ArgumentError("Discretization: $(length(sp)) spacings for the mesh's $(mesh.nv) particles"))
     return Discretization(C, GivenMesh(mesh, sp), mixed, time_steps(C.time, steps))
 end
 

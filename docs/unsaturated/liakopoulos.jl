@@ -24,12 +24,12 @@ tprof = [300.0, 600.0, 1200.0, 1800.0, 3600.0, 7200.0]          # 5, 10, 20, 30,
 
 # ---- PFEMlasm
 mesh = TriMesh(rectangle_triangles((0.1, H), (2, nz))...; element=T7Element())
-mech = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=ρ0, law=HenckySolid(),
-                 sides=Dict("left" => "roller", "right" => "roller", "bottom" => "fixed"))
+mech = Mechanics(; sides=Dict("left" => Roller(), "right" => Roller(), "bottom" => Fixed()))
 space = Space(; L=[0.1, Inf], groups=[Group("all", Block([-1e3, -1e3], [1e3, 1e3]); boundary=false), Group("base", Block([-1e3, 0.0], [1e3, 0.0]))])
 function column(drained)                                     # the porosity from the volume change; drained: a group's name
-    return Physics(; G=g, mechanics=mech, hydraulic=Hydraulic(; n=n0, deforming=true, k, Kw, ρw, retention=ret,
-                                                              groups=[GroupCondition(drained, "drained")]))
+    return Physics(; G=g, skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n=n0, deforming=true,
+                                            k, retention=ret),            # its density (1 − n0)ρs + n0ρw: ρ0, saturated
+                   water=Water(; Kw, ρw), mechanics=mech, hydraulic=Hydraulic(; groups=[GroupCondition(drained, Drained())]))
 end
 # the initial state: gravity on the saturated column over 1 s (one step), every vertex drained (pw = 0: the steady
 # downward flow)

@@ -15,14 +15,13 @@ series(ζ, T) = sum(2q / m * sin(m * ζ / H) * exp(-m^2 * T) for m ∈ Ms)
 degree(T) = 1 - sum(2 / m^2 * exp(-m^2 * T) for m ∈ Ms)
 mesh = TriMesh(rectangle_triangles((1.0, H), (1, nz))...; element=T7Element())
 top  = Block([-1e3, H], [1e3, H])
-mech = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=2000.0,
-                 sides=Dict("left" => Roller(), "right" => Roller(), "bottom" => Roller()),
+mech = Mechanics(; sides=Dict("left" => Roller(), "right" => Roller(), "bottom" => Roller()),
                  groups=[GroupCondition("load", Traction(; tz=-q))])         # q on the top edge, consistent nodal forces
 space = Space(; L=[1.0, Inf], groups=[Group("load", top), Group("drain", top)])
 schedule = ((1.0e-4, 1.0e-4), (0.02, 5.0e-4), (0.2, 2.0e-3), (1.0, 1.0e-2))   # (end, step) in T: the step grows
 starts   = [0.0; [Tend for (Tend, _) ∈ schedule[1:end-1]]]
 history = Time(; periods=[Period(; duration=(Tend - T0) * H^2 / cv) for ((Tend, _), T0) ∈ zip(schedule, starts)])
-C = Continuum(space, history, Physics(; G=0.0, mechanics=mech, hydraulic=Hydraulic(; n, k, Kw, groups=[GroupCondition("drain", Drained())])))
+C = Continuum(space, history, Physics(; G=0.0, skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs=2000.0, n, k), water=Water(; Kw), mechanics=mech, hydraulic=Hydraulic(; groups=[GroupCondition("drain", Drained())])))
 B = Body(Discretization(C, mesh; steps=[TimeSteps(dT * H^2 / cv) for (_, dT) ∈ schedule]))
 # the pore pressure is the body's, B.pw (zero at first)
 z  = getindex.(B.mesh.x[1:B.mesh.nv], 2)

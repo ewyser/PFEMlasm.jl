@@ -17,16 +17,15 @@ n0, ρs, ρw, H = 0.3, 2650.0, 1000.0, 1.0
 K, G = get_elastic_moduli(E, 0.0)
 cv   = k / (ρw * 9.81) * E                                    # ν = 0: the oedometric modulus is E
 mesh = TriMesh(rectangle_triangles((0.1, H), (2, 20))...; element=T7Element())
-mech = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=(1 - n0) * ρs + n0 * ρw,
-                 law=lawn == "hypo" ? HypoelasticSolid() : HenckySolid(),
-                 sides=Dict("left" => Roller(), "right" => Roller(), "bottom" => Fixed()),
+mech = Mechanics(; sides=Dict("left" => Roller(), "right" => Roller(), "bottom" => Fixed()),
                  groups=[GroupCondition("load", Traction(; tz=-q))])   # q on the top, consistent forces
-hyd  = Hydraulic(; n=n0, deforming=true, k, kJ=kλ2 ? 2 : 0, Kw=2.2e9, ρw,   # the porosity from the volume change;
-                 groups=[GroupCondition("drain", Drained())])     # drained: the initial top
+hyd  = Hydraulic(; groups=[GroupCondition("drain", Drained())])     # drained: the initial top
 space = Space(; L=[0.1, Inf], groups=[Group("load", Block([-1e3, H], [1e3, H])), Group("drain", Block([-1e3, H], [1e3, H]))])
 Δt   = ΔTv * H^2 / cv
 C    = Continuum(space, Time(; initial=Initial(; pw=q), periods=[Period(; duration=Tend * H^2 / cv)]),   # the load on the water
-                 Physics(; G=0.0, mechanics=mech, hydraulic=hyd))
+                 Physics(; G=0.0, skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n=n0, deforming=true, k, kJ=kλ2 ? 2 : 0,   # the porosity from the volume change
+                                                     law=lawn == "hypo" ? HypoelasticSolid() : HenckySolid()),
+                           water=Water(; Kw=2.2e9, ρw), mechanics=mech, hydraulic=hyd))
 B    = Body(Discretization(C, mesh; steps=[TimeSteps(Δt)]))
 X    = copy(B.mesh.x[1:B.mesh.nv])
 col  = sort(filter(i -> X[i][1] < 1e-9, 1:B.mesh.nv), by=i -> X[i][2])

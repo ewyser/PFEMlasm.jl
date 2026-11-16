@@ -12,12 +12,11 @@ mode = get(ARGS, 1, "dynamic")
 E, ν, n0, ρs, ρw, k, q, L = 1.0e7, 0.3, 0.3, 2700.0, 1000.0, 1.0e-4, 2.0e4, 10.0
 K, G = get_elastic_moduli(E, ν)
 mesh = TriMesh(rectangle_triangles((L, L), (20, 20))...; element=T7Element())
-mech = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=(1 - n0) * ρs + n0 * ρw,
-                 sides=Dict("left" => Roller(), "right" => Roller(), "bottom" => Roller()),
+mech = Mechanics(; sides=Dict("left" => Roller(), "right" => Roller(), "bottom" => Roller()),
                  groups=[GroupCondition("strip", Traction(; tz=-q))])   # the strip, x ≤ 3 m, consistent forces
-hyd  = Hydraulic(; n=n0, deforming=true, k, Kw=2.2e9, ρw, groups=[GroupCondition("top", Drained())])
+hyd  = Hydraulic(; groups=[GroupCondition("top", Drained())])
 space = Space(; L=[L, Inf], groups=[Group("strip", Block([-1e3, L], [3.0, L])), Group("top", Block([-1e3, L], [1e3, L]))])
-C    = Continuum(space, Time(; periods=[Period(; duration=0.1, inertia=mode == "dynamic")]), Physics(; G=0.0, mechanics=mech, hydraulic=hyd))
+C    = Continuum(space, Time(; periods=[Period(; duration=0.1, inertia=mode == "dynamic")]), Physics(; G=0.0, skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n=n0, deforming=true, k), water=Water(; Kw=2.2e9, ρw), mechanics=mech, hydraulic=hyd))
 B    = Body(Discretization(C, mesh; steps=[TimeSteps(Δt)]))
 X    = copy(B.mesh.x)
 t = @elapsed its = only(solve!(Problem(B))).iterations

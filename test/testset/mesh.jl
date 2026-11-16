@@ -162,7 +162,7 @@
     end
     @testset "a discretization of a continuum, as data: Body(D) as a case builds it" begin
         sp  = Space(; L=[4.0, 2.0], zones=[Zone("soil", Block([0, 0], [4, 2])), Zone("core", Block([1, 0.5], [2, 1.5]))])
-        Pm  = Physics(; mechanics=Mechanics(; model=vm, ρ=Dict("soil" => 1800.0, "core" => 2400.0)))
+        Pm  = Physics(; skeleton=Skeleton(; model=vm, ρs=Dict("soil" => 1800.0, "core" => 2400.0)), mechanics=Mechanics())
         C   = Continuum(sp, Time(), Pm)
         @test_throws ArgumentError Discretization(C)                              # neither elements nor h
         @test_throws ArgumentError Discretization(C; elements=10, h=0.5)          # both
@@ -180,9 +180,9 @@
         @test_throws ArgumentError Period(; ramp=0.1)                             # a ramp in an equilibrium
         @test_throws ArgumentError Period(; duration=0.0)
         sp  = Space(; L=[4.0, 2.0], zones=[Zone("soil", Block([0, 0], [4, 2])), Zone("core", Block([1, 0.5], [2, 1.5]))])
-        Pm  = Physics(; mechanics=Mechanics(; model=vm, ρ=2000.0))
+        Pm  = Physics(; skeleton=Skeleton(; model=vm, ρs=2000.0), mechanics=Mechanics())
         @test_throws ArgumentError Continuum(sp, Time(; initial=Initial(; T=263.15)), Pm)     # no thermal part
-        Ph  = Physics(; mechanics=Mechanics(; model=vm, ρ=2000.0), hydraulic=Hydraulic(; n=0.3, k=1e-8))
+        Ph  = Physics(; skeleton=Skeleton(; model=vm, ρs=2000.0, n=0.3, k=1e-8), mechanics=Mechanics(), hydraulic=Hydraulic())
         @test_throws ArgumentError Continuum(sp, Time(; initial=Initial(; pw=Dict("rock" => 1.0))), Ph)   # no such zone
         @test_throws ArgumentError Continuum(sp, Time(; periods=[Period(; duration=1.0, physics=Physics())]), Ph)  # mechanics removed
         C   = Continuum(sp, Time(; initial=Initial(; pw=Dict("soil" => 10.0, "core" => 30.0))), Ph)
@@ -196,7 +196,7 @@
     end
     @testset "a discretization in time: one entry of steps per period, of its kind; on a given mesh" begin
         sp = Space(; L=[4.0, 2.0], zones=[Zone("soil", Block([0, 0], [4, 2]))])
-        Pm = Physics(; mechanics=Mechanics(; model=vm, ρ=2000.0))
+        Pm = Physics(; skeleton=Skeleton(; model=vm, ρs=2000.0), mechanics=Mechanics())
         C  = Continuum(sp, Time(; periods=[Period(), Period(; duration=1.0)]), Pm)
         @test_throws ArgumentError Discretization(C; h=0.5)                                       # the period in time has no steps
         @test_throws ArgumentError Discretization(C; h=0.5, steps=[TimeSteps(0.1)])               # one entry for two periods

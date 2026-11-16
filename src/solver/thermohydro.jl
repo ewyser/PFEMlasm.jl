@@ -151,7 +151,7 @@ choice: in frozen soil the conductivity is 10⁶ times smaller, so the water's J
 ice's volume change (Eq 7's ζ term) moves its balance by orders of magnitude more per kelvin; each temperature update
 then threw the pressure by megapascals. Yu et al. stagger too (the temperature, then the pressure). `th`'s held
 temperatures and convective edges, `d`'s held pore pressures (`held`, at `value`) at every step; `Ω` the ice's
-impedance (`ice_conductivity`, the physics' `ThermoHydraulic`); `g` the body force [m/s²] (the physics' gravity; none
+impedance (`ice_conductivity`, the skeleton's `impedance`); `g` the body force [m/s²] (the physics' gravity; none
 on a horizontal plane, as the Interfrost benchmarks). Scales: the energy's as `heat_step!` (`heat_scale`), the
 water's its start residual at least its unassembled flux (`th_flow_scale`). Returns the DR iterations (summed over its
 passes) and whether both balances hold within `outer_max` passes (a step that does not is refused, `run!`). A period evolving the temperature and the pore pressure takes these (`run!`, `unknowns = (:T, :pw)`, its
@@ -193,7 +193,7 @@ the physics evaluated once, the hydraulic part again at each step when its held 
 - `body ::BD`, `run ::R`: the body and its period run (a `PeriodRun`).
 - `th ::TH`, `d ::D`: the thermal and hydraulic parts evaluated on the body (`d` replaced when it varies).
 - `geo ::G`: the rigid mesh's geometry.
-- `Ω ::T2`: the ice's impedance (`ThermoHydraulic`, 0 without).
+- `Ω ::T2`: the ice's impedance (the skeleton's `impedance`, 0: none).
 - `src`, `work`: `th_residual!`'s buffers.
 - `tol`, `ncheck`, `outer_max`: the DR tolerance, the refresh interval, the passes' cap.
 
@@ -215,7 +215,7 @@ end
 function time_step(::Val{:thermo_flow}, B::Body{T2}, r::PeriodRun, o) where {T2}
     P   = B.physics
     geo = FiniteElements(B.mesh)
-    Ω   = T2(something(P.thermohydraulic, ThermoHydraulic()).impedance)
+    Ω   = T2(P.skeleton.impedance)
     return ThermoFlowStep(B, r, thermal_points(B), hydraulic_points(B), geo, Ω, similar(geo.dΩ), Vector{SVector{3,T2}}(undef, size(B.mesh.e2n, 2)), T2(o.tol), Int(o.ncheck),
                           Int(o.outer_max))
 end

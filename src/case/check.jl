@@ -48,6 +48,18 @@ function check_case(case::Case)
     for (was, now) ∈ (("hydro", "hydraulic"), ("mechanics", "mechanical"))
         haskey(case.settings.options, was) && push!(errors, "options.$was is now options.$now")
     end
+    for (sec, key, now) ∈ (("thermal", "rho_l", "water.rho"), ("thermal", "cl", "water.c"),          # the material
+                           ("thermal", "kappa_l", "water.kappa"), ("thermal", "rho_c", "ice.rho"),       # given once:
+                           ("thermal", "cc", "ice.c"), ("thermal", "kappa_c", "ice.kappa"),             # the skeleton,
+                           ("thermal", "Lf", "ice.Lf"), ("hydraulic", "rho_w", "water.rho"),             # the water, the
+                           ("hydraulic", "Kw", "water.Kw"), ("pores", "rho_w", "water.rho"),             # ice (2026-11-16)
+                           ("pores", "Kw", "water.Kw"))
+        haskey(get(case.settings.options, sec, Dict()), key) && push!(errors, "$sec.$key is now $now")
+    end
+    for (name, vals) ∈ [("defaults", case.settings.defaults); [("zone $z", v) for (z, v) ∈ case.settings.zones]]
+        haskey(vals, "rho0") && push!(errors, "$name: rho0 is now rho_s, the grains' density (the body's is " *
+                                              "(1 − n0) rho_s + n0 ρw; a dry body: n0 = 0, rho_s its density)")
+    end
     haskey(case.settings.run, "analysis") &&
         push!(errors, "run.analysis is no longer read: the run is its periods, [[settings.sequence]] (analysis = static, quasi-static or dynamic)")
     periods = try case_periods(case) catch err

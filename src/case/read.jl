@@ -170,16 +170,16 @@ end
 """
     case_continuum(case) -> Continuum
 
-The case's continuum: its space (`case_space`) and its physics as a description (`Physics`, plain data) by zone: the
-mechanics (`Mechanics`: each zone's model from `E`, `nu`, `c0`, `phi`, `psi`, `sigma_t` and `material.model`, its
-density `rho0`, the mixture's `(1 − n0) rho0 + n0 rho_w` when saturated, the elastic law `material.law`, the sides
-(`case_sides`) and the mechanical group conditions); with `thermal.status` the temperature's (`Thermal`: each zone's `n0`, the
-porosity following the volume change, `rho_s`·`cs`, `kappa_s`; the freezing curve `thermal.sfcc`; the water's and
-ice's constants `thermal.*`; the `temperature` and `convection` groups) and its coupling (`ThermoMechanics`: `beta_s`,
-`dc_max`, `dphi_max`, `eta_c`, `thermal.chi`); with `hydraulic.status` the pore water's (`Hydraulic`: each zone's
-`n0`, following the volume change, and `kw`; `hydraulic.Kw`, `hydraulic.rho_w`; the drained sides
-`hydraulic.drained`, the `drained`, `pressure`, `hydrostatic` and `seepage` groups); each group's condition by its
-kind (`group_condition`), given to the part its type belongs to. Its time: the initial temperature, each
+The case's continuum: its space (`case_space`) and its physics as a description (`Physics`, plain data): the
+material, the skeleton by zone (`Skeleton`: the grains' density `rho_s`, the porosity `n0` following the volume
+change, `cs`, `kappa_s`, `beta_s`, the model from `E`, `nu`, `c0`, `phi`, `psi`, `sigma_t` and `material.model`, the
+elastic law `material.law`, `kw`, the freezing curve `thermal.sfcc`, the ice cementation `dc_max`, `dphi_max`,
+`eta_c`, `hydraulic.impedance`, `thermal.chi`) and the water and ice (`Water`, `Ice`: `water.*`, `ice.*`), every
+value read whatever the physics (a material describes itself); and the fields with their conditions: with
+`mechanical.status` the displacement's (`Mechanics`: the sides, `case_sides`, and the mechanical groups), with
+`thermal.status` the temperature's (`Thermal`: the `temperature` and `convection` groups), with `hydraulic.status`
+the pore pressure's (`Hydraulic`: the drained sides `hydraulic.drained`, the `drained`, `pressure`, `hydrostatic` and
+`seepage` groups); each group's condition by its kind (`group_condition`), given to the part its type belongs to. Its time: the initial temperature, each
 zone's `T0`, with the thermal physics, and its periods (`case_periods`, `case_period`). Sides, groups and zones are found at each point's initial
 position, `x − u` (the material's, as the case describes it): at the current one, a column that settled 1 cm had no
 vertex left on its drained top, which then stopped draining after the first step.
@@ -201,33 +201,19 @@ function case_continuum(case::Case)
         kind == "DP" && return DruckerPrager{Float64,2}(G, K, 0.0, c, c, φ)
         return CappedDruckerPrager{Float64,2}(G, K, 0.0, c, c, φ, zone_value(case, k, "psi"), -zone_value(case, k, "sigma_t"))
     end
-    ρw    = Float64(case_option(case, "hydraulic.rho_w"))
-    function density(k)                                     # saturated: rho0 is the grains', the body's the mixture's
-        on("hydraulic.status") || return zone_value(case, k, "rho0")
-        n0 = zone_value(case, k, "n0")
-        return (1 - n0) * zone_value(case, k, "rho0") + n0 * ρw
-    end
+    opt(k) = Float64(case_option(case, k))
+    skeleton = Skeleton(; ρs=byzone("rho_s"), n=byzone("n0"), deforming=true, cs=byzone("cs"), κs=byzone("kappa_s"),
+                        β=byzone("beta_s"), model=[model(k) for k ∈ eachindex(zones)], law, k=byzone("kw"),
+                        freezing=case_sfcc(case), dc=byzone("dc_max"), dφ=byzone("dphi_max"), ηc=byzone("eta_c"),
+                        impedance=opt("hydraulic.impedance"), χ=opt("thermal.chi"))
+    water = Water(; ρw=opt("water.rho"), Kw=opt("water.Kw"), cw=opt("water.c"), κw=opt("water.kappa"))
+    ice   = Ice(; ρc=opt("ice.rho"), cc=opt("ice.c"), κc=opt("ice.kappa"), Lf=opt("ice.Lf"))
     mechanics = on("mechanical.status") ?                     # off: a rigid body, no mechanics (what evolves follows)
-        Mechanics(; model=[model(k) for k ∈ eachindex(zones)], ρ=[density(k) for k ∈ eachindex(zones)], law,
-                  sides=case_sides(case), groups=groups(MechanicalCondition)) : nothing
-    thermal, tm = nothing, nothing
-    if on("thermal.status")
-        opt(k) = Float64(case_option(case, "thermal.$k"))
-        thermal = Thermal(; n=byzone("n0"), deforming=true, Cs=byzone("rho_s") .* byzone("cs"), κs=byzone("kappa_s"),
-                          ρl=opt("rho_l"), cl=opt("cl"), κl=opt("kappa_l"), ρc=opt("rho_c"), cc=opt("cc"), κc=opt("kappa_c"),
-                          Lf=opt("Lf"), sfcc=case_sfcc(case), groups=groups(ThermalCondition))
-        mechanics === nothing ||
-            (tm = ThermoMechanics(; β=byzone("beta_s"), dc=byzone("dc_max"), dφ=byzone("dphi_max"), ηc=byzone("eta_c"), χ=opt("chi")))
-    end
-    hydraulic = nothing
-    if on("hydraulic.status")
-        hydraulic = Hydraulic(; n=byzone("n0"), deforming=true, k=byzone("kw"), Kw=Float64(case_option(case, "hydraulic.Kw")),
-                              ρw, sides=String.(case_option(case, "hydraulic.drained")), groups=groups(HydraulicCondition))
-    end
-    th = thermal !== nothing && hydraulic !== nothing ?
-         ThermoHydraulic(; impedance=Float64(case_option(case, "hydraulic.impedance"))) : nothing
-    physics = Physics(; G=Float64(case_option(case, "G")), mechanics, thermal, hydraulic, thermomechanics=tm,
-                      thermohydraulic=th)
+        Mechanics(; sides=case_sides(case), groups=groups(MechanicalCondition)) : nothing
+    thermal   = on("thermal.status") ? Thermal(; groups=groups(ThermalCondition)) : nothing
+    hydraulic = on("hydraulic.status") ?
+        Hydraulic(; sides=String.(case_option(case, "hydraulic.drained")), groups=groups(HydraulicCondition)) : nothing
+    physics = Physics(; G=Float64(case_option(case, "G")), skeleton, water, ice, mechanics, thermal, hydraulic)
     initial = thermal === nothing ? Initial() : Initial(; T=byzone("T0"))
     periods = [case_period(case, p) for p ∈ case_periods(case)]
     return Continuum(case_space(case), Time(; initial, periods), physics)
@@ -250,6 +236,6 @@ function case_sfcc(case::Case)
     kind = case_option(case, "thermal.sfcc")
     opt(k) = Float64(case_option(case, "thermal.$k"))
     kind == "exponential" && return ExponentialSFCC(; Sres=opt("Sres"), Tf=opt("Tf"), M=opt("M"))
-    kind == "vanGenuchten" && return VanGenuchtenSFCC(; λ=opt("lambda"), P0=opt("P0"), ρc=opt("rho_c"), Lf=opt("Lf"))
+    kind == "vanGenuchten" && return VanGenuchtenSFCC(; λ=opt("lambda"), P0=opt("P0"))
     return NoFreezing()
 end

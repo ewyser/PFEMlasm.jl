@@ -24,7 +24,6 @@ tz = -10000.0
 load = "traction"
 
 [settings.options.hydraulic]
-Kw = 2.2e9
 drained = ["top"]
 status = "on"
 
@@ -38,6 +37,9 @@ sizing = "elements"
 
 [settings.options.plot]
 every = 491.0
+
+[settings.options.water]
+Kw = 2.2e9
 
 [settings.run]
 G = 0.0
@@ -62,7 +64,7 @@ kw = 1.0e-5
 "mesh.elements" = 80.0
 n0 = 0.3
 nu = 0.0
-rho0 = 2650.0
+rho_s = 2650.0
 
 [[zone]]
 hi = [1.0, 10.0]

@@ -31,11 +31,10 @@ println("Mandel: max |series − Talbot| = $(round(tal, sigdigits=3)) p0")
 
 mesh  = TriMesh(rectangle_triangles((a, h), (nx, nz))...; element=T7Element())
 plate = Block([-1e3, h], [1e3, h])
-mech  = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=2000.0,
-                  sides=Dict("left" => Roller(), "bottom" => Roller()),
+mech  = Mechanics(; sides=Dict("left" => Roller(), "bottom" => Roller()),
                   groups=[GroupCondition("plate", Displacement(; uz=h * εu)), GroupCondition("axis", Displacement(; ux=0.0))])
 space = Space(; L=[a, h], groups=[Group("plate", plate), Group("axis", Spot([0.0, h]))])
-hydro = Hydraulic(; n, k, Kw=Inf, sides=["right"])
+hydro = Hydraulic(; sides=["right"])
 # the history: undrained, then 50 steps a decade; each period's load the plate's settlement over its own time
 schedule = ((1.0e-6, 1.0e-6), (1.0e-2, 2.0e-4), (0.1, 2.0e-3), (1.0, 2.0e-2))   # (end, step) in c t/a²
 starts   = [0.0; [Tend for (Tend, _) ∈ schedule[1:end-1]]]
@@ -46,7 +45,7 @@ for ((Tend, dT), T0) ∈ zip(schedule, starts)
     load = LoadHistory(ts, [T0 == 0 && s == 0 ? 0.0 : εz(T0 * ta + s) / εu for s ∈ ts])   # the plate's settlement
     push!(periods, Period(; duration=span, load))
 end
-C     = Continuum(space, Time(; periods), Physics(; G=0.0, mechanics=mech, hydraulic=hydro))
+C     = Continuum(space, Time(; periods), Physics(; G=0.0, skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs=2000.0, n, k), water=Water(; Kw=Inf), mechanics=mech, hydraulic=hydro))
 B     = Body(Discretization(C, mesh; steps=[TimeSteps(dT * ta) for (_, dT) ∈ schedule]))
 x     = getindex.(B.mesh.x[1:B.mesh.nv], 1)
 z0    = getindex.(B.mesh.x[1:B.mesh.nv], 2)

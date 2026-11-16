@@ -13,14 +13,14 @@
         series(ζ, T) = sum(2p0 / M * sin(M * ζ / H) * exp(-M^2 * T) for M ∈ (π * (2j + 1) / 2 for j ∈ 0:400))
         m  = TriMesh(rectangle_triangles((1.0, H), (1, 20))...; element=T6Element())
         top = target("top", at_z(H), Drained())
-        Bw = mesh_body(m, continuum(Physics(; G=0.0, hydraulic=Hydraulic(; n, k, Kw, groups=[top.condition])); groups=[top]))   # rigid
+        Bw = mesh_body(m, continuum(Physics(; G=0.0, skeleton=Skeleton(; n, k), water=Water(; Kw), hydraulic=Hydraulic(; groups=[top.condition])); groups=[top]))   # rigid
         Bw.pw .= p0
         solve_period!(Bw, (:pw,), "quasi-static"; duration=0.2H^2 / c, Δt=0.002H^2 / c)
         pw = Bw.pw
         z  = getindex.(m.x[1:m.nv], 2)
         @test maximum(abs.(pw .- series.(H .- z, 0.2))) < 2.0e-3 * p0       # measured 7.5e-4 (Δt's: first order)
         pd = copy(pw)
-        Bw = mesh_body(m, continuum(Physics(; G=9.81, hydraulic=Hydraulic(; n, k, Kw=Inf, groups=[top.condition])); groups=[top]))   # gravity, incompressible:
+        Bw = mesh_body(m, continuum(Physics(; G=9.81, skeleton=Skeleton(; n, k), water=Water(; Kw=Inf), hydraulic=Hydraulic(; groups=[top.condition])); groups=[top]))   # gravity, incompressible:
         solve_period!(Bw, (:pw,), "quasi-static"; duration=1.0, Δt=1.0)                       # hydrostatic
         pw = Bw.pw
         @test maximum(abs.(pw .- 1000 * 9.81 .* (H .- z))) < 1.0e-6 * 1000 * 9.81 * H
@@ -43,7 +43,7 @@
     @testset "free water and a seepage face, as groups: a head held below its surface, zero where saturated" begin
         m  = TriMesh(rectangle_triangles((1.0, 1.0), (2, 4))...; element=T3Element())
         sp, hd = target("right", at_x(1.0), Seepage()), target("left", at_x(0.0), HydrostaticPressure(; surface=0.6))
-        Pw = continuum(Physics(; G=10.0, hydraulic=Hydraulic(; n=0.3, k=1e-5, groups=[sp.condition, hd.condition])); groups=[sp, hd])
+        Pw = continuum(Physics(; G=10.0, skeleton=Skeleton(; n=0.3, k=1e-5), hydraulic=Hydraulic(; groups=[sp.condition, hd.condition])); groups=[sp, hd])
         x  = m.x[1:m.nv]
         pw = [xi[2] < 0.5 ? 1.0 : -1.0 for xi ∈ x]                     # saturated below 0.5 m
         d  = hydraulic_points(Pw, m; pw)
@@ -55,8 +55,8 @@
         @test all(i -> d2.held[i] == (x[i][2] < 0.3), left)
         @test_throws ArgumentError hydraulic_points(Pw, m)              # a seepage face needs the pore pressure
         @test_throws ArgumentError HydrostaticPressure()                           # and free water its surface
-        @test_throws ArgumentError continuum(Physics(; hydraulic=Hydraulic(; n=0.3, k=1e-5, groups=[sp.condition])))   # no such group
-        @test_throws ArgumentError continuum(Physics(; hydraulic=Hydraulic(; n=0.3, k=1e-5, sides=["top"])))   # no top: L infinite
+        @test_throws ArgumentError continuum(Physics(; skeleton=Skeleton(; n=0.3, k=1e-5), hydraulic=Hydraulic(; groups=[sp.condition])))   # no such group
+        @test_throws ArgumentError continuum(Physics(; skeleton=Skeleton(; n=0.3, k=1e-5), hydraulic=Hydraulic(; sides=["top"])))   # no top: L infinite
     end
 
     @testset "overlapping conditions: a later group of one physics wins, over its sides; the physics independent" begin
@@ -65,20 +65,20 @@
         right = findall(xi -> xi[1] > 1 - 1e-9, x)
         pw = [xi[2] < 0.5 ? 1.0 : -1.0 for xi ∈ x]                     # saturated below 0.5 m
         sp = target("right", at_x(1.0), Seepage())                       # a seepage face on a drained side: it frees
-        Pw = continuum(Physics(; G=10.0, hydraulic=Hydraulic(; n=0.3, k=1e-5, sides=["right"], groups=[sp.condition]));
+        Pw = continuum(Physics(; G=10.0, skeleton=Skeleton(; n=0.3, k=1e-5), hydraulic=Hydraulic(; sides=["right"], groups=[sp.condition]));
                        L=[1.0, 1.0], groups=[sp])                        # the unsaturated vertices (held until 2026-11-16)
         d  = hydraulic_points(Pw, m; pw)
         @test all(i -> d.held[i] == (x[i][2] < 0.5), right)
         dr, hd = target("drain", at_x(1.0), Drained()), target("right", at_x(1.0), HydrostaticPressure(; surface=0.6))   # a head after a drain
-        Ph = continuum(Physics(; G=10.0, hydraulic=Hydraulic(; n=0.3, k=1e-5, groups=[dr.condition, hd.condition])); groups=[dr, hd])
+        Ph = continuum(Physics(; G=10.0, skeleton=Skeleton(; n=0.3, k=1e-5), hydraulic=Hydraulic(; groups=[dr.condition, hd.condition])); groups=[dr, hd])
         @test all(i -> hydraulic_points(Ph, m).held[i] == (x[i][2] < 0.6), right)   # free above its surface
         fx = target("wall", at_x(1.0), Fixed())                          # held mechanically, still drained
-        Bf = body(m, vm, 2000.0; G=10.0, L=[1.0, 1.0], groups=[fx], hydraulic=Hydraulic(; n=0.3, k=1e-5, sides=["right"]))
+        Bf = body(m, vm, 2000.0; G=10.0, L=[1.0, 1.0], groups=[fx], skeleton=(; n=0.3, k=1e-5), hydraulic=Hydraulic(; sides=["right"]))
         @test all(i -> Bf.fixed[i] == SVector(true, true) && P.hydraulic_points(Bf).held[i], right)
         top, cv = target("top", at_z(1.0), HeldTemperature(; T=280.0)), target("right", at_x(1.0), Convection(; h=10.0, Ta=270.0))
         corner  = findfirst(xi -> xi[1] > 1 - 1e-9 && xi[2] > 1 - 1e-9, x)
         for (groups, held) ∈ (([top, cv], false), ([cv, top], true))    # the corner: the later group's condition only
-            th = thermal_points(continuum(Physics(; thermal=Thermal(; Cs=2e6, κs=2.0, groups=[g.condition for g ∈ groups]));
+            th = thermal_points(continuum(Physics(; skeleton=Skeleton(; ρs=1.0, cs=2e6, κs=2.0), thermal=Thermal(; groups=[g.condition for g ∈ groups]));
                                           groups), m)
             @test th.held[corner] == held && any(e -> corner ∈ e, th.edges) == !held   # held and convective until 2026-11-16
         end
@@ -93,8 +93,8 @@
         mesh = TriMesh(rectangle_triangles((1.0, H), (1, 10))...; element=T7Element())
         model = VonMises{Float64,2}(Gt, Kt, 0.0, 1e12, 1e12)
         drain, load = target("drain", at_z(H), Drained()), target("load", at_z(H), Traction(; tz=-q))
-        hyd   = Hydraulic(; n, k, Kw=Inf, groups=[drain.condition])
-        terzaghi(mesh) = body(mesh, model, 2000.0; G=0.0, rollers(1.0)..., groups=[load, drain], hydraulic=hyd)   # q on the top edge
+        hyd   = Hydraulic(; groups=[drain.condition])
+        terzaghi(mesh) = body(mesh, model, 2000.0; G=0.0, rollers(1.0)..., groups=[load, drain], skeleton=(; n, k), water=Water(; Kw=Inf), hydraulic=hyd)   # q on the top edge
         Bt = terzaghi(mesh)
         z  = getindex.(Bt.mesh.x[1:Bt.mesh.nv], 2)
         @test_throws ArgumentError solve_period!(terzaghi(TriMesh(rectangle_triangles((1.0, H), (1, 2))...; element=T6Element())),
@@ -128,7 +128,7 @@
         Bc = body(TriMesh(rectangle_triangles((1.0, 2.0), (1, 2))...; element=T7Element()),   # consolidation's solve)
                   VonMises{Float64,2}(Gc, Kc, 0.0, 1e12, 1e12), 2000.0; G=10.0, L=[1.0, 2.0],
                   sides=Dict("left" => Roller(), "right" => Roller(), "bottom" => Roller()),
-                  hydraulic=Hydraulic(; n=0.3, k=1.0e-5, Kw=Inf, sides=["top"]))
+                  skeleton=(; n=0.3, k=1.0e-5), water=Water(; Kw=Inf), hydraulic=Hydraulic(; sides=["top"]))
         state = deepcopy((Bc.mesh.x, Bc.u, Bc.pw, Bc.τ, Bc.J))
         flip  = [SVector(0.0, -2x[2]) for x ∈ Bc.mesh.x]             # every element turned upside down
         it, ok, _ = P.relax!(Bc, SVector(0.0, -10.0); fluid=P.hydraulic_points(Bc), Δt=1.0, mixed=true, guess=flip)
@@ -144,7 +144,7 @@
                   VonMises{Float64,2}(Gm, Km, 0.0, 1e12, 1e12), 2000.0; G=0.0, L=[a, h],
                   sides=Dict("left" => Roller(), "bottom" => Roller()),
                   groups=[target("plate", at_z(h), Displacement(; uz=h * εu))],
-                  hydraulic=Hydraulic(; n=0.3, k=1.0e-5, Kw=Inf, sides=["right"]))
+                  skeleton=(; n=0.3, k=1.0e-5), water=Water(; Kw=Inf), hydraulic=Hydraulic(; sides=["right"]))
         x   = getindex.(Bm.mesh.x[1:Bm.mesh.nv], 1)
         top = findall(y -> y[2] ≈ h, Bm.mesh.x)
         dt  = 1.0                                                    # 0.01 a²/c: drained near x = a only
@@ -157,10 +157,10 @@
         E, ν, n, q = 1.0e7, 0.2, 0.35, 1.0e3                         # dump/hydro/liu_dynamic.jl, to 0.1 s
         Kl, Gl = get_elastic_moduli(E, ν)
         Bl = body(TriMesh(rectangle_triangles((2.0, 10.0), (2, 10))...; element=T7Element()),
-                  VonMises{Float64,2}(Gl, Kl, 0.0, 1e12, 1e12), (1 - n) * 2540 + n * 1000; G=0.0,
+                  VonMises{Float64,2}(Gl, Kl, 0.0, 1e12, 1e12), 2540.0; G=0.0,   # (1 − n)·2540 + n·1000, computed
                   L=[2.0, Inf], sides=Dict("left" => Roller(), "right" => Roller(), "bottom" => Fixed()),
                   groups=[target("load", at_z(10.0), Traction(; tz=-q)), target("drain", at_z(10.0), Drained())],   # q on the top
-                  hydraulic=Hydraulic(; n, k=1.0e-2, Kw=2.2e9, groups=[GroupCondition("drain", Drained())]))
+                  skeleton=(; n, k=1.0e-2), water=Water(; Kw=2.2e9), hydraulic=Hydraulic(; groups=[GroupCondition("drain", Drained())]))
         iA = argmin([norm(x - SVector(1.0, 10.0)) for x ∈ Bl.mesh.x[1:Bl.mesh.nv]])
         ts = 0:1.0e-4:0.1                                             # ramped, then cyclic: the load as data, sampled
         f1 = LoadHistory(ts, [t ≤ 0.02 ? t / 0.02 : 1 + 0.25 * sin(20π * (t - 0.02)) for t ∈ ts])
@@ -258,9 +258,9 @@
         Ku, Gu = get_elastic_moduli(E, ν)
         mesh = TriMesh(rectangle_triangles((0.1, 1.0), (2, 5))...; element=T7Element())
         all_, base_ = target("all", everywhere(), Drained(); boundary=false), target("base", at_z(0.0), Drained())
-        column(g) = body(mesh, VonMises{Float64,2}(Gu, Ku, 0.0, 1e12, 1e12), (1 - n0) * ρs + n0 * ρw; G=9.81,
+        column(g) = body(mesh, VonMises{Float64,2}(Gu, Ku, 0.0, 1e12, 1e12), ρs; G=9.81, water=Water(; ρw),
                          L=[0.1, Inf], sides=Dict("left" => Roller(), "right" => Roller(), "bottom" => Fixed()),
-                         groups=[all_, base_], hydraulic=Hydraulic(; n=n0, k, retention=m, groups=[g.condition]))
+                         groups=[all_, base_], skeleton=(; n=n0, k, retention=m), hydraulic=Hydraulic(; groups=[g.condition]))
         B  = column(all_)                                            # drained everywhere: the weight on the skeleton
         nv = B.mesh.nv
         solve_period!(B, (:u, :pw), "quasi-static"; duration=1.0, Δt=1.0)

@@ -44,7 +44,7 @@ c0 = 20000.0
 "mesh.elements" = 361.0
 nu = 0.3
 phi = 0.1308996938995747
-rho0 = 2430.0
+rho_s = 2430.0
 
 [settings.zones.slope]
 E = 1.0e6
@@ -52,7 +52,7 @@ c0 = 20000.0
 "mesh.elements" = 421.0
 nu = 0.3
 phi = 0.3490658503988659
-rho0 = 2430.0
+rho_s = 2430.0
 
 [[zone]]
 name = "slope"

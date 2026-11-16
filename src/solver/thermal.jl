@@ -38,7 +38,7 @@ conductivity of the mixture are Yu et al.'s (2024, §2.4, an algebraic average):
 
 `T2` is the float type, `S` the freezing curve's.
 
-Built by `thermal_points` from a `Physics` (its `Thermal` part and `ThermoMechanics` coupling), evaluated on a mesh.
+Built by `thermal_points` from a `Physics` (its `Thermal` part's conditions; the skeleton's, the water's and the ice's properties), evaluated on a mesh.
 """
 struct ThermalPoints{T2,S<:AbstractSFCC}
     n     ::Matrix{T2}
@@ -339,12 +339,12 @@ end
     ice_measure(sfcc, T) -> s_c
 
 Yu et al.'s (2024) Eq 37 ice-saturation variable, `s_c = [(1 − S_c)^{−1/λ} − 1]^{1−λ}`, which for their freezing curve
-(Eq 25, `VanGenuchtenSFCC`) is `X = −(ρ_c L_f/P₀) ln(T/273.15)`, zero where there is no ice. Defined for that
+(Eq 25, `VanGenuchtenSFCC`) is `X = −(ρ_c L_f/P₀) ln(T/T_m)`, zero where there is no ice. Defined for that
 curve only (Eq 37 takes its `λ`): zero for the others, which then get no cementation.
 """
 function ice_measure(c::VanGenuchtenSFCC, T::T2) where {T2}
-    T ≥ T2(273.15) && return zero(T2)
-    return -T2(c.a) * log(T / T2(273.15))
+    T ≥ T2(c.Tm) && return zero(T2)
+    return -T2(bound(c).a) * log(T / T2(c.Tm))
 end
 function ice_measure(::AbstractSFCC, T::T2) where {T2}
     return zero(T2)

@@ -35,7 +35,7 @@ law = "hencky"
 
 [settings.options.mesh]
 element = "T6"
-remesh = 0.0
+remesh = "off"
 sizing = "elements"
 
 [settings.run]

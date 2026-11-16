@@ -33,7 +33,7 @@ behaviour = "elastic"
 
 [settings.options.mesh]
 element = "T7"
-remesh = 0.0
+remesh = "off"
 sizing = "elements"
 
 [settings.options.plot]

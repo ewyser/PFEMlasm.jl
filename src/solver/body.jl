@@ -18,8 +18,9 @@ Lagrangian (each step's configuration the reference of the next), and the histor
 - `ρ₀ ::Matrix{T2}`: the initial density [kg/m³].
 - `cmp ::Matrix{CM}`: the constitutive model (moduli, strength).
 - `law ::EL`: the elastic law, `HenckySolid()` or `HypoelasticSolid()`.
-- `fixed ::Vector{SVector{2,Bool}}`: per node, whether each displacement component is held at zero: by the groups of
-  the particles it is built from, else by its position (`fixity`) (`node_fixed`).
+- `fixed ::Vector{SVector{2,Bool}}`: per node, whether each displacement component is held (at its value at the
+  step's start, or moved by a held displacement's increment, `held_increment`): by the groups of the particles it is
+  built from, else by its position (`fixity`) (`node_fixed`); derived from those, again after each remesh.
 - `u ::Vector{SVector{2,T2}}`: the total displacement of each node [m].
 - `v ::Vector{SVector{2,T2}}`: the velocity of each node [m/s] (the dynamic solve's, `step!`/`run!`; zero otherwise).
 - `fixity ::FX`: the domain's sides (`Sides`, data): a node's fixed components from its position; applied again after

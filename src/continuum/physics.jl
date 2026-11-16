@@ -62,13 +62,22 @@ node fixed mechanically still drains or exchanges heat as its hydraulic and ther
 groups on one node add up their held components (`node_fixed`); a force or traction group holds nothing.
 """
 function get_group_kinds()
-    return ["free", "roller", "fixed", "displacement", "force", "traction", "drained", "pressure", "head", "seepage", "temperature",
-            "convection"]
+    return [mechanical_group_kinds()..., "drained", "pressure", "head", "seepage", "temperature", "convection"]
+end
+
+"""
+    get_side_kinds() -> NTuple{3,String}
+
+The mechanical conditions a side of the domain may have (`Mechanics.sides`, `Sides`, a case's sides): `free`
+(nothing held), `roller` (its normal component held), `fixed` (both); also the first kinds of a group of nodes.
+"""
+function get_side_kinds()
+    return ("free", "roller", "fixed")
 end
 
 # the group kinds that hold or load the skeleton (`Mechanics`)
 function mechanical_group_kinds()
-    return ("free", "roller", "fixed", "displacement", "force", "traction")
+    return (get_side_kinds()..., "displacement", "force", "traction")
 end
 # the group kinds that are thermal boundary conditions only (`Thermal`), not mechanical (`Mechanics`)
 function thermal_group_kinds()
@@ -305,7 +314,7 @@ end
 function Mechanics(; model, ρ, law::AbstractElasticLaw=HenckySolid(), sides=Dict{String,String}(), groups=GroupCondition[])
     for (sd, k) ∈ sides
         sd ∈ get_side_names() || throw(ArgumentError("Mechanics: no side \"$sd\" ($(join(get_side_names(), ", ")))"))
-        k ∈ ("free", "roller", "fixed") || throw(ArgumentError("Mechanics: a side is free, roller or fixed, not \"$k\""))
+        k ∈ get_side_kinds() || throw(ArgumentError("Mechanics: a side is $(join(get_side_kinds(), ", ", " or ")), not \"$k\""))
     end
     for g ∈ groups
         g.kind ∈ mechanical_group_kinds() || throw(ArgumentError("Mechanics: a group of kind \"$(g.kind)\" is not mechanical ($(join(mechanical_group_kinds(), ", ")))"))

@@ -56,10 +56,11 @@ function stiffness_estimate(B::Body{T2}, geo::FiniteElements{T2,NN,NQ}; γ::Real
 end
 
 """
-    solve!(Δu, B, geo, g, ϵ, τ, ϵp, J; tol=1e-9, itmax=1_000_000, c_cfl=0.98, c_damp=0.9, ncheck=10, nλ=500,
-           λmax_safety=1.2, plastic=false, inverted=Ref(false), diverge=Inf, diverged=Ref(false), mixed=nothing) -> Int
+    solve!(Δu, B, S; tol=1e-9, itmax=1_000_000, c_cfl=0.98, c_damp=0.9, ncheck=10, nλ=500, λmax_safety=1.2,
+           diverge=Inf, diverged=Ref(false), λstart=nothing) -> Int
 
-Iterate the load step's displacement increment `Δu` until `‖r‖/‖fᵉˣᵗ‖ < tol` by Duretz et al.'s dynamic relaxation
+Iterate the step's displacement increment `Δu` (the step's data in `S`, a `Step`: its gravity, forces, inertia, mixed
+pressure, plastic flag and trial state) until `‖r‖/‖fᵉˣᵗ‖ < tol` by Duretz et al.'s dynamic relaxation
 (`dyrel!`, Eqs 14–21): Jacobi preconditioner `dg` (`stiffness_estimate`), the pseudo-time step from `λmax`, measured
 again every `nλ` iterations at the current `Δu`, because the tangent changes with plasticity (Duretz et al. §7.3, who
 re-evaluate the Gershgorin bound every 100 iterations). A stated choice: `λmax` is the smaller of the Gershgorin bound
@@ -70,10 +71,10 @@ geometric stiffness under strong compression can exceed it: when the power itera
 Hencky skeleton at `J ≈ 0.3`: measured 1.5–2.2 times the bound, the relaxation then diverged and inverted an element). `λstart`, a vector of the nodes' length, is the power iteration's start and receives its last vector:
 passed from one time step to the next (`run!`), the measure converges in a few residuals instead of ~30 (a warm start, as
 within a solve). `Δu` on entry is the starting iterate. Returns the number of iterations; stops early with `inverted[]` set if an iterate inverts a
-quadrature point (`residual!`), or with `diverged[]` set if `‖r‖` exceeds `diverge` times the residual of the starting
+quadrature point (`S.inverted[]`, `residual!`), or with `diverged[]` set if `‖r‖` exceeds `diverge` times the residual of the starting
 iterate (checked every `ncheck` iterations): a load step too large makes the material slide, the residual jumping to
-~30 times its start and staying there, often without inverting an element (T6straight, `CLAUDE.md`). With `mixed`, the mixed formulation's inner solve at its pressure `mixed.π`. With
-`dynamic`, an implicit time step (`residual!`); the residual's scale is then also the out-of-balance at `Δu = 0`, so that
+~30 times its start and staying there, often without inverting an element (T6straight, `CLAUDE.md`). With `S.mixed`, the mixed formulation's inner solve at its pressure `mixed.π`. With
+`S.dynamic`, an implicit time step (`residual!`); the residual's scale is then also the out-of-balance at `Δu = 0`, so that
 a step with no gravity (a body moving at `vₙ`) has one. Neither gravity nor inertia (a body loaded only by held
 components given non-zero values in `Δu`, which DR leaves as they start): the scale is the residual of those values
 alone, the rest of `Δu` at zero, a stated choice.
@@ -156,16 +157,19 @@ function continuity_error(B::Body{T2}, geo::FiniteElements, mx) where {T2}
 end
 
 """
-    relax!(B, g; dynamic, admissible, guess, thermal, fluid, Δt, plastic, force, λstart, diverged, mixed=false,
-           solver=Solver()) -> (iterations, accepted, outer)
+    relax!(B, g; dynamic, admissible, guess, thermal, fluid, Δt, plastic, force, λstart, mixed=false,
+           solver=Solver(), options=solver_options(solver, :relax), geo) -> (iterations, status, outer)
 
 One step: solve it under gravity `g` (`solve!`) and accept it, solved as `solver` says (`Solver`, its `relax` defaults
-in `get_solver_defaults`), in the mixed formulation with `mixed` (the discretization's: `relax!(B, g; mixed=true)`). What every load or time step of the
-displacement calls (`load!`, `run!`); called directly, a unit of the tests. Accepted: the state at the quadrature points,
+in `get_solver_defaults`), or with `options` already resolved (what `load!` and `run!` pass: their period's options,
+resolved once), on the step's start configuration `geo` (`FiniteElements(B.mesh)`, given when the caller has it), in the mixed formulation with `mixed` (the discretization's: `relax!(B, g; mixed=true)`). What every load or time step of the
+displacement calls (`load!`, `run!`); called directly, a unit of the tests. `status` says how it ended (`step_status`):
+`:converged`, the step accepted: the state at the quadrature points,
 the nodes moved by `Δu` (the step's end is the next step's reference; a straight element's edge and bubble nodes put
-back on its edges, `straighten!`), `B.u` accumulated. Not accepted, `B` unchanged, if an iterate inverted a quadrature
-point (the increment too large for the step's start mesh) or the iteration did not converge within `itmax` (the DR
-iterations summed over the outer iterations, as `iterations` counts them).
+back on its edges, `straighten!`), `B.u` accumulated. Otherwise `B` unchanged: `:inverted`, an iterate inverted a quadrature
+point (the increment too large for the step's start mesh); `:diverged`, the residual grew `diverge` times its start;
+`:capped`, no convergence within `itmax` (the DR iterations summed over the outer iterations, as `iterations` counts
+them); `:inadmissible`, converged but refused by `admissible`.
 
 With `mixed`, the P2+/P1disc mixed formulation (`mixed_pressure`; a `T7Element` or `T7StraightElement` mesh): the
 pressure `π`, linear in each element, is an unknown, in Popov et al.'s trial-pressure scheme (the return map starts from
@@ -190,15 +194,14 @@ counterpart would be `15⟨G⟩`). `iterations` sums the inner DR iterations; `o
 iterations (1 without `mixed`).
 """
 function relax!(B::Body{T2}, g::SVector{2,T2}; dynamic=nothing, admissible=nothing, guess=nothing, thermal=nothing,
-                fluid=nothing, Δt=nothing, plastic::Bool=false, force=nothing, λstart=nothing,
-                diverged::Base.RefValue{Bool}=Ref(false), mixed::Bool=false, solver::Solver=Solver()) where {T2}
-    o       = solver_options(solver, :relax)
+                fluid=nothing, Δt=nothing, plastic::Bool=false, force=nothing, λstart=nothing, mixed::Bool=false,
+                solver::Solver=Solver(), options=solver_options(solver, :relax), geo=FiniteElements(B.mesh)) where {T2}
+    o       = options
     γ, tol_c, outer_max, itmax = o.γ, o.tol_c, o.outer_max, o.itmax
-    geo     = FiniteElements(B.mesh)
     Δu      = guess === nothing ? zeros(SVector{2,T2}, length(B.mesh.x)) : copy(guess)
     others  = step_unknowns(B, geo, thermal, fluid, dynamic === nothing ? Δt : dynamic.Δt)   # besides the displacement
-    dv      = diverged
-    kernel  = kernel_options(o, others, diverged, λstart)
+    dv      = Ref(false)                                     # set by the solve's `stop` when the residual diverges
+    kernel  = kernel_options(o, dv, λstart)
     r       = similar(Δu)
     if mixed && !has_pressure(B.mesh.element)
         throw(ArgumentError("relax!: the mixed formulation needs a P2+ element (T7Element, T7StraightElement), not $(B.mesh.element)"))
@@ -215,7 +218,8 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; dynamic=nothing, admissible=nothi
     while true                                               # `itmax` the step's, over its outer iterations: each
         n   = solve!(Δu, B, S, others...; merge(kernel, (; itmax=itmax - it))...)   # solve the rest (until 2026-11-16
         it += n                                              # `itmax` each, so ~`outer_max` times looser mixed)
-        (S.inverted[] || dv[] || it ≥ itmax) && return it, false, outer
+        status = step_status(S.inverted[], dv[], it ≥ itmax)
+        status === :converged || return it, status, outer
         residual!(r, B, S, Δu; couplings(others)...)        # the state of Δu
         outer += 1
         mixed || break
@@ -224,16 +228,37 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; dynamic=nothing, admissible=nothi
         rc < tol_c && break
         outer ≥ outer_max && (@warn "relax!: max|r_c| = $rc after $outer_max outer iterations"; break)
     end
-    admissible === nothing || admissible(Δu, S.geo) || return it, false, outer
+    admissible === nothing || admissible(Δu, S.geo) || return it, :inadmissible, outer
     foreach(o -> accept!(o, B, S), others)
     accept_step!(B, Δu, S, Δt)
-    return it, true, outer
+    return it, :converged, outer
 end
 
-# the options `solve!` takes, for the unknowns relaxed: the pore pressure's only its tolerance, cap, divergence test
-# and power start
-function kernel_options(o, others::Tuple, diverged, λstart)
-    any(x -> x isa PorePressure, others) && return (; o.tol, o.itmax, o.diverge, diverged, λstart)
+"""
+    step_status(inverted, diverged, capped) -> Symbol
+
+How a step's iteration ended: `:inverted` (an iterate inverted a quadrature point), `:diverged` (the residual grew
+`diverge` times its start), `:capped` (the iteration cap reached), else `:converged`, in that order. What `relax!`
+and the steps in time (`advance!`) return; `load!` and `run!` refuse every status but `:converged` and say which.
+"""
+function step_status(inverted::Bool, diverged::Bool, capped::Bool)
+    inverted && return :inverted
+    diverged && return :diverged
+    capped && return :capped
+    return :converged
+end
+
+# what a refused step's status means, for the drivers' messages
+function status_text(status::Symbol, it::Int, diverge)
+    status === :inverted && return "an element inverted after $it iterations"
+    status === :diverged && return "the residual grew $(diverge) times after $it iterations"
+    status === :capped && return "not converged in $it iterations"
+    status === :inadmissible && return "its increment exceeded the step-size limit"
+    return "converged in $it iterations"
+end
+
+# the options every `solve!` takes, whatever the unknowns relaxed with the displacement
+function kernel_options(o, diverged, λstart)
     return (; o.tol, o.itmax, o.c_cfl, o.c_damp, o.ncheck, o.nλ, o.λmax_safety, o.diverge, diverged, λstart)
 end
 

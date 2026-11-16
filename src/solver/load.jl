@@ -4,7 +4,7 @@
     load!(B, r; after=nothing) -> Vector{Int}
 
 An equilibrium period (`solve!` calls it for a `Period` without a duration), `r` a `PeriodRun`: its `n` load steps
-the discretization's (`LoadSteps`), the options (`split`, `stall`, `itmax`, `diverge`, `soften`,
+the discretization's (`LoadSteps`), the options (`split`, `stall`, `itmax`, `diverge`, `soften`, `remesh`,
 `remesh_angle`, `α`, `smooth`, `verbose`, `progress`, and the step's) the period's solver's (`Solver`, its `load`
 defaults in `get_solver_defaults`), the mixed formulation the discretization's; the gravity `G` the body's physics',
 plastic as the period says; the displacement solved, the temperature and the pore pressure held (and not read by the
@@ -19,7 +19,7 @@ same fraction (`step_load`): the forces (`node_force`: a case's `force` groups) 
 `displacement` groups) by their increment from the body's (`held_increment`), given to `relax!` as the start, which DR
 keeps on the held components; with `G = 0` they are the only load (Duretz et al.'s pure shear, `test/case/duretz/`). Before each step, PFEM's
 remesh (`remesh!`, with `α`, `smooth` and the particles' spacing `B.spacing`, the discretization's) when the smallest element angle is below
-`remesh_angle` degrees (ESPFEM2D's criterion, 20° there; 0 = never, 90 = every step). A step that `relax!` does not
+`remesh_angle` degrees, with `remesh` (ESPFEM2D's criterion, 20°; 90 = every step). A step that `relax!` does not
 accept (an iterate inverted an element, or no convergence within `itmax`) is discarded and the load increment halved;
 after an accepted step it doubles again, up to the nominal `G/n` (it used to jump back to the next target at once,
 which near a limit load retried a step too large, stalled, and crept on for minutes). Once the increment falls below
@@ -31,7 +31,7 @@ each step costs more (the static plastic slump: 30% at g ≈ 3.4 m/s², where it
 iterations, `dump/limit/`). A stated choice, after Bergan et al.'s current stiffness parameter, not transcribed. Near the collapse load a small load increment can slide material by more than an element within one
 step on the step's start mesh. `mixed` (the discretization's), `γ`, `tol_c` and the
 solver's options pass on to `relax!`. `after(B, (; step, g, load))`, if given (`load`: the fraction of the way to the full load), is called on the initial state
-(`step = 0`) and after each accepted step, `g` the gravity reached: `plot_steps` gives one that plots. A progress bar
+(`step = 0`) and after each accepted step, `g` the gravity reached (`record_frames` gives one that records). A progress bar
 shows the load reached, the step, its DR iterations (`iteration: relax`) and time (`progress`, `show_progress()` by default). With `verbose`, also
 a line per accepted step (its gravity, iterations, time, whether it was remeshed).
 
@@ -44,15 +44,14 @@ step's residual stays below its start, a refused one's jumps to ~30 times it aft
 choice.
 """
 function load!(B::Body{T2}, r::PeriodRun; after=nothing) where {T2}
-    G, plastic, s = B.physics.G, r.period.plastic, r.solver
+    G, plastic = B.physics.G, r.period.plastic
     g0, f0 = B.gravity, B.factor                             # the load reached: the steps go from there to the full load
     gravity(f) = g0 + (G - g0) * f                           # at the fraction `f` of the way
     factor(f)  = f0 + (1 - f0) * f
     o = run_options(r, :load)
     n, split, stall, itmax, diverge, soften = o.load_steps, o.split, o.stall, o.itmax, o.diverge, o.soften
-    remesh_angle, α, smooth, verbose, progress = o.remesh_angle, o.α, o.smooth, o.verbose, o.progress
-    remesh_angle > 0 && !all(isfinite, B.spacing) &&
-        throw(ArgumentError("load!: remeshing needs the particles' spacing: a body from a Discretization (Body(D))"))
+    verbose, progress = o.verbose, o.progress
+    can_remesh(B, o, "load!")
     targets = collect(T2, (1:n) ./ n)
     its     = Int[]
     Δ       = one(T2) / n                             # the nominal increment (a fraction of G)
@@ -66,20 +65,12 @@ function load!(B::Body{T2}, r::PeriodRun; after=nothing) where {T2}
     bar     = progress_bar("load!", progress)
     while !isempty(targets)
         f  = done + inc ≥ first(targets) - T2(1.0e-9) ? first(targets) : done + inc
-        rm = min_angle(B.mesh) < remesh_angle
-        rm && remesh!(B; α, smooth)
-        cap = if itmax !== nothing
-            itmax
-        elseif isempty(its)
-            1_000_000
-        else
-            ceil(Int, stall * maximum(its))
-        end
-        dv = Ref(false)
+        rm  = maybe_remesh!(B, o)
+        cap = iteration_cap(itmax, its, stall)
         ld = step_load(B, gravity(f), factor(f))
-        t  = @elapsed (it, ok) = relax!(B, ld.g; solver=with(s; itmax=cap, diverge), mixed=r.mixed, diverged=dv,
-                                        guess=ld.held, ld.force, plastic)
-        if ok
+        t  = @elapsed (it, status) = relax!(B, ld.g; options=merge(o, (; itmax=cap)), mixed=r.mixed, guess=ld.held,
+                                            ld.force, plastic)
+        if status === :converged
             reached!(B, gravity(f), factor(f))
             push!(its, it)
             f == first(targets) && popfirst!(targets)
@@ -99,13 +90,7 @@ function load!(B::Body{T2}, r::PeriodRun; after=nothing) where {T2}
                                "time" => "$(round(t, digits=1)) s"])
             isnothing(after) || after(B, (; step=length(its), g=T2(gravity(f)), load=f))
         else
-            why = if dv[]
-                "the residual grew $(diverge) times after $it iterations"
-            elseif it ≥ cap
-                "not converged in $it iterations"
-            else
-                "an element inverted after $it iterations"
-            end
+            why = status_text(status, it, diverge)
             inc /= 2
             if inc < Δ / 2^split
                 error("load!: no static equilibrium found beyond $(at(done)) (the step to $(at(f)): $why; the load " *
@@ -118,4 +103,27 @@ function load!(B::Body{T2}, r::PeriodRun; after=nothing) where {T2}
     end
     progress_done!(bar)
     return its
+end
+
+# a step's iteration cap (`load!`, `run!`): `itmax` when given, else `stall` times the most iterations an accepted
+# step took so far (`its`), at least `least`; 1e6 before the first is accepted (stated choices, in their docstrings)
+function iteration_cap(itmax, its, stall; least::Int=0)
+    itmax === nothing || return itmax
+    isempty(its) && return 1_000_000
+    return max(least, ceil(Int, stall * maximum(its)))
+end
+
+# remesh the body before a step (`remesh!`) when the options `o` ask for it (`remesh`) and its smallest element angle is
+# below `remesh_angle`; whether it did
+function maybe_remesh!(B::Body, o)
+    (o.remesh && min_angle(B.mesh) < o.remesh_angle) || return false
+    remesh!(B; o.α, o.smooth)
+    return true
+end
+
+# a body the options would remesh has the particles' spacing (`who` the driver, for the message)
+function can_remesh(B::Body, o, who::String)
+    o.remesh && !all(isfinite, B.spacing) &&
+        throw(ArgumentError("$who: remeshing needs the particles' spacing: a body from a Discretization (Body(D))"))
+    return nothing
 end

@@ -63,6 +63,12 @@ function geometry(mesh::TriMesh{T2}, sf, ip, ::Val{NN}, ::Val{NQ}) where {T2,NN,
     return FiniteElements{T2,NN,NQ,2NN}(N, ∇N, dΩ, xq)
 end
 
+# the shape functions at the quadrature points of `element` (`FiniteElements`' `N`, the same in every element), without
+# a mesh's geometry: what interpolating nodal values at the points needs
+function quadrature_shapes(element::AbstractTriangleElement, ::Type{T2}) where {T2}
+    return shape_function_values(ReferenceElement(shape_element(element, T2)), quadrature_rule(element, T2))
+end
+
 # the NN × 2 matrix of an element's node coordinates
 @inline function element_coordinates(mesh::TriMesh{T2}, e::Int, ::Val{NN}) where {T2,NN}
     x = mesh.x

@@ -8,7 +8,7 @@
             Z  = vec(getindex.(FiniteElements(B.mesh).xq, 2))
             it, ok, outer = P.relax!(B, SVector(0.0, -10.0); mixed)
             ex = -1.0e4 .* (8.0 .- Z)
-            @test ok && eltype(B.ϵ) <: InfinitesimalStrain
+            @test ok === :converged && eltype(B.ϵ) <: InfinitesimalStrain
             @test norm(vec(quadrature_field(B, :σzz)) .- ex) / norm(ex) < 2e-5
             test_figure("hypoelastic_column_" * (mixed ? "mixed" : "displacement"),
                         "The hypoelastic law on the self-weight column ($(mixed ? "mixed T7/P1disc" : "displacement") " *
@@ -109,7 +109,7 @@
         ε  = 1.0e-4                                                    # held components only; the inside starts at 0
         Δu = [SVector(-ε * (x[1] - 1.0), ε * (x[2] - 0.5)) .* Bp.fixed[n] for (n, x) ∈ enumerate(Bp.mesh.x)]
         it, ok = P.relax!(Bp, SVector(0.0, 0.0); guess=Δu)
-        @test ok && it > 0
+        @test ok === :converged && it > 0
         @test maximum(n -> norm(Bp.u[n] - SVector(-ε * (xv[n][1] - 1.0), ε * (xv[n][2] - 0.5))), eachindex(xv)) < 1e-6 * ε
         @test all(t -> isapprox(get_τII(t), 2G * ε; rtol=1e-3), Bp.τ)  # Hencky: log(1 ± ε) ≈ ±ε to 1e-4
         test_figure("pure_shear", "Pure shear of a box by held displacements only (the inside starts at rest): the " *
@@ -133,12 +133,11 @@
         it, ok, outer = P.relax!(Bm, SVector(0.0, -10.0); mixed=true)
         σzz = [get_tensor(Bm.τ[i], Val(2))[2, 2] / Bm.J[i] for i ∈ eachindex(Bm.τ)]
         ex  = -1.0e4 .* (8.0 .- Z)
-        @test ok && 1 < outer < 20
+        @test ok === :converged && 1 < outer < 20
         @test norm(σzz .- ex) / norm(ex) < 1e-6
         Bc = Body(TriMesh(xv, tri), VonMises{Float64,2}(Gm, Km, 0.0, 1e12, 1e12), 1000.0; fixed=roll(1.0))
-        ic, okc, _ = @test_logs (:warn,) match_mode=:any P.relax!(Bc, SVector(0.0, -10.0); mixed=true,
-                                                                  solver=Solver(; itmax=it - 1))
-        @test !okc && ic ≤ it - 1                                    # `itmax` caps the step's iterations, summed over its
+        ic, okc, _ = P.relax!(Bc, SVector(0.0, -10.0); mixed=true, solver=Solver(; itmax=it - 1))
+        @test okc === :capped && ic ≤ it - 1                                    # `itmax` caps the step's iterations, summed over its
                                                                      # outer ones (each solve's until 2026-11-16: accepted)
         test_figure("mixed_column", "Nearly incompressible column (ν = 0.4999), mixed T7/P1disc: σzz against −ρ₀g(H − Z), " *
                                     "no locking (within 1e-6).") do
@@ -293,12 +292,12 @@
         cn = block_case(; h=2.0)
         only(cn.settings.sequence)["steps"]["load_steps"] = 2; only(cn.settings.sequence)["elastic"] = true   # as before: elastic, two load steps
         Bn = case_body(cn)
-        err = nothing                                        # each capped attempt warns (three: the step, its two halves)
-        @test_logs (:warn, r"no convergence after 5") (:warn, r"no convergence after 5") (:warn, r"no convergence after 5") min_level=Base.CoreLogging.Warn begin
+        err = nothing                                        # the capped attempts (the step, its two halves) are refused,
+        @test_logs min_level=Base.CoreLogging.Warn begin     # not warned of (dyrel!'s cap at @debug since 2026-11-16)
             err = try solve!(Problem(Bn, Solver(; itmax=5, split=2))); nothing catch e; e end
         end
         @test err isa ErrorException && occursin("no static equilibrium found beyond g = 0.0", err.msg) &&
-              occursin("dynamic", err.msg)
+              occursin("dynamic", err.msg) && occursin("not converged in 5 iterations", err.msg)
     end
 
     @testset "panic!: a relaxation stops on a residual that is not finite" begin

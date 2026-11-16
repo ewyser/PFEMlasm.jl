@@ -7,7 +7,7 @@ function first_period(case)
     B = case_body(case); p, st = case_periods(case)[1], case_steps(case)[1]
     γ = Float64(case_option(case, "solver.gamma")) * maximum(c -> c.Gc, B.cmp)
     ctx = (; γ, after=nothing,
-           remesh=(; remesh_angle=Float64(case_option(case, "mesh.remesh")), α=Float64(case_option(case, "mesh.alpha"))),
+           remesh=PFEMlasm.case_remesh(case),
            overrides=PF.Solver())
     return B, PF.case_solver(case, p, ctx), γ, PF.case_period(case, p), PF.case_steps(case, p, st)
 end

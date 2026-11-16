@@ -62,7 +62,7 @@ for (el, mixed, mk) ∈ ((T6Element(), false, :circle), (T7Element(), true, :utr
     Δt = 0.005H^2 / D
     for k ∈ 1:60
         it, ok, _ = P.relax!(Bc, g0; thermal=thc, Δt, mixed)
-        ok || error("(3) step $k not accepted")
+        ok === :converged || error("(3) step $k not accepted ($ok)")
         push!(ts, k * Δt * D / H^2); push!(us, Bc.u[top][2]); push!(its, it)
     end
     err = maximum(abs.(us .- utop.(ts))) / utop(0.3)
@@ -83,7 +83,7 @@ for k ∈ 1:30
     guess = [SVector(0.0, x[2] > Hn - 1e-9 ? -0.002 : 0.0) for x ∈ B4.mesh.x]
     Tn, Jn = copy(B4.T), sum(B4.J) / length(B4.J)
     it, ok, _ = P.relax!(B4, g0; thermal=th4, Δt=1.0, plastic=true, guess)
-    ok || error("(4) step $k not accepted")
+    ok === :converged || error("(4) step $k not accepted ($ok)")
     ΔT = sum(B4.T .- Tn) / length(Tn)
     τz = sum(t -> get_tensor(t)[2, 2], B4.τ) / length(B4.τ)
     push!(rows, (; k, ΔT, ΔTex=abs(τz) * log(Hn / (Hn - 0.002)) / Jn / 2.0e6, spread=maximum(B4.T) - minimum(B4.T), it))

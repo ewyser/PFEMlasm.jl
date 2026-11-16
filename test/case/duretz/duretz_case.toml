@@ -57,7 +57,7 @@ model = "DPC"
 
 [settings.options.mesh]
 element = "T6straight"
-remesh = 0.0
+remesh = "off"
 sizing = "elements"
 
 [settings.run]

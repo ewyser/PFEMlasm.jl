@@ -45,7 +45,8 @@ struct T6StraightElement <: AbstractTriangleElement end
 
 The quadratic triangle enriched with a cubic bubble (P2+, FEMTools' `QuadraticElement{2,7}`), the 7-point Dunavant rule
 (degree 5), isoparametric: the edge and bubble nodes move with the displacement, so edges curve. Displacement only, or
-mixed with a discontinuous linear pressure (Crouzeix & Raviart's stable pair, `Solver(; mixed=true)`).
+mixed with a discontinuous linear pressure (Crouzeix & Raviart's stable pair, the discretization's `mixed`,
+`Discretization(…; mixed=true)`).
 """
 struct T7Element <: AbstractTriangleElement end
 

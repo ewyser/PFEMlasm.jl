@@ -33,9 +33,9 @@ end
 Each node's internal force `fⁱⁿᵗ = ∫ σ ∇ₓN dΩ` in the body's current state (its stored stress on its current mesh),
 zero on fixed components: the residual at `Δu = 0` without gravity, with the sign changed.
 """
-function internal_force(B::Body{T2}) where {T2}
+function internal_force(B::Body{T2}; geo=FiniteElements(B.mesh)) where {T2}
     r   = zeros(SVector{2,T2}, length(B.mesh.x))
-    residual!(r, B, Step(B), zero(r))
+    residual!(r, B, Step(B; geo), zero(r))
     return -r
 end
 
@@ -59,38 +59,35 @@ function kinetic_energy(B::Body{T2}) where {T2}
 end
 
 """
-    step!(B, g, Δt; θ₁=0.5, θ₂=0.5, admissible=nothing, solver=Solver(), kwargs...) -> (iterations, accepted, outer)
+    step!(B, g, Δt; θ₁=0.5, θ₂=0.5, admissible=nothing, solver=Solver(), options, kwargs...) -> (iterations, status, outer)
 
 One implicit time step of length `Δt` under gravity `g` (`Dynamic`, `relax!`; `θ₁`, `θ₂` the θ-scheme's, the
-discretization's `TimeSteps`; `predict` and the step's options `solver`'s, its `step` defaults; the keywords, the
+discretization's `TimeSteps`; `predict` and the step's options `solver`'s, its `step` defaults, or `options` resolved
+(`run!`'s); `status` as `relax!`'s; the keywords, the
 step's physics and state, passed on to `relax!`): what a
 dynamic period's steps call (`run!`); called directly, a unit of the tests. The state accepted,
 the nodes moved by `Δu`, `B.v` updated; `B` unchanged if not accepted. With `predict`, the iteration starts from
 `Δu = vₙΔt` (the step at constant velocity) instead of 0: a starting iterate only, the solution is the same to the
 tolerance; it starts closer than 0 whenever the body moves (a stated choice; Newmark's predictor would add `Δt²aₙ/4`,
 `aₙ` not kept). One that inverts an element is not used (the iteration then starts from 0), and a step whose iteration
-from it fails before converging (an iterate inverted an element: which iterates do depends on the start; seen on the
-plastic slump) is solved again from 0 before it is refused.
+from it fails before converging (`:inverted`, `:diverged`, `:capped`: which iterates invert an element depends on the
+start; seen on the plastic slump) is solved again from 0 before it is refused.
 """
 function step!(B::Body{T2}, g::SVector{2,T2}, Δt::Real; θ₁::Real=0.5, θ₂::Real=0.5, admissible=nothing, solver::Solver=Solver(),
-               kwargs...) where {T2}
-    s = solver
-    o = solver_options(s, :step)
-    predict = o.predict
-    fₙ  = θ₁ < 1 ? internal_force(B) : SVector{2,T2}[]
+               options=solver_options(solver, :step), geo=FiniteElements(B.mesh), kwargs...) where {T2}
+    predict = options.predict
+    fₙ  = θ₁ < 1 ? internal_force(B; geo) : SVector{2,T2}[]
     dyn = Dynamic{T2}(T2(Δt), T2(θ₁), T2(θ₂), copy(B.v), fₙ)
     guess = predict ? dyn.v .* T2(Δt) : nothing
-    if guess !== nothing && strain_increment(FiniteElements(B.mesh), B.mesh.e2n, guess) === nothing
+    if guess !== nothing && strain_increment(geo, B.mesh.e2n, guess) === nothing
         guess = nothing                                      # the predictor inverts an element
     end
-    checked = Ref(false)                                     # whether the iteration converged (admissible was asked)
-    adm(Δu, geo) = (checked[] = true; admissible === nothing || admissible(Δu, geo))
-    it, ok, outer = relax!(B, g; dynamic=dyn, admissible=adm, guess, solver=s, kwargs...)
-    if !ok && !checked[] && guess !== nothing                # failed from the predictor: once more from 0
-        it₀, ok, outer = relax!(B, g; dynamic=dyn, admissible=adm, solver=s, kwargs...)
+    it, status, outer = relax!(B, g; dynamic=dyn, admissible, guess, options, geo, kwargs...)
+    if status ∉ (:converged, :inadmissible) && guess !== nothing   # failed from the predictor: once more from 0
+        it₀, status, outer = relax!(B, g; dynamic=dyn, admissible, options, geo, kwargs...)
         it += it₀
     end
-    return it, ok, outer
+    return it, status, outer
 end
 
 """
@@ -161,7 +158,7 @@ error (on the plastic slump, `dump/cost/tol.jl`: 1e-9 → 1e-6 moved the surface
 halving Δt, and cut the iterations by 31%); 1e-9 for the others.
 
 Before each step of the mechanics, a remesh (`remesh!`) when the smallest element angle is below `remesh_angle`
-degrees (0 = never), as `load!` (not yet with the pore pressure). `after(B, (; step, t))` is called on the initial
+degrees, with `remesh`, as `load!` (not yet with the pore pressure). `after(B, (; step, t))` is called on the initial
 state and after each step, `t` the problem's time (`t0` the period's start; the period's own time, from 0, sets its
 steps, its ramp and its load). A progress bar shows the time reached, the step, `Δt`, its DR
 iterations and wall time (`progress`, `show_progress()` by default). With `verbose`, also one line per step (the time
@@ -181,12 +178,12 @@ function run!(B::Body{T2}, r::PeriodRun; t0::Real=0, after=nothing) where {T2}
     limit, stall, itmax = o.limit, o.stall, o.itmax
     β      = something(o.β, limit === :strain ? 0.02 : 0.1)
     Δt_max, Δt_min = o.Δt_max, o.Δt_min
-    monitor, remesh_angle, α, smooth, verbose, progress = o.monitor, o.remesh_angle, o.α, o.smooth, o.verbose, o.progress
+    monitor, verbose, progress = o.monitor, o.verbose, o.progress
     limit ∈ (:displacement, :strain) || throw(ArgumentError("run!: limit is :displacement or :strain, not :$limit"))
-    remesh_angle > 0 && kind !== :run &&
+    o.remesh && kind !== :run &&
         throw(ArgumentError("run!: remeshing a $(physics_name(r.unknowns.names)) period: not yet"))
-    remesh_angle > 0 && !all(isfinite, B.spacing) &&
-        throw(ArgumentError("run!: remeshing needs the particles' spacing: a body from a Discretization (Body(D))"))
+    can_remesh(B, o, "run!")
+    hold_period_start!(B, r)                                  # the held values: the period's initial state there
     stepper = time_step(Val(kind), B, r, o)
     nearest(p) = argmin([norm(B.mesh.x[i] - p) for i ∈ 1:B.mesh.nv])
     kinetic()  = moves ? kinetic_energy(B) : zero(T2)
@@ -195,13 +192,12 @@ function run!(B::Body{T2}, r::PeriodRun; t0::Real=0, after=nothing) where {T2}
     pos  = [B.mesh.x[i] for i ∈ mon]                         # the monitored vertices' positions, to find them again
     out  = (; t=T2[t0], Δt=T2[], iterations=Int[], kinetic=T2[kinetic()], vmax=T2[fastest()], u=[[B.u[i]] for i ∈ mon])
     t, dt = zero(T2), T2(Δt)
-    hsize() = sqrt(2 * sum(FiniteElements(B.mesh).dΩ) / size(B.mesh.e2n, 2))
+    hsize() = sqrt(2 * sum(FiniteElements(B.mesh).dΩ) / size(B.mesh.e2n, 2))   # the mesher's h, √2 `element_size`
     λv   = power_start(SVector{2,T2}, length(B.mesh.x))     # the power iteration's start, kept between steps
     isnothing(after) || after(B, (; step=0, t=t0 + t))
     bar  = progress_bar("run!", progress)
     while time_left(t, duration, Δt)
-        if remesh_angle > 0 && min_angle(B.mesh) < remesh_angle
-            remesh!(B; α, smooth)
+        if maybe_remesh!(B, o)
             verbose && @info "run!: remeshed at t = $(round(t, sigdigits=4)) s: $(B.mesh.nv) particles, $(size(B.mesh.e2n, 2)) elements"
             mon = [nearest(p) for p ∈ pos]
             λv  = power_start(SVector{2,T2}, length(B.mesh.x))     # anew: a vector interpolated through the remesh is
@@ -217,15 +213,15 @@ function run!(B::Body{T2}, r::PeriodRun; t0::Real=0, after=nothing) where {T2}
             return !adaptive || big[] ≤ β
         end
         wall   = time()
-        cap    = something(itmax, isempty(out.iterations) ? 1_000_000 : max(20_000, ceil(Int, stall * maximum(out.iterations))))
-        it, ok, what = advance!(stepper, t, dt, cap, ok_size, λv)
+        cap    = iteration_cap(itmax, out.iterations, stall; least=20_000)
+        it, status, what = advance!(stepper, t, dt, cap, ok_size, λv)
         wall   = time() - wall
-        if !ok
-            adaptive || error("run!: the step to t = $tn s not accepted with Δt = $dt s, fixed (an element inverted, " *
-                              "or $cap iterations)")
+        if status !== :converged
+            why = status_text(status, it, o.diverge)
+            adaptive || error("run!: the step to t = $tn s not accepted with Δt = $dt s, fixed: $why")
             dt /= 2
-            dt < Δt_min && error("run!: Δt below Δt_min = $Δt_min at t = $t")
-            verbose && @info "run!: step to t = $(round(tn, sigdigits=4)) s refused ($it iterations, $(round(wall, digits=1)) s); Δt → $(round(dt, sigdigits=3)) s"
+            dt < Δt_min && error("run!: Δt below Δt_min = $Δt_min at t = $t (the last step: $why)")
+            verbose && @info "run!: step to t = $(round(tn, sigdigits=4)) s refused ($why, $(round(wall, digits=1)) s); Δt → $(round(dt, sigdigits=3)) s"
             continue
         end
         t = tn
@@ -244,6 +240,30 @@ function run!(B::Body{T2}, r::PeriodRun; t0::Real=0, after=nothing) where {T2}
     end
     progress_done!(bar)
     return out
+end
+
+"""
+    hold_period_start!(B, r) -> B
+
+The held values of the fields a period in time evolves (`r`, a `PeriodRun`: the temperature's held vertices, the pore
+pressure's drained ones at the period's load at its start, `water_factor`) set on the body before its first step: a
+boundary condition applies from the period's start (`t = 0⁺`), so the held values are the initial state there, as
+Terzaghi's and the diffusion series' drained face at 0 (the user's choice, 2026-11-16). Within the period each step
+starts from the body's state and then holds (`PorePressure`, `Temperature`, `darcy_step!`, `heat_step!`,
+`thermo_flow_step!`), so a held value that changes in time counts its change over the step as any other vertex's. Until
+2026-11-16 the pore pressure was held at every step's start and the temperature never (only Darcy's period held its
+start, as here).
+"""
+function hold_period_start!(B::Body, r::PeriodRun)
+    if :T ∈ r.unknowns
+        th = thermal_points(B)
+        hold!(B.T, th.held, th.Tb)
+    end
+    if :pw ∈ r.unknowns
+        d = hydraulic_points(B; f=water_factor(r.period, 0.0))
+        hold!(B.pw, d.drained, d.held)
+    end
+    return B
 end
 
 """
@@ -337,32 +357,30 @@ period), `relax!` over `Δt` without it; the gravity ramped and the groups' forc
 # Fields
 - `body ::BD`: the body.
 - `run ::R`: its period run (a `PeriodRun`).
-- `tol ::TL`: the step's DR tolerance (the period's `run` defaults: 1e-6).
+- `o ::O`: the period's options, resolved (`run_options`, its `run` defaults: the DR tolerance 1e-6, the θ-scheme's
+  parameters the steps').
 - `inertia ::Bool`: the period dynamic.
 - `thermal ::Bool`: the temperature solved with the displacement.
-- `θ₁`, `θ₂`: the θ-scheme's parameters (the steps', `run_options`).
 
-`BD`, `R`, `TL` are the fields' types.
+`BD`, `R`, `O` are the fields' types.
 """
-struct MechanicsStep{BD,R,TL}
+struct MechanicsStep{BD,R,O}
     body    ::BD
     run     ::R
-    tol     ::TL
+    o       ::O
     inertia ::Bool
     thermal ::Bool
-    θ₁      ::Float64
-    θ₂      ::Float64
 end
 function time_step(::Val{:run}, B::Body, r::PeriodRun, o)
-    return MechanicsStep(B, r, o.tol, r.period.inertia, :T ∈ r.unknowns, Float64(o.θ₁), Float64(o.θ₂))
+    return MechanicsStep(B, r, o, r.period.inertia, :T ∈ r.unknowns)
 end
 
 """
-    advance!(step, t, dt, cap, admissible, λv) -> (iterations, accepted, text)
+    advance!(step, t, dt, cap, admissible, λv) -> (iterations, status, text)
 
 One step of a period in time over `dt` from the period's time `t` (`run!`'s loop): `cap` the iteration cap, `admissible`
-the step-size test (`run!`'s `ok_size`), `λv` the power iteration's start kept between steps; `text` what the progress
-bar shows. A method per kind of step (`MechanicsStep`, `ConsolidationStep`, `HeatStep`, `DarcyStep`,
+the step-size test (`run!`'s `ok_size`), `λv` the power iteration's start kept between steps; `status` as `relax!`'s
+(`step_status`: `:converged` accepted, the body advanced; else the body unchanged); `text` what the progress bar shows. A method per kind of step (`MechanicsStep`, `ConsolidationStep`, `HeatStep`, `DarcyStep`,
 `ThermoFlowStep`).
 """
 function advance!(k::MechanicsStep{<:Body{T2}}, t, dt, cap, admissible, λv) where {T2}
@@ -372,12 +390,13 @@ function advance!(k::MechanicsStep{<:Body{T2}}, t, dt, cap, admissible, λv) whe
     gravity, f = B.physics.G * ramp_factor(p, tn), load_factor(p, tn)
     ld = step_load(B, gravity, f)
     th = k.thermal ? thermal_points(B) : nothing
-    sk = with(r.solver; tol=k.tol, itmax=cap)
+    options = merge(k.o, (; itmax=cap))
+    geo = FiniteElements(B.mesh)                              # the step's start configuration, built once for it
     k.inertia && no_held_change(ld.held)
-    it, ok = k.inertia ? step!(B, ld.g, dt; k.θ₁, k.θ₂, solver=sk, admissible, λstart=λv, ld.force, thermal=th,
-                               plastic=p.plastic, mixed=r.mixed) :
-                         relax!(B, ld.g; solver=sk, admissible, λstart=λv, ld.force, thermal=th, Δt=dt, plastic=p.plastic,
-                                mixed=r.mixed, guess=ld.held)
-    ok && reached!(B, gravity, f)
-    return it, ok, "relax $it"
+    it, status = k.inertia ? step!(B, ld.g, dt; k.o.θ₁, k.o.θ₂, options, geo, admissible, λstart=λv, ld.force,
+                                   thermal=th, plastic=p.plastic, mixed=r.mixed) :
+                             relax!(B, ld.g; options, geo, admissible, λstart=λv, ld.force, thermal=th, Δt=dt,
+                                    plastic=p.plastic, mixed=r.mixed, guess=ld.held)
+    status === :converged && reached!(B, gravity, f)
+    return it, status, "relax $it"
 end

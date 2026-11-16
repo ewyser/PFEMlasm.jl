@@ -19,7 +19,8 @@ What PFEMlasm's drawing window offers, as plain data shaped like PFEMDraw's cata
   (`VM`, `DP`, `DPC`: Drucker–Prager with Popov et al.'s (2025) tensile cap, `CappedDruckerPrager`);
 - the numerics, on the Options page: `mesh.element` (`get_elements`), `mesh.sizing` (`elements`: each zone's
   `mesh.elements`; `h`: one element size `mesh.h` [m], each zone's count following from its area, `zone_sizes`),
-  `mesh.alpha` (the alpha shape's `α`), `mesh.remesh` (remesh below this smallest angle [°], 0 never),
+  `mesh.alpha` (the alpha shape's `α`), `mesh.remesh` (`on`, `off`: PFEM's remesh, on by default), `mesh.remesh_angle` (remesh below this smallest
+  angle [°], 20 by default, ESPFEM2D's; at most 90, before every step),
   `solver.formulation` (`displacement`, `mixed`), `solver.gamma` (the mixed penalty `γ/G`; both hidden with pore water,
   whose consolidation is always the mixed three-field form with its own penalty), `plot.status` (`on`,
   `off`: record the run's frames, `run_case`), `plot.every` (the steps in time's frame interval [s]). Only what must
@@ -72,29 +73,21 @@ function get_catalog()
                         "show_if" => Dict("thermal.sfcc" => ["vanGenuchten"])),
                    Dict("key" => "dphi_max", "section" => "thermal", "label" => "Δφ_max [°]", "scale" => 180 / π, "default" => 0.0, "min" => 0.0,
                         "show_if" => Dict("thermal.sfcc" => ["vanGenuchten"])),
-                   Dict("key" => "eta_c", "section" => "thermal", "label" => "η_c", "default" => 0.05, "min" => 0.0,
+                   Dict("key" => "eta_c", "section" => "thermal", "label" => "η_c", "default" => 0.0, "min" => 0.0,
                         "show_if" => Dict("thermal.sfcc" => ["vanGenuchten"])),
                    Dict("key" => "kw", "section" => "hydraulic", "label" => "k [m/s]", "default" => 1.0e-5, "min" => 0.0)],
-        "boundary" => Dict("kinds" => ["free", "roller", "fixed"], "colors" => ["#cccccc", "#4682b4", "#b22222"], "default" => "free"),
-        "group" => Dict("kinds" => get_group_kinds(), "colors" => ["#cccccc", "#4682b4", "#b22222", "#2e8b57", "#d2691e", "#8b4513", "#1e90ff", "#00008b", "#00ced1", "#5f9ea0",
-                                                       "#ff8c00", "#9932cc"],
-                        "fields" => [[Dict("key" => k, "label" => "$k [m]", "show_if" => Dict("kind" => ["displacement"])) for k ∈ ("ux", "uz")];
-                                     [Dict("key" => k, "label" => "$k [kN/m]", "scale" => 1.0e-3, "show_if" => Dict("kind" => ["force"]))
-                                      for k ∈ ("fx", "fz")];
-                                     [Dict("key" => k, "label" => "$k [kPa]", "scale" => 1.0e-3, "show_if" => Dict("kind" => ["traction"]))
-                                      for k ∈ ("tx", "tz")];
-                                     [Dict("key" => "p", "label" => "p [kPa]", "scale" => 1.0e-3, "show_if" => Dict("kind" => ["pressure"])),
-                                      Dict("key" => "hw", "label" => "water surface hw [m]", "show_if" => Dict("kind" => ["head"]))];
-                                     [Dict("key" => "T", "label" => "T [K]", "show_if" => Dict("kind" => ["temperature"])),
-                                      Dict("key" => "h", "label" => "h [W/(m² K)]", "show_if" => Dict("kind" => ["convection"])),
-                                      Dict("key" => "Ta", "label" => "Tₐ [K]", "show_if" => Dict("kind" => ["convection"]))]]),
+        "boundary" => Dict("kinds" => collect(get_side_kinds()), "colors" => [group_colors()[k] for k ∈ get_side_kinds()], "default" => "free"),
+        "group" => Dict("kinds" => get_group_kinds(), "colors" => [group_colors()[k] for k ∈ get_group_kinds()],
+                        "fields" => group_fields()),
         "options" => [Dict("key" => "mesh.element", "kind" => "menu", "values" => collect(string.(keys(els))),
                            "names" => [element_label(e) for e ∈ els], "default" => "T7"),
                       Dict("key" => "mesh.sizing", "label" => "sizing", "kind" => "menu", "values" => ["elements", "h"],
                            "names" => ["elements per zone", "one element size h"], "default" => "elements"),
                       Dict("key" => "mesh.h", "label" => "h [m]", "values" => [0.25, 0.5, 1.0], "default" => 1.0, "min" => 1.0e-6),
                       Dict("key" => "mesh.alpha", "label" => "α [h]", "values" => [1.0, 1.2, 1.5], "default" => 1.2, "min" => 0.9),
-                      Dict("key" => "mesh.remesh", "label" => "remesh below [°]", "values" => [0.0, 20.0, 90.0], "default" => 20.0, "min" => 0.0),
+                      Dict("key" => "mesh.remesh", "label" => "remesh", "kind" => "menu", "values" => ["on", "off"], "default" => "on"),
+                      Dict("key" => "mesh.remesh_angle", "label" => "remesh below [°]", "values" => [10.0, 20.0, 30.0], "default" => 20.0,
+                           "min" => 1.0, "show_if" => Dict("mesh.remesh" => ["on"])),
                       Dict("key" => "mechanical.status", "section" => "mechanical", "label" => "mechanical", "kind" => "menu", "values" => ["on", "off"], "default" => "on",
                            "page" => "physics"),
                       Dict("key" => "material.law", "section" => "mechanical", "label" => "law", "kind" => "menu", "values" => ["hencky", "hypoelastic"], "default" => "hencky",
@@ -155,6 +148,30 @@ function get_catalog()
                        Dict("key" => "steps.dt", "label" => "Δt [s] (largest)", "default" => 0.05, "min" => 0.0, "show_if" => intime)],
         "sections" => [Dict("key" => k, "label" => uppercasefirst(k), "switch" => "$k.status") for k ∈ ("mechanical", "thermal", "hydraulic")],
         "combinations" => physics_combinations())
+end
+
+# each group kind's colour on the Boundaries page (the sides' kinds' first, as `boundary`'s)
+function group_colors()
+    return Dict("free" => "#cccccc", "roller" => "#4682b4", "fixed" => "#b22222", "displacement" => "#2e8b57",
+                "force" => "#d2691e", "traction" => "#8b4513", "drained" => "#1e90ff", "pressure" => "#00008b",
+                "head" => "#00ced1", "seepage" => "#5f9ea0", "temperature" => "#ff8c00", "convection" => "#9932cc")
+end
+
+# the values a group takes, one field each, shown for its kind: the kinds and keys from the conditions' table
+# (`get_group_values`), the labels and display scales from here
+function group_fields()
+    shown = Dict("ux" => ("ux [m]", 1.0), "uz" => ("uz [m]", 1.0), "fx" => ("fx [kN/m]", 1.0e-3), "fz" => ("fz [kN/m]", 1.0e-3),
+                 "tx" => ("tx [kPa]", 1.0e-3), "tz" => ("tz [kPa]", 1.0e-3), "p" => ("p [kPa]", 1.0e-3),
+                 "hw" => ("water surface hw [m]", 1.0), "T" => ("T [K]", 1.0), "h" => ("h [W/(m² K)]", 1.0),
+                 "Ta" => ("Tₐ [K]", 1.0))
+    fields = Dict{String,Any}[]
+    for (kind, t) ∈ pairs(get_group_values()), k ∈ t.keys
+        label, scale = shown[k]
+        f = Dict{String,Any}("key" => k, "label" => label, "show_if" => Dict("kind" => [String(kind)]))
+        isone(scale) || (f["scale"] = scale)
+        push!(fields, f)
+    end
+    return fields
 end
 
 # the case's catalog (`get_catalog`), as PFEMDraw reads it

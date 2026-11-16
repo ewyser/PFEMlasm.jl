@@ -79,27 +79,13 @@ end
 # conductivity, the larger of its values at the temperature `T` and at the step's start `Tn` (a stated choice: a
 # larger Jacobi diagonal is only slower, a smaller one diverges): the conductivity changes 10⁶-fold across the
 # freezing range, so the operator is evaluated again at every iterate (`thermo_flow_step!`)
-function th_flow_operator(mesh::TriMesh, geo::FiniteElements{T2,NN,NQ}, d::HydraulicPoints{T2}, th::ThermalPoints{T2}, Ω::T2, Δt::T2,
-                          T; Tn=T) where {T2,NN,NQ}
-    W  = p1_weights(Val(NN), T2)
+function th_flow_operator(mesh::TriMesh, geo::FiniteElements{T2}, d::HydraulicPoints{T2}, th::ThermalPoints{T2}, Ω::T2,
+                          Δt::T2, T; Tn=T) where {T2}
     s  = isinf(d.Kw) ? zero(T2) : one(T2) / d.Kw
-    dg = zeros(T2, mesh.nv)
-    rs = zeros(T2, mesh.nv)
-    for e ∈ axes(mesh.e2n, 2)
-        PT = corners(T, mesh.e2n, e)
-        QT = corners(Tn, mesh.e2n, e)
-        A  = zero(SMatrix{3,3,T2})
-        for q ∈ 1:NQ
-            Nh, Gh = W * geo.N[q], W * geo.∇N[q, e]
-            Sl = max(liquid_saturation(th.sfcc, dot(Nh, PT)), liquid_saturation(th.sfcc, dot(Nh, QT)))
-            λ  = d.k[q, e] / (d.ρw * T2(G0)) * ice_conductivity(Ω, d.n[q, e], Sl)
-            A += (d.n[q, e] * Sl * s * Nh * Nh' + Δt * λ * Gh * Gh') * geo.dΩ[q, e]
-        end
-        for a ∈ 1:3
-            i = mesh.e2n[a, e]
-            dg[i] += A[a, a]
-            rs[i] += sum(abs, A[a, :])
-        end
+    dg, rs = flow_rows(mesh, geo, d, Δt) do e, q, Nh
+        Sl = max(liquid_saturation(th.sfcc, dot(Nh, corners(T, mesh.e2n, e))),
+                 liquid_saturation(th.sfcc, dot(Nh, corners(Tn, mesh.e2n, e))))
+        return d.n[q, e] * Sl * s, ice_conductivity(Ω, d.n[q, e], Sl)
     end
     return jacobi_bound!(dg, rs, d.drained)
 end
@@ -148,8 +134,7 @@ function th_flow_scale(r, mesh::TriMesh, geo::FiniteElements{T2,NN,NQ}, d::Hydra
         end
         f += sum(abs2, fe)
     end
-    np = max(field_norm(r), sqrt(f))
-    return iszero(np) ? one(T2) : np
+    return scalar_scale(r, sqrt(f))
 end
 
 """
@@ -241,8 +226,9 @@ function advance!(k::ThermoFlowStep{<:Body{T2}}, t, dt, cap, admissible, λv) wh
     T, pw  = copy(B.T), copy(B.pw)                           # the body's only once accepted (a refused step leaves them)
     it, ok = thermo_flow_step!(T, pw, B.mesh, k.geo, k.th, k.d, k.Ω, dt, g; tol=k.tol, itmax=cap, k.ncheck,
                                k.outer_max, k.src, k.work)
-    ok && (copyto!(B.T, T); copyto!(B.pw, pw))
-    return it, ok, "relax $it"
+    status = step_status(false, false, !ok)
+    status === :converged && (copyto!(B.T, T); copyto!(B.pw, pw))
+    return it, status, "relax $it"
 end
 
 """

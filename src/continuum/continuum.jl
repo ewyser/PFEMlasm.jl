@@ -19,15 +19,17 @@ made. `Time()` is no initial state and no history yet (`extend!` adds to it once
 # Throws
 - `ArgumentError`: a value by zone naming no zone of the space, or not one per zone; a condition on a group the space
   does not have; a held or loaded side the domain does not have (its size infinite there); an initial temperature or
-  pore pressure without the thermal or hydraulic physics; a coupling without the field parts it couples
-  (`ThermoMechanics` without `Thermal`, `ThermoHydraulic` without both `Thermal` and `Hydraulic`); a ramp on a period
-  after the first; a period's physics with another mechanics; a period evolving a field its physics has no part for.
+  pore pressure without the thermal or hydraulic physics; a field present without the skeleton, or whose skeleton
+  leaves out what it reads (`get_skeleton_needs`); a ramp on a period after the first; a period's physics with another
+  material (skeleton, water, ice: fixed for a run) or other mechanical conditions; a period evolving a field its
+  physics has no part for.
 
 # Examples
 ```julia
 space   = Space(; L=[20, 10], zones=[Zone("soil", Block([0, 0], [20, 6]))], groups=[Group("top", Block([0, 6], [20, 6]))])
-physics = Physics(; mechanics=Mechanics(; model=vm, ρ=2000.0, sides=Dict("bottom" => Fixed())),
-                  thermal=Thermal(; Cs=2.0e6, κs=2.0, groups=[GroupCondition("top", HeldTemperature(263.15))]))
+physics = Physics(; skeleton=Skeleton(; model=vm, ρs=2000.0, cs=1000.0, κs=2.0),
+                  mechanics=Mechanics(; sides=Dict("bottom" => Fixed())),
+                  thermal=Thermal(; groups=[GroupCondition("top", HeldTemperature(263.15))]))
 C = Continuum(space, Time(; periods=[Period(; duration=3600.0)]), physics)
 ```
 """
@@ -56,8 +58,13 @@ function check_time(space::Space, time::Time, P::Physics)
             throw(ArgumentError("Continuum: period $k ramps the load from zero, but it is in full after period $(k - 1) " *
                                 "(a ramp only on the first period)"))
         p.physics === nothing && continue
+        for (part, what) ∈ ((:skeleton, "skeleton"), (:water, "water"), (:ice, "ice"))   # the material fixed for a run
+            same_data(getfield(p.physics, part), getfield(P, part)) ||            # (a soil that wets or thaws changes
+                throw(ArgumentError("Continuum: period $k's physics changes the $what: the material is fixed for a " *   # through its state)
+                                    "run, only the conditions may change"))
+        end
         same_data(p.physics.mechanics, P.mechanics) ||
-            throw(ArgumentError("Continuum: period $k's physics changes the mechanics (the body's model, density, sides " *
+            throw(ArgumentError("Continuum: period $k's physics changes the mechanics' conditions (the body's sides " *
                                 "and groups are built once): give a Mechanics of the same values"))
         check_continuum(space, p.physics)
     end
@@ -86,35 +93,53 @@ function same_data(a, b)
     return isequal(a, b)
 end
 
-# the values by zone checked against the space's zones, the conditions against its groups and sides
+"""
+    get_skeleton_needs() -> NamedTuple
+
+What each field reads of the skeleton (`Skeleton`) and so needs given: the displacement its constitutive `model` and the
+grains' density `ρs` (the body's density), the temperature the grains' `cs`, `κs` (and `ρs`, the capacity `ρs·cs`), the
+pore pressure the conductivity `k`. `Continuum` refuses a field present whose skeleton leaves one out; the porosity, the
+expansion, the cementation and the curves have defaults.
+"""
+function get_skeleton_needs()
+    return (; mechanics=(:model, :ρs), thermal=(:ρs, :cs, :κs), hydraulic=(:k,))
+end
+
+# the values by zone checked against the space's zones, what the fields present read of the skeleton given, the
+# conditions against the space's groups and sides
 function check_continuum(space::Space, P::Physics)
     zones = space.zones
     byzone(v, what) = zone_values(v, zones, what)
     groups = GroupCondition[]
     sides  = String[]
+    present = [part for part ∈ (:mechanics, :thermal, :hydraulic) if getfield(P, part) !== nothing]
+    sk = P.skeleton
+    if !isempty(present)
+        sk === nothing && throw(ArgumentError("Continuum: the physics has $(join(present, ", ")), but no skeleton " *
+                                              "(Skeleton: the material its fields read)"))
+        for part ∈ present, f ∈ getfield(get_skeleton_needs(), part)
+            getfield(sk, f) === nothing &&
+                throw(ArgumentError("Continuum: the $part part reads the skeleton's $f, which is not given"))
+        end
+    end
+    if sk !== nothing                                        # every value by zone given, against the zones
+        for f ∈ (:ρs, :n, :cs, :κs, :β, :k, :dc, :dφ, :ηc)
+            v = getfield(sk, f)
+            v === nothing || byzone(v, "Skeleton $f")
+        end
+        sk.model === nothing || zone_models(sk.model, zones)
+    end
     if (m = P.mechanics) !== nothing
-        zone_models(m.model, zones)
-        byzone(m.ρ, "Mechanics ρ")
         append!(groups, m.groups)
         append!(sides, [sd for (sd, k) ∈ m.sides if !(k isa Free)])
     end
     if (th = P.thermal) !== nothing
-        byzone(th.n, "Thermal n"); byzone(th.Cs, "Thermal Cs"); byzone(th.κs, "Thermal κs")
         append!(groups, th.groups)
     end
-    if (tm = P.thermomechanics) !== nothing                  # a coupling needs the parts it couples, else nothing reads
-        P.thermal === nothing &&                             # it (accepted and ignored until 2026-11-16); the mechanics
-            throw(ArgumentError("Continuum: a ThermoMechanics coupling, but the physics has no thermal part"))   # may be a body's own
-        byzone(tm.β, "ThermoMechanics β"); byzone(tm.dc, "ThermoMechanics dc")
-        byzone(tm.dφ, "ThermoMechanics dφ"); byzone(tm.ηc, "ThermoMechanics ηc")
-    end
     if (hy = P.hydraulic) !== nothing
-        byzone(hy.n, "Hydraulic n"); byzone(hy.k, "Hydraulic k")
         append!(groups, hy.groups)
         append!(sides, hy.sides)
     end
-    P.thermohydraulic === nothing || (P.thermal !== nothing && P.hydraulic !== nothing) ||
-        throw(ArgumentError("Continuum: a ThermoHydraulic coupling needs both the thermal and the hydraulic part"))
     for g ∈ groups
         space_group(space, g.group)
     end

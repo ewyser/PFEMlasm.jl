@@ -1122,10 +1122,11 @@ $\Delta H$ & heat taken up over the step [J/m³] & local & vertices (lumped) & e
 \multicolumn{6}{l}{\emph{Material and physics}}\\
 $\rho_0$ & reference density of the mixture [kg/m³]; $\rho = \rho_0/J$ & \code{B.ρ₀} & q.p. & kept & given; grows with the water an unsaturated step gains\\
 $G$, $K$, $H_p$, $c_0$, $c_r$, $\phi$, $\psi$, $p_T$ & constitutive model & \code{B.cmp} & q.p. & kept & given (per zone)\\
+$n_0$, $\rho_w$, $K_w$ & initial porosity, water's density and bulk modulus & \code{Pores} (one part, read by both) & by zone; constants & problem & given\\
 $n$ & porosity, $1 - (1 - n_0)/J$ & \code{HydraulicPoints.n}, \code{ThermalPoints.n} & q.p. & step & derived (rebuilt from the body)\\
-$k$, $K_w$, $\rho_w$, $S_w(p_w)$, $k_r$ & conductivity [m/s], water's bulk modulus and density, retention & \code{Hydraulic} & q.p.; constants & step & given\\
+$k$, $S_w(p_w)$, $k_r$ & conductivity [m/s], retention & \code{Hydraulic} & q.p.; constants & step & given\\
 $C_s$, $\kappa_s$, $\beta$, $\Delta c$, $\Delta\phi$, $\eta$ & grains' capacity and conductivity, expansivity, ice cementation & \code{Thermal}, \code{ThermoMechanics} & q.p. & step & given\\
-$\rho_l c_l\ldots$, $L_f$, $\chi$ & water's and ice's constants, latent heat, Taylor--Quinney & \code{Thermal}, \code{ThermoMechanics} & constants & step & given\\
+$c_l\ldots$, $L_f$, $\chi$ & water's heat and ice's constants (the ice's also the freezing curve's), latent heat, Taylor--Quinney & \code{Thermal}, \code{ThermoMechanics} & constants & step & given\\
 \multicolumn{6}{l}{\emph{Conditions and loads}}\\
 fixed & held displacement components of each node & \code{B.fixed} & nodes & kept & given; rebuilt after a remesh\\
 groups & each particle's groups (bits), each group's held components, shift, force, traction & \code{B.member}, \code{.held}, \code{.shift}, \code{.force}, \code{.traction} & vertices; per group & kept & given\\
@@ -2149,7 +2150,10 @@ period on; the body holds the one in force (\code{B.physics}), its discretisatio
   (\code{left}, \code{right}, \code{bottom}, \code{top}) are the spatial targets.
 \item The \code{Physics} is one part per field that can evolve and the couplings between them, each part's values by
   zone (a number, a \code{Dict} by zone name, or a vector in the zones' order) and its conditions by group or side name;
-  a part absent is \code{nothing}. A condition is a type of its own, under its physics' abstract type
+  a part absent is \code{nothing}. What two parts share is a part of its own, given once: the \code{Pores} (the
+  porosity by zone, whether it follows the volume change, the water's density and bulk modulus), read by the thermal
+  and hydraulic parts (none: a dry body); the ice's density and latent heat are the thermal part's, which builds its
+  freezing curve with them. A condition is a type of its own, under its physics' abstract type
   (\code{MechanicalCondition}: \code{Free}, \code{Roller}, \code{Fixed}, \code{Displacement}, \code{Force},
   \code{Traction}; \code{ThermalCondition}: \code{HeldTemperature}, \code{Convection}; \code{HydraulicCondition}:
   \code{Drained}, \code{HeldPressure}, \code{HydrostaticPressure}, \code{Seepage}), checking its values when made; a

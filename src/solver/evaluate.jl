@@ -80,6 +80,11 @@ function initial_zones(space::Space, mesh::TriMesh{T2}, u) where {T2}
     return X, [zone_index(space.zones, x) for x ∈ Xq]
 end
 
+# the grains' heat capacity per unit volume of grains `ρs·cs` [J/(m³ K)] by zone (`thermal_points`, `initial_state!`)
+function grains_capacity(sk::Skeleton, zones)
+    return zone_values(sk.ρs, zones, "Skeleton ρs") .* zone_values(sk.cs, zones, "Skeleton cs")
+end
+
 # the porosity at the quadrature points (zones `zq`): its values by zone, or, `deforming`, 1 − (1 − n₀)/J, clamped
 function porosity(n, deforming::Bool, space::Space, zq, J, what)
     n0 = zone_values(n, space.zones, "$what n")
@@ -103,12 +108,13 @@ end
 function thermal_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing, J=nothing) where {T2}
     th = P.thermal
     th === nothing && throw(ArgumentError("thermal_points: the physics has no thermal part"))
-    tm = something(P.thermomechanics, ThermoMechanics())
+    sk, wa, ic = P.skeleton, P.water, P.ice
     X, zq = initial_zones(space, mesh, u)
     nv  = mesh.nv
     e2n = mesh.e2n
     at(v, what) = (vals = zone_values(v, space.zones, what); [vals[z] for z ∈ zq])
-    n   = porosity(th.n, th.deforming, space, zq, J, "Thermal")
+    n   = porosity(sk.n, sk.deforming, space, zq, J, "Skeleton")
+    Cz  = grains_capacity(sk, space.zones)
     held, Tb = falses(nv), zeros(nv)
     conv = Dict{Int,NTuple{2,Float64}}()
     if !isempty(th.groups)
@@ -118,10 +124,10 @@ function thermal_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing, 
         end                                                                # could be both held and convective)
     end
     edges = [(a, b) for (a, b) ∈ boundary_edges(mesh) if haskey(conv, a) && haskey(conv, b)]
-    return ThermalPoints(n, at(th.Cs, "Thermal Cs"), at(th.κs, "Thermal κs"), th.ρl, th.cl, th.κl, th.ρc, th.cc, th.κc,
-                         th.Lf, th.sfcc, collect(held), Tb, edges, [conv[a][1] for (a, _) ∈ edges],
-                         [conv[a][2] for (a, _) ∈ edges], at(tm.β, "ThermoMechanics β"), at(tm.dc, "ThermoMechanics dc"),
-                         at(tm.dφ, "ThermoMechanics dφ"), at(tm.ηc, "ThermoMechanics ηc"), tm.χ)
+    return ThermalPoints(n, [Cz[z] for z ∈ zq], at(sk.κs, "Skeleton κs"), wa.ρw, wa.cw, wa.κw, ic.ρc, ic.cc, ic.κc,
+                         ic.Lf, sk.freezing, collect(held), Tb, edges, [conv[a][1] for (a, _) ∈ edges],
+                         [conv[a][2] for (a, _) ∈ edges], at(sk.β, "Skeleton β"), at(sk.dc, "Skeleton dc"),
+                         at(sk.dφ, "Skeleton dφ"), at(sk.ηc, "Skeleton ηc"), sk.χ)
 end
 function thermal_points(C::Continuum, B::Body)
     return thermal_points(C.space, C.physics, B.mesh; B.u, B.J)
@@ -150,23 +156,24 @@ function hydraulic_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing
     hy === nothing && throw(ArgumentError("hydraulic_points: the physics has no hydraulic part"))
     X, zq = initial_zones(space, mesh, u)
     nv  = mesh.nv
-    n   = porosity(hy.n, hy.deforming, space, zq, J, "Hydraulic")
-    kz  = zone_values(hy.k, space.zones, "Hydraulic k")
+    sk, wa = P.skeleton, P.water
+    n   = porosity(sk.n, sk.deforming, space, zq, J, "Skeleton")
+    kz  = zone_values(sk.k, space.zones, "Skeleton k")
     k   = [kz[z] for z ∈ zq]
-    if hy.kJ != 0
-        J === nothing && throw(ArgumentError("Hydraulic: a conductivity following J needs the body's J"))
-        k .*= J .^ hy.kJ
+    if sk.kJ != 0
+        J === nothing && throw(ArgumentError("Skeleton: a conductivity following J needs the body's J"))
+        k .*= J .^ sk.kJ
     end
     dr  = isempty(hy.sides) ? falses(nv) : [on_sides(X[i], hy.sides, space.L, space.tol) for i ∈ 1:nv]
     hp  = zeros(T2, nv)
     if !isempty(hy.groups)
         bnd = PFEMDraw.boundary_vertices(mesh.e2n[1:3, :], nv)
-        at  = (; f, ρwG=hy.ρw * P.G, pw)                     # what a condition's value reads: the load, the water, pw
+        at  = (; f, ρwG=wa.ρw * P.G, pw)                     # what a condition's value reads: the load, the water, pw
         for g ∈ hy.groups, i ∈ group_vertices(g, space, X[1:nv], bnd)   # in order: a later group sets the vertex's
             dr[i], hp[i] = hydraulic_hold(g.condition, mesh.x[i], i, at, T2)   # whole condition, over the sides'
         end                                                  # (until 2026-11-16 a hydrostatic group above its surface or
     end                                                      # an unsaturated seepage face could not free a held vertex)
-    return HydraulicPoints{T2}(n, k, hy.Kw, hy.ρw, collect(Bool, dr), hy.retention; value=hp)
+    return HydraulicPoints{T2}(n, k, wa.Kw, wa.ρw, collect(Bool, dr), sk.retention; value=hp)
 end
 
 # a thermal condition set on vertex `k`, its whole condition: held at a temperature (its convection cleared), or
@@ -211,11 +218,18 @@ function body_space(B::Body)
     return B.discretization.continuum.space
 end
 
+# the body's density by zone [kg/m³]: the grains and the water filling the pores, (1 − n₀)ρs + n₀ρw (the porosity at
+# the start; the mixture's density then follows the volume through ρ₀/J, and the water gained when unsaturated)
+function body_density(sk::Skeleton, water::Water, zones)
+    nz, ρs = zone_values(sk.n, zones, "Skeleton n"), zone_values(sk.ρs, zones, "Skeleton ρs")
+    return [(1 - nz[z]) * ρs[z] + nz[z] * water.ρw for z ∈ eachindex(nz)]
+end
+
 """
     continuum_body(mesh, C::Continuum; spacing=nothing) -> Body
 
 What `Body(D)` builds through: a body of the mesh `mesh` made of the continuum `C`: each quadrature point's model and
-density from its zone, the elastic law, the nodes' fixity from the sides (`side_fixity`) and the group conditions
+density from its zone (the skeleton's model, `body_density`), the skeleton's elastic law, the nodes' fixity from the sides (`side_fixity`) and the group conditions
 (`body_groups`); `spacing`, the particles' (one per vertex, for the remesh); its physics in force `C.physics`, its
 initial state `C.time.initial` (`initial_state!`). Without mechanics the body is rigid: no model (`nothing` at every
 point), no density, nothing held; a `Problem` then refuses a period solving its displacement, and its temperature and
@@ -228,14 +242,37 @@ function continuum_body(mesh::TriMesh{T2}, C::Continuum; spacing=nothing) where 
     else
         xq = FiniteElements(mesh).xq
         zq = [zone_index(space.zones, x) for x ∈ xq]
-        models = zone_models(m.model, space.zones)
-        ρz     = zone_values(m.ρ, space.zones, "Mechanics ρ")
+        sk     = C.physics.skeleton
+        models = zone_models(sk.model, space.zones)
+        ρz     = body_density(sk, C.physics.water, space.zones)
         nv     = mesh.nv
         groups = isempty(m.groups) ? nothing : body_groups(m.groups, space, mesh.x[1:nv], mesh.e2n[1:3, :])
-        Body(mesh, [models[z] for z ∈ zq], [ρz[z] for z ∈ zq]; m.law, fixed=side_fixity(space, m), spacing, groups)
+        Body(mesh, [models[z] for z ∈ zq], [ρz[z] for z ∈ zq]; sk.law, fixed=side_fixity(space, m), spacing, groups)
     end
     B.physics = C.physics
     initial_state!(B, C)
+    wet_density!(B, C)
+    return B
+end
+
+# the body's density at the start with the water actually in its pores: (1 − n₀)ρs + n₀ Sw(pw₀) ρw at each quadrature
+# point, Sw from the skeleton's retention at the initial pore pressure (`initial_state!`); only an unsaturated body's
+# changes (a `Saturated` retention gives `body_density`'s full pores, untouched: bit-identical). Without mechanics or
+# without the pore pressure among the fields, nothing to do. Until 2026-11-16 a script gave the mixture's density
+# itself (Hidano's slope: `(1 − n₀)ρs + n₀Sw₀ρw` as the case's `rho0`).
+function wet_density!(B::Body{T2}, C::Continuum) where {T2}
+    P = C.physics
+    (P.mechanics === nothing || P.hydraulic === nothing || P.skeleton.retention isa Saturated) && return B
+    sk, zones = P.skeleton, C.space.zones
+    nz, ρs = zone_values(sk.n, zones, "Skeleton n"), zone_values(sk.ρs, zones, "Skeleton ρs")
+    _, zq = initial_zones(C.space, B.mesh, B.u)
+    N  = quadrature_shapes(B.mesh.element, T2)
+    W  = p1_weights(Val(size(B.mesh.e2n, 1)), T2)
+    for e ∈ axes(B.ρ₀, 2), q ∈ axes(B.ρ₀, 1)
+        z  = zq[q, e]
+        Sw = saturation(sk.retention, dot(W * N[q], corners(B.pw, B.mesh.e2n, e)))
+        B.ρ₀[q, e] = (1 - nz[z]) * ρs[z] + nz[z] * Sw * P.water.ρw
+    end
     return B
 end
 
@@ -268,8 +305,8 @@ function initial_state!(B::Body{T2}, C::Continuum) where {T2}
         else
             th = thermal_points(C, B)
             Tz = zone_values(ini.T, C.space.zones, "Initial T")
-            nz = zone_values(C.physics.thermal.n, C.space.zones, "Thermal n")
-            Cz = zone_values(C.physics.thermal.Cs, C.space.zones, "Thermal Cs")
+            nz = zone_values(C.physics.skeleton.n, C.space.zones, "Skeleton n")
+            Cz = grains_capacity(C.physics.skeleton, C.space.zones)
             function vertex_temperature(z)
                 isempty(z) && return 0.0
                 length(z) == 1 && return Tz[first(z)]

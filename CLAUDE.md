@@ -1152,6 +1152,48 @@ pressure"):
   `Dict("left" => Roller())`; a case's settings keep their strings. **Reading older notes:** `GroupCondition(g, "kind";
   values…)` is `GroupCondition(g, Kind(; values…))`; the `head` kind with `hw` is `hydrostatic` with `surface`.
 
+**Phase 3 redesign: Material, Conditions, Unknowns, State** (the user's design, 2026-11-16; plan
+`~/.claude/plans/make-a-plan-sharded-waterfall.md`). Why: the physics parts each held the properties their own
+equation reads, so a property two equations read was typed twice (the porosity, the water's density, the ice's
+constants, the grains' density: `rho0` beside `rho_s`); `Pores` (a first Phase 3.2, set aside), `Mixture`, `Skeleton`
+alone each moved the line. The user: "why not having simply: Material, Unknown and State", "a fourth field …
+Boundary Conditions and Loads", "Unknowns could have Subtype". Stages, one branch each: 1. the material; 2. the
+conditions; 3. the unknowns (`MechanicalUnknowns`, `ThermalUnknowns`, `HydraulicUnknowns`) and the state in the body.
+
+**Stage 1, the material** (branch `refactor-material`, on the uncommitted `Pores` work):
+- `Skeleton` (by zone; "skeleton", the user's word and Coussy's: the solid matrix with its pore space, neutral
+  between soil and rock): `ρs`, `n`, `deforming`, `cs`, `κs`, `β`, `model`, `law`, `k`, `kJ`, `retention`, `freezing`,
+  `dc`, `dφ`, `ηc`, `impedance`, `χ`; `Water` (global): `ρw`, `Kw`, `cw`, `κw`, `Tm`; `Ice` (global): `ρc`, `cc`, `κc`,
+  `Lf`. `Physics(; G, skeleton, water=Water(), ice=Ice(), mechanics, thermal, hydraulic)`; the parts hold only their
+  conditions (`Mechanics(; sides, groups)`, `Thermal(; groups)`, `Hydraulic(; sides, groups)`); `ThermoMechanics`,
+  `ThermoHydraulic`, `Pores` are gone (their values the skeleton's). A material describes itself: a property given and
+  not read is not refused; one a field present reads is required (`get_skeleton_needs`: mechanics `model`, `ρs`;
+  thermal `ρs`, `cs`, `κs`; hydraulic `k`).
+- Derived, never given: the body's density `(1 − n₀)ρs + n₀ρw` (`body_density`; dry: `n = 0`), and at the start with
+  the water actually in the pores, `(1 − n₀)ρs + n₀Sw(pw₀)ρw` (`wet_density!`, unsaturated only: a saturated body is
+  bit-identical); the grains' capacity `ρs·cs` (`grains_capacity`). The freezing curve is bound by `Physics` to the
+  ice and the water (`with_ice(c, ice, water)`: `VanGenuchtenSFCC(; λ, P0)`, its `a = ρc Lf/P₀` and `Tm` theirs).
+- The material is fixed for a run: `Continuum` refuses a period's physics with another skeleton, water or ice (a
+  soil that wets or thaws changes through its state); the mechanics' conditions stay fixed too until stage 2.
+- Case layer: zone values `rho_s` (the grains', shared; `rho0` refused with the new name), `n0`, `cs`, `kappa_s`,
+  `beta_s`, `kw`, …; options `water.rho`, `water.Kw`, `water.c`, `water.kappa`, `ice.rho`, `ice.c`, `ice.kappa`,
+  `ice.Lf`; `thermal.rho_l`, `cl`, `kappa_l`, `rho_c`, `cc`, `kappa_c`, `Lf`, `hydraulic.rho_w`, `Kw`, `pores.*` refused
+  with their new names. Every case file's typed density checked first: all equal to the new rule to the bit (the thaw
+  slump's 1990 = 0.6·2650 + 0.4·1000 exactly; the mechanical ones have n₀ = 0). Files rewritten by their generators
+  (`make_cases.jl`, `make_th.jl`) or a one-off migration (load, rename, save, the header kept; the slump's renamed as
+  text, to keep its inline comments).
+- Tests and scripts: `test/period.jl`'s `body(mesh, model, ρs; skeleton=(; n, k, …), water, ice, thermal, hydraulic)`;
+  a thermal test's old `Cs` written `Skeleton(; ρs=1.0, cs=Cs)` (the same product). Hidano's script (stopped work)
+  builds its body with `Initial(; pw=p0)` (density from `Sw(p0)`) and one skeleton for both periods (its first period's
+  `deforming=false` is gone: the material is fixed).
+- **Reading older notes:** `Mechanics(; model, ρ, law, …)` is `Skeleton(; model, ρs, law)` + `Mechanics(; sides,
+  groups)`; `Thermal(; Cs, κs, cl, …, sfcc, groups)` is `Skeleton(; cs, κs, freezing)` + `Water(; cw)` + `Ice(…)` +
+  `Thermal(; groups)`; `Hydraulic(; n, k, Kw, ρw, retention, …)` is `Skeleton(; n, k, retention)` + `Water(; Kw, ρw)` +
+  `Hydraulic(; sides, groups)`; `ThermoMechanics(; β, dc, dφ, ηc, χ)`, `ThermoHydraulic(; impedance)` are the
+  skeleton's; `Pores` existed only on an uncommitted branch.
+- To do at the end of Phase 3 (the user): a class/entity diagram of every structure, showing where each variable
+  lives, no value held twice.
+
 ## Tests (`test/`)
 
 - `test/runtests.jl` drives `test/testset/<area>.jl`, one file per area (`mesh`, `mechanics`, `dynamics`, `hydro`,

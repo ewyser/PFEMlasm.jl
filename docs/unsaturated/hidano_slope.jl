@@ -19,12 +19,11 @@ nvg   = 12.898
 ret   = VanGenuchten(; pref=1 / 0.28e-3, λ=1 - 1 / nvg, Smin=0.02, Smax=1.0)
 p0    = -4.31e3
 Sw0   = saturation(ret, p0)
-ρ0    = (1 - n0) * ρs + n0 * Sw0 * ρw                     # the mixture's
 tag   = @sprintf("h%.3f_dt%g%s", h, Δt, dyn ? "" : "_qs")
 
 sand  = [[0.0, 0.0], [0.6, 0.0], [0.6, 0.07], [0.4, 0.07], [0.25, 0.30], [0.0, 0.30]]
 area(p) = abs(sum(p[i][1] * p[mod1(i + 1, end)][2] - p[mod1(i + 1, end)][1] * p[i][2] for i ∈ eachindex(p))) / 2
-vals(A, c) = Dict{String,Any}("mesh.elements" => round(Int, 2A / h^2), "E" => 3.0e6, "nu" => 0.3, "rho0" => ρ0,
+vals(A, c) = Dict{String,Any}("mesh.elements" => round(Int, 2A / h^2), "E" => 3.0e6, "nu" => 0.3, "rho_s" => ρs, "n0" => n0,
                               "c0" => c, "phi" => 35π / 180)
 layout   = Layout(; L=[0.6, 0.34], nel=[60, 34], ni=2,
                   zones=[Zone("sand", Polygon(sand)), Zone("inflow", Block([0.0, 0.0], [0.1, 0.1]))])
@@ -38,14 +37,17 @@ Pc   = PFEMlasm.case_continuum(case)                   # the sand's mechanics, b
 # the water, described as data: the inflow face held at the tank's head (its surface rising to 0.62 m over 120 s: a
 # `head` group, scaled by the period's load), the free surface a seepage face (held at zero where saturated); the other
 # sides impermeable. A later group wins: the inflow over the seepage face.
-water(groups; deforming=true) = Physics(; G=g, mechanics=Pc.physics.mechanics,
-                                        hydraulic=Hydraulic(; n=n0, deforming, k, Kw, ρw, retention=ret, groups))
+# the skeleton: the case's model and grains, its porosity following the volume (the material is fixed for a run since
+# 2026-11-16: the initial state's period kept the porosity fixed until then, `deforming=false`)
+sk = Skeleton(; model=Pc.physics.skeleton.model, law=Pc.physics.skeleton.law, ρs, n=n0, deforming=true, k, retention=ret)
+water(groups) = Physics(; G=g, skeleton=sk, water=Water(; Kw, ρw), mechanics=Pc.physics.mechanics,
+                        hydraulic=Hydraulic(; groups))
 # the water's groups join the case's space: the boundary off the tank's sides, the back face's lowest 50 mm, and every point
 space = Space(; L=Pc.space.L, zones=Pc.space.zones, tol=Pc.space.tol,
                 groups=[Group("free surface", Block([1e-4, 1e-4], [0.6 - 1e-4, 1.0])), Group("inflow", Block([-1.0, -1.0], [0.0, 0.05])),
                         Group("all", Block([-1e3, -1e3], [1e3, 1e3]); boundary=false)])
 # the body: meshed as the case says, no history yet (its periods added below, `extend!`)
-B  = Body(PFEMlasm.case_discretization(case, Continuum(space, Time(), Pc.physics)))
+B  = Body(PFEMlasm.case_discretization(case, Continuum(space, Time(; initial=Initial(; pw=p0)), water(GroupCondition[]))))   # ρ₀: Sw(p0)
 nv = B.mesh.nv
 println("mesh: $nv vertices, $(size(B.mesh.e2n, 2)) elements, Sw0 = $(round(Sw0, digits=4))")
 B.pw .= p0
@@ -57,7 +59,7 @@ state(B) = (B.mesh.x, B.u, B.v, B.pw, B.ϵ, B.τ, B.ϵp, B.J, B.ρ₀)   # the a
 if isfile(init)
     foreach(copyto!, state(B), deserialize(init))
 else
-    held = water([GroupCondition("all", HeldPressure(p0))]; deforming=false)
+    held = water([GroupCondition("all", HeldPressure(p0))])
     extend!(B, [Period(; duration=4.0, ramp=2.0, plastic=true, physics=held)]; steps=[TimeSteps(1.0)])
     w = @elapsed its0 = only(solve!(Problem(B))).iterations
     println("initial state: DR its $its0, $(round(w, digits=1)) s, max |u| $(round(1e3 * maximum(norm, B.u), sigdigits=3)) mm, ",

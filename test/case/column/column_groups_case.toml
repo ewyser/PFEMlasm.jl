@@ -57,7 +57,7 @@ top = "free"
 E = 1.0e6
 "mesh.elements" = 100.0
 nu = 0.0
-rho0 = 80.0
+rho_s = 80.0
 
 [[zone]]
 hi = [2.0, 50.0]

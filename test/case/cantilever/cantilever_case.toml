@@ -57,7 +57,7 @@ top = "free"
 E = 1.2e7
 "mesh.elements" = 320.0
 nu = 0.2
-rho0 = 1.0
+rho_s = 1.0
 
 [[zone]]
 name = "beam"

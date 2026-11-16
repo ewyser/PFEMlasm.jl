@@ -36,7 +36,7 @@ if k == 1
 else
     d  = hydraulic_points(case_continuum(case), B)
     Ω  = case_option(case, "hydraulic.impedance")
-    p1 = maximum(d.held)
+    p1 = maximum(d.value)
     ∇h = p1 / (1000 * 9.81 * 1.0)
     prev = (copy(B.T), copy(B.pw))
     after = function (B, s)

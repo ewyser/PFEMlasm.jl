@@ -17,7 +17,7 @@ m   = B.mesh                                                  # 268.15 K, corner
 th  = thermal_points(case_continuum(case), B)                                   # (the discs −5, the talik 5, shared vertices at the mean heat
 T   = copy(B.T)                                               # content, `case_temperature`)
 for i ∈ 1:m.nv
-    th.held[i] && (T[i] = th.Tb[i])
+    th.held[i] && (T[i] = th.value[i])
 end
 zs   = collect(range(0, 1, 201))
 loc  = locate(m, [SVector(0.5, z) for z ∈ zs])

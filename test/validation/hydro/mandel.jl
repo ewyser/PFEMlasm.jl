@@ -32,8 +32,8 @@ println("Mandel: max |series − Talbot| = $(round(tal, sigdigits=3)) p0")
 mesh  = TriMesh(rectangle_triangles((a, h), (nx, nz))...; element=T7Element())
 plate = Block([-1e3, h], [1e3, h])
 mech  = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=2000.0,
-                  sides=Dict("left" => "roller", "bottom" => "roller"),
-                  groups=[GroupCondition("plate", "displacement"; uz=h * εu), GroupCondition("axis", "displacement"; ux=0.0)])
+                  sides=Dict("left" => Roller(), "bottom" => Roller()),
+                  groups=[GroupCondition("plate", Displacement(; uz=h * εu)), GroupCondition("axis", Displacement(; ux=0.0))])
 space = Space(; L=[a, h], groups=[Group("plate", plate), Group("axis", Spot([0.0, h]))])
 hydro = Hydraulic(; n, k, Kw=Inf, sides=["right"])
 # the history: undrained, then 50 steps a decade; each period's load the plate's settlement over its own time

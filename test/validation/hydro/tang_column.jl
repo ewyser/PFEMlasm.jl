@@ -19,10 +19,10 @@ cv   = k / (ρw * 9.81) * E                                    # ν = 0: the oed
 mesh = TriMesh(rectangle_triangles((0.1, H), (2, 20))...; element=T7Element())
 mech = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=(1 - n0) * ρs + n0 * ρw,
                  law=lawn == "hypo" ? HypoelasticSolid() : HenckySolid(),
-                 sides=Dict("left" => "roller", "right" => "roller", "bottom" => "fixed"),
-                 groups=[GroupCondition("load", "traction"; tz=-q)])   # q on the top, consistent forces
+                 sides=Dict("left" => Roller(), "right" => Roller(), "bottom" => Fixed()),
+                 groups=[GroupCondition("load", Traction(; tz=-q))])   # q on the top, consistent forces
 hyd  = Hydraulic(; n=n0, deforming=true, k, kJ=kλ2 ? 2 : 0, Kw=2.2e9, ρw,   # the porosity from the volume change;
-                 groups=[GroupCondition("drain", "drained")])     # drained: the initial top
+                 groups=[GroupCondition("drain", Drained())])     # drained: the initial top
 space = Space(; L=[0.1, Inf], groups=[Group("load", Block([-1e3, H], [1e3, H])), Group("drain", Block([-1e3, H], [1e3, H]))])
 Δt   = ΔTv * H^2 / cv
 C    = Continuum(space, Time(; initial=Initial(; pw=q), periods=[Period(; duration=Tend * H^2 / cv)]),   # the load on the water

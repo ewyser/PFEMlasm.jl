@@ -39,7 +39,7 @@ skeleton (Yu et al. 2024, `v_s = 0`):
 - the energy (their Eq 17, with its convective term): `heat_residual!`'s, with the heat carried by the water as its
   source, `s = −Δt ρ_l c_l q·∇T` at each point (plain Galerkin, as theirs: no upwinding; the grid Péclet number
   `ρ_l c_l |q| h/(2κ_m)` stays below 1 in the Interfrost cases, ≈ 0.45 at 9 % with h = 0.02 m).
-Held vertices (`d.drained`, `th.held`) get 0, unless `keep_held` (then `rp` there is the water leaving the body
+Held vertices (`d.held`, `th.held`) get 0, unless `keep_held` (then `rp` there is the water leaving the body
 through the vertex over the step, `side_outflow`). `src` (`NQ × elements`) and `work` are buffers.
 """
 function th_residual!(rp::AbstractVector{T2}, rT::AbstractVector{T2}, mesh::TriMesh, geo::FiniteElements{T2,NN,NQ},
@@ -69,7 +69,7 @@ function th_residual!(rp::AbstractVector{T2}, rT::AbstractVector{T2}, mesh::TriM
         end
     end
     if !keep_held
-        release!(rp, d.drained)
+        release!(rp, d.held)
     end
     heat_residual!(rT, mesh, geo, th, T, Tn, Δt; source=src, work)
     return rp, rT
@@ -87,7 +87,7 @@ function th_flow_operator(mesh::TriMesh, geo::FiniteElements{T2}, d::HydraulicPo
                  liquid_saturation(th.sfcc, dot(Nh, corners(Tn, mesh.e2n, e))))
         return d.n[q, e] * Sl * s, ice_conductivity(Ω, d.n[q, e], Sl)
     end
-    return jacobi_bound!(dg, rs, d.drained)
+    return jacobi_bound!(dg, rs, d.held)
 end
 
 # the energy's operator (`heat_operator`) with the heat carried by the water: its matrix `Δt ρ_l c_l ∫ N̂ q·∇N̂ᵀ` is not
@@ -150,7 +150,7 @@ solution; relaxing both together (`dyrel!` on both, as the thermo-mechanical `so
 choice: in frozen soil the conductivity is 10⁶ times smaller, so the water's Jacobi diagonal is tiny there, while the
 ice's volume change (Eq 7's ζ term) moves its balance by orders of magnitude more per kelvin; each temperature update
 then threw the pressure by megapascals. Yu et al. stagger too (the temperature, then the pressure). `th`'s held
-temperatures and convective edges, `d`'s held pore pressures (`drained`, at `held`) at every step; `Ω` the ice's
+temperatures and convective edges, `d`'s held pore pressures (`held`, at `value`) at every step; `Ω` the ice's
 impedance (`ice_conductivity`, the physics' `ThermoHydraulic`); `g` the body force [m/s²] (the physics' gravity; none
 on a horizontal plane, as the Interfrost benchmarks). Scales: the energy's as `heat_step!` (`heat_scale`), the
 water's its start residual at least its unassembled flux (`th_flow_scale`). Returns the DR iterations (summed over its
@@ -162,8 +162,8 @@ function thermo_flow_step!(T::Vector{T2}, pw::Vector{T2}, mesh::TriMesh{T2}, geo
                            work) where {T2}
     rp, rT = similar(pw), similar(T)
     Tn, pwn = copy(T), copy(pw)
-    hold!(T, th.held, th.Tb)
-    hold!(pw, d.drained, d.held)
+    hold!(T, th.held, th.value)
+    hold!(pw, d.held, d.value)
     res! = (rp, rT, p, x) -> th_residual!(rp, rT, mesh, geo, d, th, Ω, p, x, pwn, Tn, dt, g; src, work)
     res!(rp, rT, pw, T)
     np = th_flow_scale(rp, mesh, geo, d, th, Ω, pw, T, dt, g)

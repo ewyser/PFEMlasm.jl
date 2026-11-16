@@ -17,7 +17,7 @@ function side_fixity(space::Space, m::Mechanics)
     return side_fixity(space, m.sides)
 end
 function side_fixity(space::Space, sides::AbstractDict)
-    kind(sd) = get(sides, sd, "free")
+    kind(sd) = get(sides, sd, Free())
     return Sides((space.L[1], space.L[2]); left=kind("left"), right=kind("right"), bottom=kind("bottom"), top=kind("top"),
                  tol=space.tol)
 end
@@ -29,16 +29,17 @@ The mechanical group conditions (`Mechanics`'s, on `space`'s groups) on the part
 takes them: `member`, each particle's groups as bits (group `g`: bit `g`), picked among the boundary vertices
 (`group_vertices`); `held`, the components each group holds; `shift`, the displacement [m] each holds them at, at full
 load (zero but for a `displacement` group); `force`, the force [N/m] on each at full load (zero but for a `force`
-group), or its traction [Pa] (a `traction` group, flagged in `traction`). A `free` group holds nothing, a `fixed` one
-both components, a `displacement` one those it has a value for (`ux`, `uz`). A `roller` group slides along the
-direction its nodes spread over most: wider in x than in z, z is held; otherwise x is (a stated choice).
+group), or its traction [Pa] (a `Traction`, flagged in `traction`): each condition's (`held_components`, `held_shift`,
+`group_load`). A `Free` group holds nothing, a `Fixed` one both components, a `Displacement` those it has a value for.
+A `Roller` group slides along the direction its nodes spread over most: wider in x than in z, z is held; otherwise x
+is (a stated choice).
 
 # Throws
-- `ArgumentError`: a roller group with fewer than two nodes (no direction: use `fixed`), more than 64 (a group's
-  missing values are refused when it is made, `GroupCondition`).
+- `ArgumentError`: a roller group with fewer than two nodes (no direction: use `Fixed`), more than 64 groups (a
+  condition's missing values are refused when it is made).
 """
 function body_groups(groups::AbstractVector{GroupCondition}, space::Space, xv, tri)
-    mech     = [g for g ∈ groups if g.kind ∈ mechanical_group_kinds()]
+    mech     = [g for g ∈ groups if g.condition isa MechanicalCondition]
     length(mech) ≤ 64 || throw(ArgumentError("at most 64 groups of nodes, got $(length(mech))"))
     member   = zeros(UInt64, length(xv))
     held     = SVector{2,Bool}[]
@@ -47,36 +48,26 @@ function body_groups(groups::AbstractVector{GroupCondition}, space::Space, xv, t
     traction = Bool[]
     bnd      = PFEMDraw.boundary_vertices(tri, length(xv))
     for (j, g) ∈ enumerate(mech)
-        kind = g.kind
-        ks   = group_vertices(g, space, xv, bnd)
-        h = kind ∈ ("free", "force", "traction") ? SVector(false, false) : SVector(true, true)
-        s = SVector(0.0, 0.0)
-        f = SVector(0.0, 0.0)
-        if kind ∈ load_group_kinds()                         # a dead load: nothing held, the sides' kept
-            a, b = kind == "force" ? ("fx", "fz") : ("tx", "tz")
-            f = SVector(get(g.values, a, 0.0), get(g.values, b, 0.0))
-        end
-        if kind == "displacement"
-            ux, uz = get(g.values, "ux", nothing), get(g.values, "uz", nothing)
-            h = SVector(!isnothing(ux), !isnothing(uz))
-            s = SVector(something(ux, 0.0), something(uz, 0.0))
-        end
-        if kind == "roller"
-            length(ks) ≥ 2 || throw(ArgumentError("group \"$(g.group)\": a roller needs at least two nodes to slide along; " *
-                                                  "it has $(length(ks)) (use fixed)"))
-            dx = maximum(k -> xv[k][1], ks) - minimum(k -> xv[k][1], ks)
-            dz = maximum(k -> xv[k][2], ks) - minimum(k -> xv[k][2], ks)
-            h = dx ≥ dz ? SVector(false, true) : SVector(true, false)
-        end
-        push!(held, h)
-        push!(shift, s)
-        push!(force, f)
-        push!(traction, kind == "traction")
+        c  = g.condition
+        ks = group_vertices(g, space, xv, bnd)
+        push!(held, c isa Roller ? roller_components(g, xv, ks) : held_components(c))
+        push!(shift, held_shift(c))
+        push!(force, group_load(c))                          # a dead load: nothing held, the sides' kept
+        push!(traction, c isa Traction)
         for k ∈ ks
             member[k] |= one(UInt64) << (j - 1)
         end
     end
     return (; member, held, shift, force, traction)
+end
+
+# the component a roller group holds: across the direction its nodes `ks` spread over most (wider in x than in z: z)
+function roller_components(g::GroupCondition, xv, ks)
+    length(ks) ≥ 2 || throw(ArgumentError("group \"$(g.group)\": a roller needs at least two nodes to slide along; " *
+                                          "it has $(length(ks)) (use fixed)"))
+    dx = maximum(k -> xv[k][1], ks) - minimum(k -> xv[k][1], ks)
+    dz = maximum(k -> xv[k][2], ks) - minimum(k -> xv[k][2], ks)
+    return dx ≥ dz ? SVector(false, true) : SVector(true, false)
 end
 
 # the nodes' initial positions (`x − u`; the current ones without `u`) and the zone of each quadrature point there
@@ -123,14 +114,8 @@ function thermal_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing, 
     if !isempty(th.groups)
         bnd = PFEMDraw.boundary_vertices(e2n[1:3, :], nv)
         for g ∈ th.groups, k ∈ group_vertices(g, space, X[1:nv], bnd)   # in order: a later group sets the vertex's
-            if g.kind == "temperature"                                     # whole condition (until 2026-11-16 a vertex
-                held[k], Tb[k] = true, g.values["T"]                       # could be both held and convective)
-                delete!(conv, k)
-            else
-                held[k], Tb[k] = false, zero(Tb[k])
-                conv[k] = (g.values["h"], g.values["Ta"])
-            end
-        end
+            apply_thermal!(held, Tb, conv, g.condition, k)                 # whole condition (until 2026-11-16 a vertex
+        end                                                                # could be both held and convective)
     end
     edges = [(a, b) for (a, b) ∈ boundary_edges(mesh) if haskey(conv, a) && haskey(conv, b)]
     return ThermalPoints(n, at(th.Cs, "Thermal Cs"), at(th.κs, "Thermal κs"), th.ρl, th.cl, th.κl, th.ρc, th.cc, th.κc,
@@ -151,8 +136,9 @@ end
 The continuum `C`'s pore water physics (`hydraulic`) evaluated on `mesh`: each quadrature point's porosity and conductivity from its
 zone at its initial position (`x − u`), the porosity from `J` when `deforming`, the conductivity times `J^kJ`; the
 held vertices those on the drained sides and those the groups pick, at the vertices' initial positions, in order (a
-later group winning): `drained` at zero, `pressure` at `f p`, `head` at `ρw G (f hw − z)` below the water's surface
-(`z` the vertex's current height; above it, not held), `seepage` at zero where `pw ≥ 0` (the pore pressure at the
+later group winning, `hydraulic_hold`): `Drained` at zero, `HeldPressure` at `f p`, `HydrostaticPressure` at
+`ρw G (f s − z)` below the water's surface `s` (`z` the vertex's current height; above it, not held), `Seepage` at zero
+where `pw ≥ 0` (the pore pressure at the
 step's start, needed then). `f` is the period's load factor (`LoadHistory`; 1 without). `hydraulic_points(C, B; f)`
 evaluates it on a body, its pore pressure `B.pw`; `hydraulic_points(B; f)` the body's physics in force (`B.physics`).
 """
@@ -175,21 +161,42 @@ function hydraulic_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing
     hp  = zeros(T2, nv)
     if !isempty(hy.groups)
         bnd = PFEMDraw.boundary_vertices(mesh.e2n[1:3, :], nv)
+        at  = (; f, ρwG=hy.ρw * P.G, pw)                     # what a condition's value reads: the load, the water, pw
         for g ∈ hy.groups, i ∈ group_vertices(g, space, X[1:nv], bnd)   # in order: a later group sets the vertex's
-            if g.kind == "drained"                                         # whole condition, over the sides' (until
-                dr[i], hp[i] = true, zero(T2)                              # 2026-11-16 a head above its surface or an
-            elseif g.kind == "pressure"                                    # unsaturated seepage face could not free a
-                dr[i], hp[i] = true, T2(f * g.values["p"])                 # vertex held before)
-            elseif g.kind == "head"                              # held below its surface, free (no flux) above
-                hw = f * g.values["hw"]
-                dr[i], hp[i] = hw > mesh.x[i][2] ? (true, T2(hy.ρw * P.G * (hw - mesh.x[i][2]))) : (false, zero(T2))
-            else                                                 # seepage: held at zero where saturated, free where not
-                pw === nothing && throw(ArgumentError("hydraulic_points: a seepage face needs the pore pressure pw"))
-                dr[i], hp[i] = pw[i] ≥ 0, zero(T2)
-            end
-        end
-    end
-    return HydraulicPoints{T2}(n, k, hy.Kw, hy.ρw, collect(Bool, dr), hy.retention; held=hp)
+            dr[i], hp[i] = hydraulic_hold(g.condition, mesh.x[i], i, at, T2)   # whole condition, over the sides'
+        end                                                  # (until 2026-11-16 a hydrostatic group above its surface or
+    end                                                      # an unsaturated seepage face could not free a held vertex)
+    return HydraulicPoints{T2}(n, k, hy.Kw, hy.ρw, collect(Bool, dr), hy.retention; value=hp)
+end
+
+# a thermal condition set on vertex `k`, its whole condition: held at a temperature (its convection cleared), or
+# convective (its hold cleared)
+function apply_thermal!(held, value, conv, c::HeldTemperature, k::Int)
+    held[k], value[k] = true, c.T
+    delete!(conv, k)
+    return nothing
+end
+function apply_thermal!(held, value, conv, c::Convection, k::Int)
+    held[k], value[k] = false, zero(value[k])
+    conv[k] = (c.h, c.Ta)
+    return nothing
+end
+
+# a hydraulic condition on vertex `i` at the current position `x`: whether its pore pressure is held, and at what; `at`
+# the period's load factor `f`, `ρw G` and the pore pressure at the step's start `pw` (a seepage face's test)
+function hydraulic_hold(::Drained, x, i, at, ::Type{T2}) where {T2}
+    return true, zero(T2)
+end
+function hydraulic_hold(c::HeldPressure, x, i, at, ::Type{T2}) where {T2}
+    return true, T2(at.f * c.p)
+end
+function hydraulic_hold(c::HydrostaticPressure, x, i, at, ::Type{T2}) where {T2}   # held below its surface, free
+    s = at.f * c.surface                                                            # (no flux) above
+    return s > x[2] ? (true, T2(at.ρwG * (s - x[2]))) : (false, zero(T2))
+end
+function hydraulic_hold(::Seepage, x, i, at, ::Type{T2}) where {T2}   # held at zero where saturated, free where not
+    at.pw === nothing && throw(ArgumentError("hydraulic_points: a seepage face needs the pore pressure pw"))
+    return at.pw[i] ≥ 0, zero(T2)
 end
 function hydraulic_points(C::Continuum, B::Body; f::Real=1)
     return hydraulic_points(C.space, C.physics, B.mesh; B.u, B.J, B.pw, f)

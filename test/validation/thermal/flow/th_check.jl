@@ -15,7 +15,7 @@ mk(nx) = TriMesh(rectangle_triangles((L, H), (nx, 1))...; element=T3Element())
 # (a)
 m  = mk(40)
 ends = Space(; groups=[Group("left", Block([0.0, -1e3], [0.0, 1e3])), Group("right", Block([L, -1e3], [L, 1e3]))])
-th = Thermal(; n, Cs, κs, groups=[GroupCondition("left", "temperature"; T=1.0)])
+th = Thermal(; n, Cs, κs, groups=[GroupCondition("left", HeldTemperature(; T=1.0))])
 Ba = mesh_body(m, Continuum(ends, Time(), Physics(; G=0.0, thermal=th)))                     # rigid, a horizontal strip
 Bb = mesh_body(m, Continuum(ends, Time(), Physics(; G=0.0, thermal=th, hydraulic=Hydraulic(; n, k=K, Kw=1e8))))
 solve_period!(Ba, (:T,), "quasi-static"; duration=2e4, Δt=1e3)
@@ -40,8 +40,8 @@ lines!(ax, xs, ob.(xs, tend); color=:black)
 dts, errs = Float64[], Float64[]
 for (nx, nt) ∈ ((400, 50), (400, 100), (400, 200), (400, 400))
     m  = mk(nx)
-    th = Thermal(; n, Cs, κs, cl=4200.0, groups=[GroupCondition("left", "temperature"; T=1.0)])
-    hy = Hydraulic(; n, k=K, Kw=1e8, groups=[GroupCondition("right", "drained"), GroupCondition("left", "pressure"; p=p1)])
+    th = Thermal(; n, Cs, κs, cl=4200.0, groups=[GroupCondition("left", HeldTemperature(; T=1.0))])
+    hy = Hydraulic(; n, k=K, Kw=1e8, groups=[GroupCondition("right", Drained()), GroupCondition("left", HeldPressure(; p=p1))])
     B  = mesh_body(m, Continuum(ends, Time(), Physics(; G=0.0, thermal=th, hydraulic=hy)))
     its = solve_period!(B, (:T, :pw), "quasi-static"; duration=tend, Δt=tend / nt).iterations
     T, pw = B.T, B.pw

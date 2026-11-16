@@ -24,7 +24,7 @@ conductivity of the mixture are Yu et al.'s (2024, §2.4, an algebraic average):
 - `Lf ::T2`: the latent heat of fusion [J/kg].
 - `sfcc ::S`: the freezing curve (`AbstractSFCC`).
 - `held ::Vector{Bool}`: per vertex, whether its temperature is held.
-- `Tb ::Vector{T2}`: the temperature a held vertex is held at [K] (read only where `held`).
+- `value ::Vector{T2}`: the temperature a held vertex is held at [K] (read only where `held`; `Tb` until 2026-11-16).
 - `edges ::Vector{NTuple{2,Int}}`: the boundary edges (vertex pairs) exchanging heat with their surroundings by
   convection, `−q·n = h (T_a − T)` (Yu et al. 2024, Eq 24); the other boundaries are insulated (natural).
 - `h ::Vector{T2}`: each convective edge's heat transfer coefficient [W/(m² K)].
@@ -53,7 +53,7 @@ struct ThermalPoints{T2,S<:AbstractSFCC}
     Lf    ::T2
     sfcc  ::S
     held  ::Vector{Bool}
-    Tb    ::Vector{T2}
+    value ::Vector{T2}
     edges ::Vector{NTuple{2,Int}}
     h     ::Vector{T2}
     Ta    ::Vector{T2}
@@ -261,7 +261,7 @@ round-off, against which the tolerance may not be reachable: one daily step of t
 """
 function heat_step!(T::Vector{T2}, mesh::TriMesh{T2}, geo, th::ThermalPoints{T2}, dt::T2; tol, itmax, ncheck) where {T2}
     Tn   = copy(T)
-    hold!(T, th.held, th.Tb)
+    hold!(T, th.held, th.value)
     r    = similar(T)
     work = Vector{SVector{3,T2}}(undef, size(mesh.e2n, 2))
     res! = (r, x) -> heat_residual!(r, mesh, geo, th, x, Tn, dt; work)
@@ -416,7 +416,7 @@ struct Temperature{T2,TH}
 end
 function Temperature(B, th::ThermalPoints{T2}, Δt::Real) where {T2}
     length(th.held) == B.mesh.nv || throw(ArgumentError("the ThermalPoints's mesh has $(length(th.held)) vertices, the body $(B.mesh.nv)"))
-    T = hold!(copy(B.T), th.held, th.Tb)
+    T = hold!(copy(B.T), th.held, th.value)
     return Temperature(th, T, copy(B.T), T2(Δt), zeros(T2, size(B.J)), Ref(false))
 end
 

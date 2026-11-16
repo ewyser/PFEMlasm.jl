@@ -18,10 +18,10 @@ the quadrature points, and its boundary conditions at the vertices.
   usual definition of a conductivity).
 - `Kw ::T2`: the fluid's bulk modulus [Pa] (`Inf`: incompressible).
 - `ρw ::T2`: the fluid's density [kg/m³].
-- `drained ::Vector{Bool}`: per vertex, whether its pore pressure is held (at `held`: a drained boundary); the others are
-  impermeable unless drained.
-- `held ::Vector{T2}`: per vertex, the pore pressure [Pa] a drained vertex is held at: 0 by default (free drainage,
-  a seepage face), a water level's hydrostatic pressure, an inflow's head.
+- `held ::Vector{Bool}`: per vertex, whether its pore pressure is held (at `value`: a drained boundary, a held pressure);
+  the others are impermeable. The same names as `ThermalPoints`' (`held`, `value`; until 2026-11-16 `drained`, `held`).
+- `value ::Vector{T2}`: per vertex, the pore pressure [Pa] a held vertex is held at: 0 by default (free drainage,
+  a seepage face), a held pressure, free water's hydrostatic pressure.
 - `retention ::R`: the soil–water retention (`retention.jl`): `Saturated()` by default; another model makes the body
   unsaturated where the pore pressure is negative (a suction), its storage `n ΔSw`, its conductivity `k kr(Sw)` and
   Bishop's stress `σ' − Sw pw I`.
@@ -33,12 +33,12 @@ struct HydraulicPoints{T2,R<:Retention}
     k         ::Matrix{T2}
     Kw        ::T2
     ρw        ::T2
-    drained   ::Vector{Bool}
-    held      ::Vector{T2}
+    held      ::Vector{Bool}
+    value     ::Vector{T2}
     retention ::R
 end
-function HydraulicPoints{T2}(n, k, Kw, ρw, drained, retention::Retention=Saturated(); held=zeros(T2, length(drained))) where {T2}
-    return HydraulicPoints{T2,typeof(retention)}(n, k, T2(Kw), T2(ρw), drained, held, retention)
+function HydraulicPoints{T2}(n, k, Kw, ρw, held, retention::Retention=Saturated(); value=zeros(T2, length(held))) where {T2}
+    return HydraulicPoints{T2,typeof(retention)}(n, k, T2(Kw), T2(ρw), held, value, retention)
 end
 const G0 = 9.81                                              # the standard gravity of a hydraulic conductivity [m/s²]
 
@@ -76,7 +76,7 @@ function darcy_residual!(r::AbstractVector{T2}, mesh::TriMesh, geo::FiniteElemen
             r[v[a]] -= re[a]
         end
     end
-    release!(r, d.drained)
+    release!(r, d.held)
     return r
 end
 
@@ -96,7 +96,7 @@ function flow_operator(mesh::TriMesh, geo::FiniteElements{T2}, d::HydraulicPoint
         return S, relative_conductivity(d.retention, Sw)
     end
     floor === nothing || (dg .= max.(dg, floor))
-    return jacobi_bound!(dg, rs, d.drained)
+    return jacobi_bound!(dg, rs, d.held)
 end
 
 # the flow operator's diagonal `dg` and absolute row sums `rs` per vertex: the element matrices
@@ -129,7 +129,7 @@ end
 One step of transient Darcy flow through the rigid porous body `mesh` with fluid `d` (`HydraulicPoints`): the pore
 pressure `pw` [Pa] at its vertices advanced by `dt` by backward Euler (`darcy_residual!`) solved by DR (`dyrel!`) with
 the operator's Jacobi diagonal and a Gershgorin bound on its spectrum (exact enough: the operator is linear and does
-not change within a step), the drained vertices held at `d.held` (zero by default): the step starts from `pw` as it
+not change within a step), the drained vertices held at `d.value` (zero by default): the step starts from `pw` as it
 is and holds them (the convention of every field: a held vertex's change over the step counted as any other's, as
 backward Euler from the state reached);
 the convergence measured against the step's residual at its start, at least the water 1 Pa moves over the free
@@ -140,12 +140,12 @@ vertices through the operator's diagonal (`scalar_scale`, `unit_floor`: a stated
 function darcy_step!(pw::Vector{T2}, mesh::TriMesh{T2}, geo, d::HydraulicPoints{T2}, dt::T2, g::SVector{2,T2};
                      tol, itmax) where {T2}
     pwn = copy(pw)                                            # the start: the body's state, then the held values set
-    hold!(pw, d.drained, d.held)
+    hold!(pw, d.held, d.value)
     r   = similar(pw)
     res! = (r, x) -> darcy_residual!(r, mesh, geo, d, x, pwn, dt, g)
     dg, λmax = flow_operator(mesh, geo, d, dt, pw)
     res!(r, pw)
-    nf  = scalar_scale(r, unit_floor(dg, d.drained))         # at least the water of 1 Pa over the free vertices
+    nf  = scalar_scale(r, unit_floor(dg, d.held))         # at least the water of 1 Pa over the free vertices
     return dyrel!((Relaxing(pw, r, dg, λmax, nf),), F -> res!(r, pw); tol, itmax, name="darcy!")
 end
 """
@@ -236,7 +236,7 @@ function hydro_residual!(r::AbstractVector{T2}, B, geo::FiniteElements{T2,NN,NQ}
             r[mesh.e2n[a, e]] += re[a]
         end
     end
-    release!(r, d.drained)
+    release!(r, d.held)
     return r
 end
 
@@ -308,7 +308,7 @@ end
 function PorePressure(B::Body{T2}, geo, d::HydraulicPoints{T2}, Δt::Real) where {T2}
     pwn = copy(B.pw)                                          # the start: the body's state, then the held values set
     dg, λ = flow_operator(B.mesh, geo, d, T2(Δt), pwn; B.cmp)
-    return PorePressure(d, hold!(copy(pwn), d.drained, d.held), pwn, T2(Δt), dg, λ)
+    return PorePressure(d, hold!(copy(pwn), d.held, d.value), pwn, T2(Δt), dg, λ)
 end
 
 # what the momentum's residual reads of the pore pressure (the total stress, `residual!`'s `pore`); the pore pressure

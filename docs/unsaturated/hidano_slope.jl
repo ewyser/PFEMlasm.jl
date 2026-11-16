@@ -49,15 +49,15 @@ B  = Body(PFEMlasm.case_discretization(case, Continuum(space, Time(), Pc.physics
 nv = B.mesh.nv
 println("mesh: $nv vertices, $(size(B.mesh.e2n, 2)) elements, Sw0 = $(round(Sw0, digits=4))")
 B.pw .= p0
-surface = GroupCondition("free surface", "seepage")
-inflow  = GroupCondition("inflow", "head"; hw=0.62)
+surface = GroupCondition("free surface", Seepage())
+inflow  = GroupCondition("inflow", HydrostaticPressure(0.62))
 # the initial state: gravity ramped over 2 s on the unsaturated sand, every vertex held at p0
 init = @sprintf("hidano_init_h%.3f.jls", h)                  # cached: ~2 min
 state(B) = (B.mesh.x, B.u, B.v, B.pw, B.ϵ, B.τ, B.ϵp, B.J, B.ρ₀)   # the arrays only
 if isfile(init)
     foreach(copyto!, state(B), deserialize(init))
 else
-    held = water([GroupCondition("all", "pressure"; p=p0)]; deforming=false)
+    held = water([GroupCondition("all", HeldPressure(p0))]; deforming=false)
     extend!(B, [Period(; duration=4.0, ramp=2.0, plastic=true, physics=held)]; steps=[TimeSteps(1.0)])
     w = @elapsed its0 = only(solve!(Problem(B))).iterations
     println("initial state: DR its $its0, $(round(w, digits=1)) s, max |u| $(round(1e3 * maximum(norm, B.u), sigdigits=3)) mm, ",

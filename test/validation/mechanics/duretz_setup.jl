@@ -20,7 +20,7 @@ function duretz_case(; h=40.0, hinc=10.0, element="T6straight")
     layout = Layout(; L=[L, H], nel=[round(Int, L / h), round(Int, H / h)], ni=1,
                       zones=[Zone("matrix", Block([0.0, 0.0], [L, H])), Zone("inclusion", Ball([L / 2, H / 2], r))])
     settings = Settings(; zones=Dict("matrix" => zone(G, round(Int, 2(L * H - Ainc) / h^2)), "inclusion" => zone(Ginc, round(Int, 2Ainc / hinc^2))),
-                          sides=Dict("left" => "roller", "right" => "roller", "bottom" => "roller", "top" => "roller"),
+                          sides=Dict("left" => Roller(), "right" => Roller(), "bottom" => Roller(), "top" => Roller()),
                           options=Dict("mesh" => Dict{String,Any}("element" => element, "sizing" => "elements", "remesh" => 0.0),
                                        "material" => Dict{String,Any}("behaviour" => "plastic", "model" => "DPC")),
                           run=Dict{String,Any}("G" => 0.0))   # one equilibrium (no period written)

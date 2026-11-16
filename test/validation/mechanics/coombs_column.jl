@@ -11,7 +11,7 @@ const P = PFEMlasm
 W, l0, E, ν, ρ0, g = 2.0, 50.0, 1.0e6, 0.0, 80.0, 10.0
 K, G = get_elastic_moduli(E, ν)
 model = VonMises{Float64,2}(G, K, 0.0, 1.0e12, 1.0e12)            # elastic: never reached (the period elastic anyway)
-roll = Dict("left" => "roller", "right" => "roller", "bottom" => "roller")
+roll = Dict("left" => Roller(), "right" => Roller(), "bottom" => Roller())
 nzs = [1, 2, 4, 8, 16, 32, 64]
 res = Dict{String,Any}("nz" => nzs, "h" => l0 ./ nzs)
 for (name, el) ∈ pairs(get_elements())

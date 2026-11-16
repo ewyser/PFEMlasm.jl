@@ -9,7 +9,7 @@ using PFEMlasm, CairoMakie
 space  = Space(; L=[20.0, 10.0], zones=[Zone("block", Block([0.0, 0.0], [8.0, 8.0]))], tol=2.0e-8)   # where (tol: 1e-9 of the size, as a case)
 K, G   = get_elastic_moduli(1.0e6, 0.3)                                     # E = 1 MPa, ν = 0.3
 vm     = VonMises{Float64,2}(G, K, 0.0, 2.0e4, 2.0e4)                       # c₀ = cᵣ = 20 kPa, no hardening
-sides  = Dict("left" => "roller", "bottom" => "roller")
+sides  = Dict("left" => Roller(), "bottom" => Roller())
 P      = Physics(; G=10.0, mechanics=Mechanics(; model=[vm], ρ=[1000.0], sides))   # what laws
 T      = Time(; periods=[Period(; plastic=true)])                           # when: one equilibrium, plastic
 C      = Continuum(space, T, P)                                              # what is modelled

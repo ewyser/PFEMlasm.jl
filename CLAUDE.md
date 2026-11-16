@@ -1128,6 +1128,30 @@ each phase is merged; `dev` gets the whole audit at the end, the user's choice):
   vary, `vertex_pins` (kept: the groups' pins alone, used by the tests), `T2` where `Float64`, the catalog's other
   defaults read from the constructors (only η_c and the remesh disagreed).
 
+**Phase 3.1, typed conditions** (branch `refactor-conditions`; the design note approved, with: short exported names,
+the typed form only, typed sides, and `head` renamed, the user: "Head(hw) seems odd, since we only solve for pore
+pressure"):
+- `src/continuum/conditions.jl`: one type per condition under `AbstractCondition` (`Condition` is Base's): the
+  `MechanicalCondition`s, `SideCondition` (`Free`, `Roller`, `Fixed`, also a side's), `Displacement(; ux, uz)`,
+  `LoadCondition` (`Force(; fx, fz)`, `Traction(; tx, tz)`); the `ThermalCondition`s `HeldTemperature(T)`,
+  `Convection(; h, Ta)`; the `HydraulicCondition`s `Drained()`, `HeldPressure(p)`, `HydrostaticPressure(surface)`
+  (was the `head` kind with `hw`), `Seepage()`. Each checks its values when made. `GroupCondition(group, condition)`;
+  `Mechanics.sides::Dict{String,SideCondition}`, `Sides(L; left=Roller(), …)`; each part checks its groups by type
+  (`part_groups`).
+- Dispatch replaces the string chains: `held_components`, `held_shift`, `group_load`, `roller_components`
+  (`body_groups`), `apply_thermal!` (`thermal_points`), `hydraulic_hold` (`hydraulic_points`), `side_held` (`Sides`);
+  `water_varies` tests `isa Seepage`.
+- The strings live only at the case layer's edge: one table, `get_condition_kinds()` (name → type and value keys),
+  read by `condition(kind, values)`, `kind_name(c)`, `condition_kinds(T)` (the names of a type's kinds),
+  `condition_keys(kind)`, `get_group_kinds()`, `get_side_kinds()`, the catalog's group fields, `check_case`,
+  `node_kinds`; `group_condition(case, g)` builds a case group's (an old `head` refused with the new name).
+  `get_group_values`, `group_value_keys`, `missing_group_values`, `*_group_kinds()`, `load_group_kinds()` are gone.
+- The evaluated points share names: `ThermalPoints.held`, `.value` (was `.Tb`); `HydraulicPoints.held`, `.value`
+  (was `.drained`, `.held`).
+- Tests and scripts: `target(name, shape, condition; boundary)`, `GroupCondition("top", Drained())`, sides as
+  `Dict("left" => Roller())`; a case's settings keep their strings. **Reading older notes:** `GroupCondition(g, "kind";
+  values…)` is `GroupCondition(g, Kind(; values…))`; the `head` kind with `hw` is `hydrostatic` with `surface`.
+
 ## Tests (`test/`)
 
 - `test/runtests.jl` drives `test/testset/<area>.jl`, one file per area (`mesh`, `mechanics`, `dynamics`, `hydro`,

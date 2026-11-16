@@ -1025,6 +1025,57 @@ nothing fixed. No S1. Open, by severity:
   copied code; FX.2 plasticity thin in tests; FX.3 this file's length and stale plan pointer; FX.4 `case.jl` size,
   four Jacobi builders.
 
+## Audit of 2026-11-16 (at `b56a565`; plan `~/.claude/plans/make-a-plan-sharded-waterfall.md`)
+
+Four layer reviews: implementation consistency, readability, logic, and the data structures. The user chose to act on
+all of it in three phases: bugs, then one rule each, then the data structures.
+
+**Phase 1, the bugs** (branch `fix-audit-bugs`). Each comes with a test that fails on the code before:
+- **A remesh zeroed `u` at the edge and bubble nodes.** Only the particles' `u` was carried, so `x − u` was wrong
+  there: the zone lookup of the thermal and hydraulic points at initial positions (`initial_zones`), the `u` plots and
+  the frames. Now an edge or bubble node the mesh keeps (curved elements, `new_mesh`'s `from`) keeps its own `u`, and
+  any other new node takes the old field interpolated at its position (`remesh_displacement`; `interpolate_nodes!` is
+  shared with `remesh_velocity`). A rigid motion through a remesh is exact at every node (it was off by 1.6 m on the
+  quadratic elements).
+- **A consolidation step that inverted an element panicked** (no `stop` in its `solve!`). It is now refused, so the
+  step is halved; `diverge` is passed through to it too.
+- **Rigid-body steps (heat, Darcy, thermo-flow) relaxed `B.T`/`B.pw` in place**, so a refused step left its
+  unconverged (or NaN) iterate in the body. They now relax copies and write them back when accepted. Darcy keeps
+  holding its values at the period's start (`time_step`): the "held, then copied" convention, which Phase 2 extends
+  to every field.
+- **A period stopped by an error** left the body moved but its `solved` and `t` not, so a new `Problem` ran the period
+  again on the moved body. `solve!` now marks it `B.interrupted` (a new `Body` field), and `Problem`/`solve!` refuse
+  such a body.
+- **`relax!`'s `itmax` was each inner solve's**, about `outer_max` times looser with mixed. It is now the step's total
+  over the outer iterations.
+- **Overlapping conditions, one rule per physics** (the user's choice). Within the thermal groups, and within the
+  hydraulic groups, the later group sets the vertex's whole condition, over that physics' sides:
+  - a held temperature clears convection, and convection clears a hold;
+  - a head above its surface, or a seepage face where unsaturated, frees a vertex that was drained, by a group or a
+    side.
+
+  Before, the conditions added up. The physics stay independent of each other: a node fixed mechanically still drains.
+  Mechanics is unchanged: its groups add up their held components. No case file overlaps such groups.
+- **Case options checked against the catalog.** `case_option` and `zone_value` read through `PFEMDraw.field_value`.
+  `material.model = "MC"` used to be read as `CappedDruckerPrager`, an unknown law as Hencky and an unknown freezing
+  curve as none; an unknown element crashed `check_case`. `check_case` now checks every option, run setting and zone
+  value first, and lists what is wrong.
+- **The descriptions refuse what nothing would read:**
+  - `GroupCondition` refuses a value its kind does not take (`displacement; uy`). The case reader passes a group only
+    its kind's values (`group_value_keys`), and `check_case` warns of the others, which the window keeps when a kind
+    changes.
+  - `zone_models` has `zone_values`' checks.
+  - `Continuum` refuses `ThermoMechanics` without `Thermal`, and `ThermoHydraulic` without both parts. `Mechanics`
+    may be absent: tests and `tm_check` give the mechanics through a low-level `Body`.
+  - `Discretization(C; …)` refuses an unbounded `L`, no zone, `h ≤ 0`, and `min_angle` outside (0°, 60°).
+  - `GivenMesh` refuses a spacing that is not one per particle.
+  - `TimeSteps` refuses a θ outside (0, 1].
+- **`load!`'s initial `after`** now reports the gravity the body stands under (it said 0 at a later equilibrium too).
+
+Checked: the suite at 455/455 with no warnings; the 7 digests identical; `check.jl` all ok. No digest case remeshes a
+quadratic element (the slump has `remesh = 0`, and the coarse thaw slump never falls below 20°), so the `u` fix shows
+in the new test only.
+
 ## Tests (`test/`)
 
 - `test/runtests.jl` drives `test/testset/<area>.jl`, one file per area (`mesh`, `mechanics`, `dynamics`, `hydro`,

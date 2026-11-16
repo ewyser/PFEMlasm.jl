@@ -238,8 +238,10 @@ function advance!(k::ThermoFlowStep{<:Body{T2}}, t, dt, cap, admissible, λv) wh
     B, r = k.body, k.run
     water_varies(B.physics, r.period) && (k.d = hydraulic_points(B; f=water_factor(r.period, t + dt)))   # at the step's end
     g  = SVector(zero(T2), -T2(B.physics.G * ramp_factor(r.period, t + dt)))
-    it, ok = thermo_flow_step!(B.T, B.pw, B.mesh, k.geo, k.th, k.d, k.Ω, dt, g; tol=k.tol, itmax=cap, k.ncheck,
+    T, pw  = copy(B.T), copy(B.pw)                           # the body's only once accepted (a refused step leaves them)
+    it, ok = thermo_flow_step!(T, pw, B.mesh, k.geo, k.th, k.d, k.Ω, dt, g; tol=k.tol, itmax=cap, k.ncheck,
                                k.outer_max, k.src, k.work)
+    ok && (copyto!(B.T, T); copyto!(B.pw, pw))
     return it, ok, "relax $it"
 end
 

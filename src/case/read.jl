@@ -1,11 +1,13 @@
 # A case read into PFEMlasm's descriptions: its options and zone values, its discretisation, its physics, its body.
 
-# a group of nodes' kind (`""` when none is set) and its values
+# a group of nodes' kind (`""` when none is set) and its values: those its kind takes (`group_value_keys`; the window
+# keeps a group's values when its kind changes, `check_case` warns of the others)
 function group_kind(case::Case, g)
     return get(case.settings.groups, g.name, "")
 end
 function group_values(case::Case, g)
-    return get(case.settings.group_values, g.name, Dict{String,Any}())
+    keep = group_value_keys(group_kind(case, g))
+    return Dict{String,Any}(k => v for (k, v) ∈ get(case.settings.group_values, g.name, Dict{String,Any}()) if k ∈ keep)
 end
 
 # the zone at the point `x` (its index; the first zone where none contains it)
@@ -26,25 +28,36 @@ end
 """
     case_option(case, key) -> value
 
-An option (`"mesh.element"`, …) or a run setting (`"G"`) of the case: its value, else the catalog's default.
+An option (`"mesh.element"`, …) or a run setting (`"G"`) of the case: its value, else the catalog's default; a value
+given read through its catalog field (`PFEMDraw.field_value`, as a period's, `period_option`).
+
+# Throws
+- `ArgumentError`: a value its field does not take (a menu's value not offered, `material.model = "MC"`; a number
+  not a number or below its minimum). Until 2026-11-16 the raw value was returned, and the readers fell through to a
+  default (`"MC"` read as `CappedDruckerPrager`, an unknown law as Hencky, an unknown freezing curve as none).
 """
 function case_option(case::Case, key::AbstractString)
     cat = case_catalog()
     i   = findfirst(f -> f.key == key, cat.options)
     if isnothing(i)
         f = PFEMDraw.field(cat.run, key)
-        return get(case.settings.run, key, f.default)
+        x = get(case.settings.run, key, nothing)
+    else
+        f = cat.options[i]
+        x = PFEMDraw.getoption(case.settings.options, PFEMDraw.key_path(key)...)
     end
-    return something(PFEMDraw.getoption(case.settings.options, PFEMDraw.key_path(key)...), Some(cat.options[i].default))
+    return isnothing(x) ? f.default : PFEMDraw.field_value(f, x)
 end
 
-# a zone property of zone `k`: the zone's value, else the case's default, else the catalog's
+# a zone property of zone `k`: the zone's value, else the case's default, else the catalog's; a value given read through
+# its catalog field (`case_option`'s rule)
 function zone_value(case::Case, k::Int, key::String)
     s = case.settings
+    f = PFEMDraw.field(case_catalog().zone, key)
     v = get(get(s.zones, case.layout.zones[k].name, Dict{String,Any}()), key, nothing)
-    isnothing(v) || return Float64(v)
-    haskey(s.defaults, key) && return Float64(s.defaults[key])
-    return Float64(PFEMDraw.field(case_catalog().zone, key).default)
+    isnothing(v) || return Float64(PFEMDraw.field_value(f, v))
+    haskey(s.defaults, key) && return Float64(PFEMDraw.field_value(f, s.defaults[key]))
+    return Float64(f.default)
 end
 
 # the case's element

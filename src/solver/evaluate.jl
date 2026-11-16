@@ -119,10 +119,12 @@ function thermal_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing, 
     conv = Dict{Int,NTuple{2,Float64}}()
     if !isempty(th.groups)
         bnd = PFEMDraw.boundary_vertices(e2n[1:3, :], nv)
-        for g ∈ th.groups, k ∈ group_vertices(g, space, X[1:nv], bnd)
-            if g.kind == "temperature"
-                held[k], Tb[k] = true, g.values["T"]
+        for g ∈ th.groups, k ∈ group_vertices(g, space, X[1:nv], bnd)   # in order: a later group sets the vertex's
+            if g.kind == "temperature"                                     # whole condition (until 2026-11-16 a vertex
+                held[k], Tb[k] = true, g.values["T"]                       # could be both held and convective)
+                delete!(conv, k)
             else
+                held[k], Tb[k] = false, zero(Tb[k])
                 conv[k] = (g.values["h"], g.values["Ta"])
             end
         end
@@ -170,17 +172,17 @@ function hydraulic_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing
     hp  = zeros(T2, nv)
     if !isempty(hy.groups)
         bnd = PFEMDraw.boundary_vertices(mesh.e2n[1:3, :], nv)
-        for g ∈ hy.groups, i ∈ group_vertices(g, space, X[1:nv], bnd)   # in order: a later group wins
-            if g.kind == "drained"
-                dr[i], hp[i] = true, zero(T2)
-            elseif g.kind == "pressure"
-                dr[i], hp[i] = true, T2(f * g.values["p"])
-            elseif g.kind == "head"
+        for g ∈ hy.groups, i ∈ group_vertices(g, space, X[1:nv], bnd)   # in order: a later group sets the vertex's
+            if g.kind == "drained"                                         # whole condition, over the sides' (until
+                dr[i], hp[i] = true, zero(T2)                              # 2026-11-16 a head above its surface or an
+            elseif g.kind == "pressure"                                    # unsaturated seepage face could not free a
+                dr[i], hp[i] = true, T2(f * g.values["p"])                 # vertex held before)
+            elseif g.kind == "head"                              # held below its surface, free (no flux) above
                 hw = f * g.values["hw"]
-                hw > mesh.x[i][2] && ((dr[i], hp[i]) = (true, T2(hy.ρw * P.G * (hw - mesh.x[i][2]))))
-            else                                                 # seepage: held at zero where saturated
+                dr[i], hp[i] = hw > mesh.x[i][2] ? (true, T2(hy.ρw * P.G * (hw - mesh.x[i][2]))) : (false, zero(T2))
+            else                                                 # seepage: held at zero where saturated, free where not
                 pw === nothing && throw(ArgumentError("hydraulic_points: a seepage face needs the pore pressure pw"))
-                pw[i] ≥ 0 && ((dr[i], hp[i]) = (true, zero(T2)))
+                dr[i], hp[i] = pw[i] ≥ 0, zero(T2)
             end
         end
     end

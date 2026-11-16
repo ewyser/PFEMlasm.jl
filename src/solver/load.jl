@@ -60,7 +60,8 @@ function load!(B::Body{T2}, r::PeriodRun; after=nothing) where {T2}
     done    = zero(T2)
     umax()  = maximum(u -> sqrt(sum(abs2, u)), B.u; init=zero(T2))
     u0, k1, warned = umax(), T2(NaN), false                   # the secant stiffness: its first step's, warned once
-    isnothing(after) || after(B, (; step=0, g=zero(T2), load=zero(T2)))
+    isnothing(after) || after(B, (; step=0, g=T2(gravity(0)), load=zero(T2)))   # the gravity it stands under (0
+                                                                                  # until 2026-11-16, at a later one too)
     at(f) = iszero(G) ? "$(round(100f, sigdigits=4))% of the load" : "g = $(round(gravity(f), sigdigits=4))"   # for the messages
     bar     = progress_bar("load!", progress)
     while !isempty(targets)

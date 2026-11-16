@@ -59,6 +59,31 @@
         @test_throws ArgumentError continuum(Physics(; hydraulic=Hydraulic(; n=0.3, k=1e-5, sides=["top"])))   # no top: L infinite
     end
 
+    @testset "overlapping conditions: a later group of one physics wins, over its sides; the physics independent" begin
+        m  = TriMesh(rectangle_triangles((1.0, 1.0), (2, 4))...; element=T3Element())
+        x  = m.x[1:m.nv]
+        right = findall(xi -> xi[1] > 1 - 1e-9, x)
+        pw = [xi[2] < 0.5 ? 1.0 : -1.0 for xi ∈ x]                     # saturated below 0.5 m
+        sp = target("right", at_x(1.0), "seepage")                       # a seepage face on a drained side: it frees
+        Pw = continuum(Physics(; G=10.0, hydraulic=Hydraulic(; n=0.3, k=1e-5, sides=["right"], groups=[sp.condition]));
+                       L=[1.0, 1.0], groups=[sp])                        # the unsaturated vertices (held until 2026-11-16)
+        d  = hydraulic_points(Pw, m; pw)
+        @test all(i -> d.drained[i] == (x[i][2] < 0.5), right)
+        dr, hd = target("drain", at_x(1.0), "drained"), target("right", at_x(1.0), "head"; hw=0.6)   # a head after a drain
+        Ph = continuum(Physics(; G=10.0, hydraulic=Hydraulic(; n=0.3, k=1e-5, groups=[dr.condition, hd.condition])); groups=[dr, hd])
+        @test all(i -> hydraulic_points(Ph, m).drained[i] == (x[i][2] < 0.6), right)   # free above its surface
+        fx = target("wall", at_x(1.0), "fixed")                          # held mechanically, still drained
+        Bf = body(m, vm, 2000.0; G=10.0, L=[1.0, 1.0], groups=[fx], hydraulic=Hydraulic(; n=0.3, k=1e-5, sides=["right"]))
+        @test all(i -> Bf.fixed[i] == SVector(true, true) && P.hydraulic_points(Bf).drained[i], right)
+        top, cv = target("top", at_z(1.0), "temperature"; T=280.0), target("right", at_x(1.0), "convection"; h=10.0, Ta=270.0)
+        corner  = findfirst(xi -> xi[1] > 1 - 1e-9 && xi[2] > 1 - 1e-9, x)
+        for (groups, held) ∈ (([top, cv], false), ([cv, top], true))    # the corner: the later group's condition only
+            th = thermal_points(continuum(Physics(; thermal=Thermal(; Cs=2e6, κs=2.0, groups=[g.condition for g ∈ groups]));
+                                          groups), m)
+            @test th.held[corner] == held && any(e -> corner ∈ e, th.edges) == !held   # held and convective until 2026-11-16
+        end
+    end
+
     @testset "consolidation: Terzaghi, undrained then draining (hydro step 2)" begin
         H, q, n, k = 10.0, 1.0e4, 0.3, 1.0e-5                       # E = 10 MPa, ν = 0: M = E; incompressible fluid
         Kt, Gt = get_elastic_moduli(1.0e7, 0.0)
@@ -96,6 +121,19 @@
             axislegend(ax; position=:lb)
             fig
         end
+    end
+
+    @testset "consolidation: a step whose iterate inverts an element is refused, the body unchanged" begin
+        Kc, Gc = get_elastic_moduli(1.0e7, 0.0)                      # a panic until 2026-11-16 (no `stop` in the
+        Bc = body(TriMesh(rectangle_triangles((1.0, 2.0), (1, 2))...; element=T7Element()),   # consolidation's solve)
+                  VonMises{Float64,2}(Gc, Kc, 0.0, 1e12, 1e12), 2000.0; G=10.0, L=[1.0, 2.0],
+                  sides=Dict("left" => "roller", "right" => "roller", "bottom" => "roller"),
+                  hydraulic=Hydraulic(; n=0.3, k=1.0e-5, Kw=Inf, sides=["top"]))
+        state = deepcopy((Bc.mesh.x, Bc.u, Bc.pw, Bc.τ, Bc.J))
+        flip  = [SVector(0.0, -2x[2]) for x ∈ Bc.mesh.x]             # every element turned upside down
+        it, ok, _ = P.relax!(Bc, SVector(0.0, -10.0); fluid=P.hydraulic_points(Bc), Δt=1.0, mixed=true, guess=flip)
+        @test !ok
+        @test (Bc.mesh.x, Bc.u, Bc.pw, Bc.τ, Bc.J) == state
     end
 
     @testset "consolidation driven by a held displacement: Mandel's plate, undrained" begin

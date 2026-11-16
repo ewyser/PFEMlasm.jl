@@ -3,8 +3,9 @@
 """
     check_case(case) -> (; errors, warnings, info)
 
-What the drawing window's Create page lists, without meshing (the Mesh page meshes on request): an error for the
-mixed formulation on an element without a pressure (T3, T6), for a 3D layout, for nothing to mesh, for a group of nodes
+What the drawing window's Create page lists, without meshing (the Mesh page meshes on request): an error for an
+option, a run setting or a zone value its catalog field does not take (`case_option`, `zone_value`: then nothing
+else is checked, the rest reads them), for the mixed formulation on an element without a pressure (T3, T6), for a 3D layout, for nothing to mesh, for a group of nodes
 of an unknown kind and for a roller group picked by a click (one node: no direction; a box or lasso holding one node is
 found only once meshed, by `case_groups`); for no physics, for a period whose analysis the problem's physics cannot
 run yet (`get_solvable_periods`, for what evolves over it as the problem derives it, `derived_unknowns`; an equilibrium
@@ -17,6 +18,20 @@ zone's number of elements asked and its element size.
 """
 function check_case(case::Case)
     errors, warnings, info = String[], String[], String[]
+    cat = case_catalog()                                      # every value of its field's type first (`case_option`,
+    for f ∈ [cat.options; cat.run]                            # `zone_value`): the checks below read them
+        try case_option(case, f.key) catch err
+            err isa ArgumentError || rethrow()
+            push!(errors, err.msg)
+        end
+    end
+    for k ∈ eachindex(case.layout.zones), f ∈ cat.zone
+        try zone_value(case, k, f.key) catch err
+            err isa ArgumentError || rethrow()
+            push!(errors, "zone $(case.layout.zones[k].name): $(err.msg)")
+        end
+    end
+    isempty(errors) || return (; errors, warnings, info)
     el = case_element(case)
     if case_option(case, "solver.formulation") == "mixed" && !has_pressure(el)
         push!(errors, "the mixed formulation needs a P2+ element (T7 or T7straight), not $(element_label(el))")
@@ -58,6 +73,8 @@ function check_case(case::Case)
     for g ∈ case.layout.groups                                # what case_groups refuses, as far as known without the mesh
         kind = group_kind(case, g)
         vals = group_values(case, g)
+        odd  = setdiff(keys(get(case.settings.group_values, g.name, Dict{String,Any}())), keys(vals))
+        isempty(odd) || push!(warnings, "group \"$(g.name)\": $(join(sort(collect(odd)), ", ")) not read (a $kind group)")
         msg  = missing_group_values(g.name, kind, vals)
         isnothing(msg) || push!(errors, msg)
         if kind ∉ get_group_kinds()

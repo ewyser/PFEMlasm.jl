@@ -135,6 +135,11 @@
         ex  = -1.0e4 .* (8.0 .- Z)
         @test ok && 1 < outer < 20
         @test norm(σzz .- ex) / norm(ex) < 1e-6
+        Bc = Body(TriMesh(xv, tri), VonMises{Float64,2}(Gm, Km, 0.0, 1e12, 1e12), 1000.0; fixed=roll(1.0))
+        ic, okc, _ = @test_logs (:warn,) match_mode=:any P.relax!(Bc, SVector(0.0, -10.0); mixed=true,
+                                                                  solver=Solver(; itmax=it - 1))
+        @test !okc && ic ≤ it - 1                                    # `itmax` caps the step's iterations, summed over its
+                                                                     # outer ones (each solve's until 2026-11-16: accepted)
         test_figure("mixed_column", "Nearly incompressible column (ν = 0.4999), mixed T7/P1disc: σzz against −ρ₀g(H − Z), " *
                                     "no locking (within 1e-6).") do
             fig = Figure(size=(500, 420))
@@ -331,6 +336,32 @@
         B3 = body(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...; element=T3Element()), vm, 1000.0; rollers(1.0)...,
                   hydraulic=Hydraulic(; n=0.3, k=1e-6))
         @test_throws ArgumentError solve_period!(B3, (:u, :pw), "quasi-static"; duration=1.0, Δt=1.0)   # T3: no total pressure
+    end
+
+    @testset "the descriptions refuse what nothing would read (audit of 2026-11-16)" begin
+        @test_throws ArgumentError GroupCondition("g", "displacement"; ux=0.0, uy=1.0)          # uy: not a value of it
+        @test_throws ArgumentError GroupCondition("g", "fixed"; ux=0.0)                          # fixed takes none
+        soil = Space(; L=[1.0, 2.0], zones=[Zone("soil", Block([0, 0], [1, 2]))])
+        @test_throws ArgumentError Continuum(soil, Time(), Physics(; mechanics=Mechanics(; model=Dict("sand" => vm), ρ=1.0)))
+        @test_throws ArgumentError Continuum(Space(), Time(), Physics(; mechanics=Mechanics(; model=Dict("sand" => vm), ρ=1.0)))
+        th, hy = Thermal(; Cs=2.0e6, κs=2.0), Hydraulic(; n=0.3, k=1e-6)
+        @test_throws ArgumentError Continuum(soil, Time(), Physics(; mechanics=Mechanics(; model=vm, ρ=1.0),
+                                                                   thermomechanics=ThermoMechanics()))   # no thermal part
+        @test_throws ArgumentError Continuum(soil, Time(), Physics(; thermal=th, thermohydraulic=ThermoHydraulic()))
+        Cm = Continuum(soil, Time(), Physics(; mechanics=Mechanics(; model=vm, ρ=1.0)))
+        @test Discretization(Cm; h=0.5) isa Discretization
+        @test_throws ArgumentError Discretization(Cm; h=-0.5)
+        @test_throws ArgumentError Discretization(Cm; h=0.5, min_angle=70.0)
+        Cinf = Continuum(Space(; zones=soil.zones), Time(), Physics(; mechanics=Mechanics(; model=vm, ρ=1.0)))
+        @test_throws ArgumentError Discretization(Cinf; h=0.5)                                   # L unbounded
+        @test_throws ArgumentError Discretization(Continuum(Space(; L=[1.0, 2.0]), Time(), Cm.physics); h=0.5)   # no zone
+        @test_throws ArgumentError Discretization(Cm, TriMesh(rectangle_triangles((1.0, 2.0), (1, 2))...); spacing=[0.5, 0.5])
+        @test_throws ArgumentError TimeSteps(1.0; θ₁=1.5)
+        gs = Float64[]                                               # a second equilibrium starts at full gravity: its
+        Bg = body(TriMesh(rectangle_triangles((1.0, 1.0), (1, 2))...), vm, 1000.0; G=10.0, rollers(1.0)...)   # initial
+        solve_period!(Bg, (:u,), "static"; load_steps=1)                                        # frame says so (g = 0
+        solve_period!(Bg, (:u,), "static"; load_steps=1, after=(B, s) -> s.step == 0 && push!(gs, s.g))   # until 2026-11-16)
+        @test gs == [10.0]
     end
 
     @testset "a problem: a body from its continuum, its periods, solved in order" begin

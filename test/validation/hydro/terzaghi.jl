@@ -22,7 +22,7 @@ schedule = ((1.0e-4, 1.0e-4), (0.02, 5.0e-4), (0.2, 2.0e-3), (1.0, 1.0e-2))   # 
 starts   = [0.0; [Tend for (Tend, _) ∈ schedule[1:end-1]]]
 history = Time(; periods=[Period(; duration=(Tend - T0) * H^2 / cv) for ((Tend, _), T0) ∈ zip(schedule, starts)])
 C = Continuum(space, history, Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs=2000.0, n, k), water=Water(; Kw), conditions=conds, unknowns=(:u, :pw)))
-B = Body(Discretization(C, mesh; steps=[TimeSteps(dT * H^2 / cv) for (_, dT) ∈ schedule]))
+B = discretize(C, mesh; steps=[TimeSteps(dT * H^2 / cv) for (_, dT) ∈ schedule])
 # the pore pressure is the body's, B.hydraulic.pw (zero at first)
 z  = getindex.(B.mesh.x[1:B.mesh.nv], 2)
 itop = argmax(z)

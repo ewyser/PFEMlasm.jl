@@ -3,7 +3,7 @@
 """
     PeriodRun
 
-A period of the body's continuum with what solves it: the fields that evolve over it (`period_unknowns`, the continuum's:
+A period of the discretum's continuum with what solves it: the fields that evolve over it (`period_unknowns`, the continuum's:
 the unknowns of its steps), its `Solver` (the problem's), the period (`Period`), its time or load steps (the
 discretization's) and whether the mixed formulation is on (the discretization's). What the drivers (`load!`, `run!`)
 and the kinds of step in time take; built by `solve!`.
@@ -13,7 +13,7 @@ and the kinds of step in time take; built by `solve!`.
 - `solver ::Solver`: how.
 - `period ::Period`: the period solved.
 - `steps ::Union{TimeSteps,LoadSteps}`: its time discretization.
-- `mixed ::Bool`: the mixed formulation (`Discretization`'s).
+- `mixed ::Bool`: the mixed formulation (the discretum's, `discretize`'s).
 """
 struct PeriodRun
     unknowns ::Unknowns

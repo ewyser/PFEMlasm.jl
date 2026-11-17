@@ -1,5 +1,5 @@
 # The fixity of a mesh's nodes from the domain's sides: the numerics' reading of the space's sides and the mechanics'
-# side conditions (`Continuum`), applied at the nodes' current positions, again after each remesh.
+# side conditions (`Continuum`), tested at the nodes' current positions at every step (`side_fixity(D)`).
 
 export Sides
 
@@ -9,7 +9,7 @@ export Sides
 The mechanical conditions of a domain's sides, as data: a node within `tol` of a side takes its condition, a
 `SideCondition`: `Roller()` (its normal component held), `Fixed()` (both) or `Free()` (none); the domain
 `[0, L₁] × [0, L₂]` (a side at `Inf` is never reached). Called on a position, it returns the node's held components
-(`SVector{2,Bool}`): a body's sides under the physics in force (`body_sides`).
+(`SVector{2,Bool}`): a discretum's sides under the physics in force (`side_fixity`).
 
 # Fields
 - `L ::SVector{2,Float64}`: the domain's size [m].

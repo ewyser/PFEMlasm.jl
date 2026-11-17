@@ -69,7 +69,7 @@ end
     boundary_preview(case, mesh) -> Vector{NTuple{2,Bool}}
 
 What the drawing window's Boundaries page draws on each vertex of its mesh (`mesh_preview`'s `vertices` and
-`triangles`, PFEMDraw's `boundary` hook): the components held, `(x, z)`, by the rule `case_body` builds the body with
+`triangles`, PFEMDraw's `boundary` hook): the components held, `(x, z)`, by the rule `case_discretum` builds the discretum with
 (`node_fixed`): a vertex in a group of nodes takes its groups' (`case_groups`), else its sides' (`side_fixity`).
 
 # Throws
@@ -121,7 +121,7 @@ boundary conditions on the mesh (`boundary_preview`): the pages Layout, Physics,
 # Examples
 ```julia
 case = draw_case()            # the §4.3 block to start from
-B, its = run_case(case)
+D, its = run_case(case)
 ```
 
 With GLMakie loaded (`separate`, by default then), the window opens in another Julia process: GLMakie and Qt share

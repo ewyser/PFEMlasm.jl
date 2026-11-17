@@ -36,7 +36,7 @@ struct Free <: SideCondition end
     Roller()
 
 One displacement component held: on a side, its normal one; on a group, the one across the direction its nodes spread
-over most (wider in x than in z: z held; otherwise x; a stated choice, `body_groups`), so at least two nodes.
+over most (wider in x than in z: z held; otherwise x; a stated choice, `vertex_groups`), so at least two nodes.
 """
 struct Roller <: SideCondition end
 
@@ -270,7 +270,7 @@ end
 # ---- the mechanics' reading of a condition: the components it holds and the displacement it holds them at, and the
 # load it puts on its group (a force, or a traction, flagged)
 
-# the components a group holds (a roller's from its nodes' spread, `body_groups`); `nothing` for a roller: decided there
+# the components a group holds (a roller's from its nodes' spread, `vertex_groups`); `nothing` for a roller: decided there
 function held_components(::Free)
     return SVector(false, false)
 end

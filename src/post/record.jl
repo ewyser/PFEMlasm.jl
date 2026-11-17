@@ -3,8 +3,8 @@ export Frame, record_frames, load_frames, animate_frames, plot_frame, video_wind
 """
     Frame{T2,M,S}
 
-A body's state at one step of a run, what its plots need: written by `record_frames`, read by `load_frames`, drawn like
-a body (`plot_fields`, `quadrature_field`, `recover`, `animate_frames`). The mesh is the frame's own: a remesh changes
+A discretum's state at one step of a run, what its plots need: written by `record_frames`, read by `load_frames`, drawn like
+a discretum (`plot_fields`, `quadrature_field`, `recover`, `animate_frames`). The mesh is the frame's own: a remesh changes
 it.
 
 # Fields
@@ -22,7 +22,7 @@ it.
 - `g ::T2`: the gravity reached [m/s²] (a load step, `load!`), else NaN.
 
 # Constructors
-- `Frame(B, s)`: body `B` after step `s`, the `(; step, t)` or `(; step, g)` that `run!`/`load!` pass to `after`.
+- `Frame(D, s)`: the discretum `D` after step `s`, the `(; step, t)` or `(; step, g)` that `run!`/`load!` pass to `after`.
 """
 struct Frame{T2,M,S}
     mesh ::M
@@ -36,19 +36,19 @@ struct Frame{T2,M,S}
     t    ::T2
     g    ::T2
 end
-function Frame(B::Body{T2}, s) where {T2}
-    F = as_frame(B)
+function Frame(D::Discretum{T2}, s) where {T2}
+    F = as_frame(D)
     return Frame(deepcopy(F.mesh), copy(F.u), copy(F.τ), copy(F.J), copy(F.ϵp), copy(F.T), copy(F.pw), Int(s.step),
                  T2(get(s, :t, NaN)), T2(get(s, :g, NaN)))
 end
 
-# the body as a frame (its arrays, not copies), what the quantities read (`get_quantities`); a frame as it is
-function as_frame(B::Body{T2}) where {T2}
-    nn, nv = length(B.mesh.x), B.mesh.nv                    # a field the body has not: zero, as a frame stores it
-    u  = B.mechanical === nothing ? zeros(SVector{2,T2}, nn) : B.mechanical.u
-    T  = B.thermal === nothing ? zeros(T2, nv) : B.thermal.T
-    pw = B.hydraulic === nothing ? zeros(T2, nv) : B.hydraulic.pw
-    return Frame(B.mesh, u, B.state.τ, B.state.J, B.state.ϵp, T, pw, 0, T2(B.progress.t), T2(B.progress.gravity))
+# the discretum as a frame (its arrays, not copies), what the quantities read (`get_quantities`); a frame as it is
+function as_frame(D::Discretum{T2}) where {T2}
+    nn, nv = length(D.mesh.x), D.mesh.nv                    # a field the discretum has not: zero, as a frame stores it
+    u  = D.mechanical === nothing ? zeros(SVector{2,T2}, nn) : D.mechanical.u
+    T  = D.thermal === nothing ? zeros(T2, nv) : D.thermal.T
+    pw = D.hydraulic === nothing ? zeros(T2, nv) : D.hydraulic.pw
+    return Frame(D.mesh, u, D.state.τ, D.state.J, D.state.ϵp, T, pw, 0, T2(D.progress.t), T2(D.progress.gravity))
 end
 function as_frame(F::Frame)
     return F
@@ -57,7 +57,7 @@ end
 """
     record_frames(file; every=0, until=Inf) -> Function
 
-What a `Problem`'s `after` (`Problem(B; after)`) is to record the run into `file` (JLD2, written anew), one `Frame` per
+What a `Problem`'s `after` (`Problem(D; after)`) is to record the run into `file` (JLD2, written anew), one `Frame` per
 call: every load step, and of the time steps the first at or past each multiple of `every` seconds (0: every one) and
 the last (`t ≥ until`), so that a video's frames are about evenly spaced in time although the steps are not (they are
 not exactly: a frame's time is its step's, up to one step past the mark). A period in time's initial state, the same as
@@ -65,9 +65,9 @@ the equilibrium's last, is not recorded twice. Read it back with `load_frames`; 
 
 # Examples
 ```julia
-B   = case_body(slump_case())                      # its periods: an equilibrium, then 5 s dynamic
+D   = case_discretum(slump_case())                      # its periods: an equilibrium, then 5 s dynamic
 rec = record_frames("run/frames.jld2"; every=0.1, until=5.0)
-solve!(Problem(B; after=rec))
+solve!(Problem(D; after=rec))
 ```
 """
 function record_frames(file::AbstractString; every::Real=0, until::Real=Inf)
@@ -75,7 +75,7 @@ function record_frames(file::AbstractString; every::Real=0, until::Real=Inf)
     isfile(file) && rm(file)
     n    = Ref(0)
     next = Ref(0.0)
-    function after(B, s)
+    function after(D, s)
         if haskey(s, :t)
             if s.step == 0                                    # the period's start: the next frame one interval on
                 next[] = s.t + every
@@ -89,7 +89,7 @@ function record_frames(file::AbstractString; every::Real=0, until::Real=Inf)
         end
         n[] += 1
         jldopen(file, "a+") do f
-            f["frames/$(lpad(n[], 5, '0'))"] = Frame(B, s)
+            f["frames/$(lpad(n[], 5, '0'))"] = Frame(D, s)
         end
         return nothing
     end
@@ -125,7 +125,7 @@ function animate_frames end
 """
     plot_frame(file, k; what=[:p, :ϵp]) -> Figure
 
-Frame `k` of a recorded run (`record_frames`) drawn as `plot_fields` draws a body. Needs a Makie backend loaded.
+Frame `k` of a recorded run (`record_frames`) drawn as `plot_fields` draws a discretum. Needs a Makie backend loaded.
 """
 function plot_frame end
 

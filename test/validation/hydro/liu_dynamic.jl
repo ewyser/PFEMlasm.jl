@@ -22,7 +22,7 @@ conds = Conditions(; G=0.0, sides=["left" => Roller(), "right" => Roller(), "bot
 space = Space(; L=[2.0, Inf], groups=[Group("load", top), Group("drain", top)])
 C  = Continuum(space, Time(; periods=[Period(; duration=1.0, inertia=mode == "dynamic", load=f1)]),
                Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n, k), water=Water(; Kw, ρw), conditions=conds, unknowns=(:u, :pw)))
-B  = Body(Discretization(C, mesh; steps=[TimeSteps(Δt; θ₁=θ, θ₂=θ)]))
+B  = discretize(C, mesh; steps=[TimeSteps(Δt; θ₁=θ, θ₂=θ)])
 nv = B.mesh.nv
 iA = argmin([norm(x - SVector(1.0, 10.0)) for x ∈ B.mesh.x[1:nv]])
 iB = argmin([norm(x - SVector(1.0, 0.0)) for x ∈ B.mesh.x[1:nv]])

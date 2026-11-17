@@ -133,7 +133,7 @@ end
 `capped_return` on a stored stress: the cohesion softened from the step's plastic strain `ϵpII[2]` (Eq 24, cohesion
 only: there is no friction softening), the deviator scaled along its own direction (Eqs 48–49), and `ϵpII[1]`
 increased by `Δκ = Δλ Aτ` at the returned state (Eq 50), the accumulated deviatoric plastic strain (as √J₂ of the
-strain). The volumetric one (`χ`, Eqs 25, 51) is not kept: the body stores one plastic strain.
+strain). The volumetric one (`χ`, Eqs 25, 51) is not kept: the state stores one plastic strain.
 """
 @inline function _capped_return_map(σ::AbstractStress{T2}, ϵpII::MVector{2,T2}, cmp::CappedDruckerPrager{T2}) where {T2}
     c   = max(cmp.cᵣ, cmp.c₀ + cmp.Hp * ϵpII[2])

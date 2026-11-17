@@ -28,7 +28,7 @@ for (nz, el, mk) ∈ ((10, T6Element(), :circle), (20, T6Element(), :rect), (20,
     C  = Continuum(Space(; groups=[Group("top", Block([-1e3, H], [1e3, H]))]),
                    Time(; initial=Initial(; pw=p0), periods=[Period(; duration=0.5H^2 / c)]),
                    Physics(; skeleton=Skeleton(; n, k), water=Water(; Kw), unknowns=(:pw,), conditions=Conditions(; G=0.0, groups=[GroupCondition("top", Drained())])))   # rigid, no gravity
-    B  = Body(Discretization(C, m; steps=[TimeSteps(0.002H^2 / c)]))
+    B  = discretize(C, m; steps=[TimeSteps(0.002H^2 / c)])
     Ts = [0.05, 0.2, 0.5]
     snaps = Dict{Float64,Vector{Float64}}()
     its = only(solve!(Problem(B; after=(B, s) -> for T ∈ Ts; abs(s.t - T * H^2 / c) < 1e-6 * H^2 / c && (snaps[T] = copy(B.hydraulic.pw)); end))).iterations
@@ -49,7 +49,7 @@ axislegend(ax; position=:lb)
 m  = TriMesh(rectangle_triangles((1.0, H), (1, 10))...; element=T6Element())
 d  = Continuum(Space(; groups=[Group("top", Block([-1e3, H], [1e3, H]))]), Time(; periods=[Period(; duration=1.0)]),
                Physics(; skeleton=Skeleton(; n, k), water=Water(; Kw=Inf), unknowns=(:pw,), conditions=Conditions(; groups=[GroupCondition("top", Drained())])))
-B  = Body(Discretization(d, m; steps=[TimeSteps(1.0)]))           # rigid, under gravity (9.81)
+B  = discretize(d, m; steps=[TimeSteps(1.0)])           # rigid, under gravity (9.81)
 solve!(Problem(B))
 pw = B.hydraulic.pw
 z  = getindex.(m.x[1:m.nv], 2)

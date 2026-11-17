@@ -5,7 +5,7 @@
 
 What PFEMlasm's drawing window offers, as plain data shaped like PFEMDraw's catalog TOML:
 - zone properties (SI; shown scaled): `mesh.elements` (about how many triangles the zone is meshed with: the Mesh
-  page shows it, the Physics page the others; used when `mesh.sizing` is `elements`), `E` [Pa], `nu`, `rho_s` [kg/m³] (the grains' density; the body's is
+  page shows it, the Physics page the others; used when `mesh.sizing` is `elements`), `E` [Pa], `nu`, `rho_s` [kg/m³] (the grains' density; the discretum's is
   `(1 − n0) rho_s + n0 ρw`, the `Skeleton`'s), `n0` (the porosity), and for plasticity `c0` [Pa] and, for
   Drucker–Prager, `phi` [rad], and for its capped form also `psi` [rad] (dilation) and `sigma_t` [Pa] (the tensile
   strength, positive: the cap's tip is at the pressure `−sigma_t`; its default, half the default `c0`, is the ratio of

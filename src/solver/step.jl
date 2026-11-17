@@ -23,9 +23,9 @@ struct Mixed{T2}
 end
 
 """
-    Step(B; g=0, force=nothing, dynamic=nothing, mixed=nothing, plastic=false, geo=FiniteElements(B.mesh))
+    Step(D; g=0, force=nothing, dynamic=nothing, mixed=nothing, plastic=false, geo=FiniteElements(D.mesh))
 
-One load or time step of the body `B`: what its residual reads besides the iterate, and the trial state it writes.
+One load or time step of the discretum `D`: what its residual reads besides the iterate, and the trial state it writes.
 
 # Fields
 - `geo ::G`: the step's start configuration (`FiniteElements`), fixed during the iterations.
@@ -34,12 +34,12 @@ One load or time step of the body `B`: what its residual reads besides the itera
 - `dynamic ::DY`: a `Dynamic` (inertia), or `nothing`.
 - `mixed ::MX`: a `Mixed` (the mixed formulation's pressure), or `nothing`.
 - `plastic ::Bool`: whether the return map runs.
-- `law ::EL`: the skeleton's elastic law (`body_law`), and `models ::CM` the constitutive model at each quadrature
+- `law ::EL`: the skeleton's elastic law (`elastic_law`), and `models ::CM` the constitutive model at each quadrature
   point (`point_models`): read from the physics in force once per step, so the element loops see concrete types.
 - `fixed ::Vector{SVector{2,Bool}}`: per node, whether each displacement component is held over the step (`node_fixed`:
   the physics in force's groups and sides), at its value at the step's start or moved by a held displacement's
   increment (`held_increment`).
-- `ϵ`, `τ`, `ϵp`, `J`: the trial state at the quadrature points, written by `residual!`, copied into `B` when the step
+- `ϵ`, `τ`, `ϵp`, `J`: the trial state at the quadrature points, written by `residual!`, copied into `D` when the step
   is accepted (`accept_step!`).
 - `inverted ::Base.RefValue{Bool}`: set by `residual!` when an iterate inverts a quadrature point.
 - `work ::W`: `residual!`'s buffers (`residual_work`).
@@ -61,15 +61,15 @@ struct Step{T2,G,F,DY,MX,EL,CM,ST,W}
     inverted ::Base.RefValue{Bool}
     work     ::W
 end
-function Step(B::Body{T2}; g=zero(SVector{2,T2}), force=nothing, dynamic=nothing, mixed=nothing, plastic::Bool=false,
-              geo=FiniteElements(B.mesh)) where {T2}
-    work = residual_work(geo, size(B.mesh.e2n, 2))
-    return Step(geo, SVector{2,T2}(g), force, dynamic, mixed, plastic, body_law(B), point_models(B), node_fixed(B), copy(B.state.ϵ), copy(B.state.τ), copy(B.state.ϵp), copy(B.state.J),
+function Step(D::Discretum{T2}; g=zero(SVector{2,T2}), force=nothing, dynamic=nothing, mixed=nothing, plastic::Bool=false,
+              geo=FiniteElements(D.mesh)) where {T2}
+    work = residual_work(geo, size(D.mesh.e2n, 2))
+    return Step(geo, SVector{2,T2}(g), force, dynamic, mixed, plastic, elastic_law(D), point_models(D), node_fixed(D), copy(D.state.ϵ), copy(D.state.τ), copy(D.state.ϵp), copy(D.state.J),
                 Ref(false), work)
 end
 
 """
-    residual!(r, B, S, Δu; pore=nothing, retention=Saturated(), heat=nothing) -> r
+    residual!(r, D, S, Δu; pore=nothing, retention=Saturated(), heat=nothing) -> r
 
 The out-of-balance force `r = fᵉˣᵗ − fⁱⁿᵗ` of each node for the displacement increment `Δu` over the step `S` (a
 `Step`: its start configuration `geo`, gravity `g`, `force`, `plastic`, `mixed`, `dynamic`; the trial state `ϵ`, `τ`,
@@ -101,12 +101,12 @@ With `dynamic` (a `Dynamic`), one implicit time step of Zhang et al.'s θ-scheme
 (`element_mass`) and `fⁱⁿᵗₙ` the internal force at the step's start (`dynamic.fₙ`, used only if `θ₁ < 1`). `work`, if
 given, holds the buffers (`residual_work`), so that repeated calls allocate nothing.
 """
-function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, S::Step{T2,<:FiniteElements{T2,NN,NQ,L}}, Δu; pore=nothing,
+function residual!(r::Vector{SVector{2,T2}}, D::Discretum{T2}, S::Step{T2,<:FiniteElements{T2,NN,NQ,L}}, Δu; pore=nothing,
                    retention::Retention=Saturated(), heat=nothing, masked::Bool=true) where {T2,NN,NQ,L}
     geo, g, force, dynamic, mixed, plastic = S.geo, S.g, S.force, S.dynamic, S.mixed, S.plastic
     law, cm = S.law, S.models
     ϵ, τ, ϵp, J = S.ϵ, S.τ, S.ϵp, S.J
-    e2n = B.mesh.e2n
+    e2n = D.mesh.e2n
     ne  = size(e2n, 2)
     fe, bad = S.work
     fill!(bad, false)
@@ -121,8 +121,8 @@ function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, S::Step{T2,<:FiniteEle
                 bad[e] = true
                 break
             end
-            ϵ[q, e], τ[q, e] = elastic_step(law, ΔF, B.state.ϵ[q, e], B.state.τ[q, e], cm[q, e], B.state.J[q, e])
-            J[q, e] = B.state.J[q, e] * det(ΔF)
+            ϵ[q, e], τ[q, e] = elastic_step(law, ΔF, D.state.ϵ[q, e], D.state.τ[q, e], cm[q, e], D.state.J[q, e])
+            J[q, e] = D.state.J[q, e] * det(ΔF)
             if heat !== nothing                              # the thermal strain of the step's temperature change
                 ϵ[q, e], τ[q, e] = thermal_step(law, ϵ[q, e], τ[q, e], cm[q, e],
                                                 T2(3) * heat.th.β[q, e] * point_value(heat.T, heat.Tn, e2n, geo, e, q), J[q, e])
@@ -141,12 +141,12 @@ function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, S::Step{T2,<:FiniteEle
             end
         end
         for q ∈ 1:NQ                                         # the return map, then the element's forces
-            ϵpq = B.state.ϵp[q, e]
+            ϵpq = D.state.ϵp[q, e]
             if plastic
                 cmp = heat === nothing ? cm[q, e] : cemented(heat.th, cm[q, e], e2n, geo, e, q, heat.T)
                 τtr = τ[q, e]
                 ϵ[q, e], τ[q, e], ϵpq = plastic_step(law, ϵ[q, e], τ[q, e], ϵpq, cmp, J[q, e])
-                heat === nothing || (heat.wp[q, e] = plastic_work(τtr, τ[q, e], cmp) / B.state.J[q, e])
+                heat === nothing || (heat.wp[q, e] = plastic_work(τtr, τ[q, e], cmp) / D.state.J[q, e])
             elseif heat !== nothing
                 heat.wp[q, e] = zero(T2)
             end
@@ -158,12 +158,12 @@ function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, S::Step{T2,<:FiniteEle
             end
             ∇ₓN = geo.∇N[q, e] * inv(ΔFs[q])                 # ∂Nₐ/∂x on the current configuration
             dΩ  = det(ΔFs[q]) * geo.dΩ[q, e]                  # the current volume of the point
-            ρ   = B.state.ρ₀[q, e] / J[q, e]
+            ρ   = D.state.ρ₀[q, e] / J[q, e]
             f  += (geo.N[q] * (ρ * gθ)' - ∇ₓN * σ) * dΩ
         end
         if dynamic !== nothing                               # inertia: M̃ (vₙΔt − Δu)/Δt², M̃ = M/(θ₁θ₂)
             V  = SMatrix{NN,2,T2,L}(ntuple(k -> dynamic.v[e2n[(k - 1) % NN + 1, e]][(k - 1) ÷ NN + 1], Val(L)))
-            f += element_mass(B, geo, e) * (V * dynamic.Δt - U) / (dynamic.θ₁ * dynamic.θ₂ * dynamic.Δt^2)
+            f += element_mass(D, geo, e) * (V * dynamic.Δt - U) / (dynamic.θ₁ * dynamic.θ₂ * dynamic.Δt^2)
         end
         for a ∈ 1:NN
             fe[a, e] = SVector(f[a, 1], f[a, 2])
@@ -200,12 +200,12 @@ function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, S::Step{T2,<:FiniteEle
 end
 
 # the velocity a step without inertia leaves: Δu/Δt for a step in time, else zero (held components zero)
-function quasistatic_velocity!(B::Body{T2}, Δu, Δt, fixed) where {T2}
-    for n ∈ eachindex(B.mechanical.v)
+function quasistatic_velocity!(D::Discretum{T2}, Δu, Δt, fixed) where {T2}
+    for n ∈ eachindex(D.mechanical.v)
         v = Δt === nothing ? zero(SVector{2,T2}) : Δu[n] / T2(Δt)
-        B.mechanical.v[n] = v .* .!fixed[n]
+        D.mechanical.v[n] = v .* .!fixed[n]
     end
-    return B
+    return D
 end
 
 # residual!'s buffers, `work`: the element forces and the inverted flags, reused across the calls of one solve
@@ -214,7 +214,7 @@ function residual_work(::FiniteElements{T2,NN}, ne::Int) where {T2,NN}
 end
 
 """
-    element_mass(B, geo, e) -> SMatrix{NN,NN,T2}
+    element_mass(D, geo, e) -> SMatrix{NN,NN,T2}
 
 Element `e`'s consistent mass `∫ ρ NᵀN dΩ` on `geo`, with `ρ = ρ₀/J`: the mass is the same on every configuration
 (`ρ dΩ = ρ₀ dΩ₀`), so the step's start geometry gives it for the whole step. Not lumped: row sums give a quadratic
@@ -222,17 +222,17 @@ element zero or negative corner masses. For `T6StraightElement`, whose 3-point r
 element's mass times the exact matrix of a straight quadratic triangle (the density's variation within the element
 dropped, a stated choice; the mass exact).
 """
-function element_mass(B::Body{T2}, geo::FiniteElements{T2,NN,NQ}, e::Int) where {T2,NN,NQ}
+function element_mass(D::Discretum{T2}, geo::FiniteElements{T2,NN,NQ}, e::Int) where {T2,NN,NQ}
     M = zero(SMatrix{NN,NN,T2,NN * NN})
     for q ∈ 1:NQ
-        M += (B.state.ρ₀[q, e] / B.state.J[q, e] * geo.dΩ[q, e]) * (geo.N[q] * geo.N[q]')
+        M += (D.state.ρ₀[q, e] / D.state.J[q, e] * geo.dΩ[q, e]) * (geo.N[q] * geo.N[q]')
     end
     return M
 end
-function element_mass(B::Body{T2,<:TriMesh{T2,T6StraightElement}}, geo::FiniteElements{T2,6,NQ}, e::Int) where {T2,NQ}
+function element_mass(D::Discretum{T2,<:TriMesh{T2,T6StraightElement}}, geo::FiniteElements{T2,6,NQ}, e::Int) where {T2,NQ}
     m = zero(T2)                                             # the element's mass, exact with its 3-point rule
     for q ∈ 1:NQ
-        m += B.state.ρ₀[q, e] / B.state.J[q, e] * geo.dΩ[q, e]
+        m += D.state.ρ₀[q, e] / D.state.J[q, e] * geo.dΩ[q, e]
     end
     return m * p2_unit_mass(T2)
 end

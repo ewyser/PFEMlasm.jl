@@ -7,9 +7,9 @@ export Continuum
 
 What is modelled: the `Space` (the domain, its zones and groups, in the reference configuration) and its `Time` (the
 initial state, the periods it goes through) governed by the `Physics` (the laws by part and coupling, the gravity, the
-conditions; a period may change it). Agnostic of the numerics: a `Discretization` discretizes it in space and time, a
-body is built from that (`Body(D)`), a `Problem` solves it. The three are checked against each other when the continuum is
-made. `Time()` is no initial state and no history yet (`extend!` adds to it once a body is built).
+conditions; a period may change it). Agnostic of the numerics: `discretize` discretizes it in space and time into a
+`Discretum`, a `Problem` solves it. The three are checked against each other when the continuum is
+made. `Time()` is no initial state and no history yet (`extend!` adds to it once a discretum is made).
 
 # Fields
 - `space ::Space`: where.
@@ -64,7 +64,7 @@ function check_time(space::Space, time::Time, P::Physics)
                                     "run, only the conditions may change"))
         end
         has_field(p.physics, :u) == has_field(P, :u) ||
-            throw(ArgumentError("Continuum: period $k's physics adds or removes the displacement (the body is built " *
+            throw(ArgumentError("Continuum: period $k's physics adds or removes the displacement (the discretum is built " *
                                 "with or without it)"))
         check_continuum(space, p.physics)
     end

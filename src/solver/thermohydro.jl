@@ -39,7 +39,7 @@ skeleton (Yu et al. 2024, `v_s = 0`):
 - the energy (their Eq 17, with its convective term): `heat_residual!`'s, with the heat carried by the water as its
   source, `s = −Δt ρ_l c_l q·∇T` at each point (plain Galerkin, as theirs: no upwinding; the grid Péclet number
   `ρ_l c_l |q| h/(2κ_m)` stays below 1 in the Interfrost cases, ≈ 0.45 at 9 % with h = 0.02 m).
-Held vertices (`d.held`, `th.held`) get 0, unless `keep_held` (then `rp` there is the water leaving the body
+Held vertices (`d.held`, `th.held`) get 0, unless `keep_held` (then `rp` there is the water leaving the discretum
 through the vertex over the step, `side_outflow`). `src` (`NQ × elements`) and `work` are buffers.
 """
 function th_residual!(rp::AbstractVector{T2}, rT::AbstractVector{T2}, mesh::TriMesh, geo::FiniteElements{T2,NN,NQ},
@@ -190,8 +190,8 @@ the physics evaluated once, the pore pressure's again at each step when its held
 (`water_varies`).
 
 # Fields
-- `body ::BD`, `run ::R`: the body and its period run (a `PeriodRun`).
-- `th ::TH`, `d ::D`: the temperature's and the pore pressure's physics evaluated on the body (`d` replaced when it varies).
+- `discretum ::BD`, `run ::R`: the discretum and its period run (a `PeriodRun`).
+- `th ::TH`, `d ::D`: the temperature's and the pore pressure's physics evaluated on the discretum (`d` replaced when it varies).
 - `geo ::G`: the rigid mesh's geometry.
 - `Ω ::T2`: the ice's impedance (the skeleton's `impedance`, 0: none).
 - `src`, `work`: `th_residual!`'s buffers.
@@ -200,7 +200,7 @@ the physics evaluated once, the pore pressure's again at each step when its held
 The body force is the physics' gravity, ramped as the period says (`ramp_factor`).
 """
 mutable struct ThermoFlowStep{BD,R,TH,D,G,T2,SR,W}
-    body      ::BD
+    discretum      ::BD
     run       ::R
     th        ::TH
     d         ::D
@@ -212,29 +212,29 @@ mutable struct ThermoFlowStep{BD,R,TH,D,G,T2,SR,W}
     ncheck    ::Int
     outer_max ::Int
 end
-function time_step(::Val{:thermo_flow}, B::Body{T2}, r::PeriodRun, o) where {T2}
-    P   = B.physics
-    geo = FiniteElements(B.mesh)
+function time_step(::Val{:thermo_flow}, D::Discretum{T2}, r::PeriodRun, o) where {T2}
+    P   = D.physics
+    geo = FiniteElements(D.mesh)
     Ω   = T2(P.skeleton.impedance)
-    return ThermoFlowStep(B, r, thermal_points(B), hydraulic_points(B), geo, Ω, similar(geo.dΩ), Vector{SVector{3,T2}}(undef, size(B.mesh.e2n, 2)), T2(o.tol), Int(o.ncheck),
+    return ThermoFlowStep(D, r, thermal_points(D), hydraulic_points(D), geo, Ω, similar(geo.dΩ), Vector{SVector{3,T2}}(undef, size(D.mesh.e2n, 2)), T2(o.tol), Int(o.ncheck),
                           Int(o.outer_max))
 end
-function advance!(k::ThermoFlowStep{<:Body{T2}}, t, dt, cap, admissible, λv) where {T2}
-    B, r = k.body, k.run
-    water_varies(B.physics, r.period) && (k.d = hydraulic_points(B; f=water_factor(r.period, t + dt)))   # at the step's end
-    g  = SVector(zero(T2), -T2(B.physics.conditions.G * ramp_factor(r.period, t + dt)))
-    T, pw  = copy(B.thermal.T), copy(B.hydraulic.pw)                           # the body's only once accepted (a refused step leaves them)
-    it, ok = thermo_flow_step!(T, pw, B.mesh, k.geo, k.th, k.d, k.Ω, dt, g; tol=k.tol, itmax=cap, k.ncheck,
+function advance!(k::ThermoFlowStep{<:Discretum{T2}}, t, dt, cap, admissible, λv) where {T2}
+    D, r = k.discretum, k.run
+    water_varies(D.physics, r.period) && (k.d = hydraulic_points(D; f=water_factor(r.period, t + dt)))   # at the step's end
+    g  = SVector(zero(T2), -T2(D.physics.conditions.G * ramp_factor(r.period, t + dt)))
+    T, pw  = copy(D.thermal.T), copy(D.hydraulic.pw)                           # the discretum's only once accepted (a refused step leaves them)
+    it, ok = thermo_flow_step!(T, pw, D.mesh, k.geo, k.th, k.d, k.Ω, dt, g; tol=k.tol, itmax=cap, k.ncheck,
                                k.outer_max, k.src, k.work)
     status = step_status(false, false, !ok)
-    status === :converged && (copyto!(B.thermal.T, T); copyto!(B.hydraulic.pw, pw))
+    status === :converged && (copyto!(D.thermal.T, T); copyto!(D.hydraulic.pw, pw))
     return it, status, "relax $it"
 end
 
 """
     liquid_volume(mesh, th, T) -> V
 
-The liquid water in the body [m³ per m thickness], `∫ n S_l dΩ`, each vertex's `S_l` at its own temperature (lumped,
+The liquid water in the discretum [m³ per m thickness], `∫ n S_l dΩ`, each vertex's `S_l` at its own temperature (lumped,
 as the energy balance counts the latent heat): Yu et al.'s Fig 10b.
 """
 function liquid_volume(mesh::TriMesh, th::ThermalPoints{T2}, T; geo=FiniteElements(mesh)) where {T2}
@@ -246,7 +246,7 @@ end
 """
     side_outflow(mesh, th, d, pw, T, pwn, Tn, Δt, vertices; impedance=0, g=(0, 0)) -> Q
 
-The water leaving the body through the held `vertices` over the last step, per unit time [m² /s per m thickness]: the
+The water leaving the discretum through the held `vertices` over the last step, per unit time [m² /s per m thickness]: the
 mass balance's residual at those vertices (`th_residual!` with `keep_held`), the discrete flux, conservative (what
 the free vertices' balance does not hold leaves through the held ones). Yu et al.'s TH3 outlet (Fig 11b).
 """

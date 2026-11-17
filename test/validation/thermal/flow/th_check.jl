@@ -17,8 +17,8 @@ m  = mk(40)
 ends = Space(; groups=[Group("left", Block([0.0, -1e3], [0.0, 1e3])), Group("right", Block([L, -1e3], [L, 1e3]))])
 th = [GroupCondition("left", HeldTemperature(; T=1.0))]
 sk = Skeleton(; n, ρs=2650.0, cs=835.0, κs, k=K)                                # ρs·cs = Cs
-Ba = mesh_body(m, Continuum(ends, Time(), Physics(; skeleton=sk, water=Water(; Kw=1e8), unknowns=(:T,), conditions=Conditions(; G=0.0, groups=th))))   # rigid, a horizontal strip
-Bb = mesh_body(m, Continuum(ends, Time(), Physics(; skeleton=sk, water=Water(; Kw=1e8), unknowns=(:T, :pw), conditions=Conditions(; G=0.0, groups=th))))
+Ba = mesh_discretum(m, Continuum(ends, Time(), Physics(; skeleton=sk, water=Water(; Kw=1e8), unknowns=(:T,), conditions=Conditions(; G=0.0, groups=th))))   # rigid, a horizontal strip
+Bb = mesh_discretum(m, Continuum(ends, Time(), Physics(; skeleton=sk, water=Water(; Kw=1e8), unknowns=(:T, :pw), conditions=Conditions(; G=0.0, groups=th))))
 solve_period!(Ba, (:T,), "quasi-static"; duration=2e4, Δt=1e3)
 solve_period!(Bb, (:T, :pw), "quasi-static"; duration=2e4, Δt=1e3)
 Ta, Tb = Ba.thermal.T, Bb.thermal.T
@@ -43,7 +43,7 @@ for (nx, nt) ∈ ((400, 50), (400, 100), (400, 200), (400, 400))
     m  = mk(nx)
     th = [GroupCondition("left", HeldTemperature(; T=1.0))]
     hy = [GroupCondition("right", Drained()), GroupCondition("left", HeldPressure(; p=p1))]
-    B  = mesh_body(m, Continuum(ends, Time(), Physics(; skeleton=sk, water=Water(; Kw=1e8, cw=4200.0), unknowns=(:T, :pw), conditions=Conditions(; G=0.0, groups=[th; hy]))))
+    B  = mesh_discretum(m, Continuum(ends, Time(), Physics(; skeleton=sk, water=Water(; Kw=1e8, cw=4200.0), unknowns=(:T, :pw), conditions=Conditions(; G=0.0, groups=[th; hy]))))
     its = solve_period!(B, (:T, :pw), "quasi-static"; duration=tend, Δt=tend / nt).iterations
     T, pw = B.thermal.T, B.hydraulic.pw
     x = getindex.(m.x[1:m.nv], 1)

@@ -13,14 +13,14 @@
         series(ζ, T) = sum(2p0 / M * sin(M * ζ / H) * exp(-M^2 * T) for M ∈ (π * (2j + 1) / 2 for j ∈ 0:400))
         m  = TriMesh(rectangle_triangles((1.0, H), (1, 20))...; element=T6Element())
         top = target("top", at_z(H), Drained())
-        Bw = mesh_body(m, continuum(Physics(; skeleton=Skeleton(; n, k), water=Water(; Kw), unknowns=(:pw,), conditions=Conditions(; G=0.0, groups=[top.condition])); groups=[top]))   # rigid
+        Bw = mesh_discretum(m, continuum(Physics(; skeleton=Skeleton(; n, k), water=Water(; Kw), unknowns=(:pw,), conditions=Conditions(; G=0.0, groups=[top.condition])); groups=[top]))   # rigid
         Bw.hydraulic.pw .= p0
         solve_period!(Bw, (:pw,), "quasi-static"; duration=0.2H^2 / c, Δt=0.002H^2 / c)
         pw = Bw.hydraulic.pw
         z  = getindex.(m.x[1:m.nv], 2)
         @test maximum(abs.(pw .- series.(H .- z, 0.2))) < 2.0e-3 * p0       # measured 7.5e-4 (Δt's: first order)
         pd = copy(pw)
-        Bw = mesh_body(m, continuum(Physics(; skeleton=Skeleton(; n, k), water=Water(; Kw=Inf), unknowns=(:pw,), conditions=Conditions(; G=9.81, groups=[top.condition])); groups=[top]))   # gravity, incompressible:
+        Bw = mesh_discretum(m, continuum(Physics(; skeleton=Skeleton(; n, k), water=Water(; Kw=Inf), unknowns=(:pw,), conditions=Conditions(; G=9.81, groups=[top.condition])); groups=[top]))   # gravity, incompressible:
         solve_period!(Bw, (:pw,), "quasi-static"; duration=1.0, Δt=1.0)                       # hydrostatic
         pw = Bw.hydraulic.pw
         @test maximum(abs.(pw .- 1000 * 9.81 .* (H .- z))) < 1.0e-6 * 1000 * 9.81 * H
@@ -73,7 +73,7 @@
         Ph = continuum(Physics(; skeleton=Skeleton(; n=0.3, k=1e-5), unknowns=(:pw,), conditions=Conditions(; G=10.0, groups=[dr.condition, hd.condition])); groups=[dr, hd])
         @test all(i -> hydraulic_points(Ph, m).held[i] == (x[i][2] < 0.6), right)   # free above its surface
         fx = target("wall", at_x(1.0), Fixed())                          # held mechanically, still drained
-        Bf = body(m, vm, 2000.0; G=10.0, L=[1.0, 1.0], groups=[fx], skeleton=(; n=0.3, k=1e-5), unknowns=(:u, :pw), drained=["right"])
+        Bf = discretum(m, vm, 2000.0; G=10.0, L=[1.0, 1.0], groups=[fx], skeleton=(; n=0.3, k=1e-5), unknowns=(:u, :pw), drained=["right"])
         fixed_Bf = node_fixed(Bf)
         @test all(i -> fixed_Bf[i] == SVector(true, true) && P.hydraulic_points(Bf).held[i], right)
         top, cv = target("top", at_z(1.0), HeldTemperature(; T=280.0)), target("right", at_x(1.0), Convection(; h=10.0, Ta=270.0))
@@ -94,7 +94,7 @@
         mesh = TriMesh(rectangle_triangles((1.0, H), (1, 10))...; element=T7Element())
         model = VonMises{Float64,2}(Gt, Kt, 0.0, 1e12, 1e12)
         drain, load = target("drain", at_z(H), Drained()), target("load", at_z(H), Traction(; tz=-q))
-        terzaghi(mesh) = body(mesh, model, 2000.0; G=0.0, rollers(1.0)..., groups=[load, drain], skeleton=(; n, k), water=Water(; Kw=Inf), unknowns=(:u, :pw))   # q on the top edge
+        terzaghi(mesh) = discretum(mesh, model, 2000.0; G=0.0, rollers(1.0)..., groups=[load, drain], skeleton=(; n, k), water=Water(; Kw=Inf), unknowns=(:u, :pw))   # q on the top edge
         Bt = terzaghi(mesh)
         z  = getindex.(Bt.mesh.x[1:Bt.mesh.nv], 2)
         @test_throws ArgumentError solve_period!(terzaghi(TriMesh(rectangle_triangles((1.0, H), (1, 2))...; element=T6Element())),
@@ -125,7 +125,7 @@
 
     @testset "consolidation: a step whose iterate inverts an element is refused, the body unchanged" begin
         Kc, Gc = get_elastic_moduli(1.0e7, 0.0)                      # a panic until 2026-11-16 (no `stop` in the
-        Bc = body(TriMesh(rectangle_triangles((1.0, 2.0), (1, 2))...; element=T7Element()),   # consolidation's solve)
+        Bc = discretum(TriMesh(rectangle_triangles((1.0, 2.0), (1, 2))...; element=T7Element()),   # consolidation's solve)
                   VonMises{Float64,2}(Gc, Kc, 0.0, 1e12, 1e12), 2000.0; G=10.0, L=[1.0, 2.0],
                   sides=Dict("left" => Roller(), "right" => Roller(), "bottom" => Roller()),
                   skeleton=(; n=0.3, k=1.0e-5), water=Water(; Kw=Inf), unknowns=(:u, :pw), drained=["top"])
@@ -140,7 +140,7 @@
         a, h, q, ν = 1.0, 0.5, 1.0e4, 0.1                           # test/validation/hydro/mandel.jl's quarter, coarse
         Km, Gm = get_elastic_moduli(1.0e7, ν)
         εu = -q / (4Gm)                                              # the plate's strain at t = 0⁺ (Verruijt 2015, §3.2)
-        Bm = body(TriMesh(rectangle_triangles((a, h), (8, 4))...; element=T7Element()),
+        Bm = discretum(TriMesh(rectangle_triangles((a, h), (8, 4))...; element=T7Element()),
                   VonMises{Float64,2}(Gm, Km, 0.0, 1e12, 1e12), 2000.0; G=0.0, L=[a, h],
                   sides=Dict("left" => Roller(), "bottom" => Roller()),
                   groups=[target("plate", at_z(h), Displacement(; uz=h * εu))],
@@ -156,7 +156,7 @@
     @testset "dynamic consolidation: Liu et al. (2024) §4.1 (hydro step 4)" begin
         E, ν, n, q = 1.0e7, 0.2, 0.35, 1.0e3                         # dump/hydro/liu_dynamic.jl, to 0.1 s
         Kl, Gl = get_elastic_moduli(E, ν)
-        Bl = body(TriMesh(rectangle_triangles((2.0, 10.0), (2, 10))...; element=T7Element()),
+        Bl = discretum(TriMesh(rectangle_triangles((2.0, 10.0), (2, 10))...; element=T7Element()),
                   VonMises{Float64,2}(Gl, Kl, 0.0, 1e12, 1e12), 2540.0; G=0.0,   # (1 − n)·2540 + n·1000, computed
                   L=[2.0, Inf], sides=Dict("left" => Roller(), "right" => Roller(), "bottom" => Fixed()),
                   groups=[target("load", at_z(10.0), Traction(; tz=-q)), target("drain", at_z(10.0), Drained())],   # q on the top
@@ -183,7 +183,7 @@
         cases = joinpath(@__DIR__, "..", "case")
         tz = load_case(joinpath(cases, "terzaghi", "terzaghi_case.toml"))
         @test isempty(check_case(tz).errors)
-        Bz = case_body(tz)
+        Bz = case_discretum(tz)
         Fz = node_force(Bz)                                        # a traction: consistent forces, the resultant t·width
         @test sum(Fz) ≈ SVector(0.0, -1.0e4) && all(n -> iszero(Fz[n]) || Bz.mesh.x[n][2] ≈ 10.0, eachindex(Fz))
         @test Bz.state.ρ₀[1] ≈ 0.7 * 2650 + 0.3 * 1000                    # the mixture's density, rho0 the grains'
@@ -205,18 +205,18 @@
         @test any(occursin("THM (thermo-hydro-mechanical) problem", e) && occursin("not yet", e) for e ∈ check_case(bad).errors)
         bad = deepcopy(tz); bad.settings.run["analysis"] = "consolidation"           # the old form: refused, not ignored
         @test any(occursin("run.analysis", e) for e ∈ check_case(bad).errors)
-        Bd = body(TriMesh(rectangle_triangles((1.0, 10.0), (1, 4))...; element=T7Element()), vm, 1000.0;   # a dry
+        Bd = discretum(TriMesh(rectangle_triangles((1.0, 10.0), (1, 4))...; element=T7Element()), vm, 1000.0;   # a dry
                   domain(; bottom=Roller())...)
         @test Bd.hydraulic === nothing && Bd.thermal === nothing                       # no pore pressure, nor temperature
         dz = deepcopy(tz)                                           # a drained group: no member, the sides untouched
         push!(dz.layout.groups, Zone("drain", Block([-0.1, -0.1], [1.1, 0.1])))
         dz.settings.groups["drain"] = "drained"
-        Bg, gz = case_body(dz), case_groups(dz, Bz.mesh.x[1:Bz.mesh.nv], Bz.mesh.e2n[1:3, :])
+        Bg, gz = case_discretum(dz), case_groups(dz, Bz.mesh.x[1:Bz.mesh.nv], Bz.mesh.e2n[1:3, :])
         g0 = case_groups(tz, Bz.mesh.x[1:Bz.mesh.nv], Bz.mesh.e2n[1:3, :])
         @test node_fixed(Bg) == node_fixed(Bz) && gz.member == g0.member && gz.held == g0.held   # not a mechanical group
         fl = hydraulic_points(case_continuum(dz), Bg)
         @test all(i -> fl.held[i] == (Bg.mesh.x[i][2] > 10 - 1e-9 || Bg.mesh.x[i][2] < 1e-9), 1:Bg.mesh.nv)
-        Br = case_body(tz)                                          # the remesh keeps each particle's pore pressure
+        Br = case_discretum(tz)                                          # the remesh keeps each particle's pore pressure
         Br.hydraulic.pw .= [1.0e3 * x[2] for x ∈ Br.mesh.x[1:Br.mesh.nv]]
         remesh!(Br; smooth=0.0)
         @test maximum(abs(Br.hydraulic.pw[i] - 1.0e3 * Br.mesh.x[i][2]) for i ∈ 1:Br.mesh.nv) < 1e-9
@@ -258,7 +258,7 @@
         Ku, Gu = get_elastic_moduli(E, ν)
         mesh = TriMesh(rectangle_triangles((0.1, 1.0), (2, 5))...; element=T7Element())
         all_, base_ = target("all", everywhere(), Drained(); boundary=false), target("base", at_z(0.0), Drained())
-        column(g) = body(mesh, VonMises{Float64,2}(Gu, Ku, 0.0, 1e12, 1e12), ρs; G=9.81, water=Water(; ρw),
+        column(g) = discretum(mesh, VonMises{Float64,2}(Gu, Ku, 0.0, 1e12, 1e12), ρs; G=9.81, water=Water(; ρw),
                          L=[0.1, Inf], sides=Dict("left" => Roller(), "right" => Roller(), "bottom" => Fixed()),
                          groups=[all_, base_], active=[g], skeleton=(; n=n0, k, retention=m), unknowns=(:u, :pw))
         B  = column(all_)                                            # drained everywhere: the weight on the skeleton

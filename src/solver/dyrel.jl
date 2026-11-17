@@ -8,7 +8,7 @@ export PanicError, panic!
     PanicError(msg) <: Exception
 
 What `panic!` throws: a calculation stopped because its iterations became numerically unstable (a residual not finite,
-or grown far beyond its start). The body is left at its last accepted step.
+or grown far beyond its start). The discretum is left at its last accepted step.
 
 # Fields
 - `msg ::String`: where and why it stopped
@@ -27,7 +27,7 @@ end
 Stops the calculation: throws a `PanicError(msg)`. Called by the relaxations (`dyrel!`) when a residual is
 not finite (NaN or Inf: an element inverted, a law evaluated outside its domain) and nothing upstream recovers from it,
 or when it grew `panic_growth` times beyond its start; without it they iterated on NaN until `itmax` (a million iterations,
-tens of minutes per step). The drivers update the body only after a step converged, so it stays at the last accepted
+tens of minutes per step). The drivers update the discretum only after a step converged, so it stays at the last accepted
 step (`load!`, `run!`), ready to be saved and inspected.
 
 # Throws

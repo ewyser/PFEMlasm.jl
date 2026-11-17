@@ -7,7 +7,7 @@
         geo = FiniteElements(TriMesh(xv, tri))
         @test sum(geo.dΩ) ≈ 64.0                                            # the block's area, 8 × 8 m
         @test all(==(1), zone) && min_angle(TriMesh(xv, tri)) ≥ 25.0 - 1e-9
-        B = case_body(c)                                                    # rollers: left fixes x, bottom fixes z
+        B = case_discretum(c)                                                    # rollers: left fixes x, bottom fixes z
         x = B.mesh.x
         fixed_B = node_fixed(B)
         @test all(fixed_B[i][1] == (x[i][1] < 1e-9) && fixed_B[i][2] == (x[i][2] < 1e-9) for i ∈ eachindex(x))
@@ -55,7 +55,7 @@
         end
         @test PD.page_json(PD.MeshPage(), e).state == "ready" && !PD.page_json(PD.MeshPage(), e).job.running
         PD.generate_mesh!(e); @test PD.page_json(PD.MeshPage(), e).state == "ready"
-        Bd = case_body(PD.current_case(e))                                # the degrees of freedom reported: the body's
+        Bd = case_discretum(PD.current_case(e))                                # the degrees of freedom reported: the body's
         @test occursin("$(2length(Bd.mesh.x)) displacement degrees of freedom ($(2length(Bd.mesh.x) - sum(count, node_fixed(Bd))) free)",
                        join(P.mesh_preview(PD.current_case(e)).info, "\n"))
         bg = PD.page_background(PD.MeshPage(), e, PD.transform(e, 800.0, 600.0))
@@ -86,7 +86,7 @@
                               sides=Dict("bottom" => "fixed")))
         xv, tri, zone, sp = case_mesh(two)
         @test 0.85 * 32 ≤ count(==(1), zone) ≤ 1.15 * 32 && 0.9 * 200 ≤ count(==(2), zone) ≤ 1.15 * 200
-        Bt = case_body(two)
+        Bt = case_discretum(two)
         remesh!(Bt; smooth=0.0)
         right = count(x -> x[1] > 4.0 + 1e-9, Bt.mesh.x[1:Bt.mesh.nv])
         @test right > 3 * count(x -> x[1] < 4.0 - 1e-9, Bt.mesh.x[1:Bt.mesh.nv])   # the fine zone keeps more particles
@@ -101,7 +101,7 @@
         # ElastoPlasm's slump as a case: two zones, rollers on three sides, ElastoPlasm's solid density
         sl = slump_case(; h=2.0)
         xv, tri, zone = case_mesh(sl)
-        Bl = case_body(sl)
+        Bl = case_discretum(sl)
         @test sort(unique(zone)) == [1, 2] && all(==(2430.0), Bl.state.ρ₀)
         fixed_Bl = node_fixed(Bl)
         @test all(i -> fixed_Bl[i][2] == (Bl.mesh.x[i][2] < 1e-9), eachindex(Bl.mesh.x))
@@ -121,7 +121,7 @@
     @testset "case files (test/case): the slump, Coombs' column by its sides and by groups" begin
         cases = joinpath(@__DIR__, "..", "case")
         sl = load_case(joinpath(cases, "slump", "slump_case.toml"))
-        Bs = case_body(sl)
+        Bs = case_discretum(sl)
         x  = Bs.mesh.x
         @test [z.name for z ∈ sl.layout.zones] == ["slope", "base"] && case_option(sl, "material.behaviour") == "plastic" && case_option(sl, "material.model") == "DP"
         ps = case_periods(sl)                                       # plastic, no static equilibrium: loaded elastic, then flowing
@@ -156,7 +156,7 @@
         # and stresses, bit for bit, whether its sides or three roller groups hold it
         function column(file)
             c   = load_case(joinpath(cases, "column", file))
-            B   = case_body(c)
+            B   = case_discretum(c)
             geo = FiniteElements(B.mesh)
             Z, V = vec(getindex.(geo.xq, 2)), vec(geo.dΩ)
             solve!(Problem(B))                                                  # the case's one period: G, its load steps
@@ -173,7 +173,7 @@
         @test dz.settings.groups == Dict(n => "displacement" for n ∈ ("left", "right", "bottom", "top"))
         dz.settings.zones["matrix"]["mesh.elements"], dz.settings.zones["inclusion"]["mesh.elements"] = 400.0, 40.0
         only(dz.settings.sequence)["steps"]["load_steps"] = 2; only(dz.settings.sequence)["elastic"] = true   # its period: elastic, two load steps
-        Bd = case_body(dz)
+        Bd = case_discretum(dz)
         Lx, Lz = dz.layout.L
         U, xd = node_shift(Bd), Bd.mesh.x
         side(x) = (x[1] < 1e-6, x[1] > Lx - 1e-6, x[2] < 1e-6, x[2] > Lz - 1e-6)
@@ -194,7 +194,7 @@
         cb.settings.zones["beam"]["mesh.elements"] = 80.0
         cb.settings.group_values["tip"]["fz"] = -1.0e3
         only(cb.settings.sequence)["steps"]["load_steps"] = 1; only(cb.settings.sequence)["elastic"] = true   # its period: elastic, one load step
-        Bc = case_body(cb)
+        Bc = case_discretum(cb)
         xc, Fc = Bc.mesh.x, node_force(Bc)
         fixed_Bc = node_fixed(Bc)
         @test sum(Fc) ≈ SVector(0.0, -1.0e3) && all(n -> iszero(Fc[n]) || (xc[n][1] ≈ 10.0 && !any(fixed_Bc[n])), eachindex(xc))
@@ -210,7 +210,7 @@
                                   "1/100 of its load, deformed (exaggerated, tip shown 0.5 m down), the tip against " *
                                   "Timoshenko's beam (within 3 %).") do
             fig = Figure(size=(1100, 700))
-            geo = FiniteElements(case_body(load_case(joinpath(cases, "column", "column_case.toml"))).mesh)   # the reference Z
+            geo = FiniteElements(case_discretum(load_case(joinpath(cases, "column", "column_case.toml"))).mesh)   # the reference Z
             Z   = vec(getindex.(geo.xq, 2))
             ax  = Axis(fig[1, 1]; xlabel="σzz [kPa]", ylabel="Z, initial [m]", title="Coombs' column")
             lines!(ax, [-0.8 * 50, 0.0], [0.0, 50.0]; color=:black)
@@ -231,7 +231,7 @@
         # an edge node is pinned where both its edge's vertices are
         xv, tri = rectangle_triangles((2.0, 2.0), (2, 2))
         at(xs, p) = findfirst(x -> norm(x - SVector(p...)) < 1e-12, xs)
-        Bp = body(TriMesh(xv, tri; element=T6Element()), vm, 1000.0; groups=[target("pin", Block([-0.1, 1.9], [1.1, 2.1]), Fixed())])
+        Bp = discretum(TriMesh(xv, tri; element=T6Element()), vm, 1000.0; groups=[target("pin", Block([-0.1, 1.9], [1.1, 2.1]), Fixed())])
         @test node_fixed(Bp)[at(Bp.mesh.x, (0.5, 2.0))] == SVector(true, true)          # between two pinned particles
         @test node_fixed(Bp)[at(Bp.mesh.x, (1.5, 2.0))] == SVector(false, false)        # beside a free one
         # the elastic §4.3 block: its top centre particle fixed (a click), a roller along its free face (a box: nodes on a
@@ -243,7 +243,7 @@
                                          Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides, options=s.options, run=s.run, sequence=s.sequence, groups=kinds))
         gc = withgroups([Zone("top", Spot([4.1, 8.2])), Zone("wall", Block([7.9, 4.9], [8.1, 8.1])), Zone("strip", Block([0.9, 7.9], [2.1, 8.1]))],
                         Dict("top" => "fixed", "wall" => "roller", "strip" => "roller"))
-        B  = case_body(gc)
+        B  = case_discretum(gc)
         xs = B.mesh.x[1:B.mesh.nv]
         it, ic, is = at(xs, (4.0, 8.0)), at(xs, (8.0, 8.0)), at(xs, (1.0, 8.0))
         wall = findall(x -> abs(x[1] - 8.0) < 1e-9 && 4.9 ≤ x[2] ≤ 8.1, xs)
@@ -257,10 +257,10 @@
         xs = B.mesh.x[1:B.mesh.nv]
         pv = vertex_pins(B)
         @test pv[at(xs, B.mechanical.u[it] + SVector(4.0, 8.0))] == SVector(true, true) && count(any, pv) ≥ n0
-        back = case_body(load_case(save_case(joinpath(mktempdir(), "g.toml"), gc)))   # the groups in the case file
-        @test node_fixed(back) == node_fixed(case_body(gc))
-        @test_throws r"roller needs at least two nodes" case_body(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "roller")))
-        @test_throws ArgumentError case_body(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "slider")))
+        back = case_discretum(load_case(save_case(joinpath(mktempdir(), "g.toml"), gc)))   # the groups in the case file
+        @test node_fixed(back) == node_fixed(case_discretum(gc))
+        @test_throws r"roller needs at least two nodes" case_discretum(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "roller")))
+        @test_throws ArgumentError case_discretum(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "slider")))
         # the window's checks refuse them too, without meshing
         @test any(e -> occursin("no direction", e), check_case(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "roller"))).errors)
         @test any(e -> occursin("slider", e), check_case(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "slider"))).errors)
@@ -268,12 +268,12 @@
         # a group lacking the values its kind needs (its condition's own check): a traction group without tx or tz
         tr = withgroups([Zone("wall", Block([7.9, 4.9], [8.1, 8.1]))], Dict("wall" => "traction"))
         @test any(e -> occursin("group \"wall\": a traction condition needs a value for tx or tz", e), check_case(tr).errors)
-        @test_throws r"traction condition needs" case_body(tr)
+        @test_throws r"traction condition needs" case_discretum(tr)
         # a remesh that adds and drops particles inside groups: the top of a 4 × 1 strip, x = 0, 1, 2 fixed, x = 3, 4 a
         # roller (z held)
         function strip()
             xv, tri = rectangle_triangles((4.0, 1.0), (4, 1))
-            return body(TriMesh(xv, tri; element=T3Element()), vm, 1000.0;
+            return discretum(TriMesh(xv, tri; element=T3Element()), vm, 1000.0;
                         groups=[target("fixed", Block([-0.1, 0.9], [2.1, 1.1]), Fixed()), target("roller", Block([2.9, 0.9], [4.1, 1.1]), Roller())])
         end
         Ba = strip()                                                               # stretched twice along x: every
@@ -297,7 +297,7 @@
                         Zone("base", Block([-0.1, -0.1], [2.1, 0.1])), Zone("wall", Block([-0.1, -0.1], [0.1, 2.1]))],  # nodes: x = 0,
                                                                                                                       # 2, 3, … 8
                        Dict("slip" => "roller", "gap" => "free", "base" => "roller", "wall" => "roller"))
-        Bf = case_body(fc)
+        Bf = case_discretum(fc)
         xs = Bf.mesh.x[1:Bf.mesh.nv]
         h(p) = node_fixed(Bf)[at(xs, p)]
         @test h((3.0, 0.0)) == h((4.0, 0.0)) == SVector(false, false)                      # freed
@@ -346,7 +346,7 @@
             axislegend(ax; position=:rt)
             fig
         end
-        Bm = case_body(dc)                                   # a moving body (audit F5.1): a step without inertia sets
+        Bm = case_discretum(dc)                                   # a moving body (audit F5.1): a step without inertia sets
         fixed_Bm = node_fixed(Bm)
         Bm.mechanical.v .= [SVector(1.0, 0.0) .* .!fixed_Bm[n] for n ∈ eachindex(Bm.mechanical.v)]   # its own velocity, keeping none of these
         u0 = copy(Bm.mechanical.u)

@@ -45,7 +45,7 @@ for ((Tend, dT), T0) ∈ zip(schedule, starts)
     push!(periods, Period(; duration=span, load))
 end
 C     = Continuum(space, Time(; periods), Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs=2000.0, n, k), water=Water(; Kw=Inf), conditions=conds, unknowns=(:u, :pw)))
-B     = Body(Discretization(C, mesh; steps=[TimeSteps(dT * ta) for (_, dT) ∈ schedule]))
+B     = discretize(C, mesh; steps=[TimeSteps(dT * ta) for (_, dT) ∈ schedule])
 x     = getindex.(B.mesh.x[1:B.mesh.nv], 1)
 z0    = getindex.(B.mesh.x[1:B.mesh.nv], 2)
 itop  = findall(abs.(z0 .- h) .< 1e-9)

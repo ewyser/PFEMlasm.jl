@@ -58,9 +58,9 @@ solve!(Problem(B; after=(B, s) -> begin
            T0 = starts[j]
            dT = schedule[j][2]
            T  = T0 + (s.t - B.t) / ta
-           global plate_err = max(plate_err, maximum(abs(B.u[i][2] - h * εz(T * ta)) for i ∈ itop) / abs(h * εu))
+           global plate_err = max(plate_err, maximum(abs(B.mechanical.u[i][2] - h * εz(T * ta)) for i ∈ itop) / abs(h * εu))
            for Ts ∈ Tsnap
-               (!haskey(snaps, Ts) && abs(T - Ts) < 1e-9 + 0.5dT) && (snaps[Ts] = (T * ta, copy(B.pw)))
+               (!haskey(snaps, Ts) && abs(T - Ts) < 1e-9 + 0.5dT) && (snaps[Ts] = (T * ta, copy(B.hydraulic.pw)))
            end
        end))
 println("the plate's settlement against h ε_zz(t): max error $(round(plate_err, sigdigits=3)) of its undrained value")

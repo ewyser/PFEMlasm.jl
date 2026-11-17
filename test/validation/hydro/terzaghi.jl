@@ -23,7 +23,7 @@ starts   = [0.0; [Tend for (Tend, _) ∈ schedule[1:end-1]]]
 history = Time(; periods=[Period(; duration=(Tend - T0) * H^2 / cv) for ((Tend, _), T0) ∈ zip(schedule, starts)])
 C = Continuum(space, history, Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs=2000.0, n, k), water=Water(; Kw), conditions=conds, unknowns=(:u, :pw)))
 B = Body(Discretization(C, mesh; steps=[TimeSteps(dT * H^2 / cv) for (_, dT) ∈ schedule]))
-# the pore pressure is the body's, B.pw (zero at first)
+# the pore pressure is the body's, B.hydraulic.pw (zero at first)
 z  = getindex.(B.mesh.x[1:B.mesh.nv], 2)
 itop = argmax(z)
 Tsnap = [0.01, 0.05, 0.2, 0.5, 1.0]
@@ -34,9 +34,9 @@ results = solve!(Problem(B; after=(B, s) -> begin
                              j  = B.solved + 1                 # the period being solved, from B.t on
                              dT = schedule[j][2]
                              T  = starts[j] + (s.t - B.t) * cv / H^2
-                             push!(Tser, T); push!(sser, -B.u[itop][2])
+                             push!(Tser, T); push!(sser, -B.mechanical.u[itop][2])
                              for Ts ∈ Tsnap
-                                 (!haskey(snaps, Ts) && abs(T - Ts) < 1e-9 + 0.5dT) && (snaps[Ts] = (T, copy(B.pw)))
+                                 (!haskey(snaps, Ts) && abs(T - Ts) < 1e-9 + 0.5dT) && (snaps[Ts] = (T, copy(B.hydraulic.pw)))
                              end
                          end))
 for r ∈ results

@@ -40,7 +40,7 @@ function run_layers(k1, k2)
                dT = periods[j][2]
                T  = starts[j] + (s.t - B.t) / tslow
                for f ∈ fractions
-                   (!haskey(snaps, f) && abs(T - f) < 1e-9 + 0.5dT) && (snaps[f] = (T * tslow, copy(B.pw)))
+                   (!haskey(snaps, f) && abs(T - f) < 1e-9 + 0.5dT) && (snaps[f] = (T * tslow, copy(B.hydraulic.pw)))
                end
            end))
     z = getindex.(B.mesh.x[1:B.mesh.nv], 2)

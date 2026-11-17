@@ -21,15 +21,15 @@ zs   = collect(range(0, 1, 201))
 loc  = locate(m, [SVector(0.5, z) for z ∈ zs])
 locA = locate(m, [SVector(0.5, 0.5)])
 marks = 100 .* sort(unique([1, 8, 40, 70, 90, 120, 180, 360, 540, 720, 900, 1080, 1260, 1440, 1620, 1800, 1980, 2340, 2700, 3000]))
-prof = [zs sample(m, B.T, loc)]
-maps = hcat(getindex.(m.x[1:m.nv], 1), getindex.(m.x[1:m.nv], 2), B.T)
-hist = [0.0 sample(m, B.T, locA)[1] 0.0 0.0 0]
+prof = [zs sample(m, B.thermal.T, loc)]
+maps = hcat(getindex.(m.x[1:m.nv], 1), getindex.(m.x[1:m.nv], 2), B.thermal.T)
+hist = [0.0 sample(m, B.thermal.T, locA)[1] 0.0 0.0 0]
 t0   = time()
 right = [i for i ∈ 1:m.nv if m.x[i][1] > 1 - 1e-9]
 if k == 1
     after = function (B, s)
         s.step > 0 || return
-        T = B.T
+        T = B.thermal.T
         global hist = vcat(hist, [s.t sample(m, T, locA)[1] 0.0 0.0 0])
         any(abs.(s.t .- marks) .< Δt / 2) && (global prof = hcat(prof, sample(m, T, loc)); global maps = hcat(maps, T))
     end
@@ -38,10 +38,10 @@ else
     Ω  = case_option(case, "hydraulic.impedance")
     p1 = maximum(d.value)
     ∇h = p1 / (1000 * 9.81 * 1.0)
-    prev = (copy(B.T), copy(B.pw))
+    prev = (copy(B.thermal.T), copy(B.hydraulic.pw))
     after = function (B, s)
         s.step > 0 || return
-        T, pw = B.T, B.pw
+        T, pw = B.thermal.T, B.hydraulic.pw
         Q  = side_outflow(m, th, d, pw, T, prev[2], prev[1], Δt, right; impedance=Ω)
         nl = sum(norm(m.x[a] - m.x[b]) * th.n[1] * (liquid_saturation(th.sfcc, T[a]) + liquid_saturation(th.sfcc, T[b])) / 2
                  for (a, b) ∈ boundary_edges(m) if a ∈ right && b ∈ right)

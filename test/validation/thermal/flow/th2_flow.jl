@@ -21,9 +21,9 @@ xs   = collect(range(0, 3, 301))
 loc  = locate(m, [SVector(x, 0.5) for x ∈ xs])
 marks = 100 .* (k == 3 ? [10, 60, 120, 180, 240, 300, 360, 420, 480, 540, 600] :
                k == 2 ? [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000] : [20, 200, 400, 600, 800, 1000, 1200, 1320, 1500, 1700, 1900])
-prof = [xs sample(m, B.T, loc)]
-maps = hcat(getindex.(m.x[1:m.nv], 1), getindex.(m.x[1:m.nv], 2), B.T)
-hist = [0.0 minimum(B.T) liquid_volume(m, th, B.T; geo) 0]
+prof = [xs sample(m, B.thermal.T, loc)]
+maps = hcat(getindex.(m.x[1:m.nv], 1), getindex.(m.x[1:m.nv], 2), B.thermal.T)
+hist = [0.0 minimum(B.thermal.T) liquid_volume(m, th, B.thermal.T; geo) 0]
 t0   = time()
 function record(T, pw, s)
     global hist = vcat(hist, [s.t minimum(T) liquid_volume(m, th, T; geo) 0])
@@ -34,12 +34,12 @@ function record(T, pw, s)
     s.step % 50 == 0 && println("t = $(s.t) s: Tmin = $(round(minimum(T), digits=3)) K, water $(round(hist[end, 3], digits=5)) m³, $(round(time() - t0, digits=1)) s")
 end
 # the run (t_end, Δt) and Ω: the case's
-its   = only(solve!(Problem(B; after=(B, s) -> s.step > 0 && record(B.T, B.pw, s)))).iterations
+its   = only(solve!(Problem(B; after=(B, s) -> s.step > 0 && record(B.thermal.T, B.hydraulic.pw, s)))).iterations
 hist[2:end, 4] .= its
 println("Case $k: $(m.nv) vertices; DR iterations per step: mean $(round(Int, sum(its) / length(its))), max $(maximum(its)); $(round(time() - t0, digits=1)) s")
 tag = "case$(k)_h$(h)_dt$(Int(Δt))"
 writedlm(joinpath(@__DIR__, "out", "th2_hist_$tag.csv"), hist, ',')
 writedlm(joinpath(@__DIR__, "out", "th2_prof_$tag.csv"), prof, ',')
 writedlm(joinpath(@__DIR__, "out", "th2_maps_$tag.csv"), maps, ',')
-writedlm(joinpath(@__DIR__, "out", "th2_pw_$tag.csv"), hcat(getindex.(m.x[1:m.nv], 1), getindex.(m.x[1:m.nv], 2), B.pw), ',')
+writedlm(joinpath(@__DIR__, "out", "th2_pw_$tag.csv"), hcat(getindex.(m.x[1:m.nv], 1), getindex.(m.x[1:m.nv], 2), B.hydraulic.pw), ',')
 writedlm(joinpath(@__DIR__, "out", "th2_tri_$tag.csv"), Matrix{Int}(m.e2n[1:3, :]'), ',')

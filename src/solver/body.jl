@@ -1,6 +1,6 @@
 # The body: its mesh, its state at the nodes and the quadrature points, the conditions its groups of nodes give.
 
-export Body, State, vertex_pins, node_fixed, node_shift, node_force
+export Body, State, AbstractUnknowns, MechanicalUnknowns, ThermalUnknowns, HydraulicUnknowns, vertex_pins, node_fixed, node_shift, node_force
 
 """
     State{T2,ST}
@@ -37,6 +37,58 @@ function State(zone::Matrix{Int}, ρ₀::Matrix{T2}, law) where {T2}
 end
 
 """
+    AbstractUnknowns
+
+The values of a field the body solves for (its primary unknowns), one subtype per field: `MechanicalUnknowns` (the
+displacement and the velocity at the nodes), `ThermalUnknowns` (the temperature at the vertices), `HydraulicUnknowns`
+(the pore pressure at the vertices). A body holds those of the fields its problem has (`B.mechanical`, `B.thermal`,
+`B.hydraulic`; `nothing` for one it has not: a rigid body, a dry one); `get_unknown_fields()` names them (`:u`, `:T`,
+`:pw`), and a period's `unknowns` says which of them evolve over it.
+"""
+abstract type AbstractUnknowns end
+
+"""
+    MechanicalUnknowns{T2}
+
+The mechanics' unknowns at the nodes (vertices, edge and bubble nodes), interpolated to the new nodes through a remesh
+(the particles keep theirs).
+
+# Fields
+- `u ::Vector{SVector{2,T2}}`: the total displacement [m].
+- `v ::Vector{SVector{2,T2}}`: the velocity [m/s] (the dynamic solve's, `step!`/`run!`; a step without inertia sets it,
+  `Δu/Δt` or zero).
+"""
+struct MechanicalUnknowns{T2} <: AbstractUnknowns
+    u ::Vector{SVector{2,T2}}
+    v ::Vector{SVector{2,T2}}
+end
+
+"""
+    ThermalUnknowns{T2}
+
+The temperature at the vertices (the particles), linear in each element, kept by the particles through a remesh.
+
+# Fields
+- `T ::Vector{T2}`: the temperature [K]; 0 until the continuum's initial state sets it (`Initial(; T)`).
+"""
+struct ThermalUnknowns{T2} <: AbstractUnknowns
+    T ::Vector{T2}
+end
+
+"""
+    HydraulicUnknowns{T2}
+
+The pore pressure at the vertices (the particles), linear in each element, kept by the particles through a remesh.
+
+# Fields
+- `pw ::Vector{T2}`: the pore pressure [Pa], positive in compression; 0 until the initial state sets it
+  (`Initial(; pw)`).
+"""
+struct HydraulicUnknowns{T2} <: AbstractUnknowns
+    pw ::Vector{T2}
+end
+
+"""
     PointModels{CM} <: AbstractMatrix{CM}
 
 The constitutive model at each quadrature point, read, not stored: `m[q, e]` is the model of the point's zone
@@ -63,8 +115,12 @@ there, not copied.
 # Fields
 - `mesh ::M`: the current configuration, a `TriMesh` of one element.
 - `state ::State{T2,ST}`: the history at the quadrature points (`ϵ`, `τ`, `ϵp`, `J`, `ρ₀`, `zone`).
-- `u ::Vector{SVector{2,T2}}`: the total displacement of each node [m].
-- `v ::Vector{SVector{2,T2}}`: the velocity of each node [m/s] (the dynamic solve's, `step!`/`run!`; zero otherwise).
+- `mechanical ::Union{MechanicalUnknowns{T2},Nothing}`: the displacement `u` and velocity `v` at the nodes; `nothing`
+  for a rigid body (no displacement among its fields: its mesh never moves).
+- `thermal ::Union{ThermalUnknowns{T2},Nothing}`: the temperature `T` at the vertices; `nothing` without it.
+- `hydraulic ::Union{HydraulicUnknowns{T2},Nothing}`: the pore pressure `pw` at the vertices; `nothing` for a dry body.
+  A body has the unknowns of every field its continuum's physics or any of its periods' has (`body_fields`; `extend!`
+  adds those a new period brings). Until 2026-11-17 every body had `u`, `v`, `T` and `pw`, zero when unused.
 - `spacing ::Vector{T2}`: each particle's (vertex's) spacing [m], what the remesh keeps (`remesh!`); NaN until set
   (`Body(D)` sets each zone's element size, or the spacing given with a mesh).
 - `member ::Vector{UInt64}`: the space's groups each particle (vertex) belongs to, bit `g` for the space's group `g`
@@ -73,10 +129,6 @@ there, not copied.
   (`node_fixed(B)`, with the sides), the held displacements (`node_shift`), the forces (`node_force`). Until 2026-11-17
   the body kept copies of them (`fixed`, `fixity`, `held`, `shift`, `force`, `traction`), so a period could not change
   them.
-- `pw ::Vector{T2}`: the pore pressure [Pa] at each vertex (particle), positive in compression, linear in each element
-  (saturated hydro-mechanics, a consolidation); zero for a dry body. The particles keep it through a remesh.
-- `T ::Vector{T2}`: the temperature [K] at each vertex (particle), linear in each element (`thermal.jl`); it changes
-  only in a period it evolves over (`unknowns = (:u, :T)`, `(:T,)`). The particles keep it through a remesh.
 - `physics ::Physics`: the physics in force (`Body(D)`: the continuum's; `solve!` sets a period's, which the periods
   read: the material, the conditions, the fields).
 - `discretization ::Discretization`: the `Discretization` it was built from: the continuum (its space, its history),
@@ -102,12 +154,11 @@ strain's.
 mutable struct Body{T2,M,ST}
     mesh           ::M
     state          ::State{T2,ST}
-    u              ::Vector{SVector{2,T2}}
-    v              ::Vector{SVector{2,T2}}
+    mechanical     ::Union{MechanicalUnknowns{T2},Nothing}
+    thermal        ::Union{ThermalUnknowns{T2},Nothing}
+    hydraulic      ::Union{HydraulicUnknowns{T2},Nothing}
     spacing        ::Vector{T2}
     member         ::Vector{UInt64}
-    pw             ::Vector{T2}
-    T              ::Vector{T2}
     physics        ::Physics
     discretization ::Discretization
     solved         ::Int
@@ -118,14 +169,43 @@ mutable struct Body{T2,M,ST}
 end
 
 # a body at rest on `mesh` with the state `state`, of the discretization `D` and its physics in force `P`: the
-# particles' `spacing` (one per vertex, or nothing) and groups (`member`, `space_membership`); `Body(D)`'s
-# (`continuum_body`)
-function new_body(mesh::TriMesh{T2}, state::State{T2}, D, P; spacing=nothing, member=zeros(UInt64, mesh.nv)) where {T2}
+# unknowns of the fields `fields` (names, `body_fields`) at zero, the particles' `spacing` (one per vertex, or nothing)
+# and groups (`member`, `space_membership`); `Body(D)`'s (`continuum_body`)
+function new_body(mesh::TriMesh{T2}, state::State{T2}, D, P, fields; spacing=nothing,
+                  member=zeros(UInt64, mesh.nv)) where {T2}
     length(member) == mesh.nv || throw(ArgumentError("Body: one group membership per vertex ($(mesh.nv)), got $(length(member))"))
-    nn = length(mesh.x)
-    return Body(mesh, state, zeros(SVector{2,T2}, nn), zeros(SVector{2,T2}, nn),
-                isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing), UInt64.(member), zeros(T2, mesh.nv),
-                zeros(T2, mesh.nv), P, D, 0, 0.0, 0.0, 0.0, false)
+    B = Body(mesh, state, nothing, nothing, nothing, isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing),
+             UInt64.(member), P, D, 0, 0.0, 0.0, 0.0, false)
+    return add_unknowns!(B, fields)
+end
+
+"""
+    add_unknowns!(B, fields) -> B
+
+The unknowns of the fields `fields` (names: `:u`, `:T`, `:pw`) the body `B` does not hold yet, added at zero
+(`MechanicalUnknowns` at every node, `ThermalUnknowns`, `HydraulicUnknowns` at every vertex).
+"""
+function add_unknowns!(B::Body{T2}, fields) where {T2}
+    nn, nv = length(B.mesh.x), B.mesh.nv
+    (:u ∈ fields && B.mechanical === nothing) && (B.mechanical = MechanicalUnknowns(zeros(SVector{2,T2}, nn), zeros(SVector{2,T2}, nn)))
+    (:T ∈ fields && B.thermal === nothing) && (B.thermal = ThermalUnknowns(zeros(T2, nv)))
+    (:pw ∈ fields && B.hydraulic === nothing) && (B.hydraulic = HydraulicUnknowns(zeros(T2, nv)))
+    return B
+end
+
+# the nodes' displacement, `nothing` for a rigid body (what the evaluators take: `initial_zones`)
+function body_displacement(B::Body)
+    return B.mechanical === nothing ? nothing : B.mechanical.u
+end
+
+"""
+    initial_positions(B) -> Vector{SVector{2,T2}}
+
+Each node's position in the initial configuration, `x − u` (the current one for a rigid body, which never moves).
+"""
+function initial_positions(B::Body)
+    B.mechanical === nothing && return copy(B.mesh.x)
+    return B.mesh.x .- B.mechanical.u
 end
 
 """
@@ -135,8 +215,7 @@ The mechanical group conditions of the physics in force on `B`'s particles (`mec
 X)`), the rollers' directions from the particles' initial positions `x − u`.
 """
 function mechanical_table(B::Body)
-    nv = B.mesh.nv
-    X  = [B.mesh.x[k] - B.u[k] for k ∈ 1:nv]
+    X  = initial_positions(B)[1:B.mesh.nv]
     return mechanical_table(mechanical_groups(B.physics.conditions), body_space(B), B.member, X)
 end
 

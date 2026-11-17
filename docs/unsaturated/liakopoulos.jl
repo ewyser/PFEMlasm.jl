@@ -39,7 +39,7 @@ B    = Body(Discretization(C, mesh; steps=[TimeSteps(1.0)]))
 nv   = B.mesh.nv
 solve!(Problem(B))
 t1   = B.t                                                     # the drainage's start: its time from there
-B.u .= Ref(zero(SVector{2,Float64}))
+B.mechanical.u .= Ref(zero(SVector{2,Float64}))
 X    = copy(B.mesh.x[1:nv])
 col  = sort(filter(i -> X[i][1] < 1e-9, 1:nv), by=i -> X[i][2])
 top  = col[end]
@@ -48,9 +48,9 @@ prof = Dict{Float64,Vector{Float64}}()
 after = (B, s) -> begin
     s.step == 0 && return                                      # each segment's start: already recorded
     t = s.t - t1
-    global hist = vcat(hist, [t B.u[top][2]])
+    global hist = vcat(hist, [t B.mechanical.u[top][2]])
     for tp ∈ tprof
-        abs(t - tp) < 1e-6 && (prof[tp] = B.pw[col])
+        abs(t - tp) < 1e-6 && (prof[tp] = B.hydraulic.pw[col])
     end
 end
 starts = [0.0; first.(segs)[1:end-1]]                          # the segments as periods, time running on

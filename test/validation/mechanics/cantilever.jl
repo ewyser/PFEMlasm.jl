@@ -14,7 +14,7 @@ B = case_body(case)
 tip = argmin([norm(x - SVector(10.0, 10.5)) for x ∈ B.mesh.x[1:B.mesh.nv]])
 println("h = $h: $(size(B.mesh.e2n, 2)) elements, tip vertex at $(B.mesh.x[tip]), load on $(count(!iszero, node_force(B))) nodes")
 F, U = Float64[], SVector{2,Float64}[]
-t = @elapsed its = only(solve!(Problem(B; after=(B, s) -> (push!(F, s.load); push!(U, B.u[tip])))))
+t = @elapsed its = only(solve!(Problem(B; after=(B, s) -> (push!(F, s.load); push!(U, B.mechanical.u[tip])))))
 println("$(length(its)) steps, $(sum(its)) DR iterations, $(round(t, digits=1)) s; tip at full load: u/l = $(round(-U[end][1] / 10, digits=4)), v/l = $(round(-U[end][2] / 10, digits=4))")
 
 # the elastica, dimensionless (s ∈ [0, 1], α = P l²/EI): θ'' = −α cos θ, θ(0) = 0, θ'(1) = 0; shooting on θ'(0)

@@ -172,7 +172,7 @@ resolved once), on the step's start configuration `geo` (`FiniteElements(B.mesh)
 displacement calls (`load!`, `run!`); called directly, a unit of the tests. `status` says how it ended (`step_status`):
 `:converged`, the step accepted: the state at the quadrature points,
 the nodes moved by `Δu` (the step's end is the next step's reference; a straight element's edge and bubble nodes put
-back on its edges, `straighten!`), `B.u` accumulated. Otherwise `B` unchanged: `:inverted`, an iterate inverted a quadrature
+back on its edges, `straighten!`), `B.mechanical.u` accumulated. Otherwise `B` unchanged: `:inverted`, an iterate inverted a quadrature
 point (the increment too large for the step's start mesh); `:diverged`, the residual grew `diverge` times its start;
 `:capped`, no convergence within `itmax` (the DR iterations summed over the outer iterations, as `iterations` counts
 them); `:inadmissible`, converged but refused by `admissible`.
@@ -183,15 +183,15 @@ it, so Drucker–Prager as well as von Mises), starting from the step's start; P
 solve (Duretz et al. 2026, Algorithm 1; Popov et al. use Newton iterations instead): `solve!` the displacement at `π`,
 then `π ← p*`,
 until the projected continuity residual `max|Π(pₜ − π)/K| < tol_c` (`continuity_error`) (Popov et al.'s Eq 34 in weak form, Eq 62).
-With `dynamic` (a `Dynamic`), one implicit time step (`residual!`), and `B.v` updated (Zhang et al. 2013, Eq 9).
-Without it, `B.v` is the step's own rate, `Δu/Δt` (`Δt`, a quasi-static step in time: backward Euler), or zero (no
+With `dynamic` (a `Dynamic`), one implicit time step (`residual!`), and `B.mechanical.v` updated (Zhang et al. 2013, Eq 9).
+Without it, `B.mechanical.v` is the step's own rate, `Δu/Δt` (`Δt`, a quasi-static step in time: backward Euler), or zero (no
 `Δt`, a load step: an equilibrium at rest); a stated choice, so that no velocity of an earlier dynamic step outlives
 the steps without inertia that follow it (it did until the audit of 2026-11-11, F5.1: a dynamic period after a
 quasi-static one started from the velocities of the dynamic period before).
 `guess`, if given, is the iteration's starting `Δu` (only the start: the solution is the same to the tolerance).
 `admissible(Δu, geo)`, if given, may refuse the converged increment (`B` unchanged; the dynamic time step's size control).
-What is solved is the displacement, with the temperature `B.T` when its physics `thermal` is given (thermo-mechanics,
-a `ThermalPoints`, or a `Continuum` evaluated on the body, `thermal_points`) or the pore pressure `B.pw` when `fluid` is
+What is solved is the displacement, with the temperature `B.thermal.T` when its physics `thermal` is given (thermo-mechanics,
+a `ThermalPoints`, or a `Continuum` evaluated on the body, `thermal_points`) or the pore pressure `B.hydraulic.pw` when `fluid` is
 (hydro-mechanics, a `HydraulicPoints`, or a `Continuum`, `hydraulic_points`), each relaxed with the displacement (`Temperature`, `PorePressure`; `solve!(Δu, B, S, x)`) and accepted
 with it, over the step's duration (`dynamic`'s, else `Δt`): the fields that evolve over the period decide which is given (`run!`). Both,
 or one without a duration, is an `ArgumentError`.
@@ -270,12 +270,16 @@ end
 
 # the unknowns a step solves besides the displacement, from the physics given for them, over `Δt`
 function step_unknowns(B::Body, geo, thermal, fluid, Δt)
-    thermal isa Continuum && (thermal = thermal_points(thermal, B))
-    fluid isa Continuum && (fluid = hydraulic_points(fluid, B))
     thermal !== nothing && fluid !== nothing &&
         throw(ArgumentError("relax!: the temperature and the pore pressure together are not solved"))
     (thermal !== nothing || fluid !== nothing) && Δt === nothing &&
         throw(ArgumentError("relax!: the temperature or the pore pressure needs the step's duration Δt"))
+    thermal !== nothing && B.thermal === nothing &&
+        throw(ArgumentError("relax!: the body has no temperature (not among its problem's fields)"))
+    fluid !== nothing && B.hydraulic === nothing &&
+        throw(ArgumentError("relax!: the body has no pore pressure (not among its problem's fields)"))
+    thermal isa Continuum && (thermal = thermal_points(thermal, B))
+    fluid isa Continuum && (fluid = hydraulic_points(fluid, B))
     thermal !== nothing && return (Temperature(B, thermal, Δt),)
     fluid !== nothing && return (PorePressure(B, geo, fluid, Δt),)
     return ()
@@ -292,14 +296,14 @@ function accept_step!(B::Body{T2}, Δu, S::Step, Δt) where {T2}
     dynamic = S.dynamic
     if dynamic !== nothing
         θ₂, dt = dynamic.θ₂, dynamic.Δt
-        for n ∈ eachindex(B.v)
-            B.v[n] = ((Δu[n] / dt - (one(T2) - θ₂) * dynamic.v[n]) / θ₂) .* .!S.fixed[n]
+        for n ∈ eachindex(B.mechanical.v)
+            B.mechanical.v[n] = ((Δu[n] / dt - (one(T2) - θ₂) * dynamic.v[n]) / θ₂) .* .!S.fixed[n]
         end
     else
         quasistatic_velocity!(B, Δu, Δt, S.fixed)
     end
     B.mesh.x .+= Δu
     straighten!(B.mesh)
-    B.u      .+= Δu
+    B.mechanical.u      .+= Δu
     return B
 end

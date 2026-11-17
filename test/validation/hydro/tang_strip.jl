@@ -20,16 +20,16 @@ C    = Continuum(space, Time(; periods=[Period(; duration=0.1, inertia=mode == "
 B    = Body(Discretization(C, mesh; steps=[TimeSteps(Δt)]))
 X    = copy(B.mesh.x)
 t = @elapsed its = only(solve!(Problem(B))).iterations
-um   = norm.(B.u)
+um   = norm.(B.mechanical.u)
 i    = argmax(um)
 println("$mode Δt = $Δt: $(length(its)) steps, $(round(t, digits=1)) s, mean DR its $(round(Int, sum(its) / length(its))); ",
         "max |u| $(round(1e3 * um[i], sigdigits=4)) mm at $(round.(X[i], digits=2)) (Tang: 6.737 mm, top-left corner); ",
-        "max pw $(round(maximum(B.pw) / 1e3, sigdigits=3)) kPa")
+        "max pw $(round(maximum(B.hydraulic.pw) / 1e3, sigdigits=3)) kPa")
 nv = B.mesh.nv
 x  = B.mesh.x[1:nv]
-pa = scatter(first.(x), last.(x); zcolor=B.pw ./ 1e3, ms=4, msw=0, c=cgrad(:RdYlBu, rev=true), clims=(0, 20), aspect_ratio=1,
+pa = scatter(first.(x), last.(x); zcolor=B.hydraulic.pw ./ 1e3, ms=4, msw=0, c=cgrad(:RdYlBu, rev=true), clims=(0, 20), aspect_ratio=1,
              label="", title="pore pressure [kPa], t = 0.1 s (Tang Fig 10a)", colorbar=true)
 pb = scatter(first.(x), last.(x); zcolor=1e3 .* um[1:nv], ms=4, msw=0, c=cgrad(:RdYlBu, rev=true), clims=(0, 7), aspect_ratio=1,
              label="", title="|u| [mm] (Tang Fig 11: max 6.737)", colorbar=true)
 savefig(plot(pa, pb; layout=(1, 2), size=(1150, 500)), joinpath(@__DIR__, "out", "strip_$(mode)_dt$(Δt).png"))
-writedlm(joinpath(@__DIR__, "out", "strip_$(mode)_dt$(Δt).csv"), hcat(first.(x), last.(x), B.pw, um[1:nv]), ',')
+writedlm(joinpath(@__DIR__, "out", "strip_$(mode)_dt$(Δt).csv"), hcat(first.(x), last.(x), B.hydraulic.pw, um[1:nv]), ',')

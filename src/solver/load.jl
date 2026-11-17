@@ -57,7 +57,7 @@ function load!(B::Body{T2}, r::PeriodRun; after=nothing) where {T2}
     Δ       = one(T2) / n                             # the nominal increment (a fraction of G)
     inc     = Δ                                              # the increment tried
     done    = zero(T2)
-    umax()  = maximum(u -> sqrt(sum(abs2, u)), B.u; init=zero(T2))
+    umax()  = maximum(u -> sqrt(sum(abs2, u)), B.mechanical.u; init=zero(T2))
     u0, k1, warned = umax(), T2(NaN), false                   # the secant stiffness: its first step's, warned once
     isnothing(after) || after(B, (; step=0, g=T2(gravity(0)), load=zero(T2)))   # the gravity it stands under (0
                                                                                   # until 2026-11-16, at a later one too)

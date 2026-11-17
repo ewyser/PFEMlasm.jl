@@ -159,10 +159,10 @@ function thermal_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing, 
                          at(sk.dφ, "Skeleton dφ"), at(sk.ηc, "Skeleton ηc"), sk.χ)
 end
 function thermal_points(C::Continuum, B::Body)
-    return thermal_points(C.space, C.physics, B.mesh; B.u, B.state.J)
+    return thermal_points(C.space, C.physics, B.mesh; u=body_displacement(B), B.state.J)
 end
 function thermal_points(B::Body)
-    return thermal_points(body_space(B), B.physics, B.mesh; B.u, B.state.J)
+    return thermal_points(body_space(B), B.physics, B.mesh; u=body_displacement(B), B.state.J)
 end
 
 """
@@ -175,7 +175,7 @@ later group winning, `hydraulic_hold`): `Drained` at zero, `HeldPressure` at `f 
 `ρw G (f s − z)` below the water's surface `s` (`z` the vertex's current height; above it, not held), `Seepage` at zero
 where `pw ≥ 0` (the pore pressure at the
 step's start, needed then). `f` is the period's load factor (`LoadHistory`; 1 without). `hydraulic_points(C, B; f)`
-evaluates it on a body, its pore pressure `B.pw`; `hydraulic_points(B; f)` the body's physics in force (`B.physics`).
+evaluates it on a body, its pore pressure `B.hydraulic.pw`; `hydraulic_points(B; f)` the body's physics in force (`B.physics`).
 """
 function hydraulic_points(C::Continuum, mesh::TriMesh; u=nothing, J=nothing, pw=nothing, f::Real=1)
     return hydraulic_points(C.space, C.physics, mesh; u, J, pw, f)
@@ -235,10 +235,10 @@ function hydraulic_hold(::Seepage, x, i, at, ::Type{T2}) where {T2}   # held at 
     return at.pw[i] ≥ 0, zero(T2)
 end
 function hydraulic_points(C::Continuum, B::Body; f::Real=1)
-    return hydraulic_points(C.space, C.physics, B.mesh; B.u, B.state.J, B.pw, f)
+    return hydraulic_points(C.space, C.physics, B.mesh; u=body_displacement(B), B.state.J, B.hydraulic.pw, f)
 end
 function hydraulic_points(B::Body; f::Real=1)
-    return hydraulic_points(body_space(B), B.physics, B.mesh; B.u, B.state.J, B.pw, f)
+    return hydraulic_points(body_space(B), B.physics, B.mesh; u=body_displacement(B), B.state.J, B.hydraulic.pw, f)
 end
 
 # the space of the continuum the body discretizes
@@ -251,6 +251,20 @@ end
 function body_density(sk::Skeleton, water::Water, zones)
     nz, ρs = zone_values(sk.n, zones, "Skeleton n"), zone_values(sk.ρs, zones, "Skeleton ρs")
     return [(1 - nz[z]) * ρs[z] + nz[z] * water.ρw for z ∈ eachindex(nz)]
+end
+
+"""
+    body_fields(C) -> Vector{Symbol}
+
+The fields a body of the continuum `C` holds unknowns for (`AbstractUnknowns`): those of its physics and of every
+period's (`physics_fields`), each once.
+"""
+function body_fields(C::Continuum)
+    names = Symbol[physics_fields(C.physics)...]
+    for p ∈ C.time.periods
+        p.physics === nothing || append!(names, physics_fields(p.physics))
+    end
+    return unique(names)
 end
 
 """
@@ -268,11 +282,12 @@ function continuum_body(mesh::TriMesh{T2}, D::Discretization; spacing=nothing) w
     zq = [zone_index(space.zones, x) for x ∈ FiniteElements(mesh).xq]
     member = space_membership(space, mesh.x[1:mesh.nv], mesh.e2n[1:3, :])
     B = if !has_field(C.physics, :u)
-        new_body(mesh, State(zq, zeros(T2, size(zq)), sk === nothing ? HenckySolid() : sk.law), D, C.physics; spacing, member)
+        new_body(mesh, State(zq, zeros(T2, size(zq)), sk === nothing ? HenckySolid() : sk.law), D, C.physics, body_fields(C);
+                 spacing, member)
     else
         ρz     = body_density(sk, C.physics.water, space.zones)
         zone_models(sk.model, space.zones)                    # checked: one model per zone
-        new_body(mesh, State(zq, T2[ρz[z] for z ∈ zq], sk.law), D, C.physics; spacing, member)
+        new_body(mesh, State(zq, T2[ρz[z] for z ∈ zq], sk.law), D, C.physics, body_fields(C); spacing, member)
     end
     mechanical_table(B)                                      # checked: a roller has a direction
     initial_state!(B, C)
@@ -290,12 +305,12 @@ function wet_density!(B::Body{T2}, C::Continuum) where {T2}
     (!has_field(P, :u) || !has_field(P, :pw) || P.skeleton.retention isa Saturated) && return B
     sk, zones = P.skeleton, C.space.zones
     nz, ρs = zone_values(sk.n, zones, "Skeleton n"), zone_values(sk.ρs, zones, "Skeleton ρs")
-    _, zq = initial_zones(C.space, B.mesh, B.u)
+    _, zq = initial_zones(C.space, B.mesh, B.mechanical.u)
     N  = quadrature_shapes(B.mesh.element, T2)
     W  = p1_weights(Val(size(B.mesh.e2n, 1)), T2)
     for e ∈ axes(B.state.ρ₀, 2), q ∈ axes(B.state.ρ₀, 1)
         z  = zq[q, e]
-        Sw = saturation(sk.retention, dot(W * N[q], corners(B.pw, B.mesh.e2n, e)))
+        Sw = saturation(sk.retention, dot(W * N[q], corners(B.hydraulic.pw, B.mesh.e2n, e)))
         B.state.ρ₀[q, e] = (1 - nz[z]) * ρs[z] + nz[z] * Sw * P.water.ρw
     end
     return B
@@ -316,7 +331,7 @@ the mean of their specific heat; the same where the zones' grains agree, as in e
 function initial_state!(B::Body{T2}, C::Continuum) where {T2}
     ini = C.time.initial
     ini.T === nothing && ini.pw === nothing && return B
-    nv, X = B.mesh.nv, B.mesh.x .- B.u
+    nv, X = B.mesh.nv, initial_positions(B)
     zs = [Set{Int}() for _ ∈ 1:nv]
     for e ∈ axes(B.mesh.e2n, 2)
         v = B.mesh.e2n[1:3, e]
@@ -326,7 +341,7 @@ function initial_state!(B::Body{T2}, C::Continuum) where {T2}
     end
     if ini.T !== nothing
         if ini.T isa Function
-            B.T[1:nv] .= [T2(ini.T(X[i])) for i ∈ 1:nv]
+            B.thermal.T[1:nv] .= [T2(ini.T(X[i])) for i ∈ 1:nv]
         else
             th = thermal_points(C, B)
             Tz = zone_values(ini.T, C.space.zones, "Initial T")
@@ -338,15 +353,15 @@ function initial_state!(B::Body{T2}, C::Continuum) where {T2}
                 mean(v) = sum(k -> v[k], z) / length(z)
                 return mean_enthalpy_temperature(th, mean(nz), mean(Cz), [Tz[k] for k ∈ z])
             end
-            B.T[1:nv] .= [vertex_temperature(z) for z ∈ zs]
+            B.thermal.T[1:nv] .= [vertex_temperature(z) for z ∈ zs]
         end
     end
     if ini.pw !== nothing
         if ini.pw isa Function
-            B.pw[1:nv] .= [T2(ini.pw(X[i])) for i ∈ 1:nv]
+            B.hydraulic.pw[1:nv] .= [T2(ini.pw(X[i])) for i ∈ 1:nv]
         else
             pz = zone_values(ini.pw, C.space.zones, "Initial pw")
-            B.pw[1:nv] .= [isempty(z) ? 0.0 : sum(k -> pz[k], z) / length(z) for z ∈ zs]
+            B.hydraulic.pw[1:nv] .= [isempty(z) ? 0.0 : sum(k -> pz[k], z) / length(z) for z ∈ zs]
         end
     end
     return B

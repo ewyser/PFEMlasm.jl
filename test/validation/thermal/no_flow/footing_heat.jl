@@ -19,7 +19,7 @@ only(case_periods(case))["duration"] = 60month; only(case_steps(case))["dt"] = �
 B   = case_body(case)
 m   = B.mesh
 th  = thermal_points(case_continuum(case), B)                                   # top 293.15 K, right and base 268.15 K (they win at the corners)
-T   = [th.held[i] ? th.value[i] : B.T[i] for i ∈ 1:m.nv]
+T   = [th.held[i] ? th.value[i] : B.thermal.T[i] for i ∈ 1:m.nv]
 zs  = collect(range(6, 0, 601))
 axis = locate(m, [SVector(0.0, z) for z ∈ zs])
 AB   = locate(m, [SVector(0.0, 3.0), SVector(0.0, 1.6)])
@@ -35,18 +35,18 @@ hist  = [0.0 sample(m, T, AB)... depth(T)]
 marks = month .* [1, 3, 6, 12, 24, 60]
 snaps = Dict{Int,Vector{Float64}}()
 t0    = time()
-B.T .= T
+B.thermal.T .= T
 its   = only(solve!(Problem(B;
                          after=function (B, s)
     s.step > 0 || return
-    T = B.T
+    T = B.thermal.T
     global hist = vcat(hist, [s.t sample(m, T, AB)... depth(T)])
     k = findfirst(t -> abs(s.t - t) ≤ Δt / 2, marks)                # ≤: 24 months is 730.5 days
     k === nothing || haskey(snaps, [1, 3, 6, 12, 24, 60][k]) || (snaps[[1, 3, 6, 12, 24, 60][k]] = copy(T))
     s.step % 200 == 0 && println("t = $(round(s.t / month, digits=1)) months: T_A = $(round(hist[end, 2], digits=2)), ",
                                  "T_B = $(round(hist[end, 3], digits=2)) K, depth $(round(hist[end, 4], digits=3)) m, $(round(time() - t0, digits=1)) s")
 end))).iterations
-T = B.T
+T = B.thermal.T
 println("$(m.nv) vertices, $(size(m.e2n, 2)) elements; DR iterations per step: mean $(round(Int, sum(its) / length(its))), max $(maximum(its)); ",
         "$(round(time() - t0, digits=1)) s")
 tag = "h$(h)_dt$(dd)d"

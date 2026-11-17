@@ -111,14 +111,14 @@
         Δu = [SVector(-ε * (x[1] - 1.0), ε * (x[2] - 0.5)) .* fixed_Bp[n] for (n, x) ∈ enumerate(Bp.mesh.x)]
         it, ok = P.relax!(Bp, SVector(0.0, 0.0); guess=Δu)
         @test ok === :converged && it > 0
-        @test maximum(n -> norm(Bp.u[n] - SVector(-ε * (xv[n][1] - 1.0), ε * (xv[n][2] - 0.5))), eachindex(xv)) < 1e-6 * ε
+        @test maximum(n -> norm(Bp.mechanical.u[n] - SVector(-ε * (xv[n][1] - 1.0), ε * (xv[n][2] - 0.5))), eachindex(xv)) < 1e-6 * ε
         @test all(t -> isapprox(get_τII(t), 2G * ε; rtol=1e-3), Bp.state.τ)  # Hencky: log(1 ± ε) ≈ ±ε to 1e-4
         test_figure("pure_shear", "Pure shear of a box by held displacements only (the inside starts at rest): the " *
                                   "displacement (arrows, exaggerated) and the stress τII/2Gε, uniform at 1 (to 1e-3).") do
             fig = Figure(size=(900, 380))
             ax  = Axis(fig[1, 1]; aspect=DataAspect(), title="displacement")
             mesh_lines!(ax, Bp.mesh.x, Bp.mesh.e2n)
-            arrows2d!(ax, Point2f.(xv), Vec2f.(Bp.u[1:length(xv)] ./ ε .* 0.1))
+            arrows2d!(ax, Point2f.(xv), Vec2f.(Bp.mechanical.u[1:length(xv)] ./ ε .* 0.1))
             ax2 = Axis(fig[1, 2]; aspect=DataAspect(), title="τII / 2Gε")
             m   = plot_field!(ax2, Bp, [get_τII(t) / (2G * ε) for t ∈ Bp.state.τ]; colorrange=(0.99, 1.01))
             Colorbar(fig[1, 3], m)
@@ -420,7 +420,7 @@
         @test_throws ArgumentError mk([Period(; duration=1.0, physics=Physics(; skeleton=Pm.skeleton, unknowns=(:T,)))])   # no mechanics: refused
         B1 = mk([Period(), Period(; duration=0.2)], [LoadSteps(2), TimeSteps(0.1)])
         r  = solve!(Problem(B1, [Solver(), Solver(; tol=1.0e-6)]))
-        @test length(r[1]) == 2 && r[2].t ≈ [0.0, 0.1, 0.2] && maximum(norm, B1.u) > 0
+        @test length(r[1]) == 2 && r[2].t ≈ [0.0, 0.1, 0.2] && maximum(norm, B1.mechanical.u) > 0
         @test B1.solved == 2 && B1.t ≈ 0.2 && isempty(Problem(B1).solvers)                     # nothing left
         extend!(B1, [Period(; duration=0.1)]; steps=[TimeSteps(0.1)])                           # its history extended:
         Pb = Problem(B1)
@@ -431,7 +431,7 @@
         dry = Physics(; skeleton=Pm.skeleton, conditions=Pm.conditions, unknowns=(:u,))       # a field dropped in a period:
         Ct  = continuum(th; L=[1.0, Inf], time=Time(; initial=Initial(; T=270.0), periods=[Period(; duration=0.1, physics=dry)]))
         Bt  = Body(Discretization(Ct, TriMesh(rectangle_triangles((1.0, 2.0), (2, 4))...); steps=[TimeSteps(0.1)]))
-        @test Bt.T[1] == 270.0 && only(solve!(Problem(Bt))).t ≈ [0.0, 0.1] && Bt.physics === dry  # solved, the physics in force
+        @test Bt.thermal.T[1] == 270.0 && only(solve!(Problem(Bt))).t ≈ [0.0, 0.1] && Bt.physics === dry  # solved, the physics in force
         h = LoadHistory([0.0, 1.0, 2.0], [0.0, 2.0, 2.0])                                      # data: linear, then held
         @test h(-1.0) == 0.0 && h(0.5) == 1.0 && h(3.0) == 2.0
         @test_throws ArgumentError LoadHistory([1.0, 0.0], [0.0, 1.0])
@@ -440,16 +440,16 @@
         Bd    = mkd()
         itop  = findall(x -> x[2] > 2.0 - 1e-9, Bd.mesh.x)
         solve_period!(Bd, (:u,), "quasi-static"; duration=1.0, Δt=0.25, load=LoadHistory([0.0, 1.0], [0.0, 0.5]))
-        @test all(i -> Bd.u[i][2] ≈ -0.005, itop)                                                # follows the load: half
+        @test all(i -> Bd.mechanical.u[i][2] ≈ -0.005, itop)                                                # follows the load: half
         Bd    = mkd()
         solve_period!(Bd, (:u,), "quasi-static"; duration=1.0, Δt=0.5)                           # at once: at the first step
-        @test all(i -> Bd.u[i][2] ≈ -0.01, itop) && Bd.factor == 1.0
+        @test all(i -> Bd.mechanical.u[i][2] ≈ -0.01, itop) && Bd.factor == 1.0
         Bd    = mkd()
         solve_period!(Bd, (:u,), "static"; load_steps=2)                                         # applied once, whatever
         solve_period!(Bd, (:u,), "static"; load_steps=2)                                         # the periods (each added
-        @test all(i -> Bd.u[i][2] ≈ -0.01, itop)                                                 # it again before)
+        @test all(i -> Bd.mechanical.u[i][2] ≈ -0.01, itop)                                                 # it again before)
         solve_period!(Bd, (:u,), "quasi-static"; duration=1.0, Δt=0.5)
-        @test all(i -> Bd.u[i][2] ≈ -0.01, itop)
+        @test all(i -> Bd.mechanical.u[i][2] ≈ -0.01, itop)
         @test_throws ArgumentError solve_period!(mkd(), (:u,), "dynamic"; duration=1.0, Δt=0.5)   # dynamic: held as they start
         top = target("top", at_z(1.0), HeldTemperature(; T=1.0))
         Br = mesh_body(TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...),                     # rigid: no mechanics
@@ -459,7 +459,7 @@
         Br = mesh_body(TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...),
                        continuum(Physics(; skeleton=Skeleton(; ρs=1000.0, cs=2000.0, κs=2.0), unknowns=(:T,), conditions=Conditions(; groups=[top.condition])); groups=[top]))
         solve_period!(Br, (:T,), "quasi-static"; duration=1.0e12, Δt=1.0e12)                        # one step: the steady state
-        @test all(T -> isapprox(T, 1.0; atol=1e-6), Br.T) && all(iszero, Br.u)                   # heated through, still
+        @test all(T -> isapprox(T, 1.0; atol=1e-6), Br.thermal.T) && Br.mechanical === nothing                   # heated through, still
     end
 
     @testset "a period changes the conditions: the body reads those in force" begin
@@ -475,7 +475,7 @@
         solve!(Problem(Bq))
         B2 = body(msh(), vm, 1000.0; G=0.0, rollers(1.0)..., groups=[load(-2q)])
         solve_period!(B2, (:u,), "static"; load_steps=2)
-        @test all(i -> isapprox(Bq.u[i], B2.u[i]; rtol=1e-6), itop) && B2.u[itop[1]][2] < -1e-3
+        @test all(i -> isapprox(Bq.mechanical.u[i], B2.mechanical.u[i]; rtol=1e-6), itop) && B2.mechanical.u[itop[1]][2] < -1e-3
         Pf = Physics(; skeleton=Bq.physics.skeleton, unknowns=(:u,),
                      conditions=Conditions(; G=0.0, sides=["bottom" => Roller()], groups=[load(-2q).condition]))
         Bq.physics = Pf                                                         # the walls freed: their nodes too

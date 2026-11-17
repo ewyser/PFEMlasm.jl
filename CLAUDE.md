@@ -1237,6 +1237,17 @@ the low-level `Body` removed; `fixed` computed per step). Sub-steps, each digest
    both refused since), the maintained Duretz run is the case file, driven by displacement groups.
    **Reading older notes:** `B.fixed` is `node_fixed(B)`; `B.held`/`shift`/`force`/`traction` are
    `mechanical_table(B)`'s; `B.fixity` is `body_sides(B)`.
+3. **The unknowns' subtypes** (`body.jl`): `AbstractUnknowns` (named as `AbstractCondition`: `Unknowns` stays the
+   continuum's list of names), `MechanicalUnknowns(u, v)` (nodes), `ThermalUnknowns(T)`, `HydraulicUnknowns(pw)`
+   (vertices). The body holds `B.mechanical`, `B.thermal`, `B.hydraulic`, `nothing` for a field its problem has not (a
+   rigid body, a dry one): those of every field its continuum's physics or a period's has (`body_fields`; `extend!`
+   adds a new period's, `add_unknowns!`). Until then every body had `u`, `v`, `T`, `pw`, zero when unused.
+   `initial_positions(B)` (`x − u`, or `x` for a rigid body), `body_displacement(B)` (`nothing` for one); a remesh
+   rebuilds the unknowns (immutable) from the particles' fields (`particle_fields` lists `T`, `pw` only when present);
+   `relax!(…; thermal | fluid)` refuses a body without that field. Frames keep `u`, `T`, `pw` (zero where absent).
+   Tests: a mechanical body solved with a temperature declares it (`unknowns=(:u, :T)`, `withT` in `thermal.jl`,
+   `tm_check.jl`). **Reading older notes:** `B.u`, `B.v` are `B.mechanical.u`, `.v`; `B.T` is `B.thermal.T`; `B.pw`
+   is `B.hydraulic.pw`.
 
 ## Tests (`test/`)
 

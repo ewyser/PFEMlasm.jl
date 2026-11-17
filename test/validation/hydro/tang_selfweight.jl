@@ -36,16 +36,16 @@ function qdev(B)
 end
 t0 = time()
 after = (B, s) -> s.step > 0 && begin
-    global out = vcat(out, [s.t B.pw[i1] B.pw[i2]])
+    global out = vcat(out, [s.t B.hydraulic.pw[i1] B.hydraulic.pw[i2]])
     for ts ∈ (0.05, 0.1, 0.3, 0.5)
-        abs(s.t - ts) < Δt / 2 && (snaps[ts] = (x=copy(B.mesh.x), pw=copy(B.pw), u=copy(B.u), q=qdev(B)))
+        abs(s.t - ts) < Δt / 2 && (snaps[ts] = (x=copy(B.mesh.x), pw=copy(B.hydraulic.pw), u=copy(B.mechanical.u), q=qdev(B)))
     end
-    s.step % 10 == 0 && (println("t $(round(s.t, digits=3)) P1 $(round(B.pw[i1] / 1e3, sigdigits=4)) kPa P2 $(round(B.pw[i2] / 1e3, sigdigits=4)) kPa, max|u| $(round(maximum(norm.(B.u)), sigdigits=3)) m, $(round(time() - t0)) s"); flush(stdout))
+    s.step % 10 == 0 && (println("t $(round(s.t, digits=3)) P1 $(round(B.hydraulic.pw[i1] / 1e3, sigdigits=4)) kPa P2 $(round(B.hydraulic.pw[i2] / 1e3, sigdigits=4)) kPa, max|u| $(round(maximum(norm.(B.mechanical.u)), sigdigits=3)) m, $(round(time() - t0)) s"); flush(stdout))
     writedlm(joinpath(@__DIR__, "out", "selfweight_$(mode)_dt$(Δt).csv"), out, ',')
 end
 its = only(solve!(Problem(B; after))).iterations
 println("selfweight $mode Δt = $Δt: $(length(its)) steps, $(round(time() - t0)) s, mean DR its $(round(Int, sum(its) / length(its))); ",
-        "max |u| $(round(maximum(norm.(B.u)), sigdigits=3)) m")
+        "max |u| $(round(maximum(norm.(B.mechanical.u)), sigdigits=3)) m")
 # fields: pore pressure (Fig 17) and deviatoric stress (Fig 18) at 0.1, 0.3, 0.5 s, displacement at 0.5 s (Fig 20)
 nv = B.mesh.nv
 cg = cgrad(:RdYlBu, rev=true)

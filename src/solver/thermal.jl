@@ -293,10 +293,10 @@ function time_step(::Val{:heat}, B::Body{T2}, r::PeriodRun, o) where {T2}
 end
 function advance!(k::HeatStep, t, dt, cap, admissible, λv)
     B  = k.body
-    T  = copy(B.T)                                           # the body's only once accepted (a refused step leaves it)
+    T  = copy(B.thermal.T)                                           # the body's only once accepted (a refused step leaves it)
     it = heat_step!(T, B.mesh, k.geo, k.th, dt; tol=k.tol, itmax=cap, k.ncheck)
     status = step_status(false, false, it ≥ cap)
-    status === :converged && copyto!(B.T, T)
+    status === :converged && copyto!(B.thermal.T, T)
     return it, status, "relax $it"
 end
 
@@ -392,12 +392,12 @@ end
     Temperature(B, th, Δt)
 
 The temperature as an unknown of a thermo-mechanical step of the body `B` (a period solving `(:u, :T)`, built by `relax!` from its `thermal`), relaxed with the
-displacement increment (`solve!(Δu, B, S, T)`) and accepted into `B.T` with it.
+displacement increment (`solve!(Δu, B, S, T)`) and accepted into `B.thermal.T` with it.
 
 # Fields
 - `th ::TH`: the thermal properties (`ThermalPoints`).
 - `T ::Vector{T2}`: the iterate per vertex [K], the held vertices at their values.
-- `Tn ::Vector{T2}`: the temperature at the step's start [K], the body's (`B.T`, held at the period's start,
+- `Tn ::Vector{T2}`: the temperature at the step's start [K], the body's (`B.thermal.T`, held at the period's start,
   `hold_period_start!`): a held vertex's change within the period counted as any other's (its thermal strain), the
   convention of every field (`PorePressure`, `heat_step!`).
 - `Δt ::T2`: the step's duration [s].
@@ -416,8 +416,8 @@ struct Temperature{T2,TH}
 end
 function Temperature(B, th::ThermalPoints{T2}, Δt::Real) where {T2}
     length(th.held) == B.mesh.nv || throw(ArgumentError("the ThermalPoints's mesh has $(length(th.held)) vertices, the body $(B.mesh.nv)"))
-    T = hold!(copy(B.T), th.held, th.value)
-    return Temperature(th, T, copy(B.T), T2(Δt), zeros(T2, size(B.state.J)), Ref(false))
+    T = hold!(copy(B.thermal.T), th.held, th.value)
+    return Temperature(th, T, copy(B.thermal.T), T2(Δt), zeros(T2, size(B.state.J)), Ref(false))
 end
 
 # what the momentum's residual reads of the temperature (`residual!`'s `heat`), and the temperature accepted with the step
@@ -428,7 +428,7 @@ function start_pressure!(π0, t::Temperature, B, geo)
     return π0
 end
 function accept!(t::Temperature, B, S)
-    copyto!(B.T, t.T)
+    copyto!(B.thermal.T, t.T)
     return B
 end
 

@@ -44,9 +44,9 @@ hist = [0.0 0.0]
 prof = Dict{Int,Vector{Float64}}()
 after = (B, s) -> begin
     T = s.t * cv / H^2
-    global hist = vcat(hist, [T -B.u[top][2]])
+    global hist = vcat(hist, [T -B.mechanical.u[top][2]])
     for (j, Tj) ∈ enumerate(Tvs)
-        abs(T - Tj) < ΔTv / 2 + 1e-12 && !haskey(prof, j) && (prof[j] = B.pw[col] ./ q)
+        abs(T - Tj) < ΔTv / 2 + 1e-12 && !haskey(prof, j) && (prof[j] = B.hydraulic.pw[col] ./ q)
     end
 end
 t = @elapsed its = only(solve!(Problem(B; after))).iterations

@@ -26,7 +26,7 @@ for k ∈ 1:35
             "max ϵp = $(round(maximum(B.state.ϵp), sigdigits=3)), $it DR iterations, $(round(wall, digits=1)) s")
     if k ∈ (25, 27, 35)
         snaps[k] = (; xq=vec(copy(geo.xq)), ϵp=vec(copy(B.state.ϵp)), p=vec([B.state.τ[i].p / B.state.J[i] for i ∈ eachindex(B.state.τ)]),
-                      u=copy(B.u[1:B.mesh.nv]), x=copy(B.mesh.x[1:B.mesh.nv]), e2n=copy(B.mesh.e2n[1:3, :]))
+                      u=copy(B.mechanical.u[1:B.mesh.nv]), x=copy(B.mesh.x[1:B.mesh.nv]), e2n=copy(B.mesh.e2n[1:3, :]))
     end
     jldsave(joinpath(@__DIR__, "out", "duretz_$tag.jld2"); series, snaps)
 end

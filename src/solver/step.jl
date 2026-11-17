@@ -201,9 +201,9 @@ end
 
 # the velocity a step without inertia leaves: Δu/Δt for a step in time, else zero (held components zero)
 function quasistatic_velocity!(B::Body{T2}, Δu, Δt, fixed) where {T2}
-    for n ∈ eachindex(B.v)
+    for n ∈ eachindex(B.mechanical.v)
         v = Δt === nothing ? zero(SVector{2,T2}) : Δu[n] / T2(Δt)
-        B.v[n] = v .* .!fixed[n]
+        B.mechanical.v[n] = v .* .!fixed[n]
     end
     return B
 end

@@ -15,7 +15,7 @@ only(case_periods(case))["duration"] = 3.6e5; only(case_steps(case))["dt"] = Δt
 B   = case_body(case)                                         # the mesh, the thermal properties (top and base held at
 m   = B.mesh                                                  # 268.15 K, corners too; the left at 278.15 K), the initial field
 th  = thermal_points(case_continuum(case), B)                                   # (the discs −5, the talik 5, shared vertices at the mean heat
-T   = copy(B.T)                                               # content, `case_temperature`)
+T   = copy(B.thermal.T)                                               # content, `case_temperature`)
 for i ∈ 1:m.nv
     th.held[i] && (T[i] = th.value[i])
 end
@@ -27,11 +27,11 @@ prof = [zs sample(m, T, loc)]
 hist = [0.0 sample(m, T, locA)[1]]
 snaps = Dict{Int,Vector{Float64}}()
 t0   = time()
-B.T .= T
+B.thermal.T .= T
 its  = only(solve!(Problem(B;
                          after=function (B, s)
     s.step > 0 || return
-    T = B.T
+    T = B.thermal.T
     global hist = vcat(hist, [s.t sample(m, T, locA)[1]])
     k = findfirst(t -> abs(s.t - t) < Δt / 2, marks)
     if k !== nothing
@@ -39,7 +39,7 @@ its  = only(solve!(Problem(B;
     end
     s.step % 500 == 0 && println("t = $(s.t) s: T_A = $(round(hist[end, 2], digits=3)) K, $(round(time() - t0, digits=1)) s")
 end))).iterations
-T = B.T
+T = B.thermal.T
 println("$(m.nv) vertices, $(size(m.e2n, 2)) elements; DR iterations per step: mean $(round(Int, sum(its) / length(its))), max $(maximum(its)); ",
         "$(round(time() - t0, digits=1)) s")
 tag = "h$(h)_dt$(Int(Δt))"

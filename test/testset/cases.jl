@@ -183,7 +183,7 @@
         @test all(n -> any(side(xd[n])) || fixed_Bd[n] == SVector(false, false), eachindex(xd))
         @test all(n -> side(xd[n])[1] && !side(xd[n])[3] && !side(xd[n])[4] ? !fixed_Bd[n][2] : true, eachindex(xd))   # free slip
         solve!(Problem(Bd))                                         # G = 0: the case's
-        @test all(n -> side(xd[n] - Bd.u[n])[2] ? isapprox(Bd.u[n][1], -3.5; atol=1e-9) : true, 1:Bd.mesh.nv)
+        @test all(n -> side(xd[n] - Bd.mechanical.u[n])[2] ? isapprox(Bd.mechanical.u[n][1], -3.5; atol=1e-9) : true, 1:Bd.mesh.nv)
         far = [i for i ∈ CartesianIndices(Bd.state.τ) if norm(FiniteElements(Bd.mesh).xq[i] - SVector(Lx / 2, Lz / 2)) > 1500]
         Gd  = PFEMlasm.point_models(Bd)[first(far)].Gc
         @test maximum(i -> abs(get_τII(Bd.state.τ[i]) / Bd.state.J[i] / (2Gd * 1.75e-3) - 1), far) < 0.02
@@ -204,7 +204,7 @@
         solve!(Problem(Bc; after=(B, s) -> push!(steps, s.load)))   # G = 0: the case's
         Ec, νc = 12.0e6 / (1 - 0.2^2), 0.2 / (1 - 0.2)                 # plane strain: E/(1−ν²), ν/(1−ν)
         δ = 1.0e3 * 10.0^3 / (3Ec / 12) + 1.0e3 * 10.0 / (5 / 6 * Ec / (2(1 + νc)))
-        @test steps == [0.0, 1.0] && isapprox(-Bc.u[tipc][2], δ; rtol=0.03)
+        @test steps == [0.0, 1.0] && isapprox(-Bc.mechanical.u[tipc][2], δ; rtol=0.03)
         test_figure("case_files", "Three case files: Coombs' column, σzz against −ρ₀g(l₀ − Z) (error 1.7e-6); Duretz's " *
                                   "Test 1, elastic, τII/2Gε, 1 far from the inclusion (within 2 %); AMPLE's cantilever under " *
                                   "1/100 of its load, deformed (exaggerated, tip shown 0.5 m down), the tip against " *
@@ -218,11 +218,11 @@
             ax2 = Axis(fig[1, 2]; aspect=DataAspect(), title="Duretz Test 1: τII/2Gε")
             m   = plot_field!(ax2, Bd, [get_τII(Bd.state.τ[i]) / Bd.state.J[i] / (2Gd * 1.75e-3) for i ∈ CartesianIndices(Bd.state.τ)]; edges=false)
             Colorbar(fig[1, 3], m)
-            ax3 = Axis(fig[2, 1:3]; aspect=DataAspect(), title="cantilever, tip $(round(1e3 * -Bc.u[tipc][2]; digits=2)) mm " *
+            ax3 = Axis(fig[2, 1:3]; aspect=DataAspect(), title="cantilever, tip $(round(1e3 * -Bc.mechanical.u[tipc][2]; digits=2)) mm " *
                                                              "(beam $(round(1e3 * δ; digits=2)))")
-            s   = 0.5 / abs(Bc.u[tipc][2])
-            mesh_lines!(ax3, Bc.mesh.x .- Bc.u, Bc.mesh.e2n; color=(:gray, 0.5))
-            mesh_lines!(ax3, Bc.mesh.x .- Bc.u .+ s .* Bc.u, Bc.mesh.e2n; color=:orangered)
+            s   = 0.5 / abs(Bc.mechanical.u[tipc][2])
+            mesh_lines!(ax3, Bc.mesh.x .- Bc.mechanical.u, Bc.mesh.e2n; color=(:gray, 0.5))
+            mesh_lines!(ax3, Bc.mesh.x .- Bc.mechanical.u .+ s .* Bc.mechanical.u, Bc.mesh.e2n; color=:orangered)
             fig
         end
     end
@@ -252,11 +252,11 @@
         @test all(k -> pv[k] == SVector(true, false), wall)
         n0 = count(any, pv)
         solve!(Problem(B))
-        @test B.u[it] == zero(B.u[it]) && B.u[ic][1] == 0 && B.u[ic][2] < 0 && B.u[is][2] == 0   # held; the rollers slide
+        @test B.mechanical.u[it] == zero(B.mechanical.u[it]) && B.mechanical.u[ic][1] == 0 && B.mechanical.u[ic][2] < 0 && B.mechanical.u[is][2] == 0   # held; the rollers slide
         remesh!(B; smooth=0.2)                                                     # the pins follow the particles
         xs = B.mesh.x[1:B.mesh.nv]
         pv = vertex_pins(B)
-        @test pv[at(xs, B.u[it] + SVector(4.0, 8.0))] == SVector(true, true) && count(any, pv) ≥ n0
+        @test pv[at(xs, B.mechanical.u[it] + SVector(4.0, 8.0))] == SVector(true, true) && count(any, pv) ≥ n0
         back = case_body(load_case(save_case(joinpath(mktempdir(), "g.toml"), gc)))   # the groups in the case file
         @test node_fixed(back) == node_fixed(case_body(gc))
         @test_throws r"roller needs at least two nodes" case_body(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "roller")))
@@ -348,14 +348,14 @@
         end
         Bm = case_body(dc)                                   # a moving body (audit F5.1): a step without inertia sets
         fixed_Bm = node_fixed(Bm)
-        Bm.v .= [SVector(1.0, 0.0) .* .!fixed_Bm[n] for n ∈ eachindex(Bm.v)]   # its own velocity, keeping none of these
-        u0 = copy(Bm.u)
+        Bm.mechanical.v .= [SVector(1.0, 0.0) .* .!fixed_Bm[n] for n ∈ eachindex(Bm.mechanical.v)]   # its own velocity, keeping none of these
+        u0 = copy(Bm.mechanical.u)
         @test P.relax!(Bm, SVector(0.0, -10.0); Δt=0.5)[2] === :converged   # accepted
-        @test maximum(norm.(Bm.v .- (Bm.u .- u0) ./ 0.5)) < 1e-12           # in time: Δu/Δt
+        @test maximum(norm.(Bm.mechanical.v .- (Bm.mechanical.u .- u0) ./ 0.5)) < 1e-12           # in time: Δu/Δt
         fixed_Bm = node_fixed(Bm)
-        Bm.v .= [SVector(1.0, 0.0) .* .!fixed_Bm[n] for n ∈ eachindex(Bm.v)]
+        Bm.mechanical.v .= [SVector(1.0, 0.0) .* .!fixed_Bm[n] for n ∈ eachindex(Bm.mechanical.v)]
         P.relax!(Bm, SVector(0.0, -10.0))
-        @test all(iszero, Bm.v)                              # a load step: at rest
+        @test all(iszero, Bm.mechanical.v)                              # a load step: at rest
         one = [period("static"; steps=steps(; load_steps=2))]
         sc = Case(l, Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides, options=dc.settings.options, run=s.run, sequence=one))
         Bs, rs = run_case(sc)
@@ -388,7 +388,7 @@
         c.settings.sequence[1]["duration"], c.settings.sequence[1]["steps"]["dt"] = 400.0, 200.0   # (278.4 K at h = 0.1 m)
         B, r = run_case(c)
         left = [i for i ∈ 1:B.mesh.nv if B.mesh.x[i][1] < 1e-9]
-        @test length(only(r).iterations) == 2 && all(B.pw[left] .== 2648.7) && 268.15 ≤ minimum(B.T) < 273.15 && maximum(B.T) ≤ 278.2
+        @test length(only(r).iterations) == 2 && all(B.hydraulic.pw[left] .== 2648.7) && 268.15 ≤ minimum(B.thermal.T) < 273.15 && maximum(B.thermal.T) ≤ 278.2
         bp = boundary_preview(c, mesh_preview(c))                                     # the inlet drawn
         @test all(i -> "pressure" ∈ bp.kinds[i], [i for (i, v) ∈ enumerate(mesh_preview(c).vertices) if v[1] < 1e-9])
         test_figure("th2_case3", "Interfrost TH2, ∇h = 9 % (test/case/th2/th2_case3), two steps of 200 s on a coarse mesh " *
@@ -396,7 +396,7 @@
                                  "left. The full run against Yu et al. (2024) Fig 10 is in test/validation/thermal/flow.") do
             fig = Figure(size=(1100, 360))
             xs  = B.mesh.x[1:B.mesh.nv]
-            for (k, (v, label, cm)) ∈ enumerate(((B.T, "T [K]", :thermal), (B.pw, "pw [Pa]", :Blues)))
+            for (k, (v, label, cm)) ∈ enumerate(((B.thermal.T, "T [K]", :thermal), (B.hydraulic.pw, "pw [Pa]", :Blues)))
                 ax = Axis(fig[1, 2k-1]; aspect=DataAspect())
                 mesh_lines!(ax, B.mesh.x, B.mesh.e2n; color=(:black, 0.15))
                 s  = vertex_field!(ax, xs, v; colormap=cm, markersize=5)

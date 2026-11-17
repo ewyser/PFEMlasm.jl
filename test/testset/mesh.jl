@@ -108,10 +108,10 @@
             Br = body(TriMesh(xs, P.alpha_triangles(xs, 10.0, 0.5); element=el), vm, 1000.0)
             X0 = copy(Br.mesh.x)
             Br.mesh.x .= [R * x + c for x ∈ X0]
-            Br.u      .= Br.mesh.x .- X0
+            Br.mechanical.u      .= Br.mesh.x .- X0
             remesh!(Br; h=0.5, smooth=0.0)
             @test Br.mesh.nv > length(xs)
-            @test maximum(n -> norm(Br.mesh.x[n] - Br.u[n] - R' * (Br.mesh.x[n] - c)), eachindex(Br.mesh.x)) < 1e-12
+            @test maximum(n -> norm(Br.mesh.x[n] - Br.mechanical.u[n] - R' * (Br.mesh.x[n] - c)), eachindex(Br.mesh.x)) < 1e-12
         end
         # a mesh already Delaunay with unique diagonals: an equilateral patch keeps every element's state
         xe = [SVector(i + 0.5 * isodd(k), k * √3 / 2) for k ∈ 0:3 for i ∈ 0:3]
@@ -188,11 +188,11 @@
         C   = Continuum(sp, Time(; initial=Initial(; pw=Dict("soil" => 10.0, "core" => 30.0))), Ph)
         B   = Body(Discretization(C; h=0.5))
         X   = B.mesh.x[1:B.mesh.nv]
-        @test all(B.pw[i] == 30.0 for i ∈ eachindex(X) if 1.01 < X[i][1] < 1.99 && 0.51 < X[i][2] < 1.49)  # inside the core
-        @test all(B.pw[i] == 10.0 for i ∈ eachindex(X) if X[i][1] > 2.01 || X[i][2] > 1.51)             # in the soil only
+        @test all(B.hydraulic.pw[i] == 30.0 for i ∈ eachindex(X) if 1.01 < X[i][1] < 1.99 && 0.51 < X[i][2] < 1.49)  # inside the core
+        @test all(B.hydraulic.pw[i] == 10.0 for i ∈ eachindex(X) if X[i][1] > 2.01 || X[i][2] > 1.51)             # in the soil only
         Cf  = Continuum(sp, Time(; initial=Initial(; pw=x -> 1.0e4 * (2 - x[2]))), Ph)       # hydrostatic, a function
         Bf  = Body(Discretization(Cf; h=0.5))
-        @test Bf.pw[1:Bf.mesh.nv] ≈ [1.0e4 * (2 - x[2]) for x ∈ Bf.mesh.x[1:Bf.mesh.nv]]
+        @test Bf.hydraulic.pw[1:Bf.mesh.nv] ≈ [1.0e4 * (2 - x[2]) for x ∈ Bf.mesh.x[1:Bf.mesh.nv]]
     end
     @testset "a discretization in time: one entry of steps per period, of its kind; on a given mesh" begin
         sp = Space(; L=[4.0, 2.0], zones=[Zone("soil", Block([0, 0], [4, 2]))])

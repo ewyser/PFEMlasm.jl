@@ -14,11 +14,12 @@
                                     ((:T, :pw), Physics(; skeleton=wet, water, unknowns=(:T, :pw),
                                                         conditions=Conditions(; G=0.0, groups=[th; hy])), [top, dr]))
             Bq = mesh_body(m, continuum(physics; groups))
-            Bq.pw .= 1.0e4
+            Bq.hydraulic === nothing || (Bq.hydraulic.pw .= 1.0e4)
+            fields(B) = (B.thermal === nothing ? nothing : copy(B.thermal.T), B.hydraulic === nothing ? nothing : copy(B.hydraulic.pw))
             start = Ref{Any}(nothing)                                # the period's initial state (Darcy's held values set)
-            after = (B, s) -> s.step == 0 && (start[] = (copy(B.T), copy(B.pw)))
+            after = (B, s) -> s.step == 0 && (start[] = fields(B))
             @test_throws "not converged" solve_period!(Bq, U, "quasi-static"; duration=1.0e3, Δt=1.0e3, itmax=1, after)
-            @test (Bq.T, Bq.pw) == start[]                           # capped: refused, an error at a fixed step (until
+            @test fields(Bq) == start[] && (Bq.thermal === nothing) == (:T ∉ U) && (Bq.hydraulic === nothing) == (:pw ∉ U)                           # capped: refused, an error at a fixed step (until
                                                                      # 2026-11-16 the unconverged iterate was left in the body)
             @test Bq.interrupted && Bq.solved == 0                   # left part way: no problem takes it again (one
             @test_throws ArgumentError Problem(Bq)                   # would have rerun the period on the moved body)
@@ -33,7 +34,7 @@
         top = target("top", at_z(H), HeldTemperature(; T=1.0))
         Br = mesh_body(m, continuum(Physics(; skeleton=Skeleton(; ρs=1.0, cs=C, κs=κ), unknowns=(:T,), conditions=Conditions(; groups=[top.condition])); groups=[top]))   # rigid
         solve_period!(Br, (:T,), "quasi-static"; duration=0.1H^2 / D, Δt=0.002H^2 / D)
-        T  = Br.T
+        T  = Br.thermal.T
         z  = getindex.(m.x[1:m.nv], 2)
         @test maximum(abs.(T .- (1 .- series.(H .- z, 0.1)))) < 6.0e-3              # measured 3.5e-3 (Δt's: first order)
         Tc = copy(T)
@@ -41,7 +42,7 @@
         th = continuum(Physics(; skeleton=Skeleton(; ρs=1.0, cs=C, κs=κ), unknowns=(:T,), conditions=Conditions(; groups=[base.condition, conv.condition])); groups=[base, conv])
         Br = mesh_body(m, th)                                           # steady state, a convective top: linear, exact
         solve_period!(Br, (:T,), "quasi-static"; duration=1.0e12, Δt=1.0e12)
-        T  = Br.T
+        T  = Br.thermal.T
         @test maximum(abs.(T .- 10 .* z ./ 12)) < 1.0e-6
         test_figure("heat_conduction", "Heat on a rigid column (T6, 10 elements), left: conduction from a held top at " *
                                        "τ = 0.1 against the series (within 6e-3, first order in Δt); right: steady state under " *
@@ -64,9 +65,9 @@
         th  = thermal_points(Pb, mb)
         geo = FiniteElements(mb)
         Bb  = mesh_body(mb, Pb)
-        Bb.T .= 268.15; Tn = copy(Bb.T)
+        Bb.thermal.T .= 268.15; Tn = copy(Bb.thermal.T)
         solve_period!(Bb, (:T,), "quasi-static"; duration=2.0e4, Δt=2.0e4)
-        T   = Bb.T
+        T   = Bb.thermal.T
         E   = heat_content(mb, geo, th, T, Tn)
         Q   = 2.0e4 * sum(th.h[k] * norm(mb.x[a] - mb.x[b]) * (th.Ta[k] - (T[a] + T[b]) / 2) for (k, (a, b)) ∈ enumerate(th.edges))
         @test abs(E / Q - 1) < 1.0e-8 && minimum(T) < 273.15           # still partly frozen
@@ -78,33 +79,34 @@
     end
 
     @testset "thermo-mechanics, monolithic (thermal step 2, dump/thermal/tm_check.jl)" begin
+        withT = (; unknowns=(:u, :T), skeleton=(; cs=2.0e6, κs=2.0))   # a body with a temperature among its fields
         β, b = 1.0e-4, 1.0e-4 * 50                                   # free heating, rollers on the left and the base
         mesh() = TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...; element=T6Element())   # one per body: relax! moves it
         m  = mesh()
-        B  = body(m, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; domain(; left=Roller(), bottom=Roller())...)
+        B  = body(m, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; withT..., domain(; left=Roller(), bottom=Roller())...)
         all_ = target("all", everywhere(), HeldTemperature(; T=50.0); boundary=false)
         th = continuum(Physics(; skeleton=Skeleton(; ρs=1.0, cs=2.0e6, κs=2.0, β), unknowns=(:T,), conditions=Conditions(; groups=[all_.condition]));
                        groups=[all_])
         _, ok, _ = P.relax!(B, SVector(0.0, 0.0); thermal=th, Δt=1.0)
         ν  = (3K - 2G) / (2(3K + G))
-        @test ok === :converged && isapprox(maximum(n -> n[1], B.u), exp((1 + ν) * b) - 1; rtol=1e-7) && all(==(50.0), B.T)
+        @test ok === :converged && isapprox(maximum(n -> n[1], B.mechanical.u), exp((1 + ν) * b) - 1; rtol=1e-7) && all(==(50.0), B.thermal.T)
         @test isapprox(sum(t -> get_tensor(t)[3, 3], B.state.τ) / length(B.state.τ), -2G * (1 + ν) * b; rtol=1e-7)
-        B2 = body(mesh(), VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0;    # all sides rollers: p = 3KβΔT, at rest
+        B2 = body(mesh(), VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; withT...,    # all sides rollers: p = 3KβΔT, at rest
                   domain((1, 1); left=Roller(), right=Roller(), bottom=Roller(), top=Roller())...)
         _, ok, _ = P.relax!(B2, SVector(0.0, 0.0); thermal=th, Δt=1.0)
         @test ok === :converged && all(t -> isapprox(t.p, 3K * b; rtol=1e-10), B2.state.τ)
         m4 = mesh()
-        B4 = body(m4, vm, 1000.0; domain((Inf, 1); left=Roller(), bottom=Roller())...,                # adiabatic shear heating,
+        B4 = body(m4, vm, 1000.0; withT..., domain((Inf, 1); left=Roller(), bottom=Roller())...,                # adiabatic shear heating,
                   groups=[target("top", at_z(1.0), Roller())])                                        # pressed by its top's particles
         th4 = continuum(Physics(; skeleton=Skeleton(; ρs=1.0, cs=2.0e6, κs=0.0, χ=1.0), unknowns=(:T,)))
         heating = Tuple{Float64,Float64}[]                            # (measured, expected) ΔT of each step
         for k ∈ 1:15
-            Hn, Tn, Jn = 1 - (k - 1) * 0.002, copy(B4.T), sum(B4.state.J) / length(B4.state.J)
+            Hn, Tn, Jn = 1 - (k - 1) * 0.002, copy(B4.thermal.T), sum(B4.state.J) / length(B4.state.J)
             _, ok, _ = P.relax!(B4, SVector(0.0, 0.0); thermal=th4, Δt=1.0, plastic=true,
                               guess=[SVector(0.0, x[2] > Hn - 1e-9 ? -0.002 : 0.0) for x ∈ B4.mesh.x])
             @test ok === :converged
             τz = sum(t -> get_tensor(t)[2, 2], B4.state.τ) / length(B4.state.τ)
-            push!(heating, (sum(B4.T .- Tn) / length(Tn), abs(τz) * log(Hn / (Hn - 0.002)) / Jn / 2.0e6))
+            push!(heating, (sum(B4.thermal.T .- Tn) / length(Tn), abs(τz) * log(Hn / (Hn - 0.002)) / Jn / 2.0e6))
             if k == 15                                                # flowing: C ΔT = |τzz| Δln λ/Jₙ, uniform
                 @test isapprox(heating[end][1], heating[end][2]; rtol=1e-4)
                 # measured 5e-6 here, 5e-10 by step 30 (the flow settling)
@@ -136,18 +138,18 @@
                                     sequence=[Dict("analysis" => "quasi-static", "duration" => 2000.0, "steps" => Dict("dt" => 500.0))]))
         @test isempty(check_case(case).errors)
         B = case_body(case)
-        Te = sort(unique(B.T))                                       # the inclusion's edge at the mean heat content:
+        Te = sort(unique(B.thermal.T))                                       # the inclusion's edge at the mean heat content:
         @test length(Te) == 3 && Te[[1, 3]] == [268.15, 278.15] && 272.15 < Te[2] < 273.15   # in the freezing range
         @test isempty(case_groups(case, B.mesh.x[1:B.mesh.nv], B.mesh.e2n[1:3, :]).held)   # no mechanical group
         B, r = run_case(case)
         its = only(r).iterations
-        @test length(its) == 4 && 268.15 < minimum(B.T) < 273.15 && maximum(B.T) ≤ 278.15 + 1e-9
+        @test length(its) == 4 && 268.15 < minimum(B.thermal.T) < 273.15 && maximum(B.thermal.T) ≤ 278.15 + 1e-9
         test_figure("frozen_inclusion", "A frozen inclusion (268.15 K) in soil at 278.15 K, heated from the left, after 2000 s " *
                                         "through run_case: the temperature at the vertices, between 268.15 and 278.15 K.") do
             fig = Figure(size=(800, 420))
             ax  = Axis(fig[1, 1]; aspect=DataAspect(), title="T after 2000 s")
             mesh_lines!(ax, B.mesh.x, B.mesh.e2n)
-            s   = vertex_field!(ax, B.mesh.x[1:B.mesh.nv], B.T; colormap=:thermal, colorrange=(268.15, 278.15), markersize=8)
+            s   = vertex_field!(ax, B.mesh.x[1:B.mesh.nv], B.thermal.T; colormap=:thermal, colorrange=(268.15, 278.15), markersize=8)
             Colorbar(fig[1, 2], s; label="T [K]")
             fig
         end
@@ -169,11 +171,11 @@
         Ba, Bb = rigid((:T,)), rigid((:T, :pw))   # no flow: the conduction alone, as the heat alone
         solve_period!(Ba, (:T,), "quasi-static"; duration=2e4, Δt=1e3)
         solve_period!(Bb, (:T, :pw), "quasi-static"; duration=2e4, Δt=1e3)
-        @test Ba.T == Bb.T
+        @test Ba.thermal.T == Bb.thermal.T
         p1 = 80.0                                             # uniform flow: pw linear, the steady advected profile (Pe ≈ 4.2)
         Bf = rigid((:T, :pw), [GroupCondition("right", Drained()), GroupCondition("left", HeldPressure(; p=p1))])
         solve_period!(Bf, (:T, :pw), "quasi-static"; duration=1e12, Δt=1e12)
-        T, pw = Bf.T, Bf.pw
+        T, pw = Bf.thermal.T, Bf.hydraulic.pw
         x  = getindex.(m.x[1:m.nv], 1)
         Pe = 1000 * 4200.0 * Kh * p1 / (1000 * 9.81 * L) * L / ((1 - n) * κs + n * 0.6)
         @test maximum(abs.(pw .- p1 .* (1 .- x ./ L))) < 1e-6 * p1

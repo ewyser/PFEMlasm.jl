@@ -52,7 +52,7 @@ function kinetic_energy(B::Body{T2}) where {T2}
     for e ∈ axes(e2n, 2)
         M = element_mass(B, geo, e)
         for a ∈ 1:NN, b ∈ 1:NN
-            E += M[a, b] * dot(B.v[e2n[a, e]], B.v[e2n[b, e]])
+            E += M[a, b] * dot(B.mechanical.v[e2n[a, e]], B.mechanical.v[e2n[b, e]])
         end
     end
     return E / 2
@@ -66,7 +66,7 @@ discretization's `TimeSteps`; `predict` and the step's options `solver`'s, its `
 (`run!`'s); `status` as `relax!`'s; the keywords, the
 step's physics and state, passed on to `relax!`): what a
 dynamic period's steps call (`run!`); called directly, a unit of the tests. The state accepted,
-the nodes moved by `Δu`, `B.v` updated; `B` unchanged if not accepted. With `predict`, the iteration starts from
+the nodes moved by `Δu`, `B.mechanical.v` updated; `B` unchanged if not accepted. With `predict`, the iteration starts from
 `Δu = vₙΔt` (the step at constant velocity) instead of 0: a starting iterate only, the solution is the same to the
 tolerance; it starts closer than 0 whenever the body moves (a stated choice; Newmark's predictor would add `Δt²aₙ/4`,
 `aₙ` not kept). One that inverts an element is not used (the iteration then starts from 0), and a step whose iteration
@@ -77,7 +77,7 @@ function step!(B::Body{T2}, g::SVector{2,T2}, Δt::Real; θ₁::Real=0.5, θ₂:
                options=solver_options(solver, :step), geo=FiniteElements(B.mesh), kwargs...) where {T2}
     predict = options.predict
     fₙ  = θ₁ < 1 ? internal_force(B; geo) : SVector{2,T2}[]
-    dyn = Dynamic{T2}(T2(Δt), T2(θ₁), T2(θ₂), copy(B.v), fₙ)
+    dyn = Dynamic{T2}(T2(Δt), T2(θ₁), T2(θ₂), copy(B.mechanical.v), fₙ)
     guess = predict ? dyn.v .* T2(Δt) : nothing
     if guess !== nothing && strain_increment(geo, B.mesh.e2n, guess) === nothing
         guess = nothing                                      # the predictor inverts an element
@@ -187,10 +187,10 @@ function run!(B::Body{T2}, r::PeriodRun; t0::Real=0, after=nothing) where {T2}
     stepper = time_step(Val(kind), B, r, o)
     nearest(p) = argmin([norm(B.mesh.x[i] - p) for i ∈ 1:B.mesh.nv])
     kinetic()  = moves ? kinetic_energy(B) : zero(T2)
-    fastest()  = moves ? maximum(norm, B.v; init=zero(T2)) : zero(T2)
+    fastest()  = moves ? maximum(norm, B.mechanical.v; init=zero(T2)) : zero(T2)
     mon  = [nearest(p) for p ∈ monitor]
     pos  = [B.mesh.x[i] for i ∈ mon]                         # the monitored vertices' positions, to find them again
-    out  = (; t=T2[t0], Δt=T2[], iterations=Int[], kinetic=T2[kinetic()], vmax=T2[fastest()], u=[[B.u[i]] for i ∈ mon])
+    out  = (; t=T2[t0], Δt=T2[], iterations=Int[], kinetic=T2[kinetic()], vmax=T2[fastest()], u=[[B.mechanical.u[i]] for i ∈ mon])
     t, dt = zero(T2), T2(Δt)
     hsize() = sqrt(2 * sum(FiniteElements(B.mesh).dΩ) / size(B.mesh.e2n, 2))   # the mesher's h, √2 `element_size`
     λv   = power_start(SVector{2,T2}, length(B.mesh.x))     # the power iteration's start, kept between steps
@@ -228,7 +228,7 @@ function run!(B::Body{T2}, r::PeriodRun; t0::Real=0, after=nothing) where {T2}
         push!(out.t, t0 + t); push!(out.Δt, dt); push!(out.iterations, it)
         push!(out.kinetic, kinetic()); push!(out.vmax, fastest())
         for (k, i) ∈ enumerate(mon)
-            push!(out.u[k], B.u[i]); pos[k] = B.mesh.x[i]
+            push!(out.u[k], B.mechanical.u[i]); pos[k] = B.mesh.x[i]
         end
         verbose && @info "run!: step $(length(out.Δt)) to t = $(round(t, sigdigits=4)) of $(duration) s, Δt = $(round(dt, sigdigits=3)) s: " *
                          "$it iterations, $(round(wall, digits=1)) s, vmax = $(round(out.vmax[end], sigdigits=3)) m/s"
@@ -257,11 +257,11 @@ start, as here).
 function hold_period_start!(B::Body, r::PeriodRun)
     if :T ∈ r.unknowns
         th = thermal_points(B)
-        hold!(B.T, th.held, th.value)
+        hold!(B.thermal.T, th.held, th.value)
     end
     if :pw ∈ r.unknowns
         d = hydraulic_points(B; f=water_factor(r.period, 0.0))
-        hold!(B.pw, d.held, d.value)
+        hold!(B.hydraulic.pw, d.held, d.value)
     end
     return B
 end

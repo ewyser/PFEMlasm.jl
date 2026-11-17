@@ -4,8 +4,8 @@ export Unknowns, get_unknown_fields
     get_unknown_fields() -> NamedTuple
 
 The continuum's fields that can evolve, in the order they are solved, each with the type of the conditions it reads
-(`Conditions`) and how a problem of it is named (`physics_name`): `u` the displacement (the body's `B.u`, the mesh
-moving with it; `MechanicalCondition`), `T` the temperature (`B.T`; `ThermalCondition`), `pw` the pore pressure (`B.pw`;
+(`Conditions`) and how a problem of it is named (`physics_name`): `u` the displacement (the body's `B.mechanical.u`, the mesh
+moving with it; `MechanicalCondition`), `T` the temperature (`B.thermal.T`; `ThermalCondition`), `pw` the pore pressure (`B.hydraulic.pw`;
 `HydraulicCondition`). The one table of the fields: the checks, the derived unknowns and the names read it.
 """
 function get_unknown_fields()

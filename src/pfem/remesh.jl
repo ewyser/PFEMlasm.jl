@@ -79,7 +79,7 @@ takes the mean of its edge's):
    longer than `lmax·h`, and the triangulation redone;
 5. new edge and bubble nodes (`TriMesh`), the fixed components from their positions (the sides) and the particles'
    groups (`B.member`, which follow the particles as the spacing does: an added one belongs to the groups both its edge's ends
-   are; `node_fixed`) and temperatures (`B.T`: an added one its edge's ends' mean), and the
+   are; `node_fixed`) and temperatures (`B.thermal.T`: an added one its edge's ends' mean), and the
    quadrature-point state carried over.
 
 Steps 2 to 4 keep the particles' spacing near `h` as the body deforms: without them, Delaunay on the §4.3 block's
@@ -127,13 +127,13 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
     u = remesh_displacement(B, old, mesh, ids, ix.around, P.u, from)
     v = remesh_velocity(B, old, mesh, ids, ix.around)
     B.mesh, B.state = mesh, state
-    B.member = P.member
-    B.T      = P.T
-    B.u     = u
-    fixed   = node_fixed(B)
-    B.v     = [v[n] .* .!fixed[n] for n ∈ eachindex(v)]
-    B.spacing = P.h
-    B.pw      = P.pw
+    B.member     = P.member
+    B.spacing    = P.h
+    B.mechanical = MechanicalUnknowns(u, v)
+    B.thermal === nothing || (B.thermal = ThermalUnknowns(P.T))
+    B.hydraulic === nothing || (B.hydraulic = HydraulicUnknowns(P.pw))
+    fixed = node_fixed(B)
+    B.mechanical.v .= [v[n] .* .!fixed[n] for n ∈ eachindex(v)]
     return B
 end
 
@@ -153,10 +153,13 @@ function old_mesh_index(old::TriMesh)
     return (; byset, edge, around)
 end
 
-# what follows the particles through a remesh, one vector each: positions, displacement, spacing, groups, temperature,
-# pore pressure; the list a new particle field is added to
+# what follows the particles through a remesh, one vector each: positions, displacement, spacing, groups, and the
+# temperature and pore pressure of a body that has them; the list a new particle field is added to
 function particle_fields(B, xv, hv)
-    return (; x=xv, u=B.u[1:B.mesh.nv], h=hv, member=B.member, T=B.T, pw=B.pw)
+    f = (; x=xv, u=B.mechanical.u[1:B.mesh.nv], h=hv, member=B.member)
+    B.thermal === nothing || (f = merge(f, (; T=B.thermal.T)))
+    B.hydraulic === nothing || (f = merge(f, (; pw=B.hydraulic.pw)))
+    return f
 end
 
 # a particle added at the midpoint of particles a and b: each field the mean of theirs, its groups those both are in
@@ -295,11 +298,11 @@ end
 # nodes"); a rigid motion (a linear field) is carried exactly
 function remesh_velocity(B, old::TriMesh{T2}, mesh::TriMesh{T2}, ids, around) where {T2}
     v = zeros(SVector{2,T2}, length(mesh.x))
-    any(!iszero, B.v) || return v
+    any(!iszero, B.mechanical.v) || return v
     for k ∈ 1:mesh.nv                                     # particles keep theirs
-        ids[k] > 0 && (v[k] = B.v[ids[k]])
+        ids[k] > 0 && (v[k] = B.mechanical.v[ids[k]])
     end
-    return interpolate_nodes!(v, B.v, old, mesh, ids, around, n -> n ≤ mesh.nv && ids[n] > 0)
+    return interpolate_nodes!(v, B.mechanical.v, old, mesh, ids, around, n -> n ≤ mesh.nv && ids[n] > 0)
 end
 
 # each new node's total displacement: a particle's (`P.u`, an added one its edge's ends' mean), an edge or bubble node
@@ -310,9 +313,9 @@ function remesh_displacement(B, old::TriMesh{T2}, mesh::TriMesh{T2}, ids, around
     u = zeros(SVector{2,T2}, length(mesh.x))
     u[1:mesh.nv] .= uv
     for n ∈ mesh.nv+1:length(mesh.x)
-        from[n] > 0 && (u[n] = B.u[from[n]])
+        from[n] > 0 && (u[n] = B.mechanical.u[from[n]])
     end
-    return interpolate_nodes!(u, B.u, old, mesh, ids, around, n -> n ≤ mesh.nv || from[n] > 0)
+    return interpolate_nodes!(u, B.mechanical.u, old, mesh, ids, around, n -> n ≤ mesh.nv || from[n] > 0)
 end
 
 # the new nodes not `given(n)` take the old nodal field `f` at their position, interpolated in the old element

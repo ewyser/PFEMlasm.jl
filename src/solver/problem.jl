@@ -89,14 +89,13 @@ solve!(Problem(B))                                                        # the 
 ```
 """
 function extend!(B::Body, periods; steps=nothing)
-    D = B.discretization
-    D === nothing && throw(ArgumentError("extend!: the body has no discretization (build it with Body(D))"))
+    D    = B.discretization
     C    = D.continuum
     more = collect(Period, periods)
     new  = time_steps(Time(; periods=more), steps)
     time = Time(C.time.initial, [C.time.periods; more])
     B.discretization = Discretization(Continuum(C.space, time, C.physics), D.meshing, D.mixed, [D.steps; new])
-    return B
+    return add_unknowns!(B, body_fields(B.discretization.continuum))   # a field a new period brings, at zero
 end
 
 """

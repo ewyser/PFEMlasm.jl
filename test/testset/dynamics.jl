@@ -16,13 +16,13 @@
         # Δt → ∞ with backward Euler: the static step
         Bs = body(TriMesh(xv, tri), vm, 1000.0; rollers(1.0)...); Bd = deepcopy(Bs)
         P.relax!(Bs, SVector(0.0, -10.0)); P.step!(Bd, SVector(0.0, -10.0), 1.0e6; θ₁=1, θ₂=1)
-        @test maximum(norm.(Bs.u .- Bd.u)) < 1e-9 * maximum(norm, Bs.u)
+        @test maximum(norm.(Bs.mechanical.u .- Bd.mechanical.u)) < 1e-9 * maximum(norm, Bs.mechanical.u)
         # free fall, average acceleration: exact for a constant acceleration (u = ½gt², v = gt), no stress
         Bf = body(TriMesh(xv, tri), vm, 1000.0)
         fall = [(0.0, 0.0, 0.0)]                                        # (t, u, v) of a node, for the figure
         for k ∈ 1:4
             P.step!(Bf, SVector(0.0, -10.0), 0.05)
-            push!(fall, (0.05k, Bf.u[1][2], Bf.v[1][2]))
+            push!(fall, (0.05k, Bf.mechanical.u[1][2], Bf.mechanical.v[1][2]))
         end
         test_figure("free_fall", "Free fall with the average-acceleration scheme (θ₁ = θ₂ = ½), 4 steps of 0.05 s: u and v " *
                                  "against ½gt² and gt, exact for a constant acceleration (1e-6), no stress.") do
@@ -37,35 +37,35 @@
             scatter!(ax2, getindex.(fall, 1), getindex.(fall, 3); color=:orangered)
             fig
         end
-        @test all(u -> isapprox(u, SVector(0.0, -0.5 * 10 * 0.2^2); rtol=1e-6), Bf.u)
-        @test all(v -> isapprox(v, SVector(0.0, -2.0); rtol=1e-6), Bf.v)
+        @test all(u -> isapprox(u, SVector(0.0, -0.5 * 10 * 0.2^2); rtol=1e-6), Bf.mechanical.u)
+        @test all(v -> isapprox(v, SVector(0.0, -2.0); rtol=1e-6), Bf.mechanical.v)
         @test maximum(τ -> abs(τ.p), Bf.state.τ) < 1e-3
         # a rigid translation without gravity keeps its velocity
-        Bt = body(TriMesh(xv, tri), vm, 1000.0; G=0.0); fill!(Bt.v, SVector(1.0, 0.5))
+        Bt = body(TriMesh(xv, tri), vm, 1000.0; G=0.0); fill!(Bt.mechanical.v, SVector(1.0, 0.5))
         out = solve_period!(Bt, (:u,), "dynamic"; duration=0.3, Δt=0.1, adaptive=false)
-        @test all(u -> isapprox(u, SVector(0.3, 0.15); rtol=1e-6), Bt.u) && out.t[end] ≈ 0.3
+        @test all(u -> isapprox(u, SVector(0.3, 0.15); rtol=1e-6), Bt.mechanical.u) && out.t[end] ≈ 0.3
         @test out.kinetic[end] ≈ 0.5 * 2000.0 * 1.25 rtol = 1e-6
         # the strain limit does not limit a rigid motion, the displacement limit does
         nsteps = map((:strain, :displacement)) do limit           # 0.1 m per step, elements 0.5 m: β = 0.1 halves Δt
-            Bl = body(TriMesh(xv, tri), vm, 1000.0; G=0.0); fill!(Bl.v, SVector(1.0, 0.0))
+            Bl = body(TriMesh(xv, tri), vm, 1000.0; G=0.0); fill!(Bl.mechanical.v, SVector(1.0, 0.0))
             length(solve_period!(Bl, (:u,), "dynamic"; duration=0.3, Δt=0.1, limit).Δt)
         end
         @test nsteps == (3, 6)
         @test P.strain_increment(FiniteElements(Bt.mesh), Bt.mesh.e2n, fill(SVector(1.0, 2.0), length(Bt.mesh.x))) < 1e-12
         # the predictor changes the iteration's start, not the step's solution
-        Bp = body(TriMesh(xv, tri), vm, 1000.0; rollers(1.0)...); Bp.v .= [SVector(0.0, -1.0) .* .!f for f ∈ node_fixed(Bp)]
+        Bp = body(TriMesh(xv, tri), vm, 1000.0; rollers(1.0)...); Bp.mechanical.v .= [SVector(0.0, -1.0) .* .!f for f ∈ node_fixed(Bp)]
         Bq = deepcopy(Bp)
         P.step!(Bp, SVector(0.0, -10.0), 0.02; solver=Solver(; predict=true)); P.step!(Bq, SVector(0.0, -10.0), 0.02; solver=Solver(; predict=false))
-        @test maximum(norm.(Bp.u .- Bq.u)) < 1e-7 * maximum(norm, Bp.u)
+        @test maximum(norm.(Bp.mechanical.u .- Bq.mechanical.u)) < 1e-7 * maximum(norm, Bp.mechanical.u)
         # a remesh carries a rigid motion's velocity exactly (a linear field), translation and rotation
         for el ∈ (T7Element(), T7StraightElement())
             xr, tr = rectangle_triangles((2.0, 2.0), (4, 4))
             xr[13] += SVector(0.2, 0.0)                         # a vertex off the grid: Delaunay changes the mesh
             Br = body(TriMesh(xr, tr; element=el), vm, 1000.0; spacing=fill(0.5, length(xr)))
             rigid(x) = SVector(0.3, -0.1) + 0.7 * SVector(-(x[2] - 1.0), x[1] - 1.0)
-            Br.v .= rigid.(Br.mesh.x)
+            Br.mechanical.v .= rigid.(Br.mesh.x)
             remesh!(Br; smooth=0.0)
-            @test maximum(norm.(Br.v .- rigid.(Br.mesh.x))) < 1e-12
+            @test maximum(norm.(Br.mechanical.v .- rigid.(Br.mesh.x))) < 1e-12
         end
     end
 

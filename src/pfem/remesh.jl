@@ -77,7 +77,7 @@ takes the mean of its edge's):
 3. a vertex added at the midpoint of every edge of the old mesh longer than `lmax·h` (both ends kept);
 4. the alpha-shape Delaunay triangulation (`alpha_triangles`), then a vertex at the midpoint of every edge of it still
    longer than `lmax·h`, and the triangulation redone;
-5. new edge and bubble nodes (`TriMesh`), the fixed components from their positions (`B.fixity`) and the particles'
+5. new edge and bubble nodes (`TriMesh`), the fixed components from their positions (the sides) and the particles'
    groups (`B.member`, which follow the particles as the spacing does: an added one belongs to the groups both its edge's ends
    are; `node_fixed`) and temperatures (`B.T`: an added one its edge's ends' mean), and the
    quadrature-point state carried over.
@@ -127,11 +127,11 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
     u = remesh_displacement(B, old, mesh, ids, ix.around, P.u, from)
     v = remesh_velocity(B, old, mesh, ids, ix.around)
     B.mesh, B.state = mesh, state
-    B.fixed  = node_fixed(mesh, B.fixity, P.member, B.held; force=B.force)
     B.member = P.member
     B.T      = P.T
     B.u     = u
-    B.v     = [v[n] .* .!B.fixed[n] for n ∈ eachindex(v)]
+    fixed   = node_fixed(B)
+    B.v     = [v[n] .* .!fixed[n] for n ∈ eachindex(v)]
     B.spacing = P.h
     B.pw      = P.pw
     return B

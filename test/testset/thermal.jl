@@ -94,7 +94,8 @@
         _, ok, _ = P.relax!(B2, SVector(0.0, 0.0); thermal=th, Δt=1.0)
         @test ok === :converged && all(t -> isapprox(t.p, 3K * b; rtol=1e-10), B2.state.τ)
         m4 = mesh()
-        B4 = body(m4, vm, 1000.0; domain((Inf, 1); left=Roller(), bottom=Roller(), top=Roller())...)   # adiabatic shear heating
+        B4 = body(m4, vm, 1000.0; domain((Inf, 1); left=Roller(), bottom=Roller())...,                # adiabatic shear heating,
+                  groups=[target("top", at_z(1.0), Roller())])                                        # pressed by its top's particles
         th4 = continuum(Physics(; skeleton=Skeleton(; ρs=1.0, cs=2.0e6, κs=0.0, χ=1.0), unknowns=(:T,)))
         heating = Tuple{Float64,Float64}[]                            # (measured, expected) ΔT of each step
         for k ∈ 1:15

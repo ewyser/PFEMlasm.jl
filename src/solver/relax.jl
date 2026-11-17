@@ -14,7 +14,7 @@ solve's `Kγ/(K + γ)` (`mixed_pressure`), taken pointwise: the projection only 
 stay a bound. With `dynamic`, the consistent mass `M̃/Δt²` added (`residual!`), which raises the diagonal.
 """
 function stiffness_estimate(B::Body{T2}, geo::FiniteElements{T2,NN,NQ}; γ::Real=Inf, dynamic=nothing,
-                            models=point_models(B)) where {T2,NN,NQ}
+                            models=point_models(B), fixed=node_fixed(B)) where {T2,NN,NQ}
     e2n = B.mesh.e2n
     nn  = length(B.mesh.x)
     ne  = size(e2n, 2)
@@ -49,7 +49,7 @@ function stiffness_estimate(B::Body{T2}, geo::FiniteElements{T2,NN,NQ}; γ::Real
         rs[n] += rse[a, e]
     end
     for n ∈ 1:nn
-        fx    = B.fixed[n]
+        fx    = fixed[n]
         dg[n] = SVector(fx[1] ? one(T2) : dg[n][1], fx[2] ? one(T2) : dg[n][2])
         rs[n] = rs[n] .* .!fx
     end
@@ -95,7 +95,7 @@ end
 # step, else the force the held displacements alone need or the body's stresses exert, else 1), `λnow(x)` (`λmax_estimate` at the iterate) and the
 # `stop` test (an inverted element, or the residual `diverge` times its start)
 function displacement_setup(B::Body{T2}, S::Step, Δu, res!, r, nf::T2; λstart, λmax_safety, diverge, diverged) where {T2}
-    dg, rs = stiffness_estimate(B, S.geo; γ=S.mixed === nothing ? Inf : S.mixed.γ, S.dynamic, S.models)
+    dg, rs = stiffness_estimate(B, S.geo; γ=S.mixed === nothing ? Inf : S.mixed.γ, S.dynamic, S.models, S.fixed)
     nn     = length(Δu)
     h      = element_size(S.geo)           # a typical element size, for power_λmax's finite difference
     if S.dynamic !== nothing                                   # the step's own scale: also the inertia of vₙ (no gravity)
@@ -103,7 +103,7 @@ function displacement_setup(B::Body{T2}, S::Step, Δu, res!, r, nf::T2; λstart,
         nf = max(nf, field_norm(r))
     end
     if iszero(nf)                                            # loaded only by held displacements (the start's values on
-        res!(r, [Δu[n] .* B.fixed[n] for n ∈ 1:nn])          # the held components): the scale is the force they need,
+        res!(r, [Δu[n] .* S.fixed[n] for n ∈ 1:nn])          # the held components): the scale is the force they need,
         nf = field_norm(r)                 # their values alone against a body otherwise at rest; at least the force
         rs0 = residual!(similar(r), B, S, zero(Δu); masked=false)   # the body's stresses exert, reactions included (a
         nf = max(nf, field_norm(rs0))      # later equilibrium at the load reached: else round-off, never reached)
@@ -142,7 +142,7 @@ function external_norm(B::Body{T2}, S::Step{T2,<:FiniteElements{T2,NN,NQ}}) wher
             f[n] += geo.N[q][a] * ρ * g * geo.dΩ[q, e]
         end
     end
-    return sqrt(sum(n -> sum(abs2, f[n] .* .!B.fixed[n]), eachindex(f)))
+    return sqrt(sum(n -> sum(abs2, f[n] .* .!S.fixed[n]), eachindex(f)))
 end
 
 # the law's pressure at each quadrature point (`law_pressure`)
@@ -293,10 +293,10 @@ function accept_step!(B::Body{T2}, Δu, S::Step, Δt) where {T2}
     if dynamic !== nothing
         θ₂, dt = dynamic.θ₂, dynamic.Δt
         for n ∈ eachindex(B.v)
-            B.v[n] = ((Δu[n] / dt - (one(T2) - θ₂) * dynamic.v[n]) / θ₂) .* .!B.fixed[n]
+            B.v[n] = ((Δu[n] / dt - (one(T2) - θ₂) * dynamic.v[n]) / θ₂) .* .!S.fixed[n]
         end
     else
-        quasistatic_velocity!(B, Δu, Δt)
+        quasistatic_velocity!(B, Δu, Δt, S.fixed)
     end
     B.mesh.x .+= Δu
     straighten!(B.mesh)

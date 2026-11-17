@@ -20,7 +20,8 @@ geo = FiniteElements(B.mesh)
 a_geo = @allocated FiniteElements(B.mesh); println("FiniteElements alloc               : $a_geo bytes")
 t_step = tmin(() -> PF.Step(B; g, plastic=true, geo)); println("Step(B)                      : $(round(1e6t_step,digits=1)) us")
 S  = PF.Step(B; g, plastic=true, geo)
-Δu = [SVector(1e-4*sin(i), -1e-4*cos(i)) .* SVector(!B.fixed[i][1], !B.fixed[i][2]) for i in 1:length(B.mesh.x)]
+fixed_B = node_fixed(B)
+Δu = [SVector(1e-4*sin(i), -1e-4*cos(i)) .* SVector(!fixed_B[i][1], !fixed_B[i][2]) for i in 1:length(B.mesh.x)]
 r  = similar(Δu)
 for pl in (true, false)
     Sx = PF.Step(B; g, plastic=pl, geo)

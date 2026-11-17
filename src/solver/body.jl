@@ -1,6 +1,6 @@
 # The body: its mesh, its state at the nodes and the quadrature points, the conditions its groups of nodes give.
 
-export Body, State, vertex_pins, node_shift, node_force
+export Body, State, vertex_pins, node_fixed, node_shift, node_force
 
 """
     State{T2,ST}
@@ -53,7 +53,7 @@ Base.@propagate_inbounds Base.getindex(m::PointModels, i::Int) = m.models[m.zone
 Base.@propagate_inbounds Base.getindex(m::PointModels, q::Int, e::Int) = m.models[m.zone[q, e]]
 
 """
-    Body{T2,M,ST,FX}
+    Body{T2,M,ST}
 
 A continuum discretized by triangles (`mesh.element`): its state at the nodes and the quadrature points, updated
 Lagrangian (each step's configuration the reference of the next), and the history it has gone through. What it is
@@ -63,25 +63,16 @@ there, not copied.
 # Fields
 - `mesh ::M`: the current configuration, a `TriMesh` of one element.
 - `state ::State{T2,ST}`: the history at the quadrature points (`ϵ`, `τ`, `ϵp`, `J`, `ρ₀`, `zone`).
-- `fixed ::Vector{SVector{2,Bool}}`: per node, whether each displacement component is held (at its value at the
-  step's start, or moved by a held displacement's increment, `held_increment`): by the groups of the particles it is
-  built from, else by its position (`fixity`) (`node_fixed`); derived from those, again after each remesh.
 - `u ::Vector{SVector{2,T2}}`: the total displacement of each node [m].
 - `v ::Vector{SVector{2,T2}}`: the velocity of each node [m/s] (the dynamic solve's, `step!`/`run!`; zero otherwise).
-- `fixity ::FX`: the domain's sides (`Sides`, data): a node's fixed components from its position; applied again after
-  a remesh.
 - `spacing ::Vector{T2}`: each particle's (vertex's) spacing [m], what the remesh keeps (`remesh!`); NaN until set
   (`Body(D)` sets each zone's element size, or the spacing given with a mesh).
-- `member ::Vector{UInt64}`: the groups of nodes each particle (vertex) belongs to, bit `g` for group `g` (a case's
-  groups, `case_groups`), kept through every remesh, whatever its position.
-- `held ::Vector{SVector{2,Bool}}`: the components each group holds (`member`'s bit `g`: `held[g]`); at most 64 groups.
-  A particle's own held components: `vertex_pins`.
-- `shift ::Vector{SVector{2,T2}}`: the displacement [m] each group holds its components at, at full load (`load!`
-  applies it in proportion to the load; zero but for a case's `displacement` groups): `node_shift`.
-- `force ::Vector{SVector{2,T2}}`: the force [N/m, per unit thickness] on each group at full load, shared equally by
-  its nodes (zero but for a case's `force` groups): `node_force`.
-- `traction ::Vector{Bool}`: per group, whether its `force` is a traction [Pa] on its boundary edges (consistent nodal
-  forces, `node_force`) rather than a force shared equally by its nodes.
+- `member ::Vector{UInt64}`: the space's groups each particle (vertex) belongs to, bit `g` for the space's group `g`
+  (`space_membership`), kept through every remesh, whatever its position: a group follows the material. The conditions
+  on the groups are the physics in force's, read at each step (`mechanical_table`): what each node holds
+  (`node_fixed(B)`, with the sides), the held displacements (`node_shift`), the forces (`node_force`). Until 2026-11-17
+  the body kept copies of them (`fixed`, `fixity`, `held`, `shift`, `force`, `traction`), so a period could not change
+  them.
 - `pw ::Vector{T2}`: the pore pressure [Pa] at each vertex (particle), positive in compression, linear in each element
   (saturated hydro-mechanics, a consolidation); zero for a dry body. The particles keep it through a remesh.
 - `T ::Vector{T2}`: the temperature [K] at each vertex (particle), linear in each element (`thermal.jl`); it changes
@@ -101,26 +92,20 @@ there, not copied.
   moved body).
 
 Mutable: a remesh (`remesh!`) replaces the mesh and the state. `T2` is the float type, `M` the mesh's type, `ST` the
-strain's, `FX` the fixity's (`Sides`).
+strain's.
 
 # Constructors
 - `Body(D::Discretization)`: from a discretized continuum (`evaluate.jl`; `Discretization(C, mesh)` on a given mesh),
   the only way to make one (until 2026-11-17 also `Body(mesh, model, ρ₀; law, fixed, groups)`, which kept copies of
   the model, the law and the conditions; the tests now build a continuum, `test/period.jl`'s `body`).
 """
-mutable struct Body{T2,M,ST,FX}
+mutable struct Body{T2,M,ST}
     mesh           ::M
     state          ::State{T2,ST}
-    fixed          ::Vector{SVector{2,Bool}}
     u              ::Vector{SVector{2,T2}}
     v              ::Vector{SVector{2,T2}}
-    fixity         ::FX
     spacing        ::Vector{T2}
     member         ::Vector{UInt64}
-    held           ::Vector{SVector{2,Bool}}
-    shift          ::Vector{SVector{2,T2}}
-    force          ::Vector{SVector{2,T2}}
-    traction       ::Vector{Bool}
     pw             ::Vector{T2}
     T              ::Vector{T2}
     physics        ::Physics
@@ -132,25 +117,32 @@ mutable struct Body{T2,M,ST,FX}
     interrupted    ::Bool
 end
 
-# a body at rest on `mesh` with the state `state`, of the discretization `D` and its physics in force `P`: the domain's
-# sides `fixed` (`Sides`), the particles' `spacing` (one per vertex, or nothing), its `groups` (`body_groups`'s
-# `(; member, held, shift, force, traction)`, or nothing); `Body(D)`'s (`continuum_body`)
-function new_body(mesh::TriMesh{T2}, state::State{T2}, D, P; fixed::Sides=Sides(), spacing=nothing,
-                  groups=nothing) where {T2}
-    nG   = isnothing(groups) ? 0 : length(groups.held)
-    mb   = isnothing(groups) ? zeros(UInt64, mesh.nv) : UInt64.(groups.member)
-    hd   = isnothing(groups) ? SVector{2,Bool}[] : SVector{2,Bool}.(groups.held)
-    sh   = isnothing(groups) ? SVector{2,T2}[] : SVector{2,T2}.(groups.shift)
-    fg   = isnothing(groups) ? SVector{2,T2}[] : SVector{2,T2}.(groups.force)
-    tr   = isnothing(groups) ? Bool[] : collect(Bool, groups.traction)
-    (length(sh) == length(fg) == length(tr) == nG) || throw(ArgumentError("Body: one shift, force and traction flag per group"))
-    length(mb) == mesh.nv || throw(ArgumentError("Body: one group membership per vertex ($(mesh.nv)), got $(length(mb))"))
-    nG ≤ 64 || throw(ArgumentError("Body: at most 64 groups of nodes, got $nG"))
-    fx   = node_fixed(mesh, fixed, mb, hd; force=fg)
-    nn   = length(mesh.x)
-    return Body(mesh, state, fx, zeros(SVector{2,T2}, nn), zeros(SVector{2,T2}, nn), fixed,
-                isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing), mb, hd, sh, fg, tr, zeros(T2, mesh.nv),
+# a body at rest on `mesh` with the state `state`, of the discretization `D` and its physics in force `P`: the
+# particles' `spacing` (one per vertex, or nothing) and groups (`member`, `space_membership`); `Body(D)`'s
+# (`continuum_body`)
+function new_body(mesh::TriMesh{T2}, state::State{T2}, D, P; spacing=nothing, member=zeros(UInt64, mesh.nv)) where {T2}
+    length(member) == mesh.nv || throw(ArgumentError("Body: one group membership per vertex ($(mesh.nv)), got $(length(member))"))
+    nn = length(mesh.x)
+    return Body(mesh, state, zeros(SVector{2,T2}, nn), zeros(SVector{2,T2}, nn),
+                isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing), UInt64.(member), zeros(T2, mesh.nv),
                 zeros(T2, mesh.nv), P, D, 0, 0.0, 0.0, 0.0, false)
+end
+
+"""
+    mechanical_table(B) -> (; member, held, shift, force, traction)
+
+The mechanical group conditions of the physics in force on `B`'s particles (`mechanical_table(groups, space, member,
+X)`), the rollers' directions from the particles' initial positions `x − u`.
+"""
+function mechanical_table(B::Body)
+    nv = B.mesh.nv
+    X  = [B.mesh.x[k] - B.u[k] for k ∈ 1:nv]
+    return mechanical_table(mechanical_groups(B.physics.conditions), body_space(B), B.member, X)
+end
+
+# the domain's sides of the physics in force (`Sides`): a node's held components from its position
+function body_sides(B::Body)
+    return side_fixity(body_space(B), B.physics.conditions)
 end
 
 # the elastic law of the body's skeleton (Hencky without one: a rigid body's state, never read)
@@ -188,6 +180,11 @@ function node_fixed(mesh::TriMesh, fixity, member, held; force=nothing)
     nm = node_members(mesh, member .& holding(held, force))
     return SVector{2,Bool}[nm[n] == 0 ? fixity(x) : group_pin(nm[n], held) for (n, x) ∈ enumerate(mesh.x)]
 end
+# the body's, under the physics in force: its mechanical group conditions (`mechanical_table`) and sides (`body_sides`),
+# at the nodes' current positions; a `Step` reads it once (`S.fixed`)
+function node_fixed(B::Body, t=mechanical_table(B))
+    return node_fixed(B.mesh, body_sides(B), t.member, t.held; force=t.force)
+end
 
 # each node's groups as bits: a vertex's own; an edge node's, those both its edge's vertices belong to; a bubble
 # node's, those all three do (`node_fixed`'s rule)
@@ -213,16 +210,16 @@ end
     node_shift(B) -> Vector{SVector{2,T2}}
 
 The displacement [m] each node of `B` is held at, at full load: by its groups (`node_members`, `node_fixed`'s rule),
-each held component the value of the last of its groups that holds it (`B.shift`); zero for the others. `load!`
-applies it in proportion to the load.
+each held component the value of the last of its group conditions that holds it (`mechanical_table`'s `shift`); zero
+for the others. `load!` applies it in proportion to the load.
 """
-function node_shift(B::Body{T2}) where {T2}
-    nm = node_members(B.mesh, B.member)
+function node_shift(B::Body{T2}, t=mechanical_table(B)) where {T2}
+    nm = node_members(B.mesh, t.member)
     function value(m)
         u = zero(SVector{2,T2})
-        for g ∈ eachindex(B.held)
+        for g ∈ eachindex(t.held)
             (m >> (g - 1)) & one(UInt64) == 1 || continue
-            u = SVector(B.held[g][1] ? B.shift[g][1] : u[1], B.held[g][2] ? B.shift[g][2] : u[2])
+            u = SVector(t.held[g][1] ? t.shift[g][1] : u[1], t.held[g][2] ? t.shift[g][2] : u[2])
         end
         return u
     end
@@ -231,7 +228,7 @@ end
 
 # the traction groups' consistent nodal forces, added into F: each boundary edge (in one element only) whose two
 # vertices are in a traction group
-function traction_forces!(F, B::Body{T2}) where {T2}
+function traction_forces!(F, B::Body{T2}, t) where {T2}
     e2n = B.mesh.e2n
     NN  = size(e2n, 1)
     cnt = Dict{Tuple{Int,Int},Int}()
@@ -242,12 +239,12 @@ function traction_forces!(F, B::Body{T2}) where {T2}
     for e ∈ axes(e2n, 2), (k, (i, j)) ∈ enumerate(((1, 2), (2, 3), (3, 1)))
         a, b = e2n[i, e], e2n[j, e]
         cnt[minmax(a, b)] == 1 || continue
-        m = B.member[a] & B.member[b]
+        m = t.member[a] & t.member[b]
         m == 0 && continue
         L = norm(B.mesh.x[a] - B.mesh.x[b])
-        for g ∈ eachindex(B.force)
-            (B.traction[g] && (m >> (g - 1)) & one(UInt64) == 1) || continue
-            f = B.force[g] * L
+        for g ∈ eachindex(t.force)
+            (t.traction[g] && (m >> (g - 1)) & one(UInt64) == 1) || continue
+            f = t.force[g] * L
             if NN ≥ 6
                 F[a] += f / 6; F[b] += f / 6; F[e2n[3 + k, e]] += 4f / 6
             else
@@ -261,24 +258,24 @@ end
 """
     node_force(B) -> Vector{SVector{2,T2}}
 
-The force [N/m] on each node of `B` at full load: each group's (`B.force`) shared equally by the nodes it has
+The force [N/m] on each node of `B` at full load: each group condition's (`mechanical_table`'s `force`) shared equally by the nodes it has
 (`node_members`, `node_fixed`'s rule: vertices, and edge and bubble nodes between them), a stated choice for a point
-load (the resultant is the group's); for a traction group (`B.traction`), its traction [Pa] times each boundary edge's
+load (the resultant is the group's); for a traction group (`traction`), its traction [Pa] times each boundary edge's
 length whose two vertices are in the group, as consistent nodal forces (`t L/6, 4t L/6, t L/6` on a quadratic edge,
 `t L/2` at each end of a linear one; exact for a uniform traction), on the current configuration. Equal shares on a
 distributed load put q/3 on each corner of a quadratic edge instead of q/6: a column one element wide then settled
 2.3–3% too much at its corners (`dump/hydro/oedometer.jl`). Dead loads: their direction is fixed.
 """
-function node_force(B::Body{T2}) where {T2}
-    nm = node_members(B.mesh, B.member)
+function node_force(B::Body{T2}, t=mechanical_table(B)) where {T2}
+    nm = node_members(B.mesh, t.member)
     F  = zeros(SVector{2,T2}, length(nm))
-    any(B.traction) && traction_forces!(F, B)
-    for g ∈ eachindex(B.force)
-        (iszero(B.force[g]) || B.traction[g]) && continue
+    any(t.traction) && traction_forces!(F, B, t)
+    for g ∈ eachindex(t.force)
+        (iszero(t.force[g]) || t.traction[g]) && continue
         ns = [n for n ∈ eachindex(nm) if (nm[n] >> (g - 1)) & one(UInt64) == 1]
         isempty(ns) && continue
         for n ∈ ns
-            F[n] += B.force[g] / length(ns)
+            F[n] += t.force[g] / length(ns)
         end
     end
     return F
@@ -310,13 +307,15 @@ end
 The components each particle (vertex) of `B` is held in by its groups of nodes, whatever its position.
 """
 function vertex_pins(B)
-    return [group_pin(m, B.held) for m ∈ B.member]
+    t = mechanical_table(B)
+    return [group_pin(m, t.held) for m ∈ t.member]
 end
 
 # each particle's (vertex's) held components: its groups', else its position's (`node_fixed`'s rule)
 function vertex_held(B, xv=B.mesh.x)
-    hm = holding(B.held, B.force)
-    return [m & hm == 0 ? B.fixity(xv[k]) : group_pin(m & hm, B.held) for (k, m) ∈ enumerate(B.member)]
+    t, fixity = mechanical_table(B), body_sides(B)
+    hm = holding(t.held, t.force)
+    return [m & hm == 0 ? fixity(xv[k]) : group_pin(m & hm, t.held) for (k, m) ∈ enumerate(t.member)]
 end
 
 # the strain a law stores: Hencky's logarithmic strain; the hypoelastic law's, unused (it updates the stress)

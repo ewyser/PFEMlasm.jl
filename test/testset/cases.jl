@@ -9,7 +9,8 @@
         @test all(==(1), zone) && min_angle(TriMesh(xv, tri)) ≥ 25.0 - 1e-9
         B = case_body(c)                                                    # rollers: left fixes x, bottom fixes z
         x = B.mesh.x
-        @test all(B.fixed[i][1] == (x[i][1] < 1e-9) && B.fixed[i][2] == (x[i][2] < 1e-9) for i ∈ eachindex(x))
+        fixed_B = node_fixed(B)
+        @test all(fixed_B[i][1] == (x[i][1] < 1e-9) && fixed_B[i][2] == (x[i][2] < 1e-9) for i ∈ eachindex(x))
         @test B.mesh.element isa T7Element && PFEMlasm.point_models(B)[1] isa VonMises && PFEMlasm.point_models(B)[1].Gc ≈ get_elastic_moduli(1.0e6, 0.3)[2]
         @test isempty(check_case(c).errors)
         bad = Case(c.layout, Settings(; zones=c.settings.zones, sides=c.settings.sides,
@@ -55,7 +56,7 @@
         @test PD.page_json(PD.MeshPage(), e).state == "ready" && !PD.page_json(PD.MeshPage(), e).job.running
         PD.generate_mesh!(e); @test PD.page_json(PD.MeshPage(), e).state == "ready"
         Bd = case_body(PD.current_case(e))                                # the degrees of freedom reported: the body's
-        @test occursin("$(2length(Bd.mesh.x)) displacement degrees of freedom ($(2length(Bd.mesh.x) - sum(count, Bd.fixed)) free)",
+        @test occursin("$(2length(Bd.mesh.x)) displacement degrees of freedom ($(2length(Bd.mesh.x) - sum(count, node_fixed(Bd))) free)",
                        join(P.mesh_preview(PD.current_case(e)).info, "\n"))
         bg = PD.page_background(PD.MeshPage(), e, PD.transform(e, 800.0, 600.0))
         @test length(bg.vertices) == 2length(xv) && length(bg.bubble) == 2size(tri, 2)
@@ -102,7 +103,8 @@
         xv, tri, zone = case_mesh(sl)
         Bl = case_body(sl)
         @test sort(unique(zone)) == [1, 2] && all(==(2430.0), Bl.state.ρ₀)
-        @test all(i -> Bl.fixed[i][2] == (Bl.mesh.x[i][2] < 1e-9), eachindex(Bl.mesh.x))
+        fixed_Bl = node_fixed(Bl)
+        @test all(i -> fixed_Bl[i][2] == (Bl.mesh.x[i][2] < 1e-9), eachindex(Bl.mesh.x))
         test_figure("case_meshes", "Meshes made from cases: two zones meshed at 32 and 200 elements (the fine one keeps " *
                                    "more particles through a remesh), and ElastoPlasm's slump, its two zones; colour: zone.") do
             fig = Figure(size=(1100, 400))
@@ -148,7 +150,8 @@
         bad = deepcopy(sl); get!(bad.settings.sequence[1], "steps", Dict{String,Any}())["load_steps"] = 10.5
         @test any(occursin("not an integer", e) for e ∈ check_case(bad).errors)
         @test sl.settings.options == slump_case().settings.options                    # the file is slump_case()'s
-        @test all(i -> Bs.fixed[i] == SVector(x[i][1] < 1e-9 || x[i][1] > sl.layout.L[1] - 1e-9, x[i][2] < 1e-9), eachindex(x))
+        fixed_Bs = node_fixed(Bs)
+        @test all(i -> fixed_Bs[i] == SVector(x[i][1] < 1e-9 || x[i][1] > sl.layout.L[1] - 1e-9, x[i][2] < 1e-9), eachindex(x))
         # Coombs' column (2018 §4.1) from its files: the error of Eq 44 (measured 1.74e-6, 128 T6), and the same held nodes
         # and stresses, bit for bit, whether its sides or three roller groups hold it
         function column(file)
@@ -162,7 +165,7 @@
             return B, sum(abs.(σzz .+ ρg .* (l0 .- Z)) .* V) / (ρg * l0 * prod(c.layout.L))
         end
         (B1, e1), (B2, e2) = column("column_case.toml"), column("column_groups_case.toml")
-        @test e1 < 2.5e-6 && B1.fixed == B2.fixed && B1.state.τ == B2.state.τ && e1 == e2
+        @test e1 < 2.5e-6 && node_fixed(B1) == node_fixed(B2) && B1.state.τ == B2.state.τ && e1 == e2
         # Duretz et al.'s Test 1 (2018) from its file: pure shear by four displacement groups, each side's normal
         # component held at its value, the other free; on a coarse mesh, elastic, in two steps: the sides reach their
         # values, and far from the inclusion the stress is the homogeneous pure shear's, √J₂ = 2Gε
@@ -174,10 +177,11 @@
         Lx, Lz = dz.layout.L
         U, xd = node_shift(Bd), Bd.mesh.x
         side(x) = (x[1] < 1e-6, x[1] > Lx - 1e-6, x[2] < 1e-6, x[2] > Lz - 1e-6)
-        @test all(n -> side(xd[n])[1] ? Bd.fixed[n][1] && U[n][1] == 3.5 : true, eachindex(xd))
-        @test all(n -> side(xd[n])[4] ? Bd.fixed[n][2] && U[n][2] == 1.75 : true, eachindex(xd))
-        @test all(n -> any(side(xd[n])) || Bd.fixed[n] == SVector(false, false), eachindex(xd))
-        @test all(n -> side(xd[n])[1] && !side(xd[n])[3] && !side(xd[n])[4] ? !Bd.fixed[n][2] : true, eachindex(xd))   # free slip
+        fixed_Bd = node_fixed(Bd)
+        @test all(n -> side(xd[n])[1] ? fixed_Bd[n][1] && U[n][1] == 3.5 : true, eachindex(xd))
+        @test all(n -> side(xd[n])[4] ? fixed_Bd[n][2] && U[n][2] == 1.75 : true, eachindex(xd))
+        @test all(n -> any(side(xd[n])) || fixed_Bd[n] == SVector(false, false), eachindex(xd))
+        @test all(n -> side(xd[n])[1] && !side(xd[n])[3] && !side(xd[n])[4] ? !fixed_Bd[n][2] : true, eachindex(xd))   # free slip
         solve!(Problem(Bd))                                         # G = 0: the case's
         @test all(n -> side(xd[n] - Bd.u[n])[2] ? isapprox(Bd.u[n][1], -3.5; atol=1e-9) : true, 1:Bd.mesh.nv)
         far = [i for i ∈ CartesianIndices(Bd.state.τ) if norm(FiniteElements(Bd.mesh).xq[i] - SVector(Lx / 2, Lz / 2)) > 1500]
@@ -192,8 +196,9 @@
         only(cb.settings.sequence)["steps"]["load_steps"] = 1; only(cb.settings.sequence)["elastic"] = true   # its period: elastic, one load step
         Bc = case_body(cb)
         xc, Fc = Bc.mesh.x, node_force(Bc)
-        @test sum(Fc) ≈ SVector(0.0, -1.0e3) && all(n -> iszero(Fc[n]) || (xc[n][1] ≈ 10.0 && !any(Bc.fixed[n])), eachindex(xc))
-        @test all(n -> xc[n][1] < 1e-9 ? Bc.fixed[n][1] && Bc.fixed[n][2] == (xc[n] == SVector(0.0, 10.5)) : !any(Bc.fixed[n]), eachindex(xc))
+        fixed_Bc = node_fixed(Bc)
+        @test sum(Fc) ≈ SVector(0.0, -1.0e3) && all(n -> iszero(Fc[n]) || (xc[n][1] ≈ 10.0 && !any(fixed_Bc[n])), eachindex(xc))
+        @test all(n -> xc[n][1] < 1e-9 ? fixed_Bc[n][1] && fixed_Bc[n][2] == (xc[n] == SVector(0.0, 10.5)) : !any(fixed_Bc[n]), eachindex(xc))
         tipc  = argmin([norm(x - SVector(10.0, 10.5)) for x ∈ xc])  # before the load: the mesh moves with it
         steps = Float64[]
         solve!(Problem(Bc; after=(B, s) -> push!(steps, s.load)))   # G = 0: the case's
@@ -227,8 +232,8 @@
         xv, tri = rectangle_triangles((2.0, 2.0), (2, 2))
         at(xs, p) = findfirst(x -> norm(x - SVector(p...)) < 1e-12, xs)
         Bp = body(TriMesh(xv, tri; element=T6Element()), vm, 1000.0; groups=[target("pin", Block([-0.1, 1.9], [1.1, 2.1]), Fixed())])
-        @test Bp.fixed[at(Bp.mesh.x, (0.5, 2.0))] == SVector(true, true)          # between two pinned particles
-        @test Bp.fixed[at(Bp.mesh.x, (1.5, 2.0))] == SVector(false, false)        # beside a free one
+        @test node_fixed(Bp)[at(Bp.mesh.x, (0.5, 2.0))] == SVector(true, true)          # between two pinned particles
+        @test node_fixed(Bp)[at(Bp.mesh.x, (1.5, 2.0))] == SVector(false, false)        # beside a free one
         # the elastic §4.3 block: its top centre particle fixed (a click), a roller along its free face (a box: nodes on a
         # vertical line, so x held) and a roller along part of its top (nodes on a horizontal line, so z held)
         c  = block_case(; h=1.0, plastic=false)
@@ -253,7 +258,7 @@
         pv = vertex_pins(B)
         @test pv[at(xs, B.u[it] + SVector(4.0, 8.0))] == SVector(true, true) && count(any, pv) ≥ n0
         back = case_body(load_case(save_case(joinpath(mktempdir(), "g.toml"), gc)))   # the groups in the case file
-        @test back.fixed == case_body(gc).fixed
+        @test node_fixed(back) == node_fixed(case_body(gc))
         @test_throws r"roller needs at least two nodes" case_body(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "roller")))
         @test_throws ArgumentError case_body(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "slider")))
         # the window's checks refuse them too, without meshing
@@ -294,12 +299,13 @@
                        Dict("slip" => "roller", "gap" => "free", "base" => "roller", "wall" => "roller"))
         Bf = case_body(fc)
         xs = Bf.mesh.x[1:Bf.mesh.nv]
-        h(p) = Bf.fixed[at(xs, p)]
+        h(p) = node_fixed(Bf)[at(xs, p)]
         @test h((3.0, 0.0)) == h((4.0, 0.0)) == SVector(false, false)                      # freed
         @test h((5.0, 0.0)) == h((2.0, 0.0)) == SVector(false, true) && h((7.0, 0.0)) == SVector(true, true)   # sliding; the side's
         @test h((0.0, 0.0)) == SVector(true, true) && h((0.0, 1.0)) == SVector(true, false)   # both rollers; the wall's
         mp = mesh_preview(fc)                                                               # what the window draws
-        @test boundary_preview(fc, mp).held == [(h[1], h[2]) for h ∈ Bf.fixed[1:Bf.mesh.nv]]
+        fixed_Bf = node_fixed(Bf)
+        @test boundary_preview(fc, mp).held == [(h[1], h[2]) for h ∈ fixed_Bf[1:Bf.mesh.nv]]
         @test_throws ArgumentError boundary_preview(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "roller")), mp)
         test_figure("groups_pins", "Groups of nodes on the §4.3 block after loading and a remesh: what each vertex holds " *
                                    "(both, x only: the wall's roller, z only: the strip's roller and the base); the pins " *
@@ -341,11 +347,13 @@
             fig
         end
         Bm = case_body(dc)                                   # a moving body (audit F5.1): a step without inertia sets
-        Bm.v .= [SVector(1.0, 0.0) .* .!Bm.fixed[n] for n ∈ eachindex(Bm.v)]   # its own velocity, keeping none of these
+        fixed_Bm = node_fixed(Bm)
+        Bm.v .= [SVector(1.0, 0.0) .* .!fixed_Bm[n] for n ∈ eachindex(Bm.v)]   # its own velocity, keeping none of these
         u0 = copy(Bm.u)
         @test P.relax!(Bm, SVector(0.0, -10.0); Δt=0.5)[2] === :converged   # accepted
         @test maximum(norm.(Bm.v .- (Bm.u .- u0) ./ 0.5)) < 1e-12           # in time: Δu/Δt
-        Bm.v .= [SVector(1.0, 0.0) .* .!Bm.fixed[n] for n ∈ eachindex(Bm.v)]
+        fixed_Bm = node_fixed(Bm)
+        Bm.v .= [SVector(1.0, 0.0) .* .!fixed_Bm[n] for n ∈ eachindex(Bm.v)]
         P.relax!(Bm, SVector(0.0, -10.0))
         @test all(iszero, Bm.v)                              # a load step: at rest
         one = [period("static"; steps=steps(; load_steps=2))]

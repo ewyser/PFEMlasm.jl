@@ -81,7 +81,7 @@
             @test log2(e4 / e) ≈ rate atol=0.05
             @test e ≈ e8 rtol=0.02
             Bg, eg = coombs_column(el, 8; groups=true)
-            @test Bg.fixed == Bs.fixed && Bg.state.τ == Bs.state.τ && eg == e
+            @test node_fixed(Bg) == node_fixed(Bs) && Bg.state.τ == Bs.state.τ && eg == e
             push!(errors, (el, [e4, e]))
         end
         test_figure("coombs_convergence", "Coombs et al. (2018) §4.1 elastic column, 4 and 8 elements high: the stress error " *
@@ -99,7 +99,7 @@
             fig
         end
         Bg, eg = coombs_column(T7Element(), 8; groups=true)                              # bubble nodes too
-        @test Bg.fixed == coombs_column(T7Element(), 8)[1].fixed
+        @test node_fixed(Bg) == node_fixed(coombs_column(T7Element(), 8)[1])
     end
 
     @testset "loaded by held displacements only: pure shear of a box, free slip" begin
@@ -107,7 +107,8 @@
         box = domain((2.0, 1.0); left=Roller(), right=Roller(), bottom=Roller(), top=Roller())
         Bp = body(TriMesh(xv, tri), VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; box...)
         ε  = 1.0e-4                                                    # held components only; the inside starts at 0
-        Δu = [SVector(-ε * (x[1] - 1.0), ε * (x[2] - 0.5)) .* Bp.fixed[n] for (n, x) ∈ enumerate(Bp.mesh.x)]
+        fixed_Bp = node_fixed(Bp)
+        Δu = [SVector(-ε * (x[1] - 1.0), ε * (x[2] - 0.5)) .* fixed_Bp[n] for (n, x) ∈ enumerate(Bp.mesh.x)]
         it, ok = P.relax!(Bp, SVector(0.0, 0.0); guess=Δu)
         @test ok === :converged && it > 0
         @test maximum(n -> norm(Bp.u[n] - SVector(-ε * (xv[n][1] - 1.0), ε * (xv[n][2] - 0.5))), eachindex(xv)) < 1e-6 * ε
@@ -408,7 +409,7 @@
         other = Skeleton(; model=vm, ρs=2000.0, cs=2000.0, κs=2.0)
         @test_throws ArgumentError mk([Period(; duration=1.0, physics=Physics(; skeleton=other, conditions=again, unknowns=(:u,)))])   # another material
         held  = Conditions(; G=10.0, sides=["left" => Roller()])
-        @test_throws ArgumentError mk([Period(; duration=1.0, physics=Physics(; skeleton=same, conditions=held, unknowns=(:u,)))])    # other conditions
+        @test mk([Period(; duration=1.0, physics=Physics(; skeleton=same, conditions=held, unknowns=(:u,)))]) isa Body   # other conditions: read in force
         @test_throws ArgumentError mk([Period(), Period(; duration=1.0, ramp=0.5)], [LoadSteps(), TimeSteps(1.0)])  # a ramp later
         @test_throws ArgumentError TimeSteps(1.0; Δt_max=0.5)                                    # the step beyond its bounds
         @test TimeSteps(1.0).Δt_min == 1.0 / 1024 && TimeSteps(1.0).Δt_max == 1.0               # the bounds resolved there
@@ -459,5 +460,25 @@
                        continuum(Physics(; skeleton=Skeleton(; ρs=1000.0, cs=2000.0, κs=2.0), unknowns=(:T,), conditions=Conditions(; groups=[top.condition])); groups=[top]))
         solve_period!(Br, (:T,), "quasi-static"; duration=1.0e12, Δt=1.0e12)                        # one step: the steady state
         @test all(T -> isapprox(T, 1.0; atol=1e-6), Br.T) && all(iszero, Br.u)                   # heated through, still
+    end
+
+    @testset "a period changes the conditions: the body reads those in force" begin
+        # a column under a traction q on its top, then 2q: the same as 2q at once (Hencky, hyperelastic), and a side
+        # freed by the second period's conditions releases its nodes
+        q, msh = 1.0e4, () -> TriMesh(rectangle_triangles((1.0, 2.0), (1, 4))...; element=T6Element())
+        load(tz) = target("top", at_z(2.0), Traction(; tz))
+        Bq = body(msh(), vm, 1000.0; G=0.0, rollers(1.0)..., groups=[load(-q)])
+        itop = findall(x -> x[2] > 2.0 - 1e-9, Bq.mesh.x)                       # before it moves
+        P2 = Physics(; skeleton=Bq.physics.skeleton, unknowns=(:u,),
+                     conditions=Conditions(; G=0.0, sides=collect(rollers(1.0).sides), groups=[load(-2q).condition]))
+        extend!(Bq, [Period(), Period(; physics=P2)]; steps=[LoadSteps(2), LoadSteps(2)])
+        solve!(Problem(Bq))
+        B2 = body(msh(), vm, 1000.0; G=0.0, rollers(1.0)..., groups=[load(-2q)])
+        solve_period!(B2, (:u,), "static"; load_steps=2)
+        @test all(i -> isapprox(Bq.u[i], B2.u[i]; rtol=1e-6), itop) && B2.u[itop[1]][2] < -1e-3
+        Pf = Physics(; skeleton=Bq.physics.skeleton, unknowns=(:u,),
+                     conditions=Conditions(; G=0.0, sides=["bottom" => Roller()], groups=[load(-2q).condition]))
+        Bq.physics = Pf                                                         # the walls freed: their nodes too
+        @test !any(f -> f[1], node_fixed(Bq)) && any(f -> f[2], node_fixed(Bq))
     end
 end

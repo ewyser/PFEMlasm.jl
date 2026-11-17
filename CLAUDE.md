@@ -1219,6 +1219,24 @@ the low-level `Body` removed; `fixed` computed per step). Sub-steps, each digest
    `Frame` (`as_frame(B)`: the body's arrays, no copy).
    **Reading older notes:** `B.ϵ`, `B.τ`, `B.ϵp`, `B.J`, `B.ρ₀` are `B.state.…`; `B.cmp[q, e]` is `point_models(B)[q, e]`;
    `Body(mesh, model, ρ₀; fixed=Sides(…))` is `body(mesh, model, ρ₀; domain(…)...)` in the tests.
+2. **The conditions read from the physics in force**: `B.fixed`, `B.fixity`, `B.held`, `B.shift`, `B.force`,
+   `B.traction` are gone. `B.member` is now each particle's membership of the **space's** groups (bit `g`: the space's
+   group `g`, `space_membership`), carried through the remesh as before; the mechanical group conditions in force are
+   read on it each time (`mechanical_table(B)`: per condition its members, held components, shift, force, traction flag;
+   a roller's direction from the particles' initial positions `x − u`), the sides by `body_sides(B)`. `node_fixed(B)`,
+   `node_shift(B)`, `node_force(B)`, `vertex_held`, `vertex_pins` read them; a `Step` computes `fixed` once (`S.fixed`).
+   So **a period may change the conditions** (`Continuum` no longer refuses it; tested: q then 2q equals 2q at once,
+   a wall freed releases its nodes). Not yet: a changed **held displacement** in a later period is not applied (its
+   increment is `(f − B.factor)·node_shift`, and the factor is already 1); a changed force is applied in the period's
+   first load step. **Sides tested at every step:** a side is a wall where the nodes are now (as `Space` says), and the
+   held set is now the current one at each step; until then it was taken when the body was made and after each remesh,
+   so a side moved by a `guess` kept its nodes held between remeshes. Two scripts pressed a body through its sides that
+   way: the adiabatic shear test (`thermal.jl`, `tm_check.jl` (4)) now presses through a roller *group* on its top (a
+   group follows its particles), and `test/validation/mechanics/duretz.jl` (its four sides moved each increment) would
+   free them after the first increment; it was already stale (`duretz_setup.jl` writes `rho0` and a numeric `remesh`,
+   both refused since), the maintained Duretz run is the case file, driven by displacement groups.
+   **Reading older notes:** `B.fixed` is `node_fixed(B)`; `B.held`/`shift`/`force`/`traction` are
+   `mechanical_table(B)`'s; `B.fixity` is `body_sides(B)`.
 
 ## Tests (`test/`)
 

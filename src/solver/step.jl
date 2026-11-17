@@ -36,6 +36,9 @@ One load or time step of the body `B`: what its residual reads besides the itera
 - `plastic ::Bool`: whether the return map runs.
 - `law ::EL`: the skeleton's elastic law (`body_law`), and `models ::CM` the constitutive model at each quadrature
   point (`point_models`): read from the physics in force once per step, so the element loops see concrete types.
+- `fixed ::Vector{SVector{2,Bool}}`: per node, whether each displacement component is held over the step (`node_fixed`:
+  the physics in force's groups and sides), at its value at the step's start or moved by a held displacement's
+  increment (`held_increment`).
 - `ϵ`, `τ`, `ϵp`, `J`: the trial state at the quadrature points, written by `residual!`, copied into `B` when the step
   is accepted (`accept_step!`).
 - `inverted ::Base.RefValue{Bool}`: set by `residual!` when an iterate inverts a quadrature point.
@@ -50,6 +53,7 @@ struct Step{T2,G,F,DY,MX,EL,CM,ST,W}
     plastic  ::Bool
     law      ::EL
     models   ::CM
+    fixed    ::Vector{SVector{2,Bool}}
     ϵ        ::Matrix{ST}
     τ        ::Matrix{KirchhoffStress{T2}}
     ϵp       ::Matrix{T2}
@@ -60,7 +64,7 @@ end
 function Step(B::Body{T2}; g=zero(SVector{2,T2}), force=nothing, dynamic=nothing, mixed=nothing, plastic::Bool=false,
               geo=FiniteElements(B.mesh)) where {T2}
     work = residual_work(geo, size(B.mesh.e2n, 2))
-    return Step(geo, SVector{2,T2}(g), force, dynamic, mixed, plastic, body_law(B), point_models(B), copy(B.state.ϵ), copy(B.state.τ), copy(B.state.ϵp), copy(B.state.J),
+    return Step(geo, SVector{2,T2}(g), force, dynamic, mixed, plastic, body_law(B), point_models(B), node_fixed(B), copy(B.state.ϵ), copy(B.state.τ), copy(B.state.ϵp), copy(B.state.J),
                 Ref(false), work)
 end
 
@@ -189,17 +193,17 @@ function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, S::Step{T2,<:FiniteEle
     end
     if masked
         for n ∈ eachindex(r)
-            r[n] = r[n] .* .!B.fixed[n]
+            r[n] = r[n] .* .!S.fixed[n]
         end
     end
     return r
 end
 
 # the velocity a step without inertia leaves: Δu/Δt for a step in time, else zero (held components zero)
-function quasistatic_velocity!(B::Body{T2}, Δu, Δt) where {T2}
+function quasistatic_velocity!(B::Body{T2}, Δu, Δt, fixed) where {T2}
     for n ∈ eachindex(B.v)
         v = Δt === nothing ? zero(SVector{2,T2}) : Δu[n] / T2(Δt)
-        B.v[n] = v .* .!B.fixed[n]
+        B.v[n] = v .* .!fixed[n]
     end
     return B
 end

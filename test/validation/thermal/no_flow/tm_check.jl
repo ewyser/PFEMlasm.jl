@@ -76,7 +76,8 @@ axislegend(ax3; position=:rb)
 c0 = 2.0e4
 mv = VonMises{Float64,2}(G, K, 0.0, c0, c0)
 m4 = TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...; element=T6Element())
-B4 = body(m4, mv, 1000.0; domain((Inf, 1); left=Roller(), bottom=Roller(), top=Roller())...)
+B4 = body(m4, mv, 1000.0; domain((Inf, 1); left=Roller(), bottom=Roller())...,   # pressed by its top's particles (a group:
+          groups=[target("top", Block([-1.0e3, 1.0], [1.0e3, 1.0]), Roller())])   # a side is a wall where the nodes are)
 th4 = Continuum(Space(), Time(), Physics(; skeleton=Skeleton(; ρs=1.0, cs=2.0e6, κs=0.0, χ=1.0), unknowns=(:T,)))
 H4, rows = 1.0, []
 for k ∈ 1:30

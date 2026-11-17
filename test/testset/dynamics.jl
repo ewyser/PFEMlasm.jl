@@ -53,7 +53,7 @@
         @test nsteps == (3, 6)
         @test P.strain_increment(FiniteElements(Bt.mesh), Bt.mesh.e2n, fill(SVector(1.0, 2.0), length(Bt.mesh.x))) < 1e-12
         # the predictor changes the iteration's start, not the step's solution
-        Bp = body(TriMesh(xv, tri), vm, 1000.0; rollers(1.0)...); Bp.v .= [SVector(0.0, -1.0) .* .!f for f ∈ Bp.fixed]
+        Bp = body(TriMesh(xv, tri), vm, 1000.0; rollers(1.0)...); Bp.v .= [SVector(0.0, -1.0) .* .!f for f ∈ node_fixed(Bp)]
         Bq = deepcopy(Bp)
         P.step!(Bp, SVector(0.0, -10.0), 0.02; solver=Solver(; predict=true)); P.step!(Bq, SVector(0.0, -10.0), 0.02; solver=Solver(; predict=false))
         @test maximum(norm.(Bp.u .- Bq.u)) < 1e-7 * maximum(norm, Bp.u)

@@ -14,7 +14,8 @@ end
 
 function spectrum(B, g; plastic=false)
     geo = FiniteElements(B.mesh); S = PF.Step(B; g, plastic, geo)
-    nn = length(B.mesh.x); free = [(n,d) for n in 1:nn for d in 1:2 if !B.fixed[n][d]]
+    fixed_B = node_fixed(B)
+    nn = length(B.mesh.x); free = [(n,d) for n in 1:nn for d in 1:2 if !fixed_B[n][d]]
     r0 = zeros(SVector{2,Float64}, nn); Δ0 = zeros(SVector{2,Float64}, nn)
     h = PF.element_size(geo); ε = 1e-6 * h
     nf = length(free); K = zeros(nf, nf)

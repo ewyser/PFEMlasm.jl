@@ -74,7 +74,8 @@
         @test all(i -> hydraulic_points(Ph, m).held[i] == (x[i][2] < 0.6), right)   # free above its surface
         fx = target("wall", at_x(1.0), Fixed())                          # held mechanically, still drained
         Bf = body(m, vm, 2000.0; G=10.0, L=[1.0, 1.0], groups=[fx], skeleton=(; n=0.3, k=1e-5), unknowns=(:u, :pw), drained=["right"])
-        @test all(i -> Bf.fixed[i] == SVector(true, true) && P.hydraulic_points(Bf).held[i], right)
+        fixed_Bf = node_fixed(Bf)
+        @test all(i -> fixed_Bf[i] == SVector(true, true) && P.hydraulic_points(Bf).held[i], right)
         top, cv = target("top", at_z(1.0), HeldTemperature(; T=280.0)), target("right", at_x(1.0), Convection(; h=10.0, Ta=270.0))
         corner  = findfirst(xi -> xi[1] > 1 - 1e-9 && xi[2] > 1 - 1e-9, x)
         for (groups, held) ∈ (([top, cv], false), ([cv, top], true))    # the corner: the later group's condition only
@@ -212,7 +213,7 @@
         dz.settings.groups["drain"] = "drained"
         Bg, gz = case_body(dz), case_groups(dz, Bz.mesh.x[1:Bz.mesh.nv], Bz.mesh.e2n[1:3, :])
         g0 = case_groups(tz, Bz.mesh.x[1:Bz.mesh.nv], Bz.mesh.e2n[1:3, :])
-        @test Bg.fixed == Bz.fixed && gz.member == g0.member && gz.held == g0.held   # not a mechanical group
+        @test node_fixed(Bg) == node_fixed(Bz) && gz.member == g0.member && gz.held == g0.held   # not a mechanical group
         fl = hydraulic_points(case_continuum(dz), Bg)
         @test all(i -> fl.held[i] == (Bg.mesh.x[i][2] > 10 - 1e-9 || Bg.mesh.x[i][2] < 1e-9), 1:Bg.mesh.nv)
         Br = case_body(tz)                                          # the remesh keeps each particle's pore pressure

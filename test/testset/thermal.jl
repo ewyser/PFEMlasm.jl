@@ -200,4 +200,23 @@
             fig
         end
     end
+    @testset "a field a later period brings starts from its initial value" begin
+        # a temperature brought by period 2 started at 0 K, and no initial value could be given (until 2026-11-17)
+        vm1   = VonMises{Float64,2}(5e6, 1e7, 0.0, 1e12, 1e12)
+        space = Space(; L=[1.0, 1.0], zones=[Zone("s", Block([0.0, 0.0], [1.0, 1.0]))])
+        sk    = Skeleton(; model=vm1, ρs=2000.0, cs=1000.0, κs=2.0)
+        cnd   = Conditions(; sides=["bottom" => Fixed()])
+        P1, P2 = Physics(; skeleton=sk, unknowns=(:u,), conditions=cnd), Physics(; skeleton=sk, unknowns=(:u, :T), conditions=cnd)
+        steps = [LoadSteps(1), TimeSteps(1.0)]
+        D = discretize(Continuum(space, Time(; initial=Initial(; T=280.0), periods=[Period(), Period(; duration=1.0, physics=P2)]), P1);
+                       h=0.5, steps)
+        @test all(==(280.0), D.thermal.T)
+        @test_throws ArgumentError Continuum(space, Time(; periods=[Period(), Period(; duration=1.0, physics=P2)]), P1)
+        D = discretize(Continuum(space, Time(; periods=[Period()]), P1); h=0.5, steps=[LoadSteps(1)])   # through extend!
+        @test_throws ArgumentError extend!(D, [Period(; duration=1.0, physics=P2)]; steps=[TimeSteps(1.0)])
+        @test D.thermal === nothing && length(D.steps) == 1                       # a refused extension changes nothing
+        extend!(D, [Period(; duration=1.0, physics=P2)]; steps=[TimeSteps(1.0)], initial=Initial(; T=275.0))
+        @test all(==(275.0), D.thermal.T)
+        @test_throws ArgumentError extend!(D, [Period(; duration=1.0)]; steps=[TimeSteps(1.0)], initial=Initial(; T=1.0))
+    end
 end

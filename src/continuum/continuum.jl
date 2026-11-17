@@ -47,10 +47,13 @@ end
 # the initial state and the periods checked against the space and the physics
 function check_time(space::Space, time::Time, P::Physics)
     ini = time.initial
-    ini.T === nothing || has_field(P, :T) ||
+    later(n) = any(p -> p.physics !== nothing && has_field(p.physics, n), time.periods)   # a field a period brings
+    ini.T === nothing || has_field(P, :T) || later(:T) ||
         throw(ArgumentError("Continuum: an initial temperature, but the problem has no temperature"))
-    ini.pw === nothing || has_field(P, :pw) ||
+    ini.pw === nothing || has_field(P, :pw) || later(:pw) ||
         throw(ArgumentError("Continuum: an initial pore pressure, but the problem has no pore pressure"))
+    ini.T === nothing && !has_field(P, :T) && later(:T) &&   # it would start at 0 K (until 2026-11-17, silently)
+        throw(ArgumentError("Continuum: a period brings the temperature, but it has no initial value (Initial(; T))"))
     ini.T isa Function || ini.T === nothing || zone_values(ini.T, space.zones, "Initial T")
     ini.pw isa Function || ini.pw === nothing || zone_values(ini.pw, space.zones, "Initial pw")
     for (k, p) ∈ enumerate(time.periods)

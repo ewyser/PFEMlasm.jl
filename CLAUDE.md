@@ -1226,9 +1226,9 @@ the low-level `Body` removed; `fixed` computed per step). Sub-steps, each digest
    a roller's direction from the particles' initial positions `x − u`), the sides by `body_sides(B)`. `node_fixed(B)`,
    `node_shift(B)`, `node_force(B)`, `vertex_held`, `vertex_pins` read them; a `Step` computes `fixed` once (`S.fixed`).
    So **a period may change the conditions** (`Continuum` no longer refuses it; tested: q then 2q equals 2q at once,
-   a wall freed releases its nodes). Not yet: a changed **held displacement** in a later period is not applied (its
-   increment is `(f − B.factor)·node_shift`, and the factor is already 1); a changed force is applied in the period's
-   first load step. **Sides tested at every step:** a side is a wall where the nodes are now (as `Space` says), and the
+   a wall freed releases its nodes). A changed **held displacement** in a later period was not applied (its
+   increment was `(f − B.factor)·node_shift`, and the factor is already 1): fixed by the 2026-11-17 audit (below); a
+   changed force is applied in the period's first load step. **Sides tested at every step:** a side is a wall where the nodes are now (as `Space` says), and the
    held set is now the current one at each step; until then it was taken when the body was made and after each remesh,
    so a side moved by a `guess` kept its nodes held between remeshes. Two scripts pressed a body through its sides that
    way: the adiabatic shear test (`thermal.jl`, `tm_check.jl` (4)) now presses through a roller *group* on its top (a
@@ -1276,6 +1276,38 @@ an object and use a function instead", "Discretum it is", "more poetic and inspi
 - **Reading older notes** (all of this file above): a `Body` is a `Discretum`, `B` is `D`; `Body(Discretization(C; …))`
   is `discretize(C; …)`; `B.discretization.continuum` is `D.continuum`, `.steps`, `.mixed` the discretum's; `case_body`
   is `case_discretum`.
+- `case_discretization` is `case_discretization_plan` (not exported: it returns the plan, not a discretization).
+
+## Audit of 2026-11-17 (at `8b77872`; plan `~/.claude/plans/audit-2026-11-17.md`)
+
+Seven read-only reviews: five of the code (solver logic, data model, case/remesh/post, tests and docs, readability)
+and two of the report (its science against the papers; form and numbers). The user chose to act on all of it in five
+phases: S1 bugs, S2 bugs and rules, the data model (design notes first), tests, then the report and docs (with how the
+equations are solved, after Chen, Zhao & Yu's §4, and the computational environment, as a paper gives them).
+
+**Phase 1, the S1 bugs** (branch `fix-audit2-s1`), each with a test that fails on the code before:
+- **A dynamic step's start force from the stored stress** (`internal_force`, also the dynamic consolidation's): it was
+  `residual!` at `Δu = 0`, the law rebuilding τ from the stored strain, which under the mixed formulation holds the
+  trial pressure, not the element's pressure the step was in equilibrium with: a mixed block at rest reached 0.081 m/s
+  in 0.2 s of dynamics (now 5e-6, the static solve's tolerance). Displacement form: the same to round-off; the slump
+  and thaw slump digests moved by it (u ≤ 3e-12 relative, p ≤ 3e-10 at 5 s on the slump, T ≤ 7e-11 K), the reference
+  saved again. Liu's and Tang's dynamic consolidations rerun: Liu's column moved by 0.09 % of the peak top displacement and 0.016 % of the peak base pressure (the 0.3 % agreement with their Fig 4a stands); Tang's self-weight P1, P2 by ≤ 6e-5 relative; the strip (6.85 mm script, 6.60 mm case) and the self-weight case (P1 23.2 / 16.7 kPa, P2 5.6) as recorded. Their one-element-wide columns and linear pressures hid it.
+- **A particle the alpha shape leaves in no triangle is dropped** (`detached!`, `remesh.jl`): it had no mass and no
+  stiffness, a zero Jacobi diagonal, and every later step was refused (`λmax` 0/0), the run ending "no static
+  equilibrium … a limit load". `displacement_setup` now refuses a free node in no element with its own message.
+- **`D.state.zone` the one source of a point's zone**: `thermal_points`, `hydraulic_points` (their discretum methods
+  pass it; the core takes `zone`), `wet_density!`, `initial_state!` (a vertex's zones its elements' points'); after a
+  remesh 4 of 2226 points took their model from one zone and κs, k from a lookup at `x − u` giving the other.
+  `make_discretum` finds the points' zones from the shape functions (no `FiniteElements`). Digests identical.
+- **A later period's held displacements applied**: the discretum records the conditions it reached its load under
+  (`Progress.conditions`); under others, the increment is `f U − factor U₀` (`held_increment`), in an equilibrium spread
+  over its load steps (`load_held`, so a refused step halves it); an added group's nodes move by its values from where
+  they stand. Under the same conditions the old formula, bit-identical. (The plan said a nodal vector of held values
+  carried through the remesh; a reference to the conditions needs nothing carried.)
+- **A field a later period brings starts from its initial value**: `Continuum` takes `Initial(; T, pw)` for a field
+  of any period, and refuses a temperature brought later without one (0 K); `initial_state!(D, C; fields)` evaluates it
+  with the physics that has the field; `extend!(D, periods; steps, initial)` gives the new fields theirs (refused for a
+  field the discretum has). A first period's field without `Initial` still starts at 0 (tests use differences).
 
 ## Tests (`test/`)
 

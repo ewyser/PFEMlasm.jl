@@ -46,6 +46,7 @@ choice.
 function load!(D::Discretum{T2}, r::PeriodRun; after=nothing) where {T2}
     G, plastic = D.physics.conditions.G, r.period.plastic
     g0, f0 = D.progress.gravity, D.progress.factor                             # the load reached: the steps go from there to the full load
+    c0     = D.progress.conditions                           # and the conditions it was reached under
     gravity(f) = g0 + (G - g0) * f                           # at the fraction `f` of the way
     factor(f)  = f0 + (1 - f0) * f
     o = run_options(r, :load)
@@ -68,7 +69,8 @@ function load!(D::Discretum{T2}, r::PeriodRun; after=nothing) where {T2}
         rm  = maybe_remesh!(D, o)
         cap = iteration_cap(itmax, its, stall)
         ld = step_load(D, gravity(f), factor(f))
-        t  = @elapsed (it, status) = relax!(D, ld.g; options=merge(o, (; itmax=cap)), mixed=r.mixed, guess=ld.held,
+        held = load_held(D, c0, f0, done, f)
+        t  = @elapsed (it, status) = relax!(D, ld.g; options=merge(o, (; itmax=cap)), mixed=r.mixed, guess=held,
                                             ld.force, plastic)
         if status === :converged
             reached!(D, gravity(f), factor(f))

@@ -69,15 +69,18 @@ function period_plan(D::Discretum)
 end
 
 """
-    extend!(D, periods; steps=nothing) -> D
+    extend!(D, periods; steps=nothing, initial=Initial()) -> D
 
 The discretum's history extended: `periods` appended to its continuum's time and their time discretization (`steps`, one
 `TimeSteps` or `LoadSteps` per period, as `discretize`'s) to its steps, checked as when they are made
 (the whole history, from the continuum's initial physics). The next `Problem` on `D` solves them, from the state the discretum stands in and the time it has reached (`D.progress.t`); a problem made before solves only the periods it was made for. The
-initial state is the discretum's own: `Initial` is not applied again.
+initial state is the discretum's own: `Initial` is not applied again, but to a field a new period brings (the
+temperature, the pore pressure), which starts from `initial`'s value (or the continuum's `Initial`); a temperature
+brought without one is refused (it would start at 0 K).
 
 # Throws
-- `ArgumentError`: the periods or steps refused (`Continuum`, `discretize`'s checks).
+- `ArgumentError`: the periods or steps refused (`Continuum`, `discretize`'s checks); an `initial` value for a field the
+  discretum has already.
 
 # Examples
 ```julia
@@ -86,14 +89,25 @@ extend!(D, [Period(; duration=1.0, load=LoadHistory([0.0], [0.0]))]; steps=[Time
 solve!(Problem(D))                                                        # the one added
 ```
 """
-function extend!(D::Discretum, periods; steps=nothing)
+function extend!(D::Discretum, periods; steps=nothing, initial::Initial=Initial())
     C    = D.continuum
     more = collect(Period, periods)
     new  = time_steps(Time(; periods=more), steps)
-    time = Time(C.time.initial, [C.time.periods; more])
-    D.continuum = Continuum(C.space, time, C.physics)        # the whole history checked again
+    for (n, v, has) ∈ ((:T, initial.T, D.thermal !== nothing), (:pw, initial.pw, D.hydraulic !== nothing))
+        v === nothing || !has ||
+            throw(ArgumentError("extend!: an initial $n, but the discretum has it already (its state is its own)"))
+    end
+    ini  = Initial(something(initial.T, C.time.initial.T, Some(nothing)), something(initial.pw, C.time.initial.pw, Some(nothing)))
+    time = Time(ini, [C.time.periods; more])
+    C2   = Continuum(C.space, time, C.physics)              # the whole history checked again
+    had  = (D.thermal !== nothing, D.hydraulic !== nothing)
+    D.continuum = C2
     append!(D.steps, new)
-    return add_unknowns!(D, continuum_fields(D.continuum))         # a field a new period brings, at zero
+    add_unknowns!(D, continuum_fields(C2))                  # a field a new period brings, from its initial value
+    fields = Symbol[]
+    had[1] || D.thermal === nothing || push!(fields, :T)
+    had[2] || D.hydraulic === nothing || push!(fields, :pw)
+    return isempty(fields) ? D : initial_state!(D, C2; fields)
 end
 
 """

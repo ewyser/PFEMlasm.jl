@@ -448,8 +448,7 @@ function advance!(k::ConsolidationStep{<:Discretum{T2}}, t, dt, cap, admissible,
     dynamic && no_held_change(ld.held)
     dyn  = nothing
     if dynamic                                               # the step's start: velocities, the total internal force
-        fₙ  = zeros(SVector{2,T2}, length(D.mesh.x))
-        T2(θ₁) < 1 && (residual!(fₙ, D, Step(D), zero(fₙ); pore=D.hydraulic.pw, retention=d.retention); fₙ .= .-fₙ)
+        fₙ  = T2(θ₁) < 1 ? internal_force(D; pore=D.hydraulic.pw, d.retention) : SVector{2,T2}[]
         dyn = Dynamic{T2}(dt, T2(θ₁), T2(θ₂), copy(D.mechanical.v), fₙ)
     end
     λs   = power_start(SVector{2,T2}, length(D.mesh.x))       # the power iteration's start, kept over the step

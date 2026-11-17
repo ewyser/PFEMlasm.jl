@@ -211,4 +211,39 @@
         Bm = discretize(C, mesh; steps=[LoadSteps(), TimeSteps(0.1)])
         @test Bm.mesh === mesh && Bm.steps[2].Δt == 0.1 && all(isnan, Bm.particles.spacing)
     end
+    @testset "a particle detached from the body is dropped by the remesh" begin
+        # a particle the alpha shape leaves in no triangle had a zero stiffness: every later step was refused (λmax
+        # 0/0), and the run ended reporting a limit load (until 2026-11-17)
+        D  = case_discretum(block_case(; h=1.0, element="T3", plastic=false))
+        nv = D.mesh.nv
+        k  = argmin([abs(x[1] - 8) + abs(x[2] - 8) for x ∈ D.mesh.x[1:nv]])   # the top corner particle, ejected 5 m
+        D.mesh.x[k] += SVector(0.0, 5.0)
+        D.mechanical.u[k] += SVector(0.0, 5.0)
+        @test_logs (:info, r"particle\(s\) in no element dropped") remesh!(D; α=1.2)
+        @test all(n -> n ∈ D.mesh.e2n, 1:D.mesh.nv)            # every particle in an element
+        @test length(D.particles.spacing) == D.mesh.nv
+        @test length(only(solve!(Problem(D, Solver(; remesh=false))))) == 10   # every load step accepted
+    end
+    @testset "a point's zone after a remesh: one source for its model and its other properties" begin
+        # after a remesh a few points took their model from `state.zone` and their conductivity, κs or β from a lookup
+        # at x − u, which disagreed (4 of 2226 points here, until 2026-11-17)
+        vm1 = VonMises{Float64,2}(5e6, 1e7, 0.0, 2.0e4, 2.0e4)
+        vm2 = VonMises{Float64,2}(5e6, 1e7, 0.0, 9.0e4, 9.0e4)
+        space = Space(; L=[2.0, 1.0], zones=[Zone("a", Block([0.0, 0.0], [0.5, 1.0])), Zone("b", Block([0.5, 0.0], [1.0, 1.0]))])
+        κz, kz = [1.0, 5.0], [1e-5, 1e-3]
+        for el ∈ (T7Element(), T3Element())
+            sk = Skeleton(; model=[vm1, vm2], ρs=[2000.0, 1000.0], cs=1000.0, κs=κz, k=kz, n=0.3)
+            D  = discretize(Continuum(space, Time(), Physics(; skeleton=sk, unknowns=(:u, :T, :pw))); h=0.1, element=el)
+            for i ∈ eachindex(D.mesh.x)                       # a non-affine shear, then a remesh
+                u = SVector(0.6 * D.mesh.x[i][2]^2, 0.0)
+                D.mechanical.u[i] = u
+                D.mesh.x[i] += u
+            end
+            remesh!(D; α=1.2)
+            th, hp, pm = thermal_points(D), hydraulic_points(D), PFEMlasm.point_models(D)
+            z = D.state.zone
+            @test all(pm[i] === (vm1, vm2)[z[i]] for i ∈ eachindex(z))
+            @test th.κs == [κz[zi] for zi ∈ z] && hp.k == [kz[zi] for zi ∈ z]
+        end
+    end
 end

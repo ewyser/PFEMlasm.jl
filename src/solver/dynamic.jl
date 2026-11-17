@@ -28,15 +28,38 @@ struct Dynamic{T2}
 end
 
 """
-    internal_force(D) -> Vector{SVector{2,T2}}
+    internal_force(D; geo, pore=nothing, retention=Saturated()) -> Vector{SVector{2,T2}}
 
-Each node's internal force `fⁱⁿᵗ = ∫ σ ∇ₓN dΩ` in the discretum's current state (its stored stress on its current mesh),
-zero on fixed components: the residual at `Δu = 0` without gravity, with the sign changed.
+Each node's internal force `fⁱⁿᵗ = ∫ σ ∇ₓN dΩ` in the discretum's current state, zero on fixed components: its stored
+(converged) stress `σ = τ/J` on its current mesh, with a pore pressure `pore` (per vertex) the total stress
+`σ' − S_w p_w I` (Bishop, `retention`). The stress is the stored one, not rebuilt by the law from the stored strain:
+under the mixed formulation the strain carries the step's trial pressure, not the element's pressure the step was in
+equilibrium with (until 2026-11-17 it was rebuilt, and a mixed discretum at rest started moving in a dynamic period).
 """
-function internal_force(D::Discretum{T2}; geo=FiniteElements(D.mesh)) where {T2}
-    r   = zeros(SVector{2,T2}, length(D.mesh.x))
-    residual!(r, D, Step(D; geo), zero(r))
-    return -r
+function internal_force(D::Discretum{T2}; geo::FiniteElements{T2,NN,NQ,L}=FiniteElements(D.mesh), pore=nothing,
+                        retention::Retention=Saturated()) where {T2,NN,NQ,L}
+    e2n = D.mesh.e2n
+    fe  = Matrix{SVector{2,T2}}(undef, NN, size(e2n, 2))
+    Threads.@threads for e ∈ axes(e2n, 2)
+        f = zero(SMatrix{NN,2,T2,L})
+        for q ∈ 1:NQ
+            σ = get_tensor(D.state.τ[q, e], Val(2)) / D.state.J[q, e]
+            if pore !== nothing                              # written out as in `residual!` (muladd fusion)
+                Pw = corners(pore, e2n, e)
+                σ -= bishop(retention, dot(p1_weights(Val(NN), T2) * geo.N[q], Pw)) * I
+            end
+            f += geo.∇N[q, e] * σ * geo.dΩ[q, e]
+        end
+        for a ∈ 1:NN
+            fe[a, e] = SVector(f[a, 1], f[a, 2])
+        end
+    end
+    r = zeros(SVector{2,T2}, length(D.mesh.x))
+    for e ∈ axes(e2n, 2), a ∈ 1:NN
+        r[e2n[a, e]] += fe[a, e]
+    end
+    fixed = node_fixed(D)
+    return [r[n] .* .!fixed[n] for n ∈ eachindex(r)]
 end
 
 """
@@ -311,20 +334,41 @@ The held displacements' increment that brings the discretum `D` from the factor 
 displacement groups' values at full load (`node_shift`) times the difference, given to `relax!` as its start (`guess`),
 which DR keeps on the held components; `nothing` when nothing moves. So a held displacement follows the period's load
 (its `ramp`, its `load`, or at once) and is applied once whatever the periods: a later equilibrium, at full load
-already, adds nothing (each added it again until the audit of 2026-11-16).
+already, adds nothing (each added it again until the audit of 2026-11-16). Under conditions other than those the
+discretum reached its load under (`D.progress.conditions`: a later period's), the increment is from the held
+displacements it stands at, `f U − factor U₀` (`U₀` those conditions' `node_shift`), so a changed or added held
+displacement is applied (until 2026-11-17 it was ignored once at full load). An added group's nodes are moved by its
+values from where they stand.
 """
 function held_increment(D::Discretum{T2}, f::Real) where {T2}
-    df = T2(f) - T2(D.progress.factor)
-    iszero(df) && return nothing
-    U  = node_shift(D)
-    any(!iszero, U) || return nothing
-    return df .* U
+    c = D.progress.conditions
+    if c === nothing || c === D.physics.conditions          # the same conditions: the factor's increment
+        df = T2(f) - T2(D.progress.factor)
+        iszero(df) && return nothing
+        U  = node_shift(D)
+        any(!iszero, U) || return nothing
+        return df .* U
+    end
+    H = T2(f) .* node_shift(D) .- T2(D.progress.factor) .* node_shift(D, mechanical_table(D, c))
+    return any(!iszero, H) ? H : nothing
 end
 
-# the load an accepted step brought the discretum to (`step_load`): its gravity and its groups' factor
+# the held displacements' increment of an equilibrium's load step from the fraction `s0` to `s` of its way, the
+# equilibrium having started at the factor `f0` under the conditions `c0` (`load!`): the factor's (`held_increment`)
+# under the same conditions; under changed ones the difference spread over the steps, `(s − s0)(U − f0 U₀)`, so that a
+# refused step's halving halves it too
+function load_held(D::Discretum{T2}, c0, f0::Real, s0::Real, s::Real) where {T2}
+    (c0 === nothing || c0 === D.physics.conditions) && return held_increment(D, f0 + (1 - f0) * s)
+    H = T2(s - s0) .* (node_shift(D) .- T2(f0) .* node_shift(D, mechanical_table(D, c0)))
+    return any(!iszero, H) ? H : nothing
+end
+
+# the load an accepted step brought the discretum to (`step_load`): its gravity, its groups' factor and the conditions
+# in force
 function reached!(D::Discretum, gravity::Real, f::Real)
-    D.progress.gravity = Float64(gravity)
-    D.progress.factor  = Float64(f)
+    D.progress.gravity    = Float64(gravity)
+    D.progress.factor     = Float64(f)
+    D.progress.conditions = D.physics.conditions
     return D
 end
 

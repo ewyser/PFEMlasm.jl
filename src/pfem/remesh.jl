@@ -108,8 +108,8 @@ choice:
   an out-of-balance force of 0.56‖fᵉˣᵗ‖.
 
 Carried: the elastic strain (`vol`, `dev`), the Kirchhoff stress (`p`, `dev`), the plastic strain, `J`, `ρ₀`, and the
-constitutive model (the containing old element's). Vertices left in no triangle by the alpha shape keep their position
-and take no part until a later remesh includes them.
+zone (the containing old element's). Particles the alpha shape leaves in no triangle are dropped (`detached!`): they
+carry no mass, and a node in no element has no stiffness.
 """
 function remesh!(D; α::Real=1.2, h=D.particles.spacing, smooth::Real=0.2, rmin::Real=0.5, lmax::Real=1.5)
     T2   = eltype(eltype(D.mesh.x))
@@ -121,7 +121,7 @@ function remesh!(D; α::Real=1.2, h=D.particles.spacing, smooth::Real=0.2, rmin:
         fits[e] = p1_fit(geo, e, state_fields(D, geo, e))
     end
     P, ids = resample_particles(D, h; smooth, rmin, lmax)   # steps 1–3
-    tri    = retriangulate!(P, ids, α, lmax)                # step 4
+    P, ids, tri = retriangulate!(P, ids, α, lmax)           # step 4
     mesh, same, from = new_mesh(old, P.x, tri, ids, ix)     # step 5: the nodes
     state = map_state(D, geo, fits, mesh, same, ids, ix.around)
     u = remesh_displacement(D, old, mesh, ids, ix.around, P.u, from)
@@ -209,7 +209,8 @@ function resample_particles(D, h; smooth, rmin, lmax)
 end
 
 # step 4: the alpha-shape triangulation of the particles, its edges still longer than `lmax·h` split and the
-# triangulation redone
+# triangulation redone; the particles then in no triangle dropped (`detached!`). Returns the triangles and `P`, `ids`
+# without the dropped particles
 function retriangulate!(P, ids, α, lmax)
     tri  = alpha_triangles(P.x, α, P.h)
     mids = Dict{Tuple{Int,Int},Nothing}()
@@ -217,11 +218,29 @@ function retriangulate!(P, ids, α, lmax)
         a, b = tri[i, e], tri[j, e]
         norm(P.x[a] - P.x[b]) > lmax * (P.h[a] + P.h[b]) / 2 && (mids[minmax(a, b)] = nothing)
     end
-    isempty(mids) && return tri
-    for (a, b) ∈ keys(mids)
-        add_midpoint!(P, ids, a, b)
+    if !isempty(mids)
+        for (a, b) ∈ keys(mids)
+            add_midpoint!(P, ids, a, b)
+        end
+        tri = alpha_triangles(P.x, α, P.h)
     end
-    return alpha_triangles(P.x, α, P.h)
+    return detached!(P, ids, tri)
+end
+
+# the particles the alpha shape leaves in no triangle, dropped: a particle detached from the body (ejected, or a
+# midpoint of a stretched edge that the alpha shape then cut), as PFEM treats one (Oñate et al.: a free particle). It
+# belongs to no element, so it carries no mass, no stress and no stiffness: kept, it was a node with a zero Jacobi
+# diagonal, and every later relaxation stopped at once (`λmax` 0/0; until 2026-11-17, reported as an inverted element
+# and then a limit load). Its fields go with it; the triangles renumbered
+function detached!(P, ids, tri)
+    used = falses(length(P.x))
+    used[vec(tri)] .= true
+    all(used) && return P, ids, tri
+    keep = findall(used)
+    @info "remesh!: $(length(used) - length(keep)) particle(s) in no element dropped (detached from the body)"
+    k = zeros(Int, length(used))
+    k[keep] .= eachindex(keep)
+    return map(f -> f[keep], P), ids[keep], k[tri]
 end
 
 # step 5: the new mesh, the positions of the edge and bubble nodes that existed kept (isoparametric elements), for

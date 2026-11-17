@@ -375,8 +375,8 @@
     @testset "a problem: a body from its continuum, its periods, solved in order" begin
         Pm = Physics(; skeleton=Skeleton(; model=vm, ρs=1000.0, cs=2000.0, κs=2.0), unknowns=(:u,),
                        conditions=Conditions(; G=10.0, sides=rollers(1.0).sides))
-        function mk(periods=[Period(; duration=1.0)], steps=[TimeSteps(1.0)])                   # a body with its history
-            C = continuum(Pm; L=[1.0, Inf], time=Time(; periods))
+        function mk(periods=[Period(; duration=1.0)], steps=[TimeSteps(1.0)]; initial=Initial())   # a body with its history
+            C = continuum(Pm; L=[1.0, Inf], time=Time(; initial, periods))
             return discretize(C, TriMesh(rectangle_triangles((1.0, 2.0), (2, 4))...); steps)
         end
         @test_throws ArgumentError mk([Period(; duration=1.0, unknowns=(:u, :T))])               # no thermal part
@@ -393,7 +393,9 @@
         @test_throws ArgumentError Conditions(; sides=["north" => Fixed()])                                             # no such side
         @test_throws ArgumentError Space(; zones=[Zone("a", Block([0, 0], [1, 1])), Zone("a", Block([0, 0], [1, 1]))])  # names twice
         th = Physics(; skeleton=Pm.skeleton, conditions=Pm.conditions, unknowns=(:u, :T))          # a period's physics:
-        @test Problem(mk([Period(; duration=1.0, physics=th)])) isa Problem                    # its fields: u and T
+        T0 = Initial(; T=273.15)                                                                 # a field brought later
+        @test_throws ArgumentError mk([Period(; duration=1.0, physics=th)])                       # needs its initial value
+        @test Problem(mk([Period(; duration=1.0, physics=th)]; initial=T0)) isa Problem          # its fields: u and T
         @test P.period_unknowns(Period(; duration=1.0), th) == Unknowns(:u, :T) && P.period_unknowns(Period(), th) == Unknowns(:u)
         wet = Physics(; skeleton=Skeleton(; model=vm, ρs=1000.0, n=0.3, k=1e-6), conditions=Pm.conditions, unknowns=(:u, :pw))
         @test P.period_unknowns(Period(), wet) == Unknowns(:u, :pw)                             # pore water: not separated
@@ -402,7 +404,7 @@
         @test_throws ArgumentError Problem(mkw([Period()], [LoadSteps()]))                       # its equilibrium: no driver
         @test Problem(mkw([Period(; duration=1.0, unknowns=(:u,)), Period(; duration=1.0)],
                           [TimeSteps(1.0), TimeSteps(1.0)])) isa Problem                       # a consolidation second
-        @test_throws ArgumentError Problem(mk([Period(; physics=th, unknowns=(:u, :T))], [LoadSteps()]))  # (u, T) static: none
+        @test_throws ArgumentError Problem(mk([Period(; physics=th, unknowns=(:u, :T))], [LoadSteps()]; initial=T0))  # (u, T) static: none
         again = Conditions(; G=5.0, sides=rollers(1.0).sides)                                  # the history's checks:
         same  = Skeleton(; model=vm, ρs=1000.0, cs=2000.0, κs=2.0)
         @test Problem(mk([Period(; duration=1.0, physics=Physics(; skeleton=same, conditions=again, unknowns=(:u,)))])) isa Problem   # made again: the same
@@ -481,5 +483,26 @@
                      conditions=Conditions(; G=0.0, sides=["bottom" => Roller()], groups=[load(-2q).condition]))
         Bq.physics = Pf                                                         # the walls freed: their nodes too
         @test !any(f -> f[1], node_fixed(Bq)) && any(f -> f[2], node_fixed(Bq))
+    end
+    @testset "a later period's held displacements: changed or added, applied" begin
+        # a held displacement changed by a later period was ignored once the load was in full (until 2026-11-17)
+        vm1   = VonMises{Float64,2}(5e6, 1e7, 0.0, 1e12, 1e12)
+        space = Space(; L=[1.0, 1.0], zones=[Zone("s", Block([0.0, 0.0], [1.0, 1.0]))],
+                      groups=[Group("top", Block([0.0, 1.0], [1.0, 1.0])), Group("right", Block([1.0, 0.0], [1.0, 1.0]))])
+        sk    = Skeleton(; model=vm1, ρs=2000.0)
+        cond(uz; extra=GroupCondition[]) = Conditions(; G=0.0, sides=["bottom" => Fixed(), "left" => Roller()],
+                                                       groups=[GroupCondition("top", Displacement(; uz)); extra])
+        phys(c) = Physics(; skeleton=sk, unknowns=(:u,), conditions=c)
+        initial(D, k) = [i for i ∈ eachindex(D.mesh.x) if D.mesh.x[i][k] - D.mechanical.u[i][k] > 1 - 1e-9]
+        for (P2, ux) ∈ ((phys(cond(-0.02)), nothing), (phys(cond(-0.02; extra=[GroupCondition("right", Displacement(; ux=0.01))])), 0.01))
+            C = Continuum(space, Time(; periods=[Period(), Period(; physics=P2)]), phys(cond(-0.01)))
+            D = discretize(C; h=0.25, element=T6Element(), steps=[LoadSteps(2), LoadSteps(2)])
+            solve!(Problem(D, Solver(; verbose=false, progress=false)))
+            @test all(i -> D.mechanical.u[i][2] ≈ -0.02, initial(D, 2))           # the top at period 2's value
+            if ux !== nothing                                                       # the added group: moved by its
+                right = initial(D, 1)                                               # value from where it stood
+                @test minimum(i -> D.mechanical.u[i][1], right) ≈ 0.01 && maximum(i -> D.mechanical.u[i][1], right) > 0.01
+            end
+        end
     end
 end

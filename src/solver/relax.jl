@@ -109,6 +109,9 @@ function displacement_setup(D::Discretum{T2}, S::Step, Δu, res!, r, nf::T2; λs
         nf = max(nf, field_norm(rs0))      # later equilibrium at the load reached: else round-off, never reached)
     end
     iszero(nf) && (nf = one(T2))                             # no load at all: an absolute tolerance (0/0 never passes)
+    k = findfirst(n -> any(iszero.(dg[n]) .& .!S.fixed[n]), 1:nn)
+    k === nothing || error("solve!: node $k is free but in no element (a zero stiffness): the mesh holds a node no " *
+                           "element uses (remesh! drops such particles)")
     λg     = maximum(n -> maximum(rs[n] ./ dg[n]), 1:nn)
     rmax   = T2(Inf)
     if isfinite(diverge)

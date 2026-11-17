@@ -12,7 +12,7 @@ run yet (`get_solvable_periods`, for what evolves over it as the problem derives
 of heat or flow alone: nothing evolves; with pore water: not separated from the flow), for a period's value not of its
 field's type (`period_option`), `run.stage` or `run.steps` (older formats, `case_periods`), the old keys
 `run.analysis`, `options.hydro` and `options.mechanics` (now `hydraulic`, `mechanical`), and what the continuum and its
-discretization refuse (`case_discretization`: a ramp after the first period, a step that is not positive, …); a warning
+discretization refuse (`case_discretization_plan`: a ramp after the first period, a step that is not positive, …); a warning
 for a period's settings nothing reads (a key the catalog does not have, the steps of the other kind of period); each
 zone's number of elements asked and its element size.
 """
@@ -33,7 +33,7 @@ function check_case(case::Case)
     end
     remesh = get(get(case.settings.options, "mesh", Dict()), "remesh", "on")
     remesh isa Real && pushfirst!(errors, "mesh.remesh is now on or off, and the angle below which it remeshes " *
-                                          "mesh.remesh_angle (20° by default): $remesh° was " *
+                                          "mesh.remesh_angle (20° by default): $(remesh)° was " *
                                           (remesh > 0 ? "mesh.remesh = \"on\", mesh.remesh_angle = $remesh" : "mesh.remesh = \"off\""))
     isempty(errors) || return (; errors, warnings, info)
     case_option(case, "mesh.remesh_angle") ≤ 90 || push!(errors, "mesh.remesh_angle = $(case_option(case, "mesh.remesh_angle"))° is above 90°")
@@ -102,7 +102,7 @@ function check_case(case::Case)
         end
     end
     if isempty(errors) && !isempty(physics) && !isempty(case.layout.zones) && length(case.layout.L) == 2   # the history as built
-        try case_discretization(case) catch err
+        try case_discretization_plan(case) catch err
             err isa ArgumentError || rethrow()
             push!(errors, err.msg)
         end

@@ -49,7 +49,7 @@ space = Space(; L=Pc.space.L, zones=Pc.space.zones, tol=Pc.space.tol,
                         Group("all", Block([-1e3, -1e3], [1e3, 1e3]); boundary=false)])
 # the body: meshed as the case says, no history yet (its periods added below, `extend!`)
 C0 = Continuum(space, Time(; initial=Initial(; pw=p0)), water(GroupCondition[]))
-B  = discretize(C0, PFEMlasm.case_discretization(case, C0))   # meshed as the case says; ρ₀: Sw(p0)
+B  = discretize(C0, PFEMlasm.case_discretization_plan(case, C0))   # meshed as the case says; ρ₀: Sw(p0)
 nv = B.mesh.nv
 println("mesh: $nv vertices, $(size(B.mesh.e2n, 2)) elements, Sw0 = $(round(Sw0, digits=4))")
 B.hydraulic.pw .= p0

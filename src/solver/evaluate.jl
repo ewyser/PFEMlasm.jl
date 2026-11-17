@@ -373,7 +373,7 @@ zones' order, or one element size `h` [m], each zone's count `2A/h²` from its a
 the P2+/P1disc mixed formulation for the mechanics' periods (a `T7Element`/`T7StraightElement`; a consolidation always
 takes it). In time, one entry of `steps` per period of `C.time`: `TimeSteps` for a period with a duration, `LoadSteps`
 for an equilibrium (`LoadSteps()` there by default). Everything is checked before meshing (`discretization_plan`); the discretum keeps the continuum, the steps and `mixed` (`D.continuum`, `D.steps`, `D.mixed`), its physics in force the
-continuum's until a period gives another (`D.physics`). Until 2026-11-17: `Discretum(Discretization(C; …))`.
+continuum's until a period gives another (`D.physics`).
 
 # Throws
 - `ArgumentError`: as `discretization_plan` (the sizes, the domain, the steps, `mixed` without a P2+ element).

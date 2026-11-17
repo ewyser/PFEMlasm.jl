@@ -140,7 +140,7 @@ function Ice(; ρc::Real=917.0, cc::Real=2060.0, κc::Real=2.2, Lf::Real=3.34e5)
 end
 
 # the models by zone, in the zones' order (`zone_values`' checks: until 2026-11-16 a `Dict` naming no zone passed, and
-# with no zones gave no model, a `BoundsError` when the body was built)
+# with no zones gave no model, a `BoundsError` when the discretum was built)
 function zone_models(v, zones::AbstractVector{Zone})
     nz = max(length(zones), 1)
     v isa AbstractConstitutiveModel && return fill(v, nz)

@@ -24,7 +24,7 @@ approval. Checked against the merged code:
   - `mixed::Bool`, the P2+/P1disc formulation;
   - `steps`, a `Vector{Union{TimeSteps,LoadSteps}}`, where `TimeSteps(Δt; Δt_min, Δt_max, θ₁, θ₂)` (bounds resolved,
     `Δt/1024` and `Δt`; θ by the kind of step, `step_theta`) and `LoadSteps(n)`.
-- The drawing layer's readers are `case_continuum`/`case_discretization` (`src/case/read.jl`) and
+- The drawing layer's readers are `case_continuum`/`case_discretization_plan` (`src/case/read.jl`) and
   `case_periods`/`period_option`/`case_period`/`case_time_steps`/`case_solver` (`src/case/run.jl`).
 
 ## Context
@@ -64,7 +64,7 @@ BEFORE                                                   AFTER
 │ layout   ::Layout   geometry     │                     │ continuum      ::Continuum     space, time, physics │
 │ settings ::Settings flat keys    │                     │ discretization ::Discretization element, steps      │
 └────────────────┬─────────────────┘                     │ solvers        ::Vector{Solver} one per period      │
-                 │ case_continuum, case_discretization   │ output         ::Output         recording           │
+                 │ case_continuum, case_discretization_plan   │ output         ::Output         recording           │
                  │ (by hand, a subset)                   └──────┬────────────────────────────▲─────────────────┘
                  ▼                                   case_dict  │  field tables      Case(d) │
 ┌─ Continuum ─┐ ┌─ Discretization ─┐ ┌─ Solver[] ┐              ▼                            │
@@ -214,7 +214,7 @@ gets no new constructors.
    │── Case(drawing) ──────────────────────────────▶│                          │
    │                     │                          │── layout, settings ─────▶│ catalog keys → types
    │                     │                          │◀── Continuum, steps, ────│ (case_continuum,
-   │                     │                          │    solvers, output       │  case_discretization,
+   │                     │                          │    solvers, output       │  case_discretization_plan,
    │◀── Case ───────────────────────────────────────│                          │  case_solver)
    │── save_case("case.json", c) ──▶ …diagram 2…
 ```
@@ -304,5 +304,5 @@ Lens laws, tested on every example:
   - the keyword constructors and checks of `Space`, `Group`, `Physics` and its parts, `Period`, `Initial`, `Time`,
     `Continuum`, `Discretization`, `Solver`;
   - `zone_values`/`by_zone` (`physics.jl`);
-  - `case_continuum`, `case_discretization` (with `case_time_steps`), `case_solver` for `Case(drawing)`;
+  - `case_continuum`, `case_discretization_plan` (with `case_time_steps`), `case_solver` for `Case(drawing)`;
   - `record_frames` (`src/post/record.jl`).

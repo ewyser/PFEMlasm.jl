@@ -15,7 +15,7 @@ dd = length(ARGS) ≥ 2 ? parse(Float64, ARGS[2]) : 1.0
 month = 365.25 / 12 * 86400
 case = load_case(joinpath(@__DIR__, "..", "..", "..", "case", "footing", "footing_heat_case.toml"))   # the case file (audit: run from it)
 case.settings.options["mesh"]["h"] = h
-only(case_periods(case))["duration"] = 60month; only(case_steps(case))["dt"] = Δt   # the run: 60 months in steps Δt
+only(case_periods(case))["duration"] = 60month; get!(only(case_periods(case)), "steps", Dict{String,Any}())["dt"] = Δt   # the run: 60 months in steps Δt
 B   = case_discretum(case)
 m   = B.mesh
 th  = thermal_points(case_continuum(case), B)                                   # top 293.15 K, right and base 268.15 K (they win at the corners)

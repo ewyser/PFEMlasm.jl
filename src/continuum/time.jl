@@ -55,9 +55,8 @@ time steps, the load steps) is the discretization's.
   once); only on the first period, the load being in full once one has been gone through.
 - `load ::Union{LoadHistory,Nothing}`: the groups' forces' factor over the period's time (`nothing`: as the gravity).
 - `physics ::Union{Physics,Nothing}`: the physics in force from this period on (a drained boundary opened, a held
-  temperature changed, the gravity, a field added), or `nothing` (unchanged). Its material is the same as before (the
-  material is fixed for a run), as are its mechanical conditions and whether it has the displacement (the body's
-  sides and groups are built once).
+  temperature changed, a load, the gravity, a field added), or `nothing` (unchanged). Its conditions may change; its
+  material is the same as before (fixed for a run), and so is whether it has the displacement.
 - `unknowns ::Union{Unknowns,Nothing}`: the fields that evolve over it, the others held (a modelling assumption: the
   skeleton held still while heat diffuses), each a field of the physics in force; `nothing`: derived
   (`period_unknowns`).

@@ -1261,7 +1261,7 @@ an object and use a function instead", "Discretum it is", "more poetic and inspi
 - **No `Discretization` type**: it was the recipe (meshing, `mixed`, steps), whose meshing was read once. Its checks are
   `discretization_plan(C; …)` (internal, `(; meshing, mixed, steps)`), which `discretize` and `check_case` both call, so a
   case is still checked without meshing; `mesh_space(space, meshing)` meshes (`triangulate_zones(space, m::Meshing)`,
-  `zone_sizes(space, m::Meshing)`). `case_discretization(case, C)` returns the plan; `case_discretum(case)` is
+  `zone_sizes(space, m::Meshing)`). `case_discretization_plan(case, C)` (was `case_discretization`, no longer exported: it returns the plan, not a discretization); `case_discretum(case)` is
   `discretize(C, plan)`.
 - **`Body` is `Discretum`** (the Latin pair *continuum* / *discretum*, Aristotle's continuous and discrete quantity; in
   continuum mechanics the *body* is the material continuum itself, so the old name said the opposite). It holds

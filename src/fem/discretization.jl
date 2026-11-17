@@ -116,9 +116,7 @@ What `discretize` does with the continuum `C`, checked, without meshing (`check_
 `Dict` by zone name or a vector in the zones' order, or one element size `h` [m], each zone's count `2A/h²` from its
 area `A`; no angle below `min_angle`) or a `GivenMesh` (`mesh`, its particles' `spacing` or none); `mixed`, the
 P2+/P1disc mixed formulation; in time one entry of `steps` per period of `C.time` (`TimeSteps` for a period with a
-duration, `LoadSteps` for an equilibrium, `LoadSteps()` there by default). Until 2026-11-17 this was a public type,
-`Discretization`, given to the discretum's constructor; the time steps and `mixed` are now the discretum's (`D.steps`, `D.mixed`), the meshing
-read once.
+duration, `LoadSteps` for an equilibrium, `LoadSteps()` there by default).
 
 # Throws
 - `ArgumentError`: both or neither of `elements` and `h`; meshing a domain not bounded, or without a zone; `h` not

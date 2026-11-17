@@ -13,7 +13,7 @@ h  = length(ARGS) ≥ 1 ? parse(Float64, ARGS[1]) : 0.04
 Δt = length(ARGS) ≥ 2 ? parse(Float64, ARGS[2]) : 200.0
 case = load_case(joinpath(@__DIR__, "..", "..", "..", "case", "th2", "th2_case1_case.toml"))   # the case file (audit: run from it)
 case.settings.options["mesh"]["h"] = h
-only(case_periods(case))["duration"] = 2.0e5; only(case_steps(case))["dt"] = Δt   # the run: 2e5 s in steps Δt
+only(case_periods(case))["duration"] = 2.0e5; get!(only(case_periods(case)), "steps", Dict{String,Any}())["dt"] = Δt   # the run: 2e5 s in steps Δt
 B   = case_discretum(case)                                         # its mesh, its thermal properties, its initial temperature:
 m   = B.mesh                                                  # 268.15 K in the inclusion, 278.15 K outside, the edge at the mean
 th  = thermal_points(case_continuum(case), B)                                   # heat content (`case_temperature`, a stated choice: with its

@@ -78,7 +78,7 @@ function case_element(case::Case)
 end
 
 """
-    case_discretization(case, C=case_continuum(case)) -> (; meshing, mixed, steps)
+    case_discretization_plan(case, C=case_continuum(case)) -> (; meshing, mixed, steps)
 
 How the case's continuum `C` is to be discretized, checked without meshing (`discretization_plan`; `discretize(C,
 plan)` carries it out, `case_discretum`). In space: its space's zones, its element
@@ -88,7 +88,7 @@ plan)` carries it out, `case_discretum`). In space: its space's zones, its eleme
 of `C` (each period's `steps`, `case_time_steps`). Meshing reads the space only: `case_mesh` and `zone_sizes` give it the case's space with no
 physics and no time, so that a case whose physics is not complete yet (in the window) meshes.
 """
-function case_discretization(case::Case, C::Continuum=case_continuum(case))
+function case_discretization_plan(case::Case, C::Continuum=case_continuum(case))
     el    = case_element(case)
     mixed = case_option(case, "solver.formulation") == "mixed" && has_pressure(el)
     steps = isempty(C.time.periods) ? nothing : [case_time_steps(case, p) for p ∈ case_periods(case)]
@@ -107,18 +107,18 @@ end
 # each zone's element size, area and number of elements (`zone_sizes`), the case's
 function zone_sizes(case::Case, p=PFEMDraw.partition(case; background=false))
     C = case_geometry(case)
-    return zone_sizes(C.space, case_discretization(case, C).meshing, p)
+    return zone_sizes(C.space, case_discretization_plan(case, C).meshing, p)
 end
 
 """
     case_mesh(case) -> (xv, tri, zone, spacing)
 
-The case's zones meshed (`triangulate_zones` of `case_discretization`): `xv` the vertices (the particles), `tri`
+The case's zones meshed (`triangulate_zones` of `case_discretization_plan`): `xv` the vertices (the particles), `tri`
 3 × elements, `zone` each element's zone, `spacing` each particle's.
 """
 function case_mesh(case::Case)
     C = case_geometry(case)
-    return triangulate_zones(C.space, case_discretization(case, C).meshing)
+    return triangulate_zones(C.space, case_discretization_plan(case, C).meshing)
 end
 
 """
@@ -224,14 +224,13 @@ end
 """
     case_discretum(case) -> Discretum
 
-The case's body, its continuum discretized, `discretize(C, case_discretization(case, C))`: its zones meshed with
-its element, each quadrature point's material from its zone, the elastic law, the nodes fixed by the sides they lie on
-and the particles pinned by its groups of nodes; with the thermal physics, each vertex's initial temperature from the
-zones' `T0` (`initial_state!`).
+The case's continuum discretized, `discretize(C, case_discretization_plan(case, C))`: its zones meshed with its element,
+each quadrature point's zone (so its material) recorded, each particle's groups; with the thermal physics, each
+vertex's initial temperature from the zones' `T0` (`initial_state!`).
 """
 function case_discretum(case::Case)
     C = case_continuum(case)
-    return discretize(C, case_discretization(case, C))
+    return discretize(C, case_discretization_plan(case, C))
 end
 
 # the case's freezing curve (`thermal.sfcc`)

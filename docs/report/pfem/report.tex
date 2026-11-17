@@ -2593,8 +2593,8 @@ duration = 5.0
 \item \code{case_continuum(case)}: the space (zones, groups), the physics (each section switched on, its options, the
   zones' values, the groups' kinds and values), the initial state (the zones' \code{T0}) and the periods
   (\code{case_periods}: no entry is one equilibrium);
-\item \code{case_discretization(case, C)}: the element, the elements per zone or one size $h$, the mixed formulation,
-  and each period's steps (\code{case_time_steps}), checked without meshing (\code{discretization_plan});
+\item \code{case_discretization_plan(case, C)}: the element, the elements per zone or one size $h$, the mixed formulation,
+  and each period's steps (\code{case_time_steps}): the plan \code{discretize} carries out, checked without meshing;
 \item \code{case_solver(case)}: the solver's options; \code{case_discretum(case)} the discretum, \code{run_case(case)} the problem
   solved, its frames recorded into \code{frames.jld2} beside the case (\code{record_frames}).
 \end{itemize}
@@ -2620,7 +2620,7 @@ and their fields, the sections and the combinations of physics that can be solve
 \node[mod, text width=34mm] (pg) at (10.2,0) {PFEMDraw's pages: menus, numbers, lists; \code{show_if}};
 \node[fil, text width=34mm] (st) at (10.2,-2.4) {\code{Settings} in the case file};
 \node[mod, text width=38mm] (rd) at (5.2,-2.4) {\code{case_option}, \code{zone_value}, \code{period_option}};
-\node[mod, text width=36mm] (sv) at (0,-2.4) {\code{case_continuum}, \code{case_discretization}, \code{check_case}};
+\node[mod, text width=42mm] (sv) at (-0.3,-2.4) {\code{case_continuum},\\ \code{case_discretization_plan},\\ \code{check_case}};
 \draw[flow] (gc) -- (cd); \draw[flow] (cd) -- (pg); \draw[flow] (pg) -- node[right,font=\scriptsize]{the user's values} (st);
 \draw[flow] (st) -- (rd); \draw[flow] (rd) -- (sv); \draw[flow] (cd) -- node[right,font=\scriptsize]{defaults, types} (rd);
 \end{tikzpicture}

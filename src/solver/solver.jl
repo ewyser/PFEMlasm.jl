@@ -88,7 +88,7 @@ function Solver(; options...)
     end
     a = get(options, :remesh_angle, nothing)
     a === nothing || 0 < a ≤ 90 ||
-        throw(ArgumentError("Solver: remesh_angle = $a° is not in (0°, 90°] (to remesh never, remesh = false)"))
+        throw(ArgumentError("Solver: remesh_angle = $(a)° is not in (0°, 90°] (to remesh never, remesh = false)"))
     return Solver((get(options, n, nothing) for n ∈ names)...)
 end
 

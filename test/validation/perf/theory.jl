@@ -4,12 +4,12 @@ const PF = PFEMlasm
 
 # only the case's first period (a static, elastic-start one), as run_case builds it, with its period and load steps
 function first_period(case)
-    B = case_discretum(case); p, st = case_periods(case)[1], case_steps(case)[1]
+    B = case_discretum(case); p = case_periods(case)[1]
     γ = Float64(case_option(case, "solver.gamma")) * maximum(c -> c.Gc, PFEMlasm.point_models(B))
     ctx = (; γ, after=nothing,
            remesh=PFEMlasm.case_remesh(case),
            overrides=PF.Solver())
-    return B, PF.case_solver(case, p, ctx), γ, PF.case_period(case, p), PF.case_steps(case, p, st)
+    return B, PF.case_solver(case, p, ctx), γ, PF.case_period(case, p), PF.case_time_steps(case, p)
 end
 
 function spectrum(B, g; plastic=false)

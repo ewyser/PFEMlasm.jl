@@ -159,7 +159,7 @@ function PFEMlasm.video_window(file::AbstractString; what=[:p, :ϵp], framerate:
     title  = Label(fig[1, 1], frame_title(frames[1]); fontsize=18, font=:bold, tellwidth=false)
     plots  = fig[2, 1] = GridLayout()
     ctrl   = fig[1:2, 2] = GridLayout(; valign=:top, tellheight=false)
-    colsize!(fig.layout, 2, Fixed(420))
+    colsize!(fig.layout, 2, Makie.Fixed(420))
     axs    = Dict{Symbol,Axis}()
     bars   = Dict{Symbol,Colorbar}()
     k      = Observable(1)

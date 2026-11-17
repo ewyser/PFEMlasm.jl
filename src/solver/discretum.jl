@@ -169,8 +169,7 @@ there, not copied.
 - `continuum ::Continuum`: what it is a discretization of, a reference: its space (zones, groups, sides) and its
   history (the initial state, the periods; `extend!` appends to it).
 - `steps ::Vector{Union{TimeSteps,LoadSteps}}`: its time discretization, one per period of the continuum's time, and
-  `mixed ::Bool` the mixed formulation of its mechanics' periods (`discretize`'s). Until 2026-11-17 these three were a
-  `Discretization` (`D.discretization`), whose meshing was read only once.
+  `mixed ::Bool` the mixed formulation of its mechanics' periods (`discretize`'s).
 - `progress ::Progress`: how far it has gone (`solved`, `t`), the load it stands under (`gravity`, `factor`), whether
   a period stopped part way (`interrupted`).
 
@@ -179,8 +178,8 @@ strain's.
 
 # Constructors
 - `discretize(C; element, elements | h, min_angle, mixed, steps)`, `discretize(C, mesh; spacing, mixed, steps)`: the
-  continuum `C` discretized (`evaluate.jl`), the only way to make one (until 2026-11-17 `Discretum(Discretization(C, …))`,
-  and before that also `Discretum(mesh, model, ρ₀; law, fixed, groups)`, which kept copies of the model, the law and the
+  continuum `C` discretized (`evaluate.jl`), the only way to make one (until 2026-11-17 `Body(Discretization(C, …))`,
+  and before that also `Body(mesh, model, ρ₀; law, fixed, groups)`, which kept copies of the model, the law and the
   conditions).
 """
 mutable struct Discretum{T2,M,ST}

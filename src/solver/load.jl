@@ -108,10 +108,11 @@ function load!(D::Discretum{T2}, r::PeriodRun; after=nothing) where {T2}
 end
 
 # a step's iteration cap (`load!`, `run!`): `itmax` when given, else `stall` times the most iterations an accepted
-# step took so far (`its`), at least `least`; 1e6 before the first is accepted (stated choices, in their docstrings)
+# step took so far (`its`), at least `least`; the kernel's `itmax` before the first is accepted (stated choices, in
+# their docstrings)
 function iteration_cap(itmax, its, stall; least::Int=0)
     itmax === nothing || return itmax
-    isempty(its) && return 1_000_000
+    isempty(its) && return get_solver_defaults().relax.itmax
     return max(least, ceil(Int, stall * maximum(its)))
 end
 

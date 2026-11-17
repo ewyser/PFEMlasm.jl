@@ -405,4 +405,17 @@
             fig
         end
     end
+    @testset "check_case: the sides' kinds and names" begin
+        # a side given a hydraulic kind crashed check_case (a MethodError, until 2026-11-17); a misspelt side was ignored
+        c = block_case(; h=2.0, element="T3", plastic=false)
+        c.settings.sides["left"] = "drained"
+        c.settings.sides["Top"]  = "fixed"
+        chk = check_case(c)
+        @test any(e -> occursin("side left", e) && occursin("hydraulic.drained", e), chk.errors)
+        @test any(w -> occursin("side \"Top\" not read", w), chk.warnings)
+        @test_throws ArgumentError case_continuum(c)
+        t = load_case(joinpath(@__DIR__, "..", "case", "terzaghi", "terzaghi_case.toml"))   # remeshing a consolidation:
+        t.settings.options["mesh"]["remesh"] = "on"                                          # ignored, now said
+        @test any(w -> occursin("consolidation does not remesh", w), check_case(t).warnings)
+    end
 end

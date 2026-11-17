@@ -50,6 +50,11 @@ end
 function element_size(geo)
     return sqrt(sum(geo.dΩ) / size(geo.dΩ, 2))
 end
+# the mesher's element size, `h` with an element's area `h²/2` (`zone_sizes`): `√2 element_size`, written as `run!`'s
+# step limit has always computed it (`β h`)
+function mesher_size(geo)
+    return sqrt(2 * sum(geo.dΩ) / size(geo.dΩ, 2))
+end
 
 """
     scalar_scale(r, floor) -> T2
@@ -174,7 +179,7 @@ mutable struct Relaxing{V,D,T2,R}
     b       ::T2
     refresh ::R
 end
-function Relaxing(x, r, dg, λ::T2, nf::T2; c_cfl::T2=T2(0.98), refresh=nothing) where {T2}
+function Relaxing(x, r, dg, λ::T2, nf::T2; c_cfl::T2, refresh=nothing) where {T2}
     Δτ = c_cfl * T2(2) / sqrt(λ)
     return Relaxing(x, r, similar(r), zero(x), dg, nf, Δτ, Δτ^2, one(T2), refresh)
 end
@@ -235,7 +240,7 @@ function update!(w::Relaxing)
 end
 
 """
-    dyrel!(fields, res!; tol, itmax, c_cfl=0.98, c_damp=0.9, ncheck=10, stop=nothing, nfloor=20000, floor=10,
+    dyrel!(fields, res!; tol, itmax, c_cfl, c_damp, ncheck, stop=nothing, nfloor=20000, floor=10,
            panic_growth=1e6, name="dyrel!") -> iterations
 
 The pseudo-transient iteration of Duretz et al. (2026, GMD 19:5343, Eqs 16-22) on one field or several together
@@ -258,7 +263,7 @@ Also accepted at a round-off floor (a stated choice): when the largest relative 
 cells) sat at `‖ru‖/nu` ≈ 1.75e-9 for 140k iterations in its first step, where the gravity just ramped on is a small
 external force against internal forces made of large cancelling terms (effective stress, pore pressure, γ).
 """
-function dyrel!(fields::Tuple, res!; tol::Real, itmax::Int, c_cfl::Real=0.98, c_damp::Real=0.9, ncheck::Int=10,
+function dyrel!(fields::Tuple, res!; tol::Real, itmax::Int, c_cfl::Real, c_damp::Real, ncheck::Int,
                 stop=nothing, nfloor::Int=20000, floor::Real=10, panic_growth::Real=1.0e6, name::String="dyrel!")
     T2 = typeof(first(fields).nf)
     tol, c_cfl, c_damp, floor, growth = T2(tol), T2(c_cfl), T2(c_damp), T2(floor), T2(panic_growth)

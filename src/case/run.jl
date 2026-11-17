@@ -67,8 +67,8 @@ The fields the case's physics solves, in `get_unknown_fields()`'s order: `:u` (m
 (`physics_name`): mechanical off, the discretum is rigid.
 """
 function case_unknowns(case::Case)
-    on(key) = case_option(case, key) == "on"
-    return Tuple(n for (n, key) ∈ ((:u, "mechanical.status"), (:T, "thermal.status"), (:pw, "hydraulic.status")) if on(key))
+    f = get_unknown_fields()                                 # each field's section, its word (`mechanical.status`, …)
+    return Tuple(n for n ∈ keys(f) if case_option(case, "$(getfield(f, n).word).status") == "on")
 end
 """
     physics_combinations() -> Vector{Vector{String}}
@@ -77,8 +77,8 @@ The physics a problem may have together: those a period can be solved for (`get_
 keys (`"mechanical"`, `"thermal"`, `"hydraulic"`); the drawing window refuses switching to another set.
 """
 function physics_combinations()
-    names = Dict(:u => "mechanical", :T => "thermal", :pw => "hydraulic")
-    return sort(unique([sort([names[n] for n ∈ U]) for (U, _) ∈ get_solvable_periods()]))
+    f = get_unknown_fields()
+    return sort(unique([sort([getfield(f, n).word for n ∈ U]) for (U, _) ∈ get_solvable_periods()]))
 end
 """
     case_periods(case) -> Vector{Dict{String,Any}}

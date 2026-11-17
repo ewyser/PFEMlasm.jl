@@ -303,16 +303,17 @@
 
     @testset "panic!: a relaxation stops on a residual that is not finite" begin
         dg  = [SVector(1.0, 1.0)]
-        one(res!) = (PFEMlasm.Relaxing([SVector(0.0, 0.0)], similar(dg), dg, 1.0, 1.0),)
+        kern = (; c_cfl=0.98, c_damp=0.9, ncheck=10)
+        one(res!) = (PFEMlasm.Relaxing([SVector(0.0, 0.0)], similar(dg), dg, 1.0, 1.0; c_cfl=0.98),)
         nan = F -> (F[1].r[1] = SVector(NaN, 0.0))
-        @test_throws PanicError PFEMlasm.dyrel!(one(nan), nan; tol=1e-9, itmax=10)
-        @test PFEMlasm.dyrel!(one(nan), nan; tol=1e-9, itmax=10, stop=F -> true) == 0   # a caller's stop recovers instead
-        two(res!) = (PFEMlasm.Relaxing([SVector(0.0, 0.0)], similar(dg), dg, 1.0, 1.0),     # two fields together
-                     PFEMlasm.Relaxing([0.0], [0.0], [1.0], 1.0, 1.0))
+        @test_throws PanicError PFEMlasm.dyrel!(one(nan), nan; tol=1e-9, itmax=10, kern...)
+        @test PFEMlasm.dyrel!(one(nan), nan; tol=1e-9, itmax=10, kern..., stop=F -> true) == 0   # a caller's stop recovers instead
+        two(res!) = (PFEMlasm.Relaxing([SVector(0.0, 0.0)], similar(dg), dg, 1.0, 1.0; c_cfl=0.98),     # two fields together
+                     PFEMlasm.Relaxing([0.0], [0.0], [1.0], 1.0, 1.0; c_cfl=0.98))
         nan2 = F -> (F[1].r[1] = SVector(NaN, 0.0); F[2].r[1] = 0.0)
-        @test_throws PanicError PFEMlasm.dyrel!(two(nan2), nan2; tol=1e-9, itmax=10)
+        @test_throws PanicError PFEMlasm.dyrel!(two(nan2), nan2; tol=1e-9, itmax=10, kern...)
         grow = F -> (F[1].r[1] = SVector(1.0 + 1e7 * abs(F[1].x[1][1]), 0.0); F[2].r[1] = 0.0)   # runs away
-        @test_throws PanicError PFEMlasm.dyrel!(two(grow), grow; tol=1e-9, itmax=100)
+        @test_throws PanicError PFEMlasm.dyrel!(two(grow), grow; tol=1e-9, itmax=100, kern...)
     end
 
     @testset "the unknowns: only the body's fields, each with its physics" begin
@@ -321,10 +322,8 @@
         @test_throws ArgumentError Unknowns(:u, :u)                   # twice
         @test_throws ArgumentError Unknowns()                         # none
         B  = discretum(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...), vm, 1000.0; rollers(1.0)...)
-        th = continuum(Physics(; skeleton=Skeleton(; ρs=1000.0, cs=2000.0, κs=2.0), unknowns=(:T,)))
-        fl = continuum(Physics(; skeleton=Skeleton(; n=0.3, k=1e-6), unknowns=(:pw,)))
-        @test_throws ArgumentError P.relax!(B, SVector(0.0, -10.0); thermal=th)                  # no duration
-        @test_throws ArgumentError P.relax!(B, SVector(0.0, -10.0); thermal=th, Δt=1.0, fluid=fl)  # THM: not solved
+        @test_throws ArgumentError P.relax!(B, SVector(0.0, -10.0); thermal=true)                # no duration
+        @test_throws ArgumentError P.relax!(B, SVector(0.0, -10.0); thermal=true, Δt=1.0, fluid=true)   # THM: not solved
         Bt = discretum(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...), vm, 1000.0; rollers(1.0)...,
                   skeleton=(; n=0.3, k=1e-6, cs=2000.0, κs=2.0), unknowns=(:u, :T, :pw))
         extend!(Bt, [Period(; duration=1.0)]; steps=[TimeSteps(1.0)])                           # all three evolve
@@ -504,5 +503,37 @@
                 @test minimum(i -> D.mechanical.u[i][1], right) ≈ 0.01 && maximum(i -> D.mechanical.u[i][1], right) > 0.01
             end
         end
+    end
+    @testset "a mixed step not converged in its outer iterations is refused" begin
+        # it was accepted with a warning at max|r_c| = 8e-4 against tol_c = 1e-9 (until 2026-11-17)
+        Km, Gm = get_elastic_moduli(1.0e6, 0.3)
+        xv, tri = rectangle_triangles((4.0, 2.0), (8, 4))
+        B  = discretum(TriMesh(xv, tri), VonMises{Float64,2}(Gm, Km, 0.0, 1e12, 1e12), 2000.0;
+                       domain((4.0, Inf); left=Roller(), bottom=Roller())..., mixed=true)
+        u0 = copy(B.mechanical.u)
+        it, status, outer = P.relax!(B, SVector(0.0, -10.0); mixed=true, solver=Solver(; outer_max=2))
+        @test status === :outer && outer == 2 && B.mechanical.u == u0              # refused: nothing moved
+        @test P.relax!(B, SVector(0.0, -10.0); mixed=true)[2] === :converged
+    end
+    @testset "material values in their physical ranges" begin
+        # none was checked: ν = 0.6 or n₀ = 1.5 ran, then stopped on a "limit load" (until 2026-11-17)
+        Km, Gm = get_elastic_moduli(1.0e6, 0.6)
+        @test_throws ArgumentError Skeleton(; model=VonMises{Float64,2}(Gm, Km, 0.0, 1e4, 1e4), ρs=2000.0)   # K < 0
+        @test_throws ArgumentError Skeleton(; model=DruckerPrager{Float64,2}(5e6, 1e7, 0.0, 1e4, 1e4, 2.0), ρs=2000.0)
+        @test_throws ArgumentError Skeleton(; ρs=2000.0, n=1.5)
+        @test_throws ArgumentError Skeleton(; ρs=Dict("a" => 2000.0, "b" => 0.0))
+        @test_throws ArgumentError Water(; Kw=0.0)
+        @test_throws ArgumentError VanGenuchtenSFCC(; λ=1.0)
+        @test_throws ArgumentError ExponentialSFCC(; Sres=1.5)
+        @test_throws ArgumentError Initial(; T=-5.0)
+        @test Skeleton(; ρs=2000.0, cs=1000.0, κs=0.0) isa Skeleton                           # adiabatic: allowed
+        space = Space(; L=[1.0, 1.0], zones=[Zone("s", Block([0.0, 0.0], [1.0, 1.0]))])      # a dry body's pores empty:
+        sk = Skeleton(; model=VonMises{Float64,2}(5e6, 1e7, 0.0, 1e4, 1e4), ρs=2000.0, n=0.2, cs=800.0, κs=2.0)
+        dry = discretize(Continuum(space, Time(), Physics(; skeleton=sk, unknowns=(:u,))); h=0.5)
+        wet = discretize(Continuum(space, Time(; initial=Initial(; T=280.0)), Physics(; skeleton=sk, unknowns=(:u, :T))); h=0.5)
+        @test all(≈(1600.0), dry.state.ρ₀) && all(≈(1800.0), wet.state.ρ₀)   # (1 − n)ρs; with water, + nρw (1800 until
+        c = block_case(; h=2.0, element="T3", plastic=false)                                  # 2026-11-17 for both)
+        c.settings.zones[c.layout.zones[1].name]["nu"] = 0.6
+        @test any(e -> occursin("ν < 0.5", e), check_case(c).errors)
     end
 end

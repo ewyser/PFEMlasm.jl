@@ -38,9 +38,6 @@ function check_case(case::Case)
     isempty(errors) || return (; errors, warnings, info)
     case_option(case, "mesh.remesh_angle") ≤ 90 || push!(errors, "mesh.remesh_angle = $(case_option(case, "mesh.remesh_angle"))° is above 90°")
     el = case_element(case)
-    if case_option(case, "solver.formulation") == "mixed" && !has_pressure(el)
-        push!(errors, "the mixed formulation needs a P2+ element (T7 or T7straight), not $(element_label(el))")
-    end
     physics = case_unknowns(case)
     :pw ∈ physics && :u ∈ physics && !has_pressure(el) &&
         push!(errors, "a saturated case needs a P2+ element (T7 or T7straight: displacement, total and pore pressure), not $(element_label(el))")
@@ -101,11 +98,24 @@ function check_case(case::Case)
             push!(errors, "group \"$(g.name)\": a roller on one node has no direction to slide along (use fixed, or pick several nodes)")
         end
     end
+    for (sd, kind) ∈ case.settings.sides                     # the sides' kinds (`case_sides`), and their names
+        if sd ∉ get_side_names()
+            push!(warnings, "side \"$sd\" not read: the domain's sides are $(join(get_side_names(), ", "))")
+        elseif kind ∉ get_side_kinds()
+            push!(errors, side_kind_error(sd, kind))
+        end
+    end
     if isempty(errors) && !isempty(physics) && !isempty(case.layout.zones) && length(case.layout.L) == 2   # the history as built
         try case_discretization_plan(case) catch err
             err isa ArgumentError || rethrow()
             push!(errors, err.msg)
         end
+    end
+    if case_option(case, "mesh.remesh") == "on" && any(p -> period_option(case, p, "analysis") != "static", periods) &&
+       :u ∈ physics && :pw ∈ physics                         # `case_solver`: a consolidation does not remesh (a rigid
+                                                             # body has nothing to remesh)
+        push!(warnings, "mesh.remesh: a consolidation does not remesh (not yet): its periods in time run on the " *
+                        "mesh as it deforms")
     end
     hot = case_option(case, "thermal.status") == "on"
     if !hot && any(g -> group_kind(case, g) ∈ condition_kinds(ThermalCondition), case.layout.groups)
@@ -126,7 +136,8 @@ function check_case(case::Case)
             push!(info, "$(z.name): $(round(Int, zs.N[k])) elements, h ≈ $(round(zs.h[k]; sigdigits=3)) m")
         end
     catch err
-        push!(errors, sprint(showerror, err))
+        msg = err isa ArgumentError ? err.msg : sprint(showerror, err)
+        msg ∈ errors || push!(errors, msg)                   # the plan's, listed once
     end
     return (; errors, warnings, info)
 end

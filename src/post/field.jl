@@ -77,12 +77,12 @@ function recover(D::Union{Discretum{T2},Frame{T2}}, v::AbstractMatrix; smooth::B
         return repeat(permutedims(m), 6)
     end
     if NQ ≥ 6
-        A = [p2_shape(ip.ξ[q], ip.η[q])[a] for q ∈ 1:NQ, a ∈ 1:6]
+        ref = ReferenceElement(shape_element(T6Element(), Float64))   # FEMTools' P2 functions (the mesh's node order)
+        A = [eval_shape_function(ref, (ip.ξ[q], ip.η[q]))[a] for q ∈ 1:NQ, a ∈ 1:6]
         P = pinv(A)                                          # 6 × NQ: the least-squares fit's node values
     else                                                     # linear: the corners, then the edges' midpoints
         A = [(1 - ip.ξ[q] - ip.η[q], ip.ξ[q], ip.η[q])[a] for q ∈ 1:NQ, a ∈ 1:3]
-        M = [1 0 0; 0 1 0; 0 0 1; 0.5 0.5 0; 0 0.5 0.5; 0.5 0 0.5]
-        P = M * pinv(A)
+        P = p1_weights(Val(6), Float64)' * pinv(A)          # the corners' values, and their means at the edges
     end
     w6 = P * v                                               # 6 × elements
     smooth || return w6
@@ -129,13 +129,6 @@ function display_nodes(mesh::TriMesh)
         end
     end
     return id
-end
-
-# the quadratic triangle's shape functions at (ξ, η): corners 1–3 at (0,0), (1,0), (0,1), edge nodes 4 (1–2), 5 (2–3),
-# 6 (3–1), as FEMTools' QuadraticElement{2,6} (`shape_functions.jl`)
-@inline function p2_shape(ξ, η)
-    L = 1 - ξ - η
-    return SVector(L * (2L - 1), ξ * (2ξ - 1), η * (2η - 1), 4L * ξ, 4ξ * η, 4η * L)
 end
 
 """

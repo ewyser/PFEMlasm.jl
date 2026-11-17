@@ -120,9 +120,17 @@ not yet: the thermo-hydro-mechanical coupling, load steps with pore water, an eq
 displacement (no time passes, nothing diffuses), the temperature or the pore pressure with inertia but no displacement.
 """
 function get_solvable_periods()
+    return [(U, a) for (U, a, _) ∈ get_period_kinds()]
+end
+
+# the one table of what can be solved: per period, the fields that evolve, its analysis and its kind of step (`:load`,
+# `load!`; in time `run!`'s, `time_kind`): what `get_solvable_periods` and `time_kind` read (until 2026-11-17 two
+# tables, which agreed only by care)
+function get_period_kinds()
     M, MT, T, MH, H, TH = (:u,), (:u, :T), (:T,), (:u, :pw), (:pw,), (:T, :pw)
-    return [(M, "static"), (M, "quasi-static"), (M, "dynamic"), (MT, "quasi-static"), (MT, "dynamic"),
-            (T, "quasi-static"), (MH, "quasi-static"), (MH, "dynamic"), (H, "quasi-static"), (TH, "quasi-static")]
+    return [(M, "static", :load), (M, "quasi-static", :run), (M, "dynamic", :run), (MT, "quasi-static", :run),
+            (MT, "dynamic", :run), (T, "quasi-static", :heat), (MH, "quasi-static", :consolidate),
+            (MH, "dynamic", :consolidate), (H, "quasi-static", :darcy), (TH, "quasi-static", :thermo_flow)]
 end
 
 """

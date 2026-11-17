@@ -79,30 +79,28 @@
     end
 
     @testset "thermo-mechanics, monolithic (thermal step 2, dump/thermal/tm_check.jl)" begin
-        withT = (; unknowns=(:u, :T), skeleton=(; cs=2.0e6, κs=2.0))   # a body with a temperature among its fields
+        withT = (; unknowns=(:u, :T), skeleton=(; cs=2000.0, κs=2.0, β=1.0e-4))   # a body with a temperature: C = ρs cs = 2e6
         β, b = 1.0e-4, 1.0e-4 * 50                                   # free heating, rollers on the left and the base
         mesh() = TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...; element=T6Element())   # one per body: relax! moves it
         m  = mesh()
-        B  = discretum(m, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; withT..., domain(; left=Roller(), bottom=Roller())...)
-        all_ = target("all", everywhere(), HeldTemperature(; T=50.0); boundary=false)
-        th = continuum(Physics(; skeleton=Skeleton(; ρs=1.0, cs=2.0e6, κs=2.0, β), unknowns=(:T,), conditions=Conditions(; groups=[all_.condition]));
+        all_ = target("all", everywhere(), HeldTemperature(; T=50.0); boundary=false)   # held everywhere at 50 K
+        B  = discretum(m, VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; withT..., domain(; left=Roller(), bottom=Roller())...,
                        groups=[all_])
-        _, ok, _ = P.relax!(B, SVector(0.0, 0.0); thermal=th, Δt=1.0)
+        _, ok, _ = P.relax!(B, SVector(0.0, 0.0); thermal=true, Δt=1.0)
         ν  = (3K - 2G) / (2(3K + G))
         @test ok === :converged && isapprox(maximum(n -> n[1], B.mechanical.u), exp((1 + ν) * b) - 1; rtol=1e-7) && all(==(50.0), B.thermal.T)
         @test isapprox(sum(t -> get_tensor(t)[3, 3], B.state.τ) / length(B.state.τ), -2G * (1 + ν) * b; rtol=1e-7)
         B2 = discretum(mesh(), VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; withT...,    # all sides rollers: p = 3KβΔT, at rest
-                  domain((1, 1); left=Roller(), right=Roller(), bottom=Roller(), top=Roller())...)
-        _, ok, _ = P.relax!(B2, SVector(0.0, 0.0); thermal=th, Δt=1.0)
+                  domain((1, 1); left=Roller(), right=Roller(), bottom=Roller(), top=Roller())..., groups=[all_])
+        _, ok, _ = P.relax!(B2, SVector(0.0, 0.0); thermal=true, Δt=1.0)
         @test ok === :converged && all(t -> isapprox(t.p, 3K * b; rtol=1e-10), B2.state.τ)
         m4 = mesh()
-        B4 = discretum(m4, vm, 1000.0; withT..., domain((Inf, 1); left=Roller(), bottom=Roller())...,                # adiabatic shear heating,
-                  groups=[target("top", at_z(1.0), Roller())])                                        # pressed by its top's particles
-        th4 = continuum(Physics(; skeleton=Skeleton(; ρs=1.0, cs=2.0e6, κs=0.0, χ=1.0), unknowns=(:T,)))
+        B4 = discretum(m4, vm, 1000.0; unknowns=(:u, :T), skeleton=(; cs=2000.0, κs=0.0, χ=1.0),   # adiabatic shear heating,
+                  domain((Inf, 1); left=Roller(), bottom=Roller())..., groups=[target("top", at_z(1.0), Roller())])   # pressed by its top
         heating = Tuple{Float64,Float64}[]                            # (measured, expected) ΔT of each step
         for k ∈ 1:15
             Hn, Tn, Jn = 1 - (k - 1) * 0.002, copy(B4.thermal.T), sum(B4.state.J) / length(B4.state.J)
-            _, ok, _ = P.relax!(B4, SVector(0.0, 0.0); thermal=th4, Δt=1.0, plastic=true,
+            _, ok, _ = P.relax!(B4, SVector(0.0, 0.0); thermal=true, Δt=1.0, plastic=true,
                               guess=[SVector(0.0, x[2] > Hn - 1e-9 ? -0.002 : 0.0) for x ∈ B4.mesh.x])
             @test ok === :converged
             τz = sum(t -> get_tensor(t)[2, 2], B4.state.τ) / length(B4.state.τ)

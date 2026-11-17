@@ -99,4 +99,22 @@
             @test maximum(norm, B.mechanical.u .- u0) < 1e-6
         end
     end
+    @testset "a node held from a later dynamic period on starts where it is" begin
+        # the predictor vₙΔt was not masked by the step's fixity: a moving top fixed by period 2 moved by vₙΔt in its
+        # first step (−4.97e-3 m, until 2026-11-17)
+        Km, Gm = get_elastic_moduli(1.0e6, 0.3)
+        xv, tri = rectangle_triangles((1.0, 2.0), (2, 4))
+        top = target("top", at_z(2.0), Fixed())
+        B   = discretum(TriMesh(xv, tri), VonMises{Float64,2}(Gm, Km, 0.0, 1e12, 1e12), 2000.0; rollers(1.0)...,
+                        groups=[top], active=[])
+        solve_period!(B, (:u,), "dynamic"; duration=0.05, Δt=0.01, adaptive=false)
+        P0  = B.physics
+        P1  = Physics(; skeleton=P0.skeleton, unknowns=(:u,),
+                      conditions=Conditions(; G=P0.conditions.G, sides=P0.conditions.sides, groups=[top.condition]))
+        itop = [i for i ∈ eachindex(B.mesh.x) if abs((B.mesh.x[i] - B.mechanical.u[i])[2] - 2.0) < 1e-9]
+        u1  = B.mechanical.u[itop]
+        @test maximum(i -> abs(B.mechanical.v[i][2]), itop) > 0.1                 # moving when it is fixed
+        solve_period!(B, (:u,), "dynamic"; duration=0.05, Δt=0.01, adaptive=false, physics=P1)
+        @test B.mechanical.u[itop] == u1
+    end
 end

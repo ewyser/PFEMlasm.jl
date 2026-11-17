@@ -90,7 +90,7 @@ physics and no time, so that a case whose physics is not complete yet (in the wi
 """
 function case_discretization_plan(case::Case, C::Continuum=case_continuum(case))
     el    = case_element(case)
-    mixed = case_option(case, "solver.formulation") == "mixed" && has_pressure(el)
+    mixed = case_option(case, "solver.formulation") == "mixed"   # checked by the plan (`check_mixed`)
     steps = isempty(C.time.periods) ? nothing : [case_time_steps(case, p) for p ∈ case_periods(case)]
     if case_option(case, "mesh.sizing") == "h"
         return discretization_plan(C; element=el, h=Float64(case_option(case, "mesh.h")), mixed, steps)
@@ -145,16 +145,25 @@ held separately, so a roller slides along x or z only; a group along a slope tak
   there are more than 64 groups.
 """
 function case_groups(case::Case, xv, tri)
-    length(case.layout.groups) ≤ 64 || throw(ArgumentError("at most 64 groups of nodes, got $(length(case.layout.groups))"))
+    length(case.layout.groups) ≤ max_groups() ||
+        throw(ArgumentError("at most $(max_groups()) groups of nodes, got $(length(case.layout.groups))"))
     C = case_continuum(case)
     return vertex_groups(mechanical_groups(C.physics.conditions), C.space, xv, tri)
 end
 
 # each side's mechanical condition by name (the `Conditions`' sides): the case's kind, else the catalog's default, as a
-# `SideCondition` (`condition`)
+# `SideCondition` (`condition`); a kind that is not a side's refused (until 2026-11-17 a `MethodError`: `drained`)
 function case_sides(case::Case)
-    return Dict{String,SideCondition}(sd => condition(get(case.settings.sides, sd, case_catalog().side))
-                                      for sd ∈ get_side_names())
+    function side(sd)
+        kind = get(case.settings.sides, sd, case_catalog().side)
+        kind ∈ get_side_kinds() || throw(ArgumentError(side_kind_error(sd, kind)))
+        return sd => condition(kind)
+    end
+    return Dict{String,SideCondition}(side(sd) for sd ∈ get_side_names())
+end
+function side_kind_error(sd, kind)
+    return "side $sd: \"$kind\" is not a side's kind ($(join(get_side_kinds(), ", ")))" *
+           (kind == "drained" ? "; a drained side is set under hydraulic.drained" : "")
 end
 
 

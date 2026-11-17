@@ -4,7 +4,7 @@ mkpath(joinpath(@__DIR__, "out"))
 using PFEMlasm
 const P = PFEMlasm
 case = load_case(joinpath(@__DIR__, "..", "..", "case", "duretz", "duretz_case.toml"))
-case.settings.options["plot"]["status"] = "off"
+get!(case.settings.options, "plot", Dict{String,Any}())["status"] = "off"   # the file sets no plot options
 t = @elapsed B, its = run_case(case; verbose=false)
 geo = P.FiniteElements(B.mesh)
 V = sum(geo.dΩ)

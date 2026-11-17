@@ -1309,6 +1309,48 @@ equations are solved, after Chen, Zhao & Yu's §4, and the computational environ
   with the physics that has the field; `extend!(D, periods; steps, initial)` gives the new fields theirs (refused for a
   field the discretum has). A first period's field without `Initial` still starts at 0 (tests use differences).
 
+**Phase 2, the S2 bugs and rules** (branch `fix-audit2-s2`), each bug with a test:
+- **A node held from a later dynamic period on** starts where it is: the predictor `vₙΔt` masked by the step's fixity
+  (it moved by `vₙΔt`, −5 mm in its first step).
+- **A mixed step not converged in `outer_max`** is refused, status `:outer` (it was accepted with a warning).
+- **One iteration budget per step**: the thermo-flow step's passes, `step!`'s retry from 0 and the thermo-mechanical
+  heat predictor draw on the step's `itmax` (up to `2·outer_max·itmax` before).
+- **The kernel's options reach every field, their defaults in one place**: the heat, Darcy and thermo-flow steps keep
+  the resolved options (`HeatStep.o`, …) and pass `c_cfl`, `c_damp`, `ncheck`; `dyrel!`, `Relaxing`, `operator_field`,
+  the three `solve!` methods take them as required keywords (`get_solver_defaults` the only defaults; `iteration_cap`
+  reads its `itmax`). Every kind's default equals the old literals: results unchanged.
+- **`check_case` and the sides**: a side given a non-side kind (`drained`) is an error with its message (a `MethodError`
+  crashed the check before), a side name the domain lacks a warning; `case_sides` throws an `ArgumentError`.
+- **Material values in their physical ranges**, checked by the constructors (so listed by `check_case`): the model's
+  `G`, `K` positive and finite (E > 0, −1 < ν < ½), `c₀`, `cᵣ` ≥ 0, φ, ψ in [0°, 90°); `ρs`, `cs`, `k` > 0, `κs` ≥ 0
+  (0: adiabatic), `n` in [0, 1), `χ` in [0, 1]; `Water`, `Ice` positive; the freezing and retention curves' parameters;
+  `Initial` T > 0 K.
+- **A dry body's pores are empty**: the density is `(1 − n₀)ρs`, the water counted only when the problem has water in
+  its pores (the temperature or the pore pressure; `mixture_density(…; wet)`, one formula with `wet_density!`). No case
+  file is a dry body with `n₀ > 0`.
+- **`relax!(…; thermal, fluid)` evaluates the discretum's own physics** (`true`, or the points): a `Continuum` given
+  there (another material: the tests' ρs = 1, cs = 2e6 on a body of ρs = 1000) is refused; the tests and `tm_check`
+  give their discretum its material and held temperature (cs = 2000: the same capacity, results unchanged).
+- **`check_case` says a consolidation does not remesh** when `mesh.remesh` is on (it was silently ignored).
+- **Tractions** recomputed at every step in a consolidation as in the mechanics (`ConsolidationStep.F` gone): the
+  Terzaghi digest moved by ≤ 2e-10 relative (u, pw; below DR's 1e-9), the reference saved again; the others identical.
+- **Held water pressures follow the period's load factor, heads the gravity in force** (`hydraulic_points(D, p, t)`:
+  `held` = `load_factor`, `gravity` = `ramp_factor`, the surface `water_factor`); a ramp makes the water's held values
+  vary (`water_varies`). Unchanged without a ramp (both factors exactly 1).
+- **Duplicates removed**: "mixed needs P2+" only in `check_mixed` (the case reader no longer masks `mixed`; `check_case`
+  lists the plan's error once); the fixity rule in `held_by` (`node_fixed`, `vertex_held`, `boundary_preview`); the
+  boundary edges in `boundary_slots` (`fem/mesh.jl`; `boundary_edges` and `traction_forces!` read it); what can be
+  solved in one table, `get_period_kinds()` (`get_solvable_periods`, `time_kind`); the by-zone checks one
+  `zone_values(…, V)` and `by_zone(…, V)` for numbers and models; the fields' words from `get_unknown_fields()`
+  (`case_unknowns`, `physics_combinations`, the catalog's sections); the catalog's defaults read from `Water()`,
+  `Ice()`, the curves and `get_solver_defaults()`, the drained sides' names from `get_side_names()`; `mesher_size`
+  beside `element_size`; `max_groups()`; `group_index`; the element gather `element_values`; the plots' P2 functions
+  FEMTools' (`p2_shape` gone) and `p1_weights`.
+- **Scripts**: `duretz.jl`, `duretz_setup.jl`, `duretz_plot.jl` removed (stale; the case file is the maintained run),
+  `duretz_case.jl` sets its plot option, `liakopoulos.jl` and `cases/plot.jl` qualify `Fixed`.
+- **Moved to Phase 3** (a design choice, the user's): one meaning for `Conditions.sides` (a mechanical side a wall at
+  the current positions, a drained side a face at the initial ones).
+
 ## Tests (`test/`)
 
 - `test/runtests.jl` drives `test/testset/<area>.jl`, one file per area (`mesh`, `mechanics`, `dynamics`, `hydro`,

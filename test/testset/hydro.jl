@@ -293,4 +293,16 @@
             fig
         end
     end
+    @testset "held pore pressures follow the period's ramp, as every load" begin
+        # they were held in full from the start of a ramped period (until 2026-11-17)
+        xv, tri = rectangle_triangles((1.0, 1.0), (2, 2))
+        top = target("top", at_z(1.0), HeldPressure(; p=1.0e4))
+        B   = discretum(TriMesh(xv, tri; element=T6Element()), vm, 2000.0; G=0.0, unknowns=(:pw,),
+                        skeleton=(; n=0.3, k=1e-6), groups=[top])
+        itop = [i for i ∈ 1:B.mesh.nv if B.mesh.x[i][2] > 1 - 1e-9]
+        seen = Dict{Float64,Float64}()
+        after(D, s) = (seen[round(s.t; digits=6)] = D.hydraulic.pw[itop[1]])
+        solve_period!(B, (:pw,), "quasi-static"; duration=3.0, Δt=1.0, ramp=2.0, after, adaptive=false)
+        @test seen[1.0] ≈ 5.0e3 && seen[2.0] ≈ 1.0e4 && seen[3.0] ≈ 1.0e4
+    end
 end

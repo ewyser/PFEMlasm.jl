@@ -101,14 +101,17 @@ function step!(D::Discretum{T2}, g::SVector{2,T2}, Δt::Real; θ₁::Real=0.5, �
     predict = options.predict
     fₙ  = θ₁ < 1 ? internal_force(D; geo) : SVector{2,T2}[]
     dyn = Dynamic{T2}(T2(Δt), T2(θ₁), T2(θ₂), copy(D.mechanical.v), fₙ)
-    guess = predict ? dyn.v .* T2(Δt) : nothing
+    fixed = node_fixed(D)                                    # this step's: a node held from now on starts where it
+    guess = predict ? [dyn.v[n] * T2(Δt) .* .!fixed[n] for n ∈ eachindex(dyn.v)] : nothing   # is (its vₙ was
+                                                             # masked by the last step's; until 2026-11-17 it moved vₙΔt)
     if guess !== nothing && strain_increment(geo, D.mesh.e2n, guess) === nothing
         guess = nothing                                      # the predictor inverts an element
     end
     it, status, outer = relax!(D, g; dynamic=dyn, admissible, guess, options, geo, kwargs...)
-    if status ∉ (:converged, :inadmissible) && guess !== nothing   # failed from the predictor: once more from 0
-        it₀, status, outer = relax!(D, g; dynamic=dyn, admissible, options, geo, kwargs...)
-        it += it₀
+    if status ∉ (:converged, :inadmissible) && guess !== nothing && it < options.itmax   # failed from the predictor:
+        it₀, status, outer = relax!(D, g; dynamic=dyn, admissible, options=merge(options, (; itmax=options.itmax - it)),
+                                    geo, kwargs...)          # once more from 0, with what is left of the step's `itmax`
+        it += it₀                                            # (until 2026-11-17 the whole of it again)
     end
     return it, status, outer
 end
@@ -122,7 +125,7 @@ quadrature points, or `nothing` if `Δu` inverts one (`det(I + ∇Δu) ≤ 0`).
 function strain_increment(geo::FiniteElements{T2,NN,NQ,L}, e2n::Matrix{Int}, Δu) where {T2,NN,NQ,L}
     big = zero(T2)
     for e ∈ axes(e2n, 2)
-        U = SMatrix{NN,2,T2,L}(ntuple(k -> Δu[e2n[(k - 1) % NN + 1, e]][(k - 1) ÷ NN + 1], Val(L)))
+        U = element_values(Δu, e2n, e, Val(NN))
         for q ∈ 1:NQ
             H = U' * geo.∇N[q, e]
             det(SMatrix{2,2,T2}(I) + H) > 0 || return nothing
@@ -215,7 +218,7 @@ function run!(D::Discretum{T2}, r::PeriodRun; t0::Real=0, after=nothing) where {
     pos  = [D.mesh.x[i] for i ∈ mon]                         # the monitored vertices' positions, to find them again
     out  = (; t=T2[t0], Δt=T2[], iterations=Int[], kinetic=T2[kinetic()], vmax=T2[fastest()], u=[[D.mechanical.u[i]] for i ∈ mon])
     t, dt = zero(T2), T2(Δt)
-    hsize() = sqrt(2 * sum(FiniteElements(D.mesh).dΩ) / size(D.mesh.e2n, 2))   # the mesher's h, √2 `element_size`
+    hsize() = mesher_size(FiniteElements(D.mesh))            # the mesher's h, √2 `element_size`
     λv   = power_start(SVector{2,T2}, length(D.mesh.x))     # the power iteration's start, kept between steps
     isnothing(after) || after(D, (; step=0, t=t0 + t))
     bar  = progress_bar("run!", progress)
@@ -283,7 +286,7 @@ function hold_period_start!(D::Discretum, r::PeriodRun)
         hold!(D.thermal.T, th.held, th.value)
     end
     if :pw ∈ r.unknowns
-        d = hydraulic_points(D; f=water_factor(r.period, 0.0))
+        d = hydraulic_points(D, r.period, 0.0)
         hold!(D.hydraulic.pw, d.held, d.value)
     end
     return D
@@ -297,13 +300,9 @@ not), `:consolidate` (with the pore pressure), `:heat`, `:darcy`, `:thermo_flow`
 its defaults in `get_solver_defaults()` and of its step (`time_step`, `advance!`).
 """
 function time_kind(U::Unknowns)
-    n = U.names
-    n ∈ ((:u,), (:u, :T)) && return :run
-    n == (:u, :pw) && return :consolidate
-    n == (:T,) && return :heat
-    n == (:pw,) && return :darcy
-    n == (:T, :pw) && return :thermo_flow
-    throw(ArgumentError("run!: a period of a $(physics_name(n)) problem: not yet"))
+    k = findfirst(((n, a, _),) -> n == U.names && a != "static", get_period_kinds())   # the table's (`get_period_kinds`)
+    k === nothing && throw(ArgumentError("run!: a period of a $(physics_name(U.names)) problem: not yet"))
+    return get_period_kinds()[k][3]
 end
 
 # the gravity's factor at the time `t` of a period (its `ramp`), and the groups' forces' (its `load`, else the gravity's)
@@ -379,15 +378,16 @@ function no_held_change(held)
                             "equilibrium or a quasi-static period before)"))
     return nothing
 end
-# the held pore pressures' and heads' factor (`hydraulic_points`' `f`): the period's load, else 1 (held as given)
+# the heads' surface factor (`hydraulic_points`' `f`): the period's load, else 1 (held as given); the held pressures
+# follow `load_factor`, the heads the ramped gravity (`hydraulic_points(D, p, t)`)
 function water_factor(p::Period, t)
     return p.load === nothing ? 1.0 : p.load(t)
 end
-# whether the pore pressure's held values change within a period (a load over time, a seepage face): its points then
-# evaluated at each step of a rigid body's period, else once
+# whether the pore pressure's held values change within a period (a load over time, a ramp, a seepage face): its points
+# then evaluated at each step of a rigid body's period, else once
 function water_varies(P, p::Period)
     has_field(P, :pw) || return false
-    return p.load !== nothing || any(g -> g.condition isa Seepage, hydraulic_groups(P.conditions))
+    return p.load !== nothing || p.ramp > 0 || any(g -> g.condition isa Seepage, hydraulic_groups(P.conditions))
 end
 
 """

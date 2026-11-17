@@ -24,6 +24,9 @@ function side_fixity(space::Space, sides::AbstractDict)
                  tol=space.tol)
 end
 
+# the most groups (and mechanical group conditions) a particle's bits hold: a `UInt64`'s
+max_groups() = 64
+
 """
     space_membership(space, xv, tri) -> Vector{UInt64}
 
@@ -36,7 +39,7 @@ follows the material, whatever condition the physics in force puts on it.
 - `ArgumentError`: more than 64 groups.
 """
 function space_membership(space::Space, xv, tri)
-    length(space.groups) ≤ 64 || throw(ArgumentError("at most 64 groups, got $(length(space.groups))"))
+    length(space.groups) ≤ max_groups() || throw(ArgumentError("at most $(max_groups()) groups, got $(length(space.groups))"))
     member = zeros(UInt64, length(xv))
     bnd    = PFEMDraw.boundary_vertices(tri, length(xv))
     for (g, sg) ∈ enumerate(space.groups), k ∈ group_vertices(sg, space, xv, bnd)
@@ -63,7 +66,7 @@ period may change them.
 """
 function mechanical_table(groups::AbstractVector{GroupCondition}, space::Space, member::AbstractVector{UInt64}, X)
     mech     = [g for g ∈ groups if g.condition isa MechanicalCondition]
-    length(mech) ≤ 64 || throw(ArgumentError("at most 64 mechanical group conditions, got $(length(mech))"))
+    length(mech) ≤ max_groups() || throw(ArgumentError("at most $(max_groups()) mechanical group conditions, got $(length(mech))"))
     table    = zeros(UInt64, length(member))
     held     = SVector{2,Bool}[]
     shift    = SVector{2,Float64}[]
@@ -71,7 +74,7 @@ function mechanical_table(groups::AbstractVector{GroupCondition}, space::Space, 
     traction = Bool[]
     for (j, g) ∈ enumerate(mech)
         c   = g.condition
-        bit = one(UInt64) << (findfirst(s -> s.name == g.group, space.groups) - 1)
+        bit = one(UInt64) << (group_index(space, g.group) - 1)
         ks  = [k for k ∈ eachindex(member) if member[k] & bit != 0]
         push!(held, c isa Roller ? roller_components(g, X, ks) : held_components(c))
         push!(shift, held_shift(c))
@@ -186,7 +189,7 @@ function hydraulic_points(C::Continuum, mesh::TriMesh; u=nothing, J=nothing, pw=
     return hydraulic_points(C.space, C.physics, mesh; u, J, pw, f)
 end
 function hydraulic_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing, J=nothing, pw=nothing, f::Real=1,
-                          zone=nothing) where {T2}
+                          held::Real=f, gravity::Real=1, zone=nothing) where {T2}
     has_field(P, :pw) || throw(ArgumentError("hydraulic_points: the problem has no pore pressure"))
     hg, ds = hydraulic_groups(P.conditions), drained_sides(P.conditions)
     X, zq = initial_zones(space, mesh, u; zone)
@@ -203,7 +206,7 @@ function hydraulic_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing
     hp  = zeros(T2, nv)
     if !isempty(hg)
         bnd = PFEMDraw.boundary_vertices(mesh.e2n[1:3, :], nv)
-        at  = (; f, ρwG=wa.ρw * P.conditions.G, pw)                     # what a condition's value reads: the load, the water, pw
+        at  = (; f, held, ρwG=wa.ρw * P.conditions.G * gravity, pw)    # what a condition's value reads: the load, the water, pw
         for g ∈ hg, i ∈ group_vertices(g, space, X[1:nv], bnd)   # in order: a later group sets the vertex's
             dr[i], hp[i] = hydraulic_hold(g.condition, mesh.x[i], i, at, T2)   # whole condition, over the sides'
         end                                                  # (until 2026-11-16 a hydrostatic group above its surface or
@@ -230,7 +233,7 @@ function hydraulic_hold(::Drained, x, i, at, ::Type{T2}) where {T2}
     return true, zero(T2)
 end
 function hydraulic_hold(c::HeldPressure, x, i, at, ::Type{T2}) where {T2}
-    return true, T2(at.f * c.p)
+    return true, T2(at.held * c.p)
 end
 function hydraulic_hold(c::HydrostaticPressure, x, i, at, ::Type{T2}) where {T2}   # held below its surface, free
     s = at.f * c.surface                                                            # (no flux) above
@@ -240,18 +243,34 @@ function hydraulic_hold(::Seepage, x, i, at, ::Type{T2}) where {T2}   # held at 
     at.pw === nothing && throw(ArgumentError("hydraulic_points: a seepage face needs the pore pressure pw"))
     return at.pw[i] ≥ 0, zero(T2)
 end
-function hydraulic_points(C::Continuum, D::Discretum; f::Real=1)
-    return hydraulic_points(C.space, C.physics, D.mesh; u=nodal_displacement(D), D.state.J, D.hydraulic.pw, f, D.state.zone)
+function hydraulic_points(C::Continuum, D::Discretum; f::Real=1, held::Real=f, gravity::Real=1)
+    return hydraulic_points(C.space, C.physics, D.mesh; u=nodal_displacement(D), D.state.J, D.hydraulic.pw, f, held, gravity,
+                            D.state.zone)
 end
-function hydraulic_points(D::Discretum; f::Real=1)
-    return hydraulic_points(D.continuum.space, D.physics, D.mesh; u=nodal_displacement(D), D.state.J, D.hydraulic.pw, f, D.state.zone)
+function hydraulic_points(D::Discretum; f::Real=1, held::Real=f, gravity::Real=1)
+    return hydraulic_points(D.continuum.space, D.physics, D.mesh; u=nodal_displacement(D), D.state.J, D.hydraulic.pw, f,
+                            held, gravity, D.state.zone)
+end
+# the pore pressure's physics on the discretum at the time `t` of the period `p`: its held pressures at the period's load
+# factor (`load_factor`: its `LoadHistory`, else its ramp), as every load and held value; a hydrostatic head under the
+# gravity in force (ramped) up to its surface, which a `LoadHistory` scales (`water_factor`). Until 2026-11-17 the held
+# pressures and heads ignored the ramp: a ramped first period held the full head on an unloaded skeleton
+function hydraulic_points(D::Discretum, p::Period, t::Real)
+    return hydraulic_points(D; f=water_factor(p, t), held=load_factor(p, t), gravity=ramp_factor(p, t))
 end
 
-# the discretum's density by zone [kg/m³]: the grains and the water filling the pores, (1 − n₀)ρs + n₀ρw (the porosity at
-# the start; the mixture's density then follows the volume through ρ₀/J, and the water gained when unsaturated)
-function mixture_density(sk::Skeleton, water::Water, zones)
+# the discretum's density by zone [kg/m³]: the grains and the water filling the pores, (1 − n₀)ρs + n₀ Sw ρw (the
+# porosity at the start; the mixture's density then follows the volume through ρ₀/J, and the water gained when
+# unsaturated). `wet`: the problem has water in its pores (the temperature, whose freezing reads it, or the pore
+# pressure); else they are empty, (1 − n₀)ρs (until 2026-11-17 a dry body counted the water of its porosity, a water
+# density the window does not show it)
+function mixture_density(sk::Skeleton, water::Water, zones; wet::Bool=true)
     nz, ρs = zone_values(sk.n, zones, "Skeleton n"), zone_values(sk.ρs, zones, "Skeleton ρs")
-    return [(1 - nz[z]) * ρs[z] + nz[z] * water.ρw for z ∈ eachindex(nz)]
+    return [mixture_density(nz[z], ρs[z], wet ? water.ρw : 0.0) for z ∈ eachindex(nz)]
+end
+# the formula, at a porosity `n`, the grains' density `ρs` and the water's `ρw` filling the pores to `Sw`
+@inline function mixture_density(n::Real, ρs::Real, ρw::Real, Sw::Real=1)
+    return (1 - n) * ρs + n * Sw * ρw
 end
 
 """
@@ -286,7 +305,7 @@ function make_discretum(mesh::TriMesh{T2}, C::Continuum, steps, mixed::Bool; spa
         new_discretum(mesh, State(zq, zeros(T2, size(zq)), sk === nothing ? HenckySolid() : sk.law), C, steps, mixed, C.physics, continuum_fields(C);
                  spacing, member)
     else
-        ρz     = mixture_density(sk, C.physics.water, space.zones)
+        ρz     = mixture_density(sk, C.physics.water, space.zones; wet=any(∈(continuum_fields(C)), (:T, :pw)))
         zone_models(sk.model, space.zones)                    # checked: one model per zone
         new_discretum(mesh, State(zq, T2[ρz[z] for z ∈ zq], sk.law), C, steps, mixed, C.physics, continuum_fields(C); spacing, member)
     end
@@ -312,7 +331,7 @@ function wet_density!(D::Discretum{T2}, C::Continuum) where {T2}
     for e ∈ axes(D.state.ρ₀, 2), q ∈ axes(D.state.ρ₀, 1)
         z  = zq[q, e]
         Sw = saturation(sk.retention, dot(W * N[q], corners(D.hydraulic.pw, D.mesh.e2n, e)))
-        D.state.ρ₀[q, e] = (1 - nz[z]) * ρs[z] + nz[z] * Sw * P.water.ρw
+        D.state.ρ₀[q, e] = mixture_density(nz[z], ρs[z], P.water.ρw, Sw)
     end
     return D
 end

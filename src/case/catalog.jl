@@ -49,6 +49,8 @@ plastic work turned into heat), the water's and ice's constants (`water.rho`, `w
 """
 function get_catalog()
     els = get_elements()
+    wa, ic, ex, vg = Water(), Ice(), ExponentialSFCC(), VanGenuchtenSFCC()   # the defaults are the constructors' (until
+    rm  = get_solver_defaults().run                                         # 2026-11-17 written again here)
     plastic = Dict("mechanical.status" => ["on"], "material.behaviour" => ["plastic"])
     wet     = Dict("hydraulic.status" => ["on"])
     intime  = Dict("analysis" => ["quasi-static", "dynamic"])
@@ -84,9 +86,9 @@ function get_catalog()
                       Dict("key" => "mesh.sizing", "label" => "sizing", "kind" => "menu", "values" => ["elements", "h"],
                            "names" => ["elements per zone", "one element size h"], "default" => "elements"),
                       Dict("key" => "mesh.h", "label" => "h [m]", "values" => [0.25, 0.5, 1.0], "default" => 1.0, "min" => 1.0e-6),
-                      Dict("key" => "mesh.alpha", "label" => "α [h]", "values" => [1.0, 1.2, 1.5], "default" => 1.2, "min" => 0.9),
+                      Dict("key" => "mesh.alpha", "label" => "α [h]", "values" => [1.0, 1.2, 1.5], "default" => rm.α, "min" => 0.9),
                       Dict("key" => "mesh.remesh", "label" => "remesh", "kind" => "menu", "values" => ["on", "off"], "default" => "on"),
-                      Dict("key" => "mesh.remesh_angle", "label" => "remesh below [°]", "values" => [10.0, 20.0, 30.0], "default" => 20.0,
+                      Dict("key" => "mesh.remesh_angle", "label" => "remesh below [°]", "values" => [10.0, 20.0, 30.0], "default" => rm.remesh_angle,
                            "min" => 1.0, "show_if" => Dict("mesh.remesh" => ["on"])),
                       Dict("key" => "mechanical.status", "section" => "mechanical", "label" => "mechanical", "kind" => "menu", "values" => ["on", "off"], "default" => "on",
                            "page" => "physics"),
@@ -105,37 +107,37 @@ function get_catalog()
                            "page" => "physics"),
                       Dict("key" => "thermal.sfcc", "section" => "thermal", "label" => "freezing curve", "kind" => "menu", "values" => ["none", "exponential", "vanGenuchten"],
                            "names" => ["no ice", "exponential (Eq B15)", "van Genuchten (Eq 25)"], "default" => "none", "page" => "physics"),
-                      Dict("key" => "thermal.Tf", "section" => "thermal", "label" => "T_f [K]", "values" => [273.15], "default" => 273.15,
+                      Dict("key" => "thermal.Tf", "section" => "thermal", "label" => "T_f [K]", "values" => [273.15], "default" => ex.Tf,
                            "show_if" => Dict("thermal.sfcc" => ["exponential"]), "page" => "physics"),
-                      Dict("key" => "thermal.M", "section" => "thermal", "label" => "M [K]", "values" => [0.5], "default" => 0.5, "min" => 1.0e-6,
+                      Dict("key" => "thermal.M", "section" => "thermal", "label" => "M [K]", "values" => [0.5], "default" => ex.M, "min" => 1.0e-6,
                            "show_if" => Dict("thermal.sfcc" => ["exponential"]), "page" => "physics"),
-                      Dict("key" => "thermal.Sres", "section" => "thermal", "label" => "S_res", "values" => [0.05], "default" => 0.05, "min" => 0.0,
+                      Dict("key" => "thermal.Sres", "section" => "thermal", "label" => "S_res", "values" => [0.05], "default" => ex.Sres, "min" => 0.0,
                            "show_if" => Dict("thermal.sfcc" => ["exponential"]), "page" => "physics"),
-                      Dict("key" => "thermal.lambda", "section" => "thermal", "label" => "λ", "values" => [0.4, 0.5], "default" => 0.5, "min" => 1.0e-6,
+                      Dict("key" => "thermal.lambda", "section" => "thermal", "label" => "λ", "values" => [0.4, 0.5], "default" => vg.λ, "min" => 1.0e-6,
                            "show_if" => Dict("thermal.sfcc" => ["vanGenuchten"]), "page" => "physics"),
-                      Dict("key" => "thermal.P0", "section" => "thermal", "label" => "P₀ [kPa]", "scale" => 1.0e-3, "values" => [1.0e5], "default" => 1.0e5, "min" => 1.0,
+                      Dict("key" => "thermal.P0", "section" => "thermal", "label" => "P₀ [kPa]", "scale" => 1.0e-3, "values" => [1.0e5], "default" => vg.P0, "min" => 1.0,
                            "show_if" => Dict("thermal.sfcc" => ["vanGenuchten"]), "page" => "physics"),
                       Dict("key" => "thermal.chi", "section" => "thermal", "label" => "plastic work to heat χ", "values" => [0.0, 0.5, 1.0], "default" => 0.0, "min" => 0.0,
                            "show_if" => plastic, "page" => "physics"),
-                      Dict("key" => "ice.rho", "label" => "ice ρ_c [kg/m³]", "values" => [917.0, 920.0], "default" => 917.0, "min" => 0.0, "page" => "physics",
+                      Dict("key" => "ice.rho", "label" => "ice ρ_c [kg/m³]", "values" => [917.0, 920.0], "default" => ic.ρc, "min" => 0.0, "page" => "physics",
                            "show_if" => Dict("thermal.status" => ["on"])),   # the pore ice (Ice)
-                      Dict("key" => "ice.c", "label" => "ice c_c [J/(kg K)]", "values" => [2060.0], "default" => 2060.0, "min" => 0.0, "page" => "physics",
+                      Dict("key" => "ice.c", "label" => "ice c_c [J/(kg K)]", "values" => [2060.0], "default" => ic.cc, "min" => 0.0, "page" => "physics",
                            "show_if" => Dict("thermal.status" => ["on"])),
-                      Dict("key" => "ice.kappa", "label" => "ice κ_c [W/(m K)]", "values" => [2.2, 2.14], "default" => 2.2, "min" => 0.0, "page" => "physics",
+                      Dict("key" => "ice.kappa", "label" => "ice κ_c [W/(m K)]", "values" => [2.2, 2.14], "default" => ic.κc, "min" => 0.0, "page" => "physics",
                            "show_if" => Dict("thermal.status" => ["on"])),
-                      Dict("key" => "ice.Lf", "label" => "latent heat L_f [J/kg]", "values" => [3.34e5], "default" => 3.34e5, "min" => 0.0, "page" => "physics",
+                      Dict("key" => "ice.Lf", "label" => "latent heat L_f [J/kg]", "values" => [3.34e5], "default" => ic.Lf, "min" => 0.0, "page" => "physics",
                            "show_if" => Dict("thermal.status" => ["on"])),
                       Dict("key" => "hydraulic.status", "section" => "hydraulic", "label" => "hydraulic", "kind" => "menu", "values" => ["off", "on"],
                            "default" => "off", "page" => "physics"),
-                      Dict("key" => "hydraulic.drained", "label" => "drained sides", "kind" => "list", "values" => ["left", "right", "bottom", "top"],
+                      Dict("key" => "hydraulic.drained", "label" => "drained sides", "kind" => "list", "values" => collect(get_side_names()),
                            "default" => String[], "page" => "boundaries", "show_if" => wet),
-                      Dict("key" => "water.rho", "label" => "water ρw [kg/m³]", "values" => [1000.0], "default" => 1000.0, "min" => 0.0, "page" => "physics",
+                      Dict("key" => "water.rho", "label" => "water ρw [kg/m³]", "values" => [1000.0], "default" => wa.ρw, "min" => 0.0, "page" => "physics",
                            "show_if" => Dict("thermal.status" => ["on"], "hydraulic.status" => ["on"])),   # the pore water (Water)
-                      Dict("key" => "water.c", "label" => "water c_w [J/(kg K)]", "values" => [4200.0, 4182.0], "default" => 4200.0, "min" => 0.0, "page" => "physics",
+                      Dict("key" => "water.c", "label" => "water c_w [J/(kg K)]", "values" => [4200.0, 4182.0], "default" => wa.cw, "min" => 0.0, "page" => "physics",
                            "show_if" => Dict("thermal.status" => ["on"])),
-                      Dict("key" => "water.kappa", "label" => "water κ_w [W/(m K)]", "values" => [0.6], "default" => 0.6, "min" => 0.0, "page" => "physics",
+                      Dict("key" => "water.kappa", "label" => "water κ_w [W/(m K)]", "values" => [0.6], "default" => wa.κw, "min" => 0.0, "page" => "physics",
                            "show_if" => Dict("thermal.status" => ["on"])),
-                      Dict("key" => "water.Kw", "label" => "water Kw [Pa]", "values" => [2.2e9], "default" => 2.2e9, "min" => 0.0, "page" => "physics",
+                      Dict("key" => "water.Kw", "label" => "water Kw [Pa]", "values" => [2.2e9], "default" => wa.Kw, "min" => 0.0, "page" => "physics",
                            "show_if" => Dict("hydraulic.status" => ["on"])),
                       Dict("key" => "hydraulic.impedance", "section" => "hydraulic", "label" => "ice impedance Ω (Eq B16)",
                            "values" => [0.0, 50.0], "default" => 0.0, "min" => 0.0, "page" => "physics",
@@ -153,7 +155,7 @@ function get_catalog()
                        Dict("key" => "steps.load_steps", "kind" => "integer", "label" => "load steps", "default" => 10, "min" => 1,
                             "show_if" => Dict("analysis" => ["static"])),
                        Dict("key" => "steps.dt", "label" => "Δt [s] (largest)", "default" => 0.05, "min" => 0.0, "show_if" => intime)],
-        "sections" => [Dict("key" => k, "label" => uppercasefirst(k), "switch" => "$k.status") for k ∈ ("mechanical", "thermal", "hydraulic")],
+        "sections" => [Dict("key" => k, "label" => uppercasefirst(k), "switch" => "$k.status") for k ∈ (f.word for f ∈ get_unknown_fields())],
         "combinations" => physics_combinations())
 end
 

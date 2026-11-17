@@ -79,14 +79,8 @@ function boundary_preview(case::Case, mesh)
     xv  = [SVector{2,Float64}(v[1], v[2]) for v ∈ mesh.vertices]
     tri = reduce(hcat, [collect(Int, t) for t ∈ mesh.triangles])
     g   = case_groups(case, xv, tri)
-    fix = side_fixity(case_space(case), case_sides(case))
-    hm  = holding(g.held, g.force)                           # a load's group holds nothing of its own
-    held = map(eachindex(xv)) do k
-        m = g.member[k] & hm
-        h = m == 0 ? fix(xv[k]) : group_pin(m, g.held)
-        (h[1], h[2])
-    end
-    return (; held, kinds=node_kinds(case, xv, tri))
+    held = held_by(g.member, xv, g.held, g.force, side_fixity(case_space(case), case_sides(case)))
+    return (; held=[(h[1], h[2]) for h ∈ held], kinds=node_kinds(case, xv, tri))
 end
 # each vertex's conditions other than a held displacement, by the group kind's name (`get_group_kinds`): a load
 # (`force`, `traction`), a held temperature or convection (with the thermal physics), a drained node (with the

@@ -43,6 +43,7 @@ struct LinearRetention{T2} <: Retention
     krs  ::T2
 end
 function LinearRetention(; av::Real, Smax::Real=1.0, Smin::Real=0.0, krs::Real=1.0)
+    0 ≤ Smin < Smax ≤ 1 || throw(ArgumentError("LinearRetention: 0 ≤ Smin < Smax ≤ 1, got $Smin, $Smax"))
     return LinearRetention{Float64}(Smax, Smin, av, krs)
 end
 
@@ -70,6 +71,7 @@ struct VanGenuchten{T2} <: Retention
 end
 function VanGenuchten(; pref::Real, λ::Real, Smax::Real=1.0, Smin::Real=0.0)
     0 < λ < 1 || throw(ArgumentError("VanGenuchten: λ must lie in (0, 1), got $λ"))
+    0 ≤ Smin < Smax ≤ 1 && pref > 0 || throw(ArgumentError("VanGenuchten: 0 ≤ Smin < Smax ≤ 1 and pref > 0, got $Smin, $Smax, $pref"))
     return VanGenuchten{Float64}(Smax, Smin, pref, λ)
 end
 

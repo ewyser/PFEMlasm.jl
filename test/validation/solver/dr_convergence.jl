@@ -47,7 +47,7 @@ function relax(n; c_damp=0.9, c_cfl=0.98, tol=1.0e-9, itmax=10_000_000)
         push!(hist, norm(r) / norm(f))
         return r
     end
-    it = PFEMlasm.dyrel!((w,), res!; tol, itmax, c_cfl, c_damp)
+    it = PFEMlasm.dyrel!((w,), res!; tol, itmax, c_cfl, c_damp, ncheck=10)
     c  = 2 * (1 - w.b) / (w.Δτ * (1 + w.b))                 # b = (2 − cΔτ)/(2 + cΔτ)
     xe = [let z = i / n; z - z^2 / 2 end for i ∈ 1:n]     # the exact solution, nodally exact for linear elements
     return (; it, s=c / (2sqrt(λ[1])), err=maximum(abs, x .- xe) / maximum(xe), hist, λ, λg)

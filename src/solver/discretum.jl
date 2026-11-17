@@ -290,8 +290,14 @@ A group of `force` that holds nothing (a load, `force[g] ≠ 0`) does not count:
 other groups' condition (`holding`).
 """
 function node_fixed(mesh::TriMesh, fixity, member, held; force=nothing)
-    nm = node_members(mesh, member .& holding(held, force))
-    return SVector{2,Bool}[nm[n] == 0 ? fixity(x) : group_pin(nm[n], held) for (n, x) ∈ enumerate(mesh.x)]
+    return held_by(node_members(mesh, member), mesh.x, held, force, fixity)
+end
+# the rule, for points with the groups' bits `m` at the positions `x`: those its holding groups hold, else its sides'
+# (`fixity`); a load's group holds nothing of its own (`holding`). What `node_fixed`, `vertex_held` and the window's
+# `boundary_preview` read (until 2026-11-17 each wrote it out)
+function held_by(m::AbstractVector{UInt64}, x, held, force, fixity)
+    hm = holding(held, force)
+    return SVector{2,Bool}[m[k] & hm == 0 ? fixity(x[k]) : group_pin(m[k] & hm, held) for k ∈ eachindex(m)]
 end
 # the discretum's, under the physics in force: its mechanical group conditions (`mechanical_table`) and sides (`side_fixity`),
 # at the nodes' current positions; a `Step` reads it once (`S.fixed`)
@@ -344,14 +350,7 @@ end
 function traction_forces!(F, D::Discretum{T2}, t) where {T2}
     e2n = D.mesh.e2n
     NN  = size(e2n, 1)
-    cnt = Dict{Tuple{Int,Int},Int}()
-    for e ∈ axes(e2n, 2), (i, j) ∈ ((1, 2), (2, 3), (3, 1))
-        k = minmax(e2n[i, e], e2n[j, e])
-        cnt[k] = get(cnt, k, 0) + 1
-    end
-    for e ∈ axes(e2n, 2), (k, (i, j)) ∈ enumerate(((1, 2), (2, 3), (3, 1)))
-        a, b = e2n[i, e], e2n[j, e]
-        cnt[minmax(a, b)] == 1 || continue
+    for (e, k, a, b) ∈ boundary_slots(D.mesh)
         m = t.member[a] & t.member[b]
         m == 0 && continue
         L = norm(D.mesh.x[a] - D.mesh.x[b])
@@ -426,9 +425,8 @@ end
 
 # each particle's (vertex's) held components: its groups', else its position's (`node_fixed`'s rule)
 function vertex_held(D, xv=D.mesh.x)
-    t, fixity = mechanical_table(D), side_fixity(D)
-    hm = holding(t.held, t.force)
-    return [m & hm == 0 ? fixity(xv[k]) : group_pin(m & hm, t.held) for (k, m) ∈ enumerate(t.member)]
+    t = mechanical_table(D)
+    return held_by(t.member, xv, t.held, t.force, side_fixity(D))
 end
 
 # the strain a law stores: Hencky's logarithmic strain; the hypoelastic law's, unused (it updates the stress)

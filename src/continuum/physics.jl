@@ -1,14 +1,4 @@
-export Physics, Skeleton, Water, Ice, Mechanics, Thermal, Hydraulic
-
-# a physics part's groups (`Mechanics`, `Thermal`, `Hydraulic`): each condition of that part's type
-function part_groups(groups, ::Type{C}, part::String) where {C<:AbstractCondition}
-    for g ∈ groups
-        g isa GroupCondition || throw(ArgumentError("$part: a group is a GroupCondition, not $(typeof(g))"))
-        g.condition isa C ||
-            throw(ArgumentError("$part: group \"$(g.group)\" has a $(nameof(typeof(g.condition))) condition, not a $(nameof(C))"))
-    end
-    return nothing
-end
+export Physics, Skeleton, Water, Ice
 
 # a value given per zone (a number: every zone; a `Dict`: by zone name; a vector: in the zones' order) as a vector in
 # the zones' order (one value when there are no zones: the whole body is one zone)
@@ -149,63 +139,6 @@ function Ice(; ρc::Real=917.0, cc::Real=2060.0, κc::Real=2.2, Lf::Real=3.34e5)
     return Ice(Float64(ρc), Float64(cc), Float64(κc), Float64(Lf))
 end
 
-"""
-    Thermal(; groups=GroupCondition[])
-
-The temperature's part: that the temperature is a field of the problem, and its conditions, `ThermalCondition`s
-(held temperatures, convection; a later group setting a vertex's whole condition; the other boundaries insulated). Its
-material properties are the skeleton's, the water's and the ice's. Evaluated on a body's mesh by `thermal_points`.
-"""
-struct Thermal
-    groups ::Vector{GroupCondition}
-end
-function Thermal(; groups=GroupCondition[])
-    part_groups(groups, ThermalCondition, "Thermal")
-    return Thermal(collect(GroupCondition, groups))
-end
-
-"""
-    Hydraulic(; sides=String[], groups=GroupCondition[])
-
-The pore pressure's part: that the pore pressure is a field of the problem, and its conditions: the drained sides
-(`"left"`, `"right"`, `"bottom"`, `"top"`, held at zero) and the groups' `HydraulicCondition`s (`Drained`,
-`HeldPressure`, `HydrostaticPressure`, `Seepage`), a later group setting a vertex's whole condition, over the sides too.
-Its material properties (porosity, conductivity, retention) are the skeleton's, the water's its own. Evaluated on a
-body's mesh by `hydraulic_points`.
-"""
-struct Hydraulic
-    sides  ::Vector{String}
-    groups ::Vector{GroupCondition}
-end
-function Hydraulic(; sides=String[], groups=GroupCondition[])
-    part_groups(groups, HydraulicCondition, "Hydraulic")
-    for sd ∈ sides
-        sd ∈ get_side_names() || throw(ArgumentError("Hydraulic: no side \"$sd\" ($(join(get_side_names(), ", ")))"))
-    end
-    return Hydraulic(collect(String, sides), collect(GroupCondition, groups))
-end
-
-"""
-    Mechanics(; sides=Dict{String,SideCondition}(), groups=GroupCondition[])
-
-The displacement's part: that the displacement is a field of the problem (without it the body is rigid), and its
-conditions: each side's (`Roller()`, `Fixed()`, `Free()` the default) and the groups' `MechanicalCondition`s. A group
-replaces what the sides give its nodes (`node_fixed`), so a `Free` group releases nodes on a held side; groups on one
-node add up their held components. Its material (model, law, density) is the skeleton's.
-"""
-struct Mechanics
-    sides  ::Dict{String,SideCondition}
-    groups ::Vector{GroupCondition}
-end
-function Mechanics(; sides=Dict{String,SideCondition}(), groups=GroupCondition[])
-    for (sd, k) ∈ sides
-        sd ∈ get_side_names() || throw(ArgumentError("Mechanics: no side \"$sd\" ($(join(get_side_names(), ", ")))"))
-        k isa SideCondition || throw(ArgumentError("Mechanics: a side is Free(), Roller() or Fixed(), not $k"))
-    end
-    part_groups(groups, MechanicalCondition, "Mechanics")
-    return Mechanics(Dict{String,SideCondition}(String(k) => v for (k, v) ∈ sides), collect(GroupCondition, groups))
-end
-
 # the models by zone, in the zones' order (`zone_values`' checks: until 2026-11-16 a `Dict` naming no zone passed, and
 # with no zones gave no model, a `BoundsError` when the body was built)
 function zone_models(v, zones::AbstractVector{Zone})
@@ -226,43 +159,40 @@ end
 
 
 """
-    Physics(; G=9.81, skeleton=nothing, water=Water(), ice=Ice(), mechanics=nothing, thermal=nothing,
-              hydraulic=nothing)
+    Physics(; skeleton=nothing, water=Water(), ice=Ice(), conditions=Conditions(), unknowns=nothing)
 
-What a continuum is made of and which fields it has, as descriptions (plain data), under the gravity `G`: the
+What a continuum is made of, what holds and loads it, and which fields it has, as descriptions (plain data): the
 material, the `skeleton` (by zone) and the `water` and `ice` filling its pores (the same everywhere), each property
-given once whichever equation reads it; and one part per field, which says the field is part of the problem and holds
-its conditions (`mechanics` for the displacement, `thermal` for the temperature, `hydraulic` for the pore pressure; a
-part absent: that field is not; no mechanics: a rigid body). The couplings follow from the fields present (a thermal
-strain when the displacement and the temperature both are, `β` its size). Values by zone and conditions by group or
-side refer to a `Space` by name; the two make a `Continuum`, which checks that they agree and that the skeleton gives
-what the fields present read. The skeleton's freezing curve is bound here to the ice and the water (`with_ice`).
+given once whichever equation reads it; the `conditions` (`Conditions`: the gravity, the groups' and sides'
+conditions, typed by field); and the problem's fields, `unknowns` (`Unknowns`, or their names: `(:u, :T)`; without
+`:u` the body is rigid), each period evolving them all by default (the displacement alone in an equilibrium,
+`period_unknowns`). The couplings follow from the fields present (a thermal strain when the displacement and the
+temperature both are, `β` its size). Values by zone and conditions by group or side refer to a `Space` by name; the two
+make a `Continuum`, which checks that they agree, that the skeleton gives what the fields read, and that each condition
+is for a field the problem has. The skeleton's freezing curve is bound here to the ice and the water (`with_ice`).
 
 # Fields
-- `G ::Float64`: the gravity [m/s²], downwards along z.
 - `skeleton ::Union{Skeleton,Nothing}`: the solid matrix and its pore space, by zone (needed by any field).
 - `water ::Water`, `ice ::Ice`: what fills the pores (real water and ice by default).
-- `mechanics ::Union{Mechanics,Nothing}`: the displacement's part, its conditions.
-- `thermal ::Union{Thermal,Nothing}`: the temperature's part, its conditions.
-- `hydraulic ::Union{Hydraulic,Nothing}`: the pore pressure's part, its conditions.
+- `conditions ::Conditions`: the gravity and the conditions.
+- `unknowns ::Union{Unknowns,Nothing}`: the problem's fields (`nothing`: none).
 
-Until 2026-11-16 the material was spread over the parts (`Mechanics`, `Thermal`, `Hydraulic`) and the couplings
-(`ThermoMechanics`, `ThermoHydraulic`), then partly gathered in `Pores`; the user's design: material (skeleton, water,
-ice), conditions, unknowns and state, each value in one place.
+The user's design (2026-11-16): material, conditions, unknowns and state, each value in one place. Until then the
+fields were the parts present (`Mechanics`, `Thermal`, `Hydraulic`), which held the conditions and, before that, the
+material (with `ThermoMechanics`, `ThermoHydraulic`, then `Pores`); the gravity `Physics.G`.
 """
 struct Physics
-    G         ::Float64
-    skeleton  ::Union{Skeleton,Nothing}
-    water     ::Water
-    ice       ::Ice
-    mechanics ::Union{Mechanics,Nothing}
-    thermal   ::Union{Thermal,Nothing}
-    hydraulic ::Union{Hydraulic,Nothing}
+    skeleton   ::Union{Skeleton,Nothing}
+    water      ::Water
+    ice        ::Ice
+    conditions ::Conditions
+    unknowns   ::Union{Unknowns,Nothing}
 end
-function Physics(; G::Real=9.81, skeleton=nothing, water::Water=Water(), ice::Ice=Ice(), mechanics=nothing,
-                 thermal=nothing, hydraulic=nothing)
+function Physics(; skeleton=nothing, water::Water=Water(), ice::Ice=Ice(), conditions::Conditions=Conditions(),
+                 unknowns=nothing)
     skeleton = skeleton === nothing ? nothing : with_ice(skeleton, ice, water)
-    return Physics(Float64(G), skeleton, water, ice, mechanics, thermal, hydraulic)
+    unknowns isa Tuple && (unknowns = Unknowns(unknowns...))
+    return Physics(skeleton, water, ice, conditions, unknowns)
 end
 
 # the skeleton with its freezing curve bound to the ice and the water (`with_ice`)

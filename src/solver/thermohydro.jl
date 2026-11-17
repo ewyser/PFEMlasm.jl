@@ -186,12 +186,12 @@ end
     ThermoFlowStep
 
 A time step of a period solving the temperature and the pore pressure, through the rigid body (`thermo_flow_step!`):
-the physics evaluated once, the hydraulic part again at each step when its held values change in time
+the physics evaluated once, the pore pressure's again at each step when its held values change in time
 (`water_varies`).
 
 # Fields
 - `body ::BD`, `run ::R`: the body and its period run (a `PeriodRun`).
-- `th ::TH`, `d ::D`: the thermal and hydraulic parts evaluated on the body (`d` replaced when it varies).
+- `th ::TH`, `d ::D`: the temperature's and the pore pressure's physics evaluated on the body (`d` replaced when it varies).
 - `geo ::G`: the rigid mesh's geometry.
 - `Ω ::T2`: the ice's impedance (the skeleton's `impedance`, 0: none).
 - `src`, `work`: `th_residual!`'s buffers.
@@ -222,7 +222,7 @@ end
 function advance!(k::ThermoFlowStep{<:Body{T2}}, t, dt, cap, admissible, λv) where {T2}
     B, r = k.body, k.run
     water_varies(B.physics, r.period) && (k.d = hydraulic_points(B; f=water_factor(r.period, t + dt)))   # at the step's end
-    g  = SVector(zero(T2), -T2(B.physics.G * ramp_factor(r.period, t + dt)))
+    g  = SVector(zero(T2), -T2(B.physics.conditions.G * ramp_factor(r.period, t + dt)))
     T, pw  = copy(B.T), copy(B.pw)                           # the body's only once accepted (a refused step leaves them)
     it, ok = thermo_flow_step!(T, pw, B.mesh, k.geo, k.th, k.d, k.Ω, dt, g; tol=k.tol, itmax=cap, k.ncheck,
                                k.outer_max, k.src, k.work)

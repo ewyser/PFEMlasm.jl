@@ -23,8 +23,8 @@ m  = TriMesh(rectangle_triangles((1.0, 1.0), (4, 4))...; element=T6Element())
 B  = Body(m, model, 1000.0; fixed=roll)
 ΔT = 50.0
 th = Continuum(Space(; groups=[Group("all", Block([-1e3, -1e3], [1e3, 1e3]); boundary=false)]), Time(),
-               Physics(; skeleton=Skeleton(; ρs=1.0, cs=2.0e6, κs=2.0, β),
-                       thermal=Thermal(; groups=[GroupCondition("all", HeldTemperature(; T=ΔT))])))
+               Physics(; skeleton=Skeleton(; ρs=1.0, cs=2.0e6, κs=2.0, β), unknowns=(:T,),
+                       conditions=Conditions(; groups=[GroupCondition("all", HeldTemperature(; T=ΔT))])))
 it, ok, _ = P.relax!(B, g0; thermal=th, Δt=1.0)
 b  = β * ΔT
 ux = maximum(getindex.(B.u, 1))
@@ -55,8 +55,8 @@ for (el, mixed, mk) ∈ ((T6Element(), false, :circle), (T7Element(), true, :utr
     mc = TriMesh(rectangle_triangles((0.1, H), (1, 20))...; element=el)
     Bc = Body(mc, VonMises{Float64,2}(G, K, 0.0, 1.0e12, 1.0e12), 1000.0; fixed=Sides((0.1, Inf); left=Roller(), right=Roller(), bottom=Roller()))
     thc = Continuum(Space(; groups=[Group("top", Block([-1e3, H], [1e3, H]))]), Time(),
-                    Physics(; skeleton=Skeleton(; ρs=1.0, cs=C, κs=κ, β),
-                            thermal=Thermal(; groups=[GroupCondition("top", HeldTemperature(; T=100.0))])))
+                    Physics(; skeleton=Skeleton(; ρs=1.0, cs=C, κs=κ, β), unknowns=(:T,),
+                            conditions=Conditions(; groups=[GroupCondition("top", HeldTemperature(; T=100.0))])))
     top = findfirst(i -> mc.x[i][2] > H - 1e-9, 1:mc.nv)
     ts, us, its = [0.0], [0.0], Int[]
     Δt = 0.005H^2 / D
@@ -76,7 +76,7 @@ c0 = 2.0e4
 mv = VonMises{Float64,2}(G, K, 0.0, c0, c0)
 m4 = TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...; element=T6Element())
 B4 = Body(m4, mv, 1000.0; fixed=Sides((Inf, 1); left=Roller(), bottom=Roller(), top=Roller()))
-th4 = Continuum(Space(), Time(), Physics(; skeleton=Skeleton(; ρs=1.0, cs=2.0e6, κs=0.0, χ=1.0), thermal=Thermal()))
+th4 = Continuum(Space(), Time(), Physics(; skeleton=Skeleton(; ρs=1.0, cs=2.0e6, κs=0.0, χ=1.0), unknowns=(:T,)))
 H4, rows = 1.0, []
 for k ∈ 1:30
     Hn = 1 - (k - 1) * 0.002

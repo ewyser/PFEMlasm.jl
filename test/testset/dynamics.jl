@@ -79,7 +79,7 @@
         rec = record_frames(f; every=0.1, until=0.3)
         solve!(Problem(B; after=rec))
         F = load_frames(f)
-        @test [x.step for x ∈ F[1:3]] == [0, 1, 2] && F[3].g ≈ B.physics.G && isnan(F[3].t)  # the load steps
+        @test [x.step for x ∈ F[1:3]] == [0, 1, 2] && F[3].g ≈ B.physics.conditions.G && isnan(F[3].t)  # the load steps
         @test [round(x.t; digits=6) for x ∈ F[4:end]] == [0.1, 0.2, 0.3]                     # every 0.1 s, the start once
         @test quadrature_field(F[end], :p) == quadrature_field(B, :p) && F[end].mesh.x == B.mesh.x   # the last: the body's
         @test size(recover(F[end], quadrature_field(F[end], :ϵp))) == (6, size(B.mesh.e2n, 2))

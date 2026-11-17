@@ -23,7 +23,7 @@ exact(z, t) = T0 + ΔT * (sin(π * t / t0)^2 - periodic_load(z, t; h, c=D, t0))
 
 # the thermal physics with the top held at `Ts`
 function heat_physics(Ts)
-    return Physics(; skeleton=Skeleton(; ρs=1.0, cs=C, κs=κ), thermal=Thermal(; groups=[GroupCondition("top", HeldTemperature(; T=Ts))]))
+    return Physics(; skeleton=Skeleton(; ρs=1.0, cs=C, κs=κ), unknowns=(:T,), conditions=Conditions(; groups=[GroupCondition("top", HeldTemperature(; T=Ts))]))
 end
 
 # the run with `steps` steps per period: the temperature at the vertices after each step, the times, their heights

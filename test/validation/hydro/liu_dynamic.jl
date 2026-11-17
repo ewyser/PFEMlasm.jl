@@ -17,11 +17,11 @@ ts   = 0:1.0e-4:1.0                                            # ramped, then cy
 f1   = LoadHistory(ts, [t ≤ 0.02 ? t / 0.02 : 1 + 0.25 * sin(20π * (t - 0.02)) for t ∈ ts])
 mesh = TriMesh(rectangle_triangles((2.0, 10.0), (2, 10))...; element=T7Element())
 top  = Block([-1e3, 10.0], [1e3, 10.0])
-mech = Mechanics(; sides=Dict("left" => Roller(), "right" => Roller(), "bottom" => Fixed()),
-                 groups=[GroupCondition("load", Traction(; tz=-q))])         # q on the top edge, consistent nodal forces
+conds = Conditions(; G=0.0, sides=["left" => Roller(), "right" => Roller(), "bottom" => Fixed()],
+                   groups=[GroupCondition("load", Traction(; tz=-q)), GroupCondition("drain", Drained())])   # q on the top edge, consistent nodal forces
 space = Space(; L=[2.0, Inf], groups=[Group("load", top), Group("drain", top)])
 C  = Continuum(space, Time(; periods=[Period(; duration=1.0, inertia=mode == "dynamic", load=f1)]),
-               Physics(; G=0.0, skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n, k), water=Water(; Kw, ρw), mechanics=mech, hydraulic=Hydraulic(; groups=[GroupCondition("drain", Drained())])))
+               Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n, k), water=Water(; Kw, ρw), conditions=conds, unknowns=(:u, :pw)))
 B  = Body(Discretization(C, mesh; steps=[TimeSteps(Δt; θ₁=θ, θ₂=θ)]))
 nv = B.mesh.nv
 iA = argmin([norm(x - SVector(1.0, 10.0)) for x ∈ B.mesh.x[1:nv]])

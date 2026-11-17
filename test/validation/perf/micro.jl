@@ -108,10 +108,10 @@ for nm in ("th2_case2", "thaw_slump", "tang_selfweight")
     try
         c = perf_case(nm); Bt = case_body(c); C = Bt.discretization.continuum; P = C.physics
         ne_t = size(Bt.mesh.e2n, 2); println("ne=$ne_t")
-        if P.thermal !== nothing
+        if PF.has_field(P, :T)
             tp = tmin(() -> PF.thermal_points(C, Bt), 10); println("thermal_points(P,B): $(round(1e3tp,digits=3)) ms ($(round(1e6tp/ne_t,digits=2)) us/element)")
         end
-        if P.hydraulic !== nothing
+        if PF.has_field(P, :pw)
             hp = tmin(() -> PF.hydraulic_points(C, Bt), 10); println("hydraulic_points(P,B): $(round(1e3hp,digits=3)) ms ($(round(1e6hp/ne_t,digits=2)) us/element)")
         end
         tg = tmin(() -> FiniteElements(Bt.mesh), 10); println("FiniteElements: $(round(1e3tg,digits=3)) ms")

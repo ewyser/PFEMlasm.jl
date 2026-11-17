@@ -144,11 +144,10 @@ held separately, so a roller slides along x or z only; a group along a slope tak
 function case_groups(case::Case, xv, tri)
     length(case.layout.groups) ≤ 64 || throw(ArgumentError("at most 64 groups of nodes, got $(length(case.layout.groups))"))
     C = case_continuum(case)
-    m = C.physics.mechanics
-    return body_groups(m === nothing ? GroupCondition[] : m.groups, C.space, xv, tri)
+    return body_groups(mechanical_groups(C.physics.conditions), C.space, xv, tri)
 end
 
-# each side's condition by name (`Mechanics`'s `sides`): the case's kind, else the catalog's default, as a
+# each side's mechanical condition by name (the `Conditions`' sides): the case's kind, else the catalog's default, as a
 # `SideCondition` (`condition`)
 function case_sides(case::Case)
     return Dict{String,SideCondition}(sd => condition(get(case.settings.sides, sd, case_catalog().side))
@@ -175,11 +174,10 @@ material, the skeleton by zone (`Skeleton`: the grains' density `rho_s`, the por
 change, `cs`, `kappa_s`, `beta_s`, the model from `E`, `nu`, `c0`, `phi`, `psi`, `sigma_t` and `material.model`, the
 elastic law `material.law`, `kw`, the freezing curve `thermal.sfcc`, the ice cementation `dc_max`, `dphi_max`,
 `eta_c`, `hydraulic.impedance`, `thermal.chi`) and the water and ice (`Water`, `Ice`: `water.*`, `ice.*`), every
-value read whatever the physics (a material describes itself); and the fields with their conditions: with
-`mechanical.status` the displacement's (`Mechanics`: the sides, `case_sides`, and the mechanical groups), with
-`thermal.status` the temperature's (`Thermal`: the `temperature` and `convection` groups), with `hydraulic.status`
-the pore pressure's (`Hydraulic`: the drained sides `hydraulic.drained`, the `drained`, `pressure`, `hydrostatic` and
-`seepage` groups); each group's condition by its kind (`group_condition`), given to the part its type belongs to. Its time: the initial temperature, each
+value read whatever the physics (a material describes itself); the problem's fields, those switched on
+(`case_unknowns`: `mechanical.status`, `thermal.status`, `hydraulic.status`); and the conditions of those fields
+(`Conditions`: the gravity `G`; the sides, `case_sides`, and the drained sides `hydraulic.drained`; each group's
+condition by its kind, `group_condition`), a field switched off's left out. Its time: the initial temperature, each
 zone's `T0`, with the thermal physics, and its periods (`case_periods`, `case_period`). Sides, groups and zones are found at each point's initial
 position, `x − u` (the material's, as the case describes it): at the current one, a column that settled 1 cm had no
 vertex left on its drained top, which then stopped draining after the first step.
@@ -208,13 +206,14 @@ function case_continuum(case::Case)
                         impedance=opt("hydraulic.impedance"), χ=opt("thermal.chi"))
     water = Water(; ρw=opt("water.rho"), Kw=opt("water.Kw"), cw=opt("water.c"), κw=opt("water.kappa"))
     ice   = Ice(; ρc=opt("ice.rho"), cc=opt("ice.c"), κc=opt("ice.kappa"), Lf=opt("ice.Lf"))
-    mechanics = on("mechanical.status") ?                     # off: a rigid body, no mechanics (what evolves follows)
-        Mechanics(; sides=case_sides(case), groups=groups(MechanicalCondition)) : nothing
-    thermal   = on("thermal.status") ? Thermal(; groups=groups(ThermalCondition)) : nothing
-    hydraulic = on("hydraulic.status") ?
-        Hydraulic(; sides=String.(case_option(case, "hydraulic.drained")), groups=groups(HydraulicCondition)) : nothing
-    physics = Physics(; G=Float64(case_option(case, "G")), skeleton, water, ice, mechanics, thermal, hydraulic)
-    initial = thermal === nothing ? Initial() : Initial(; T=byzone("T0"))
+    unknowns = case_unknowns(case)                            # the fields switched on (mechanical off: a rigid body)
+    kept     = [g for g ∈ conditions if any(n -> g.condition isa getfield(get_unknown_fields(), n).condition, unknowns)]
+    sides    = Pair{String,AbstractCondition}[]               # the conditions of the fields switched on only (the
+    :u ∈ unknowns && append!(sides, collect(case_sides(case)))   # window keeps the others, `check_case` warns)
+    :pw ∈ unknowns && append!(sides, [sd => Drained() for sd ∈ String.(case_option(case, "hydraulic.drained"))])
+    conds   = Conditions(; G=Float64(case_option(case, "G")), groups=kept, sides)
+    physics = Physics(; skeleton, water, ice, conditions=conds, unknowns=isempty(unknowns) ? nothing : unknowns)
+    initial = :T ∈ unknowns ? Initial(; T=byzone("T0")) : Initial()
     periods = [case_period(case, p) for p ∈ case_periods(case)]
     return Continuum(case_space(case), Time(; initial, periods), physics)
 end

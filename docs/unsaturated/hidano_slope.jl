@@ -40,8 +40,9 @@ Pc   = PFEMlasm.case_continuum(case)                   # the sand's mechanics, b
 # the skeleton: the case's model and grains, its porosity following the volume (the material is fixed for a run since
 # 2026-11-16: the initial state's period kept the porosity fixed until then, `deforming=false`)
 sk = Skeleton(; model=Pc.physics.skeleton.model, law=Pc.physics.skeleton.law, ρs, n=n0, deforming=true, k, retention=ret)
-water(groups) = Physics(; G=g, skeleton=sk, water=Water(; Kw, ρw), mechanics=Pc.physics.mechanics,
-                        hydraulic=Hydraulic(; groups))
+water(groups) = Physics(; skeleton=sk, water=Water(; Kw, ρw), unknowns=(:u, :pw),
+                        conditions=Conditions(; G=g, sides=Pc.physics.conditions.sides,
+                                              groups=[PFEMlasm.mechanical_groups(Pc.physics.conditions); groups]))
 # the water's groups join the case's space: the boundary off the tank's sides, the back face's lowest 50 mm, and every point
 space = Space(; L=Pc.space.L, zones=Pc.space.zones, tol=Pc.space.tol,
                 groups=[Group("free surface", Block([1e-4, 1e-4], [0.6 - 1e-4, 1.0])), Group("inflow", Block([-1.0, -1.0], [0.0, 0.05])),

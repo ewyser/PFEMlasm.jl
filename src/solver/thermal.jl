@@ -38,7 +38,7 @@ conductivity of the mixture are Yu et al.'s (2024, §2.4, an algebraic average):
 
 `T2` is the float type, `S` the freezing curve's.
 
-Built by `thermal_points` from a `Physics` (its `Thermal` part's conditions; the skeleton's, the water's and the ice's properties), evaluated on a mesh.
+Built by `thermal_points` from a `Physics` (the thermal conditions; the skeleton's, the water's and the ice's properties), evaluated on a mesh.
 """
 struct ThermalPoints{T2,S<:AbstractSFCC}
     n     ::Matrix{T2}
@@ -277,7 +277,7 @@ once (`thermal_points`).
 
 # Fields
 - `body ::BD`: the body.
-- `th ::TH`: the thermal part evaluated on it.
+- `th ::TH`: the temperature's physics evaluated on it (`thermal_points`).
 - `geo ::G`: the rigid mesh's geometry.
 - `tol`, `ncheck`: the DR tolerance and the iterations between two refreshes of the operator.
 """

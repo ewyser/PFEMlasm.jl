@@ -44,7 +44,7 @@ step's residual stays below its start, a refused one's jumps to ~30 times it aft
 choice.
 """
 function load!(B::Body{T2}, r::PeriodRun; after=nothing) where {T2}
-    G, plastic = B.physics.G, r.period.plastic
+    G, plastic = B.physics.conditions.G, r.period.plastic
     g0, f0 = B.gravity, B.factor                             # the load reached: the steps go from there to the full load
     gravity(f) = g0 + (G - g0) * f                           # at the fraction `f` of the way
     factor(f)  = f0 + (1 - f0) * f

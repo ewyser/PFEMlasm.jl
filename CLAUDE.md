@@ -1191,8 +1191,22 @@ conditions; 3. the unknowns (`MechanicalUnknowns`, `ThermalUnknowns`, `Hydraulic
   `Thermal(; groups)`; `Hydraulic(; n, k, Kw, ρw, retention, …)` is `Skeleton(; n, k, retention)` + `Water(; Kw, ρw)` +
   `Hydraulic(; sides, groups)`; `ThermoMechanics(; β, dc, dφ, ηc, χ)`, `ThermoHydraulic(; impedance)` are the
   skeleton's; `Pores` existed only on an uncommitted branch.
-- To do at the end of Phase 3 (the user): a class/entity diagram of every structure, showing where each variable
-  lives, no value held twice.
+**Stage 2, the conditions** (branch `refactor-conditions-part`; the user chose the problem-level list of fields):
+- `Conditions(; G, groups, sides)` (`conditions.jl`): the gravity, the groups' conditions (typed by field, one list) and
+  the sides' (`"bottom" => Fixed()`, `"top" => Drained()`: a `SideCondition` once per side, or `Drained`; others not
+  yet, refused); each field reads its type's (`mechanical_groups`, `thermal_groups`, `hydraulic_groups`,
+  `mechanical_sides`, `drained_sides`).
+- `Physics(; skeleton, water, ice, conditions, unknowns)`: `Mechanics`, `Thermal`, `Hydraulic` and `Physics.G` are
+  gone; the problem's fields are `unknowns` (`Unknowns` or names, `(:u, :T)`; none: `nothing`), each period evolving
+  them all by default (the displacement alone in an equilibrium, `period_unknowns`). `get_unknown_fields()` gives each
+  field's condition type; `physics_fields(P)`, `has_field(P, n)` (was `field_part`). `Continuum` refuses a condition
+  for a field the problem does not have, and a period's physics adding or removing the displacement or changing the
+  mechanical conditions (built once into the body until stage 3).
+- Case layer: `case_continuum` keeps the conditions of the fields switched on (the window keeps the others,
+  `check_case` warns). Tests: `body(mesh, model, ρs; unknowns, drained, groups=targets, active)`.
+- **Reading older notes:** `Physics(; G, mechanics=Mechanics(; sides, groups), thermal=Thermal(; groups),
+  hydraulic=Hydraulic(; sides, groups))` is `Physics(; unknowns=(:u, :T, :pw), conditions=Conditions(; G, sides=[side =>
+  kind…; drained => Drained()…], groups=[…]))`.
 
 ## Tests (`test/`)
 

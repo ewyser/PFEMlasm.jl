@@ -13,8 +13,8 @@ end
 
 # the nodes' fixity from the domain's sides (`Sides`, at their current positions): the mechanics' side conditions (a
 # kind by side name, free where not given) on the space's domain
-function side_fixity(space::Space, m::Mechanics)
-    return side_fixity(space, m.sides)
+function side_fixity(space::Space, C::Conditions)
+    return side_fixity(space, mechanical_sides(C))
 end
 function side_fixity(space::Space, sides::AbstractDict)
     kind(sd) = get(sides, sd, Free())
@@ -25,7 +25,7 @@ end
 """
     body_groups(groups, space, xv, tri) -> (; member, held, shift, force, traction)
 
-The mechanical group conditions (`Mechanics`'s, on `space`'s groups) on the particles (vertices `xv` of the triangles `tri`, 3 × triangles), as `Body`
+The mechanical group conditions (the `Conditions`' `mechanical_groups`, on `space`'s groups) on the particles (vertices `xv` of the triangles `tri`, 3 × triangles), as `Body`
 takes them: `member`, each particle's groups as bits (group `g`: bit `g`), picked among the boundary vertices
 (`group_vertices`); `held`, the components each group holds; `shift`, the displacement [m] each holds them at, at full
 load (zero but for a `displacement` group); `force`, the force [N/m] on each at full load (zero but for a `force`
@@ -106,8 +106,8 @@ function thermal_points(C::Continuum, mesh::TriMesh; u=nothing, J=nothing)
     return thermal_points(C.space, C.physics, mesh; u, J)
 end
 function thermal_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing, J=nothing) where {T2}
-    th = P.thermal
-    th === nothing && throw(ArgumentError("thermal_points: the physics has no thermal part"))
+    has_field(P, :T) || throw(ArgumentError("thermal_points: the problem has no temperature"))
+    tg = thermal_groups(P.conditions)
     sk, wa, ic = P.skeleton, P.water, P.ice
     X, zq = initial_zones(space, mesh, u)
     nv  = mesh.nv
@@ -117,9 +117,9 @@ function thermal_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing, 
     Cz  = grains_capacity(sk, space.zones)
     held, Tb = falses(nv), zeros(nv)
     conv = Dict{Int,NTuple{2,Float64}}()
-    if !isempty(th.groups)
+    if !isempty(tg)
         bnd = PFEMDraw.boundary_vertices(e2n[1:3, :], nv)
-        for g ∈ th.groups, k ∈ group_vertices(g, space, X[1:nv], bnd)   # in order: a later group sets the vertex's
+        for g ∈ tg, k ∈ group_vertices(g, space, X[1:nv], bnd)   # in order: a later group sets the vertex's
             apply_thermal!(held, Tb, conv, g.condition, k)                 # whole condition (until 2026-11-16 a vertex
         end                                                                # could be both held and convective)
     end
@@ -152,8 +152,8 @@ function hydraulic_points(C::Continuum, mesh::TriMesh; u=nothing, J=nothing, pw=
     return hydraulic_points(C.space, C.physics, mesh; u, J, pw, f)
 end
 function hydraulic_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing, J=nothing, pw=nothing, f::Real=1) where {T2}
-    hy = P.hydraulic
-    hy === nothing && throw(ArgumentError("hydraulic_points: the physics has no hydraulic part"))
+    has_field(P, :pw) || throw(ArgumentError("hydraulic_points: the problem has no pore pressure"))
+    hg, ds = hydraulic_groups(P.conditions), drained_sides(P.conditions)
     X, zq = initial_zones(space, mesh, u)
     nv  = mesh.nv
     sk, wa = P.skeleton, P.water
@@ -164,12 +164,12 @@ function hydraulic_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing
         J === nothing && throw(ArgumentError("Skeleton: a conductivity following J needs the body's J"))
         k .*= J .^ sk.kJ
     end
-    dr  = isempty(hy.sides) ? falses(nv) : [on_sides(X[i], hy.sides, space.L, space.tol) for i ∈ 1:nv]
+    dr  = isempty(ds) ? falses(nv) : [on_sides(X[i], ds, space.L, space.tol) for i ∈ 1:nv]
     hp  = zeros(T2, nv)
-    if !isempty(hy.groups)
+    if !isempty(hg)
         bnd = PFEMDraw.boundary_vertices(mesh.e2n[1:3, :], nv)
-        at  = (; f, ρwG=wa.ρw * P.G, pw)                     # what a condition's value reads: the load, the water, pw
-        for g ∈ hy.groups, i ∈ group_vertices(g, space, X[1:nv], bnd)   # in order: a later group sets the vertex's
+        at  = (; f, ρwG=wa.ρw * P.conditions.G, pw)                     # what a condition's value reads: the load, the water, pw
+        for g ∈ hg, i ∈ group_vertices(g, space, X[1:nv], bnd)   # in order: a later group sets the vertex's
             dr[i], hp[i] = hydraulic_hold(g.condition, mesh.x[i], i, at, T2)   # whole condition, over the sides'
         end                                                  # (until 2026-11-16 a hydrostatic group above its surface or
     end                                                      # an unsaturated seepage face could not free a held vertex)
@@ -236,8 +236,8 @@ point), no density, nothing held; a `Problem` then refuses a period solving its 
 pore pressure are solved through it.
 """
 function continuum_body(mesh::TriMesh{T2}, C::Continuum; spacing=nothing) where {T2}
-    m, space = C.physics.mechanics, C.space
-    B = if m === nothing
+    space, cs = C.space, C.physics.conditions
+    B = if !has_field(C.physics, :u)
         Body(mesh, nothing, zero(T2); spacing)
     else
         xq = FiniteElements(mesh).xq
@@ -246,8 +246,9 @@ function continuum_body(mesh::TriMesh{T2}, C::Continuum; spacing=nothing) where 
         models = zone_models(sk.model, space.zones)
         ρz     = body_density(sk, C.physics.water, space.zones)
         nv     = mesh.nv
-        groups = isempty(m.groups) ? nothing : body_groups(m.groups, space, mesh.x[1:nv], mesh.e2n[1:3, :])
-        Body(mesh, [models[z] for z ∈ zq], [ρz[z] for z ∈ zq]; sk.law, fixed=side_fixity(space, m), spacing, groups)
+        mg     = mechanical_groups(cs)
+        groups = isempty(mg) ? nothing : body_groups(mg, space, mesh.x[1:nv], mesh.e2n[1:3, :])
+        Body(mesh, [models[z] for z ∈ zq], [ρz[z] for z ∈ zq]; sk.law, fixed=side_fixity(space, cs), spacing, groups)
     end
     B.physics = C.physics
     initial_state!(B, C)
@@ -262,7 +263,7 @@ end
 # itself (Hidano's slope: `(1 − n₀)ρs + n₀Sw₀ρw` as the case's `rho0`).
 function wet_density!(B::Body{T2}, C::Continuum) where {T2}
     P = C.physics
-    (P.mechanics === nothing || P.hydraulic === nothing || P.skeleton.retention isa Saturated) && return B
+    (!has_field(P, :u) || !has_field(P, :pw) || P.skeleton.retention isa Saturated) && return B
     sk, zones = P.skeleton, C.space.zones
     nz, ρs = zone_values(sk.n, zones, "Skeleton n"), zone_values(sk.ρs, zones, "Skeleton ρs")
     _, zq = initial_zones(C.space, B.mesh, B.u)

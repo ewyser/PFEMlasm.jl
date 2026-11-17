@@ -25,7 +25,7 @@ export drucker_prager, von_mises
 
 # the continuum: what is modelled, described as data and agnostic of the numerics (no mesh, no body): the space (the
 # domain, its zones and groups), the materials' laws (freezing, retention), the physics by part and coupling
-for f ∈ ["space.jl", "conditions.jl", "freezing.jl", "retention.jl", "physics.jl", "unknowns.jl", "time.jl", "continuum.jl"]
+for f ∈ ["space.jl", "conditions.jl", "freezing.jl", "retention.jl", "unknowns.jl", "physics.jl", "time.jl", "continuum.jl"]
     include(joinpath(@__DIR__, "continuum", f))
 end
 

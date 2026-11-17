@@ -125,7 +125,7 @@ without its inertia, the period's solver's options (`Solver`) with the defaults 
 for (`time_kind`, `get_solver_defaults`). One time loop for every physics; each step, by the fields solved:
 - the displacement, with the temperature or not (`run`): one implicit time step with the inertia (`step!`, the
   θ-scheme's parameters the steps') or without it (`relax!` over `Δt`, quasi-static: a body heated or cooled, or loaded, slowly, its velocity the step's
-  rate); thermo-mechanical with the temperature (the body's thermal part evaluated on it at each step,
+  rate); thermo-mechanical with the temperature (the temperature's physics evaluated on the body at each step,
   `thermal_points`: the porosity follows the volume change, and a remeshed body needs its own), the temperature
   relaxed with the displacement;
 - the displacement and the pore pressure (`consolidate`, `consolidation_step`): a mixed element's three fields;
@@ -339,11 +339,11 @@ end
 function water_factor(p::Period, t)
     return p.load === nothing ? 1.0 : p.load(t)
 end
-# whether the hydraulic part's held values change within a period (a load over time, a seepage face): its points then
+# whether the pore pressure's held values change within a period (a load over time, a seepage face): its points then
 # evaluated at each step of a rigid body's period, else once
 function water_varies(P, p::Period)
-    P.hydraulic === nothing && return false
-    return p.load !== nothing || any(g -> g.condition isa Seepage, P.hydraulic.groups)
+    has_field(P, :pw) || return false
+    return p.load !== nothing || any(g -> g.condition isa Seepage, hydraulic_groups(P.conditions))
 end
 
 """
@@ -387,7 +387,7 @@ function advance!(k::MechanicsStep{<:Body{T2}}, t, dt, cap, admissible, λv) whe
     B, r = k.body, k.run
     p  = r.period
     tn = t + dt
-    gravity, f = B.physics.G * ramp_factor(p, tn), load_factor(p, tn)
+    gravity, f = B.physics.conditions.G * ramp_factor(p, tn), load_factor(p, tn)
     ld = step_load(B, gravity, f)
     th = k.thermal ? thermal_points(B) : nothing
     options = merge(k.o, (; itmax=cap))

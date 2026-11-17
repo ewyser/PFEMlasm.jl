@@ -27,9 +27,8 @@ made. `Time()` is no initial state and no history yet (`extend!` adds to it once
 # Examples
 ```julia
 space   = Space(; L=[20, 10], zones=[Zone("soil", Block([0, 0], [20, 6]))], groups=[Group("top", Block([0, 6], [20, 6]))])
-physics = Physics(; skeleton=Skeleton(; model=vm, ρs=2000.0, cs=1000.0, κs=2.0),
-                  mechanics=Mechanics(; sides=Dict("bottom" => Fixed())),
-                  thermal=Thermal(; groups=[GroupCondition("top", HeldTemperature(263.15))]))
+physics = Physics(; skeleton=Skeleton(; model=vm, ρs=2000.0, cs=1000.0, κs=2.0), unknowns=(:u, :T),
+                  conditions=Conditions(; sides=["bottom" => Fixed()], groups=[GroupCondition("top", HeldTemperature(263.15))]))
 C = Continuum(space, Time(; periods=[Period(; duration=3600.0)]), physics)
 ```
 """
@@ -47,10 +46,10 @@ end
 # the initial state and the periods checked against the space and the physics
 function check_time(space::Space, time::Time, P::Physics)
     ini = time.initial
-    ini.T === nothing || P.thermal !== nothing ||
-        throw(ArgumentError("Continuum: an initial temperature, but the physics has no thermal part"))
-    ini.pw === nothing || P.hydraulic !== nothing ||
-        throw(ArgumentError("Continuum: an initial pore pressure, but the physics has no hydraulic part"))
+    ini.T === nothing || has_field(P, :T) ||
+        throw(ArgumentError("Continuum: an initial temperature, but the problem has no temperature"))
+    ini.pw === nothing || has_field(P, :pw) ||
+        throw(ArgumentError("Continuum: an initial pore pressure, but the problem has no pore pressure"))
     ini.T isa Function || ini.T === nothing || zone_values(ini.T, space.zones, "Initial T")
     ini.pw isa Function || ini.pw === nothing || zone_values(ini.pw, space.zones, "Initial pw")
     for (k, p) ∈ enumerate(time.periods)
@@ -63,23 +62,27 @@ function check_time(space::Space, time::Time, P::Physics)
                 throw(ArgumentError("Continuum: period $k's physics changes the $what: the material is fixed for a " *   # through its state)
                                     "run, only the conditions may change"))
         end
-        same_data(p.physics.mechanics, P.mechanics) ||
-            throw(ArgumentError("Continuum: period $k's physics changes the mechanics' conditions (the body's sides " *
-                                "and groups are built once): give a Mechanics of the same values"))
+        has_field(p.physics, :u) == has_field(P, :u) ||
+            throw(ArgumentError("Continuum: period $k's physics adds or removes the displacement (the body is built " *
+                                "with or without it)"))
+        Cp, C0 = p.physics.conditions, P.conditions
+        same_data(mechanical_groups(Cp), mechanical_groups(C0)) && same_data(mechanical_sides(Cp), mechanical_sides(C0)) ||
+            throw(ArgumentError("Continuum: period $k's physics changes the mechanical conditions (the body's sides " *
+                                "and groups are built once, until the body reads them from the physics in force)"))
         check_continuum(space, p.physics)
     end
     for (k, (p, Pk)) ∈ enumerate(zip(time.periods, physics_in_force(time.periods, P)))
         p.unknowns === nothing && continue
         for n ∈ p.unknowns.names
-            field_part(Pk, n) === nothing &&
-                throw(ArgumentError("Continuum: period $k evolves $n, but its physics has no part for it"))
+            has_field(Pk, n) ||
+                throw(ArgumentError("Continuum: period $k evolves $n, but its physics does not have that field"))
         end
     end
     return nothing
 end
 
 # whether two descriptions hold the same values: the same object, or of one type with equal fields, entries and
-# elements, compared through containers (a `Mechanics` made again from the same values is the same)
+# elements, compared through containers (a `Skeleton` made again from the same values is the same)
 function same_data(a, b)
     a === b && return true
     typeof(a) == typeof(b) || return false
@@ -96,13 +99,13 @@ end
 """
     get_skeleton_needs() -> NamedTuple
 
-What each field reads of the skeleton (`Skeleton`) and so needs given: the displacement its constitutive `model` and the
-grains' density `ρs` (the body's density), the temperature the grains' `cs`, `κs` (and `ρs`, the capacity `ρs·cs`), the
-pore pressure the conductivity `k`. `Continuum` refuses a field present whose skeleton leaves one out; the porosity, the
-expansion, the cementation and the curves have defaults.
+What each field reads of the skeleton (`Skeleton`) and so needs given: the displacement `u` its constitutive `model`
+and the grains' density `ρs` (the body's density), the temperature `T` the grains' `cs`, `κs` (and `ρs`, the capacity
+`ρs·cs`), the pore pressure `pw` the conductivity `k`. `Continuum` refuses a field present whose skeleton leaves one
+out; the porosity, the expansion, the cementation and the curves have defaults.
 """
 function get_skeleton_needs()
-    return (; mechanics=(:model, :ρs), thermal=(:ρs, :cs, :κs), hydraulic=(:k,))
+    return (; u=(:model, :ρs), T=(:ρs, :cs, :κs), pw=(:k,))
 end
 
 # the values by zone checked against the space's zones, what the fields present read of the skeleton given, the
@@ -110,16 +113,14 @@ end
 function check_continuum(space::Space, P::Physics)
     zones = space.zones
     byzone(v, what) = zone_values(v, zones, what)
-    groups = GroupCondition[]
-    sides  = String[]
-    present = [part for part ∈ (:mechanics, :thermal, :hydraulic) if getfield(P, part) !== nothing]
+    present = physics_fields(P)
     sk = P.skeleton
     if !isempty(present)
-        sk === nothing && throw(ArgumentError("Continuum: the physics has $(join(present, ", ")), but no skeleton " *
+        sk === nothing && throw(ArgumentError("Continuum: the problem has $(physics_name(present)), but no skeleton " *
                                               "(Skeleton: the material its fields read)"))
-        for part ∈ present, f ∈ getfield(get_skeleton_needs(), part)
+        for n ∈ present, f ∈ getfield(get_skeleton_needs(), n)
             getfield(sk, f) === nothing &&
-                throw(ArgumentError("Continuum: the $part part reads the skeleton's $f, which is not given"))
+                throw(ArgumentError("Continuum: the field $n reads the skeleton's $f, which is not given"))
         end
     end
     if sk !== nothing                                        # every value by zone given, against the zones
@@ -129,21 +130,17 @@ function check_continuum(space::Space, P::Physics)
         end
         sk.model === nothing || zone_models(sk.model, zones)
     end
-    if (m = P.mechanics) !== nothing
-        append!(groups, m.groups)
-        append!(sides, [sd for (sd, k) ∈ m.sides if !(k isa Free)])
+    C = P.conditions                                         # each condition for a field the problem has (else nothing
+    fields = get_unknown_fields()                            # reads it), on a group or side the space has
+    for c ∈ [[g.condition for g ∈ C.groups]; [c for (_, c) ∈ C.sides if !(c isa Free)]]
+        n = keys(fields)[findfirst(f -> c isa getfield(fields, f).condition, keys(fields))]
+        n ∈ present || throw(ArgumentError("Continuum: a $(nameof(typeof(c))) condition, but the problem has no " *
+                                           "$(getfield(fields, n).word) field"))
     end
-    if (th = P.thermal) !== nothing
-        append!(groups, th.groups)
-    end
-    if (hy = P.hydraulic) !== nothing
-        append!(groups, hy.groups)
-        append!(sides, hy.sides)
-    end
-    for g ∈ groups
+    for g ∈ C.groups
         space_group(space, g.group)
     end
-    for sd ∈ sides
+    for sd ∈ [name for (name, c) ∈ C.sides if !(c isa Free)]
         far = (sd == "right" && !isfinite(space.L[1])) || (sd == "top" && !isfinite(space.L[2]))
         far && throw(ArgumentError("Continuum: a condition on the $sd side, but the domain has none there (L = $(space.L))"))
     end

@@ -4,7 +4,7 @@
 
 export AbstractCondition, MechanicalCondition, SideCondition, LoadCondition, ThermalCondition, HydraulicCondition
 export Free, Roller, Fixed, Displacement, Force, Traction, HeldTemperature, Convection, Drained, HeldPressure,
-       HydrostaticPressure, Seepage, GroupCondition, get_group_kinds, get_side_kinds
+       HydrostaticPressure, Seepage, GroupCondition, Conditions, get_group_kinds, get_side_kinds
 
 """
     AbstractCondition
@@ -168,7 +168,7 @@ struct Seepage <: HydraulicCondition end
     GroupCondition(group, condition)
 
 A condition (a `AbstractCondition`) on the group named `group` (the space's `Group`, a material target). Physics only: the
-points it applies to are the space's. The physics part it belongs to takes it (`Mechanics`, `Thermal`, `Hydraulic`, by
+points it applies to are the space's. The field it belongs to reads it (`Conditions`: `mechanical_groups`, `thermal_groups`, `hydraulic_groups`, by
 the condition's type).
 
 # Fields
@@ -310,4 +310,68 @@ function side_held(::Roller, normal::Int)
 end
 function side_held(::Fixed, normal::Int)
     return SVector(true, true)
+end
+
+"""
+    Conditions(; G=9.81, groups=GroupCondition[], sides=Pair{String,AbstractCondition}[])
+
+What is held and what loads the continuum, as data, one place for every field: the gravity `G` [m/s², downwards along
+z], the conditions on the space's groups (`GroupCondition`s, typed by field: `MechanicalCondition`,
+`ThermalCondition`, `HydraulicCondition`) and on its sides (`"bottom" => Fixed()`, `"top" => Drained()`: the domain's
+walls, tested at the current positions). How a load varies in time is the period's (`ramp`, `load`). Each field reads
+the conditions of its type (`mechanical_groups`, `thermal_groups`, `hydraulic_groups`, `mechanical_sides`,
+`drained_sides`); `Continuum` refuses one for a field the problem does not have.
+
+A side takes a `SideCondition` (`Free`, `Roller`, `Fixed`; one per side) and may be `Drained()`; other conditions on a
+side are not yet read, so refused. Until 2026-11-16 the conditions were the parts' (`Mechanics.sides/groups`,
+`Thermal.groups`, `Hydraulic.sides/groups`) and the gravity the physics' (`Physics.G`).
+
+# Fields
+- `G ::Float64`: the gravity [m/s²].
+- `groups ::Vector{GroupCondition}`: the groups' conditions, in order (a later one sets a vertex's whole condition
+  within its field; the mechanical ones add up their held components, `node_fixed`).
+- `sides ::Vector{Pair{String,AbstractCondition}}`: the sides' conditions.
+
+# Examples
+```julia
+Conditions(; G=9.81, sides=["left" => Roller(), "bottom" => Fixed(), "top" => Drained()],
+           groups=[GroupCondition("load", Traction(; tz=-1e4)), GroupCondition("top", HeldTemperature(263.15))])
+```
+"""
+struct Conditions
+    G      ::Float64
+    groups ::Vector{GroupCondition}
+    sides  ::Vector{Pair{String,AbstractCondition}}
+end
+function Conditions(; G::Real=9.81, groups=GroupCondition[], sides=Pair{String,AbstractCondition}[])
+    for g ∈ groups
+        g isa GroupCondition || throw(ArgumentError("Conditions: a group's is a GroupCondition, not $(typeof(g))"))
+    end
+    sd = Pair{String,AbstractCondition}[String(first(p)) => last(p) for p ∈ sides]
+    for (name, c) ∈ sd
+        name ∈ get_side_names() || throw(ArgumentError("Conditions: no side \"$name\" ($(join(get_side_names(), ", ")))"))
+        c isa SideCondition || c isa Drained ||
+            throw(ArgumentError("Conditions: a side takes Free(), Roller(), Fixed() or Drained(), not $c (not yet)"))
+    end
+    mech = [name for (name, c) ∈ sd if c isa SideCondition]
+    allunique(mech) || throw(ArgumentError("Conditions: a side given two mechanical conditions"))
+    return Conditions(Float64(G), collect(GroupCondition, groups), sd)
+end
+
+# the conditions of one field's type, in order
+function mechanical_groups(C::Conditions)
+    return [g for g ∈ C.groups if g.condition isa MechanicalCondition]
+end
+function thermal_groups(C::Conditions)
+    return [g for g ∈ C.groups if g.condition isa ThermalCondition]
+end
+function hydraulic_groups(C::Conditions)
+    return [g for g ∈ C.groups if g.condition isa HydraulicCondition]
+end
+# each side's mechanical condition by name (`Free()` where none is given), and the drained sides' names
+function mechanical_sides(C::Conditions)
+    return Dict{String,SideCondition}(name => c for (name, c) ∈ C.sides if c isa SideCondition)
+end
+function drained_sides(C::Conditions)
+    return [name for (name, c) ∈ C.sides if c isa Drained]
 end

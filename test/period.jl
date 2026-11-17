@@ -1,13 +1,15 @@
 # a body of one material, as a discretized continuum (`Body(Discretization(C, mesh))`) so that a `Problem` takes it: the
 # skeleton's model and grains' density `ρs` (the body's density `(1 − n)ρs + nρw`: `ρs` itself without porosity) and its
-# other values (`skeleton`, a NamedTuple: `n`, `k`, `cs`, …), the water and ice, the sides' conditions by name on a
-# domain of size `L`, the groups (`target`s: their shapes join the space, the mechanical conditions the mechanics; the
-# other parts given with theirs), the gravity `G`, and the other parts; no history yet (`solve_period!` extends it)
-function body(mesh, model, ρs; G=10.0, sides=Dict{String,SideCondition}(), L=[Inf, Inf], groups=[], law=HenckySolid(),
-              spacing=nothing, skeleton=(;), water=Water(), ice=Ice(), thermal=nothing, hydraulic=nothing, mixed=false)
-    mech      = [t.condition for t ∈ groups if t.condition.condition isa MechanicalCondition]
-    mechanics = Mechanics(; sides, groups=mech)
-    physics   = Physics(; G, skeleton=Skeleton(; model, ρs, law, skeleton...), water, ice, mechanics, thermal, hydraulic)
+# other values (`skeleton`, a NamedTuple: `n`, `k`, `cs`, …), the water and ice; the problem's fields (`unknowns`, the
+# displacement by default); the conditions: the gravity `G`, the sides' (by name), the drained sides, the groups
+# (`target`s: their shapes join the space, the conditions of those `active`, all by default, of any field, the
+# `Conditions`); no history yet (`solve_period!` extends it)
+function body(mesh, model, ρs; G=10.0, sides=Dict{String,SideCondition}(), drained=String[], L=[Inf, Inf], groups=[],
+              active=groups, law=HenckySolid(), spacing=nothing, skeleton=(;), water=Water(), ice=Ice(), unknowns=(:u,),
+              mixed=false)
+    conditions = Conditions(; G, sides=Pair{String,AbstractCondition}[collect(sides); [d => Drained() for d ∈ drained]],
+                            groups=[t.condition for t ∈ active])
+    physics = Physics(; skeleton=Skeleton(; model, ρs, law, skeleton...), water, ice, conditions, unknowns)
     C = Continuum(Space(; L, groups=[t.group for t ∈ groups]), Time(), physics)
     return Body(Discretization(C, mesh; spacing, mixed))
 end

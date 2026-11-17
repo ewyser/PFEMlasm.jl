@@ -54,12 +54,12 @@ time steps, the load steps) is the discretization's.
 - `ramp ::Float64`: the time over which the gravity and the groups' forces rise from zero to their value [s] (0: at
   once); only on the first period, the load being in full once one has been gone through.
 - `load ::Union{LoadHistory,Nothing}`: the groups' forces' factor over the period's time (`nothing`: as the gravity).
-- `physics ::Union{Physics,Nothing}`: the physics in force from this period on (a drained boundary opened, the
-  thermal or hydraulic values changed, the gravity), or `nothing` (unchanged). Its mechanics holds the same values as
-  before (the same `Mechanics`, or one made again from them): the body's model, density, sides and groups are built
-  from it once.
+- `physics ::Union{Physics,Nothing}`: the physics in force from this period on (a drained boundary opened, a held
+  temperature changed, the gravity, a field added), or `nothing` (unchanged). Its material is the same as before (the
+  material is fixed for a run), as are its mechanical conditions and whether it has the displacement (the body's
+  sides and groups are built once).
 - `unknowns ::Union{Unknowns,Nothing}`: the fields that evolve over it, the others held (a modelling assumption: the
-  skeleton held still while heat diffuses), each needing its part in the physics in force; `nothing`: derived
+  skeleton held still while heat diffuses), each a field of the physics in force; `nothing`: derived
   (`period_unknowns`).
 
 # Throws
@@ -101,15 +101,15 @@ end
     period_unknowns(p, P) -> Unknowns
 
 The fields that evolve over period `p` under the physics in force `P`: its `unknowns` if given, else derived from the
-fields `P` has a part for (`physics_fields`, `derived_unknowns`).
+fields `P` has (its `unknowns`, `physics_fields`, `derived_unknowns`).
 
 # Throws
-- `ArgumentError`: a physics with no part.
+- `ArgumentError`: a physics with no field.
 """
 function period_unknowns(p::Period, P::Physics)
     p.unknowns === nothing || return p.unknowns
     names = derived_unknowns(physics_fields(P), p.duration !== nothing)
-    isempty(names) && throw(ArgumentError("a period with nothing to evolve: the physics has no part"))
+    isempty(names) && throw(ArgumentError("a period with nothing to evolve: the physics has no field"))
     return Unknowns(names...)
 end
 

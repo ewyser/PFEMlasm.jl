@@ -42,7 +42,7 @@ Lagrangian (each step's configuration the reference of the next), and the histor
 - `T ::Vector{T2}`: the temperature [K] at each vertex (particle), linear in each element (`thermal.jl`); it changes
   only in a period it evolves over (`unknowns = (:u, :T)`, `(:T,)`). The particles keep it through a remesh.
 - `physics ::Union{Physics,Nothing}`: the physics in force (`Body(D)`: the continuum's; `solve!` sets a period's,
-  which the periods read: the thermal and hydraulic parts, the gravity); `nothing` for a body built from its model and
+  which the periods read: the material, the conditions, the fields); `nothing` for a body built from its model and
   density alone, which a `Problem` refuses.
 - `discretization ::Union{Discretization,Nothing}`: the `Discretization` it was built from (`Body(D)`): the continuum
   (its space, its history), the periods' time steps; `nothing` otherwise.

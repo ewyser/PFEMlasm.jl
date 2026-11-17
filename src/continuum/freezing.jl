@@ -1,5 +1,5 @@
 # PFEM: new in PFEMlasm. The soil freezing characteristic curves of Yu, Zhao, Zhao & Liang (2024, NAG): the liquid
-# water's share of the pores as a function of the temperature, a law of the material (`Thermal`'s `sfcc`), moved
+# water's share of the pores as a function of the temperature, a law of the material (the `Skeleton`'s `freezing`), moved
 # from `solver/thermal.jl`, where the heat transfer that uses them stays.
 
 export AbstractSFCC, NoFreezing, ExponentialSFCC, VanGenuchtenSFCC, liquid_saturation, saturation_slope, with_ice

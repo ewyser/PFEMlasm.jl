@@ -10,7 +10,8 @@ space  = Space(; L=[20.0, 10.0], zones=[Zone("block", Block([0.0, 0.0], [8.0, 8.
 K, G   = get_elastic_moduli(1.0e6, 0.3)                                     # E = 1 MPa, ν = 0.3
 vm     = VonMises{Float64,2}(G, K, 0.0, 2.0e4, 2.0e4)                       # c₀ = cᵣ = 20 kPa, no hardening
 sides  = Dict("left" => Roller(), "bottom" => Roller())
-P      = Physics(; G=10.0, skeleton=Skeleton(; model=[vm], ρs=[1000.0]), mechanics=Mechanics(; sides))   # what it is made of, its conditions
+P      = Physics(; skeleton=Skeleton(; model=[vm], ρs=[1000.0]), unknowns=(:u,),   # what it is made of, its fields,
+                 conditions=Conditions(; G=10.0, sides))                         # what holds and loads it
 T      = Time(; periods=[Period(; plastic=true)])                           # when: one equilibrium, plastic
 C      = Continuum(space, T, P)                                              # what is modelled
 D      = Discretization(C; element=T7Element(), h=0.5, steps=[LoadSteps(10)])   # 2·64/h² elements, 10 load steps

@@ -26,7 +26,7 @@ the quadrature points, and its boundary conditions at the vertices.
   unsaturated where the pore pressure is negative (a suction), its storage `n ΔSw`, its conductivity `k kr(Sw)` and
   Bishop's stress `σ' − Sw pw I`.
 
-Built by `hydraulic_points` from a `Physics` (its `Hydraulic` part), evaluated on a mesh.
+Built by `hydraulic_points` from a `Physics` (the hydraulic conditions; the skeleton's and the water's properties), evaluated on a mesh.
 """
 struct HydraulicPoints{T2,R<:Retention}
     n         ::Matrix{T2}
@@ -157,7 +157,7 @@ state; the period's start holds them on the body (`hold_period_start!`, `run!`).
 
 # Fields
 - `body ::BD`, `run ::R`: the body and its period run (a `PeriodRun`).
-- `d ::D`: the hydraulic part evaluated on the body (`hydraulic_points`), replaced when it varies.
+- `d ::D`: the pore pressure's physics evaluated on the body (`hydraulic_points`), replaced when it varies.
 - `geo ::G`: the rigid mesh's geometry.
 - `tol`: the DR tolerance.
 
@@ -178,7 +178,7 @@ function advance!(k::DarcyStep{<:Body{T2}}, t, dt, cap, admissible, λv) where {
     pw   = copy(B.pw)                                        # the body's only once accepted (a refused step leaves it)
     water_varies(B.physics, r.period) &&                     # its held values at the step's end
         (k.d = hydraulic_points(B; f=water_factor(r.period, t + dt)))
-    g  = SVector(zero(T2), -T2(B.physics.G * ramp_factor(r.period, t + dt)))
+    g  = SVector(zero(T2), -T2(B.physics.conditions.G * ramp_factor(r.period, t + dt)))
     it = darcy_step!(pw, B.mesh, k.geo, k.d, dt, g; tol=k.tol, itmax=cap)
     status = step_status(false, false, it ≥ cap)
     status === :converged && copyto!(B.pw, pw)
@@ -386,7 +386,7 @@ end
 A time step of a period evolving the displacement and the pore pressure (`run!`, `unknowns = (:u, :pw)`; the options `θ₁`, `θ₂`
 0.6, `γ`, `tol`, `tol_c`, `outer_max`, `itmax` the period's solver's, its `consolidate` defaults in
 `get_solver_defaults`): the consolidation of the saturated body `B` (a mixed element, `T7Element` or
-`T7StraightElement`) with its physics' hydraulic part, evaluated on it at each step (`hydraulic_points`: the porosity
+`T7StraightElement`) with its physics' pore pressure, evaluated on it at each step (`hydraulic_points`: the porosity
 follows the volume change), its pore pressure `B.pw` [Pa] on the vertices, each step by backward Euler. Three fields, as Duretz et al. (2026, §7.2): the displacement, the total pressure (the mixed
 formulation's element pressure, P1disc, a Powell–Hestenes variable with penalty `γ`, default `hydro_penalty`)
 and the pore pressure. Each step is one `relax!` with the pore pressure as an unknown (`PorePressure`, `solve!(Δu, B,
@@ -441,7 +441,7 @@ function advance!(k::ConsolidationStep{<:Body{T2}}, t, dt, cap, admissible, λv)
     θ₁, θ₂, γ = k.o.θ₁, k.o.θ₂, k.o.γ
     d    = hydraulic_points(B; f=water_factor(p, tn))
     γm   = γ === nothing ? hydro_penalty(B, d, dynamic) : T2(γ)
-    gravity, f = B.physics.G * ramp_factor(p, tn), load_factor(p, tn)
+    gravity, f = B.physics.conditions.G * ramp_factor(p, tn), load_factor(p, tn)
     ld   = step_load(B, gravity, f; k.F)
     dynamic && no_held_change(ld.held)
     dyn  = nothing

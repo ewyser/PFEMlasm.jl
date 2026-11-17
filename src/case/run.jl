@@ -16,7 +16,7 @@ an option a period's driver does not use is ignored by it.
   each load step.
 - `quasi-static`, `dynamic` (in time, for the period's `duration` from its step `Δt = dt`, also the largest;
   `run!`): the mechanics (with inertia when dynamic; adaptive, the strain increment limited to `β = 0.05`, `limit =
-  :strain`, the plastic slump's), thermo-mechanical with the temperature (`case_continuum`'s thermal part); heat alone
+  :strain`, the plastic slump's), thermo-mechanical with the temperature (`case_continuum`'s temperature); heat alone
   through the rigid body; heat and water through the rigid body together (thermal and hydraulic, no mechanics: frozen
   soil's flow, `hydraulic.impedance`); with pore water, the consolidation; the load ramped over `ramp` (the first period only); the period's
   result `run!`'s time series.
@@ -41,7 +41,7 @@ function run_case(case::Case; kwargs...)
     isempty(errors) || throw(ArgumentError("run_case: " * join(errors, "; ")))
     B      = case_body(case)
     flow   = case_periods(case)
-    γ      = B.physics.mechanics === nothing ? nothing :          # the mixed penalty; none for a rigid body
+    γ      = !has_field(B.physics, :u) ? nothing :          # the mixed penalty; none for a rigid body
              Float64(case_option(case, "solver.gamma")) * maximum(c -> c.Gc, B.cmp)
     record = case_option(case, "plot.status") == "on"
     folder = isempty(case.layout.folder) ? joinpath(pwd(), "run") : case.layout.folder

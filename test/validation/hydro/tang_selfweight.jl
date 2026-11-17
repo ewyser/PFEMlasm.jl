@@ -12,13 +12,12 @@ mode = get(ARGS, 2, "dynamic")
 E, ν, n0, ρs, ρw, k = 1.0e5, 0.3, 0.4, 2650.0, 1000.0, 1.0e-4
 K, G = get_elastic_moduli(E, ν)
 mesh = TriMesh(rectangle_triangles((2.0, 2.0), (16, 16))...; element=T7Element())
-mech = Mechanics(; sides=Dict("left" => Roller(), "bottom" => Roller()))
-hyd  = Hydraulic(; # drained: the top and the right
-                 groups=[GroupCondition("top", Drained()), GroupCondition("right", Drained())])
+conds = Conditions(; G=9.81, sides=["left" => Roller(), "bottom" => Roller()],
+                   groups=[GroupCondition("top", Drained()), GroupCondition("right", Drained())])   # drained: the top and the right
 space = Space(; groups=[Group("top", Block([-1e3, 2.0], [1e3, 2.0])), Group("right", Block([2.0, -1e3], [2.0, 1e3]))])
 C    = Continuum(space, Time(; periods=[Period(; duration=0.5, inertia=mode == "dynamic", ramp=0.1)]),
-                 Physics(; G=9.81, skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n=n0, deforming=true, k), water=Water(; Kw=2.2e9, ρw),
-                           mechanics=mech, hydraulic=hyd))
+                 Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n=n0, deforming=true, k), water=Water(; Kw=2.2e9, ρw),
+                           conditions=conds, unknowns=(:u, :pw)))
 B    = Body(Discretization(C, mesh; steps=[TimeSteps(Δt)]))
 X    = copy(B.mesh.x)
 i1, i2 = nearest_vertex(B.mesh, (1.0, 0.0)), nearest_vertex(B.mesh, (1.0, 1.0))

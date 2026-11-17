@@ -124,7 +124,7 @@ function flow_rows(coeffs, mesh::TriMesh, geo::FiniteElements{T2,NN,NQ}, d::Hydr
 end
 
 """
-    darcy_step!(pw, mesh, geo, d, dt, g; tol, itmax) -> iterations
+    darcy_step!(pw, mesh, geo, d, dt, g; tol, itmax, ncheck, c_cfl, c_damp) -> iterations
 
 One step of transient Darcy flow through the rigid porous body `mesh` with fluid `d` (`HydraulicPoints`): the pore
 pressure `pw` [Pa] at its vertices advanced by `dt` by backward Euler (`darcy_residual!`) solved by DR (`dyrel!`) with
@@ -138,7 +138,7 @@ vertices through the operator's diagonal (`scalar_scale`, `unit_floor`: a stated
 (`run!`, `unknowns = (:pw,)`, its `darcy` defaults; the body force `g` the physics' gravity).
 """
 function darcy_step!(pw::Vector{T2}, mesh::TriMesh{T2}, geo, d::HydraulicPoints{T2}, dt::T2, g::SVector{2,T2};
-                     tol, itmax) where {T2}
+                     tol, itmax, ncheck, c_cfl, c_damp) where {T2}
     pwn = copy(pw)                                            # the start: the discretum's state, then the held values set
     hold!(pw, d.held, d.value)
     r   = similar(pw)
@@ -146,7 +146,8 @@ function darcy_step!(pw::Vector{T2}, mesh::TriMesh{T2}, geo, d::HydraulicPoints{
     dg, λmax = flow_operator(mesh, geo, d, dt, pw)
     res!(r, pw)
     nf  = scalar_scale(r, unit_floor(dg, d.held))         # at least the water of 1 Pa over the free vertices
-    return dyrel!((Relaxing(pw, r, dg, λmax, nf),), F -> res!(r, pw); tol, itmax, name="darcy!")
+    return dyrel!((Relaxing(pw, r, dg, λmax, nf; c_cfl=T2(c_cfl)),), F -> res!(r, pw); tol, itmax, ncheck, c_cfl, c_damp,
+                  name="darcy_step!")
 end
 """
     DarcyStep
@@ -159,27 +160,27 @@ state; the period's start holds them on the discretum (`hold_period_start!`, `ru
 - `discretum ::BD`, `run ::R`: the discretum and its period run (a `PeriodRun`).
 - `d ::D`: the pore pressure's physics evaluated on the discretum (`hydraulic_points`), replaced when it varies.
 - `geo ::G`: the rigid mesh's geometry.
-- `tol`: the DR tolerance.
+- `o ::O`: the period's options, resolved (`run_options`, its `darcy` defaults): the relaxation's.
 
 The body force is the physics' gravity, ramped as the period says (`ramp_factor`).
 """
-mutable struct DarcyStep{BD,R,D,G,T2}
+mutable struct DarcyStep{BD,R,HP,G,O}
     discretum ::BD
-    run  ::R
-    d    ::D
-    geo  ::G
-    tol  ::T2
+    run       ::R
+    d         ::HP
+    geo       ::G
+    o         ::O
 end
 function time_step(::Val{:darcy}, D::Discretum{T2}, r::PeriodRun, o) where {T2}
-    return DarcyStep(D, r, hydraulic_points(D), FiniteElements(D.mesh), T2(o.tol))
+    return DarcyStep(D, r, hydraulic_points(D), FiniteElements(D.mesh), o)
 end
 function advance!(k::DarcyStep{<:Discretum{T2}}, t, dt, cap, admissible, λv) where {T2}
     D, r = k.discretum, k.run
     pw   = copy(D.hydraulic.pw)                                        # the discretum's only once accepted (a refused step leaves it)
     water_varies(D.physics, r.period) &&                     # its held values at the step's end
-        (k.d = hydraulic_points(D; f=water_factor(r.period, t + dt)))
+        (k.d = hydraulic_points(D, r.period, t + dt))
     g  = SVector(zero(T2), -T2(D.physics.conditions.G * ramp_factor(r.period, t + dt)))
-    it = darcy_step!(pw, D.mesh, k.geo, k.d, dt, g; tol=k.tol, itmax=cap)
+    it = darcy_step!(pw, D.mesh, k.geo, k.d, dt, g; k.o.tol, itmax=cap, k.o.ncheck, k.o.c_cfl, k.o.c_damp)
     status = step_status(false, false, it ≥ cap)
     status === :converged && copyto!(D.hydraulic.pw, pw)
     return it, status, "relax $it"
@@ -348,9 +349,9 @@ periodic load at its zeros), while the residual cannot fall below the round-off 
 at the starting iterate in its scale. Unsaturated, the fluid's diagonal is rebuilt at every iterate, never below its
 value at the start of this solve.
 """
-function solve!(Δu::Vector{SVector{2,T2}}, D::Discretum{T2}, S::Step, p::PorePressure{T2}; tol::Real=1.0e-9,
-                itmax::Int=1_000_000, c_cfl::Real=0.98, c_damp::Real=0.9, ncheck::Int=10, nλ::Int=500,
-                λmax_safety::Real=1.2, diverge::Real=Inf, diverged::Base.RefValue{Bool}=Ref(false), λstart=nothing) where {T2}
+function solve!(Δu::Vector{SVector{2,T2}}, D::Discretum{T2}, S::Step, p::PorePressure{T2}; tol::Real,
+                itmax::Int, c_cfl::Real, c_damp::Real, ncheck::Int, nλ::Int,
+                λmax_safety::Real, diverge::Real, diverged::Base.RefValue{Bool}=Ref(false), λstart=nothing) where {T2}
     geo, d, dt = S.geo, p.d, p.Δt
     ret   = d.retention
     ru    = similar(Δu)
@@ -396,7 +397,7 @@ S, p)`): within each Powell–Hestenes iteration the displacement and the pore p
 the skeleton's volume change written through its volumetric law at the augmented pressure `p*`, `hydro_residual!`, so
 that both see the same pressure), then the total pressure updated, until the element continuity residual
 `max|Π(pₜ − π)/K| < tol_c`. The load: the physics' gravity `G` and the groups' forces
-(`node_force`, at the period's start), ramped linearly over the period's `ramp` seconds (0: in the first step,
+(`node_force`, at each step: a traction on the current edges, as the mechanics'), ramped linearly over the period's `ramp` seconds (0: in the first step,
 Terzaghi's step load), then held; the forces scaled instead by the period's `load` if it has one (a `LoadHistory`: a
 cyclic load), gravity still ramped (Tang et al.'s cyclic test: gravity over 0.1 s, then the cyclic load). Dynamic
 (the period's inertia), the mixture's
@@ -420,31 +421,30 @@ iterations summed over its Powell–Hestenes iterations.
 - `discretum ::BD`, `run ::R`: the discretum and its period run (a `PeriodRun`).
 - `dynamic ::Bool`: with the mixture's inertia (the period's `inertia`).
 - `o ::O`: the period's options, resolved (`run_options`, its `consolidate` defaults; `γ` `nothing`: `hydro_penalty`).
-- `F ::Vector{SVector{2,T2}}`: the groups' forces at full value, at the period's start (`node_force`).
 
-`BD`, `R`, `O` (the options' NamedTuple) and `T2` are the types.
+`BD`, `R`, `O` (the options' NamedTuple) are the types.
 """
-struct ConsolidationStep{BD,R,O,T2}
+struct ConsolidationStep{BD,R,O}
     discretum    ::BD
     run     ::R
     dynamic ::Bool
     o       ::O
-    F       ::Vector{SVector{2,T2}}
 end
 function time_step(::Val{:consolidate}, D::Discretum{T2}, r::PeriodRun, o) where {T2}
     has_pressure(D.mesh.element) ||
         throw(ArgumentError("run!: a consolidation's total pressure needs a mixed element (T7Element, T7StraightElement), not $(D.mesh.element)"))
-    return ConsolidationStep(D, r, r.period.inertia, o, node_force(D))
+    return ConsolidationStep(D, r, r.period.inertia, o)
 end
 function advance!(k::ConsolidationStep{<:Discretum{T2}}, t, dt, cap, admissible, λv) where {T2}
     D, r, dynamic = k.discretum, k.run, k.dynamic
     p  = r.period
     tn = t + dt
     θ₁, θ₂, γ = k.o.θ₁, k.o.θ₂, k.o.γ
-    d    = hydraulic_points(D; f=water_factor(p, tn))
+    d    = hydraulic_points(D, p, tn)
     γm   = γ === nothing ? hydro_penalty(D, d, dynamic) : T2(γ)
     gravity, f = D.physics.conditions.G * ramp_factor(p, tn), load_factor(p, tn)
-    ld   = step_load(D, gravity, f; k.F)
+    ld   = step_load(D, gravity, f)                          # the groups' forces at each step, tractions on the current
+                                                             # edges (until 2026-11-17 the period's start's, unlike the mechanics')
     dynamic && no_held_change(ld.held)
     dyn  = nothing
     if dynamic                                               # the step's start: velocities, the total internal force

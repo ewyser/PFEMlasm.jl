@@ -151,9 +151,9 @@ function discretization_plan(C::Continuum, mesh::TriMesh; spacing=nothing, mixed
 end
 
 # the mixed formulation needs a P2+ element (its pressure linear in each element)
-function check_mixed(element, mixed::Bool)
+function check_mixed(element, mixed::Bool; who="discretize")
     mixed && !has_pressure(element) &&
-        throw(ArgumentError("discretize: the mixed formulation needs a P2+ element (T7Element, T7StraightElement), not $element"))
+        throw(ArgumentError("$who: the mixed formulation needs a P2+ element (T7Element, T7StraightElement), not $element"))
     return nothing
 end
 

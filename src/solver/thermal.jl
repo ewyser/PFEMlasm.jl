@@ -5,7 +5,7 @@
 # the mixture's heat capacity and conductivity (their §2.4). The temperature lives on the vertices (PFEM's particles),
 # linear in each element, as the pore pressure (`p1_weights`).
 
-export ThermalPoints, heat_residual!, boundary_edges, enthalpy, heat_content, mean_enthalpy_temperature
+export ThermalPoints, heat_residual!, enthalpy, heat_content, mean_enthalpy_temperature
 
 """
     ThermalPoints{T2,S}
@@ -63,26 +63,6 @@ struct ThermalPoints{T2,S<:AbstractSFCC}
     ηc    ::Matrix{T2}
     χ     ::T2
 end
-"""
-    boundary_edges(mesh) -> Vector{NTuple{2,Int}}
-
-The edges between corners that belong to one element only (the boundary), as vertex pairs in the element's
-anticlockwise order.
-"""
-function boundary_edges(mesh::TriMesh)
-    cnt = Dict{NTuple{2,Int},Int}()
-    for e ∈ axes(mesh.e2n, 2), (i, j) ∈ ((1, 2), (2, 3), (3, 1))
-        k = minmax(mesh.e2n[i, e], mesh.e2n[j, e])
-        cnt[k] = get(cnt, k, 0) + 1
-    end
-    out = NTuple{2,Int}[]
-    for e ∈ axes(mesh.e2n, 2), (i, j) ∈ ((1, 2), (2, 3), (3, 1))
-        a, b = mesh.e2n[i, e], mesh.e2n[j, e]
-        cnt[minmax(a, b)] == 1 && push!(out, (a, b))
-    end
-    return out
-end
-
 # the mixture's heat capacity [J/(m³ K)] and conductivity [W/(m K)] at a point of porosity n and liquid saturation Sl
 @inline function mixture_capacity(th::ThermalPoints{T2}, n::T2, Cs::T2, Sl::T2) where {T2}
     return (one(T2) - n) * Cs + n * (Sl * th.ρl * th.cl + (one(T2) - Sl) * th.ρc * th.cc)
@@ -245,7 +225,7 @@ function heat_scale(r::Vector{T2}, mesh::TriMesh{T2}, geo, th::ThermalPoints{T2}
 end
 
 """
-    heat_step!(T, mesh, geo, th, dt; tol, itmax, ncheck) -> iterations
+    heat_step!(T, mesh, geo, th, dt; tol, itmax, ncheck, c_cfl, c_damp) -> iterations
 
 One step of heat transfer through the rigid body `mesh` with thermal properties `th` (`ThermalPoints`): the
 temperature `T` [K] at its vertices advanced by `dt` by backward Euler (`heat_residual!`) solved by DR (`dyrel!`,
@@ -259,15 +239,17 @@ round-off, against which the tolerance may not be reachable: one daily step of t
 2e-9 and ran to the iteration cap). A period evolving the temperature alone takes these (`run!`, `unknowns = (:T,)`, its
 `heat` defaults).
 """
-function heat_step!(T::Vector{T2}, mesh::TriMesh{T2}, geo, th::ThermalPoints{T2}, dt::T2; tol, itmax, ncheck) where {T2}
+function heat_step!(T::Vector{T2}, mesh::TriMesh{T2}, geo, th::ThermalPoints{T2}, dt::T2; tol, itmax, ncheck, c_cfl,
+                    c_damp) where {T2}
     Tn   = copy(T)
     hold!(T, th.held, th.value)
     r    = similar(T)
     work = Vector{SVector{3,T2}}(undef, size(mesh.e2n, 2))
     res! = (r, x) -> heat_residual!(r, mesh, geo, th, x, Tn, dt; work)
     res!(r, T)
-    fT   = operator_field(T, r, x -> heat_operator(mesh, geo, th, x, dt; Tn), heat_scale(r, mesh, geo, th, Tn); ncheck)
-    return dyrel!((fT,), F -> res!(r, T); tol, itmax, ncheck, name="heat!")
+    fT   = operator_field(T, r, x -> heat_operator(mesh, geo, th, x, dt; Tn), heat_scale(r, mesh, geo, th, Tn); ncheck,
+                          c_cfl)
+    return dyrel!((fT,), F -> res!(r, T); tol, itmax, ncheck, c_cfl, c_damp, name="heat_step!")
 end
 """
     HeatStep
@@ -279,22 +261,21 @@ once (`thermal_points`).
 - `discretum ::BD`: the discretum.
 - `th ::TH`: the temperature's physics evaluated on it (`thermal_points`).
 - `geo ::G`: the rigid mesh's geometry.
-- `tol`, `ncheck`: the DR tolerance and the iterations between two refreshes of the operator.
+- `o ::O`: the period's options, resolved (`run_options`, its `heat` defaults): the relaxation's.
 """
-struct HeatStep{BD,TH,G,T2}
-    discretum   ::BD
-    th     ::TH
-    geo    ::G
-    tol    ::T2
-    ncheck ::Int
+struct HeatStep{BD,TH,G,O}
+    discretum ::BD
+    th        ::TH
+    geo       ::G
+    o         ::O
 end
 function time_step(::Val{:heat}, D::Discretum{T2}, r::PeriodRun, o) where {T2}
-    return HeatStep(D, thermal_points(D), FiniteElements(D.mesh), T2(o.tol), Int(o.ncheck))
+    return HeatStep(D, thermal_points(D), FiniteElements(D.mesh), o)
 end
 function advance!(k::HeatStep, t, dt, cap, admissible, λv)
     D  = k.discretum
     T  = copy(D.thermal.T)                                           # the discretum's only once accepted (a refused step leaves it)
-    it = heat_step!(T, D.mesh, k.geo, k.th, dt; tol=k.tol, itmax=cap, k.ncheck)
+    it = heat_step!(T, D.mesh, k.geo, k.th, dt; k.o.tol, itmax=cap, k.o.ncheck, k.o.c_cfl, k.o.c_damp)
     status = step_status(false, false, it ≥ cap)
     status === :converged && copyto!(D.thermal.T, T)
     return it, status, "relax $it"
@@ -302,14 +283,14 @@ end
 
 # a scalar field for `dyrel!` whose preconditioner `op(x) -> (dg, λmax)` is evaluated again at the iterate every `ncheck`
 # iterations (the temperature: the latent heat makes its operator nonlinear, `heat_operator`)
-function operator_field(x, r, op, nf; ncheck::Int=10)
+function operator_field(x, r, op, nf; ncheck::Int, c_cfl::Real)
     dg, λ = op(x)
     function again(y)
         d, λy = op(y)
         copyto!(dg, d)
         return λy
     end
-    return Relaxing(x, r, dg, λ, nf; refresh=Rebound(again, ncheck))
+    return Relaxing(x, r, dg, λ, nf; c_cfl=oftype(λ, c_cfl), refresh=Rebound(again, ncheck))
 end
 
 # ---- thermo-mechanics: the temperature relaxed with the displacement in each step (monolithic DR, `solve!(Δu, D, S, T)`),
@@ -461,9 +442,9 @@ thermal load can be self-equilibrated, a discretum held on all sides, its assemb
 (`Σ C N̂ dΩ`), whichever is larger (stated). The energy balance's preconditioner is evaluated again at the iterate every
 `ncheck` iterations (the latent heat makes it nonlinear, `heat_operator`). `kwargs` as `solve!`'s.
 """
-function solve!(Δu::Vector{SVector{2,T2}}, D::Discretum{T2}, S::Step, hs::Temperature{T2}; tol::Real=1.0e-9,
-                itmax::Int=1_000_000, c_cfl::Real=0.98, c_damp::Real=0.9, ncheck::Int=10, nλ::Int=500,
-                λmax_safety::Real=1.2, diverge::Real=Inf, diverged::Base.RefValue{Bool}=Ref(false),
+function solve!(Δu::Vector{SVector{2,T2}}, D::Discretum{T2}, S::Step, hs::Temperature{T2}; tol::Real,
+                itmax::Int, c_cfl::Real, c_damp::Real, ncheck::Int, nλ::Int,
+                λmax_safety::Real, diverge::Real, diverged::Base.RefValue{Bool}=Ref(false),
                 λstart=nothing) where {T2}
     th, T, Tn, Δt = hs.th, hs.T, hs.Tn, hs.Δt
     mesh  = D.mesh
@@ -479,18 +460,20 @@ function solve!(Δu::Vector{SVector{2,T2}}, D::Discretum{T2}, S::Step, hs::Tempe
     ru, rT = similar(Δu), similar(T)
     heat_residual!(rT, mesh, geo, th, T, Tn, Δt; work=hwork)                 # the temperature's scale
     nT = heat_scale(rT, mesh, geo, th, Tn)
+    itp = 0                                                      # the predictor's iterations, counted in `itmax`
     if !hs.predicted[]                                           # the predictor, to the step's scale, once per step: a
-        fT₀ = operator_field(T, rT, x -> heat_operator(mesh, geo, th, x, Δt; Tn), nT; ncheck)   # later Powell–Hestenes
-        dyrel!((fT₀,), F -> heat_residual!(rT, mesh, geo, th, T, Tn, Δt; work=hwork); tol, itmax, ncheck,   # iteration
-               name="solve! (temperature predictor)")                            # starts from the coupled iterate (until
-        hs.predicted[] = true                                    # 2026-11-16 the predictor ran again, from it, without
-    end                                                          # the plastic work's source)
+        fT₀ = operator_field(T, rT, x -> heat_operator(mesh, geo, th, x, Δt; Tn), nT; ncheck, c_cfl)   # later Powell–
+        itp = dyrel!((fT₀,), F -> heat_residual!(rT, mesh, geo, th, T, Tn, Δt; work=hwork); tol, itmax, c_cfl=T2(c_cfl),
+                     c_damp=T2(c_damp), ncheck, name="solve! (temperature predictor)")   # Hestenes iteration starts from
+        hs.predicted[] = true                                    # the coupled iterate (until 2026-11-16 the predictor ran
+        itp ≥ itmax && return itp                                # again, from it, without the plastic work's source)
+    end
     momentum! = resu!                                            # the momentum at the predicted temperature
     nf = max(external_norm(D, S), thermal_force(D, geo, th, T, Tn; S.models))
     dg, nf, λu, stop = displacement_setup(D, S, Δu, momentum!, ru, nf; λstart, λmax_safety, diverge, diverged)
     fu = Relaxing(Δu, ru, dg, λu(Δu), nf; c_cfl=T2(c_cfl), refresh=Remeasure(λu, nλ))
-    fT = operator_field(T, rT, x -> heat_operator(mesh, geo, th, x, Δt; Tn), nT; ncheck)
+    fT = operator_field(T, rT, x -> heat_operator(mesh, geo, th, x, Δt; Tn), nT; ncheck, c_cfl)
     res! = F -> (resu!(ru, Δu); resT!(rT, T))
-    return dyrel!((fu, fT), res!; tol=T2(tol), itmax, c_cfl=T2(c_cfl), c_damp=T2(c_damp), ncheck,
-                  stop=F -> stop(Δu), name="solve!")
+    return itp + dyrel!((fu, fT), res!; tol=T2(tol), itmax=itmax - itp, c_cfl=T2(c_cfl), c_damp=T2(c_damp), ncheck,
+                        stop=F -> stop(Δu), name="solve!")
 end

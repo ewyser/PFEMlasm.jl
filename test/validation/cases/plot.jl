@@ -28,7 +28,7 @@ for spec ∈ specs
         m  = plot_field!(a, F, v; edges=false)
         Colorbar(fig[i, 1 + j][1, 2], m; label="$(Q.unit)", width=8)
     end
-    colsize!(fig.layout, 1, Fixed(460))
+    colsize!(fig.layout, 1, CairoMakie.Fixed(460))         # (PFEMlasm exports Fixed too)
     Label(fig[0, :], "$(spec.name): $line"; fontsize=15, font=:bold)
     save(joinpath(OUT, spec.name, "$(spec.name).png"), fig)
     push!(summary, "$(spec.name): $line")

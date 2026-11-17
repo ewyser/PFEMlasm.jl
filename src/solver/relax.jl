@@ -57,12 +57,12 @@ function stiffness_estimate(D::Discretum{T2}, geo::FiniteElements{T2,NN,NQ}; γ:
 end
 
 """
-    solve!(Δu, D, S; tol=1e-9, itmax=1_000_000, c_cfl=0.98, c_damp=0.9, ncheck=10, nλ=500, λmax_safety=1.2,
-           diverge=Inf, diverged=Ref(false), λstart=nothing) -> Int
+    solve!(Δu, D, S; tol, itmax, c_cfl, c_damp, ncheck, nλ, λmax_safety, diverge, diverged=Ref(false),
+           λstart=nothing) -> Int
 
 Iterate the step's displacement increment `Δu` (the step's data in `S`, a `Step`: its gravity, forces, inertia, mixed
 pressure, plastic flag and trial state) until `‖r‖/‖fᵉˣᵗ‖ < tol` by Duretz et al.'s dynamic relaxation
-(`dyrel!`, Eqs 14–21): Jacobi preconditioner `dg` (`stiffness_estimate`), the pseudo-time step from `λmax`, measured
+(`dyrel!`, Eqs 14–21; the options `relax!` passes, `get_solver_defaults`' the only defaults): Jacobi preconditioner `dg` (`stiffness_estimate`), the pseudo-time step from `λmax`, measured
 again every `nλ` iterations at the current `Δu`, because the tangent changes with plasticity (Duretz et al. §7.3, who
 re-evaluate the Gershgorin bound every 100 iterations). A stated choice: `λmax` is the smaller of the Gershgorin bound
 at rest and `λmax_safety` times a power iteration (`power_λmax`, as FEMTools' `measure_λmax`), every 500 iterations by
@@ -80,9 +80,9 @@ a step with no gravity (a discretum moving at `vₙ`) has one. Neither gravity n
 components given non-zero values in `Δu`, which DR leaves as they start): the scale is the residual of those values
 alone, the rest of `Δu` at zero, a stated choice.
 """
-function solve!(Δu::Vector{SVector{2,T2}}, D::Discretum{T2}, S::Step;
-                tol::Real=1.0e-9, itmax::Int=1_000_000, c_cfl::Real=0.98, c_damp::Real=0.9, ncheck::Int=10, nλ::Int=500,
-                λmax_safety::Real=1.2, diverge::Real=Inf, diverged::Base.RefValue{Bool}=Ref(false), λstart=nothing) where {T2}
+function solve!(Δu::Vector{SVector{2,T2}}, D::Discretum{T2}, S::Step; tol::Real, itmax::Int, c_cfl::Real, c_damp::Real,
+                ncheck::Int, nλ::Int, λmax_safety::Real, diverge::Real, diverged::Base.RefValue{Bool}=Ref(false),
+                λstart=nothing) where {T2}
     r      = similar(Δu)
     res!   = (r, x) -> residual!(r, D, S, x)
     dg, nf, λnow, stop = displacement_setup(D, S, Δu, res!, r, external_norm(D, S); λstart, λmax_safety, diverge, diverged)
@@ -194,8 +194,8 @@ quasi-static one started from the velocities of the dynamic period before).
 `guess`, if given, is the iteration's starting `Δu` (only the start: the solution is the same to the tolerance).
 `admissible(Δu, geo)`, if given, may refuse the converged increment (`D` unchanged; the dynamic time step's size control).
 What is solved is the displacement, with the temperature `D.thermal.T` when its physics `thermal` is given (thermo-mechanics,
-a `ThermalPoints`, or a `Continuum` evaluated on the discretum, `thermal_points`) or the pore pressure `D.hydraulic.pw` when `fluid` is
-(hydro-mechanics, a `HydraulicPoints`, or a `Continuum`, `hydraulic_points`), each relaxed with the displacement (`Temperature`, `PorePressure`; `solve!(Δu, D, S, x)`) and accepted
+a `ThermalPoints`, or `true`: the discretum's physics in force, `thermal_points(D)`) or the pore pressure `D.hydraulic.pw`
+when `fluid` is (hydro-mechanics, a `HydraulicPoints`, or `true`, `hydraulic_points(D)`), each relaxed with the displacement (`Temperature`, `PorePressure`; `solve!(Δu, D, S, x)`) and accepted
 with it, over the step's duration (`dynamic`'s, else `Δt`): the fields that evolve over the period decide which is given (`run!`). Both,
 or one without a duration, is an `ArgumentError`.
 `γ` defaults to `10 G_max`, a stated choice (Duretz et al. take 15 times the mean viscosity, §6.1.1, whose elastic
@@ -212,9 +212,7 @@ function relax!(D::Discretum{T2}, g::SVector{2,T2}; dynamic=nothing, admissible=
     dv      = Ref(false)                                     # set by the solve's `stop` when the residual diverges
     kernel  = kernel_options(o, dv, λstart)
     r       = similar(Δu)
-    if mixed && !has_pressure(D.mesh.element)
-        throw(ArgumentError("relax!: the mixed formulation needs a P2+ element (T7Element, T7StraightElement), not $(D.mesh.element)"))
-    end
+    check_mixed(D.mesh.element, mixed; who="relax!")
     mx = nothing
     if mixed
         γm = γ === nothing ? T2(10.0) * maximum(c -> c.Gc, point_models(D)) : T2(γ)
@@ -235,7 +233,8 @@ function relax!(D::Discretum{T2}, g::SVector{2,T2}; dynamic=nothing, admissible=
         rc  = continuity_error(S.models, S.geo, mx)
         copyto!(mx.π, mx.ps)
         rc < tol_c && break
-        outer ≥ outer_max && (@warn "relax!: max|r_c| = $rc after $outer_max outer iterations"; break)
+        outer ≥ outer_max && return it, :outer, outer      # refused, as every other non-convergence (until
+                                                             # 2026-11-17 accepted, with a warning)
     end
     admissible === nothing || admissible(Δu, S.geo) || return it, :inadmissible, outer
     foreach(o -> accept!(o, D, S), others)
@@ -248,7 +247,9 @@ end
 
 How a step's iteration ended: `:inverted` (an iterate inverted a quadrature point), `:diverged` (the residual grew
 `diverge` times its start), `:capped` (the iteration cap reached), else `:converged`, in that order. What `relax!`
-and the steps in time (`advance!`) return; `load!` and `run!` refuse every status but `:converged` and say which.
+and the steps in time (`advance!`) return, with `:outer` (the mixed pressure not converged in `outer_max` outer
+iterations) and `:inadmissible` (`admissible` refused the increment); `load!` and `run!` refuse every status but
+`:converged` and say which.
 """
 function step_status(inverted::Bool, diverged::Bool, capped::Bool)
     inverted && return :inverted
@@ -262,6 +263,7 @@ function status_text(status::Symbol, it::Int, diverge)
     status === :inverted && return "an element inverted after $it iterations"
     status === :diverged && return "the residual grew $(diverge) times after $it iterations"
     status === :capped && return "not converged in $it iterations"
+    status === :outer && return "the mixed pressure not converged in the outer iterations ($it iterations)"
     status === :inadmissible && return "its increment exceeded the step-size limit"
     return "converged in $it iterations"
 end
@@ -281,8 +283,14 @@ function step_unknowns(D::Discretum, geo, thermal, fluid, Δt)
         throw(ArgumentError("relax!: the discretum has no temperature (not among its problem's fields)"))
     fluid !== nothing && D.hydraulic === nothing &&
         throw(ArgumentError("relax!: the discretum has no pore pressure (not among its problem's fields)"))
-    thermal isa Continuum && (thermal = thermal_points(thermal, D))
-    fluid isa Continuum && (fluid = hydraulic_points(fluid, D))
+    thermal === true && (thermal = thermal_points(D))      # the discretum's physics in force: its material is the
+    fluid === true && (fluid = hydraulic_points(D))         # only one (until 2026-11-17 a `Continuum` given here was
+    thermal === false && (thermal = nothing)                 # evaluated instead, with its own material)
+    fluid === false && (fluid = nothing)
+    thermal isa Union{Nothing,ThermalPoints} ||
+        throw(ArgumentError("relax!: thermal is true (the discretum's physics) or a ThermalPoints, not a $(typeof(thermal))"))
+    fluid isa Union{Nothing,HydraulicPoints} ||
+        throw(ArgumentError("relax!: fluid is true (the discretum's physics) or a HydraulicPoints, not a $(typeof(fluid))"))
     thermal !== nothing && return (Temperature(D, thermal, Δt),)
     fluid !== nothing && return (PorePressure(D, geo, fluid, Δt),)
     return ()

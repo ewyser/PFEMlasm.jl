@@ -113,7 +113,7 @@ function residual!(r::Vector{SVector{2,T2}}, D::Discretum{T2}, S::Step{T2,<:Fini
     gθ  = dynamic === nothing ? g : g / dynamic.θ₁             # the dynamic step's body force, b/θ₁
     Threads.@threads for e ∈ 1:ne
         f   = zero(SMatrix{NN,2,T2,L})
-        U   = SMatrix{NN,2,T2,L}(ntuple(k -> Δu[e2n[(k - 1) % NN + 1, e]][(k - 1) ÷ NN + 1], Val(L)))
+        U   = element_values(Δu, e2n, e, Val(NN))
         ΔFs = ntuple(q -> SMatrix{2,2,T2}(I) + U' * geo.∇N[q, e], Val(NQ))
         for q ∈ 1:NQ                                         # the elastic trial state at each point
             ΔF = ΔFs[q]
@@ -162,7 +162,7 @@ function residual!(r::Vector{SVector{2,T2}}, D::Discretum{T2}, S::Step{T2,<:Fini
             f  += (geo.N[q] * (ρ * gθ)' - ∇ₓN * σ) * dΩ
         end
         if dynamic !== nothing                               # inertia: M̃ (vₙΔt − Δu)/Δt², M̃ = M/(θ₁θ₂)
-            V  = SMatrix{NN,2,T2,L}(ntuple(k -> dynamic.v[e2n[(k - 1) % NN + 1, e]][(k - 1) ÷ NN + 1], Val(L)))
+            V  = element_values(dynamic.v, e2n, e, Val(NN))
             f += element_mass(D, geo, e) * (V * dynamic.Δt - U) / (dynamic.θ₁ * dynamic.θ₂ * dynamic.Δt^2)
         end
         for a ∈ 1:NN

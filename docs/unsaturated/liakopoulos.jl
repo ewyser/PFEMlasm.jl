@@ -24,7 +24,7 @@ tprof = [300.0, 600.0, 1200.0, 1800.0, 3600.0, 7200.0]          # 5, 10, 20, 30,
 
 # ---- PFEMlasm
 mesh = TriMesh(rectangle_triangles((0.1, H), (2, nz))...; element=T7Element())
-mech_sides = ["left" => Roller(), "right" => Roller(), "bottom" => Fixed()]
+mech_sides = ["left" => Roller(), "right" => Roller(), "bottom" => PFEMlasm.Fixed()]   # (Makie exports Fixed too)
 space = Space(; L=[0.1, Inf], groups=[Group("all", Block([-1e3, -1e3], [1e3, 1e3]); boundary=false), Group("base", Block([-1e3, 0.0], [1e3, 0.0]))])
 function column(drained)                                     # the porosity from the volume change; drained: a group's name
     return Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n=n0, deforming=true,

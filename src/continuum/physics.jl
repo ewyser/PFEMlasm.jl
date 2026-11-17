@@ -1,10 +1,13 @@
 export Physics, Skeleton, Water, Ice
 
 # a value given per zone (a number: every zone; a `Dict`: by zone name; a vector: in the zones' order) as a vector in
-# the zones' order (one value when there are no zones: the whole body is one zone)
-function zone_values(v, zones::AbstractVector{Zone}, what::AbstractString)
+# the zones' order (one value when there are no zones: the whole body is one zone); `V` the value's type, a number
+# (`Real`, as `Float64`) or a constitutive model (`zone_models`): one rule for both (until 2026-11-17 two copies, which
+# had already diverged once)
+function zone_values(v, zones::AbstractVector{Zone}, what::AbstractString, ::Type{V}=Real) where {V}
     nz = max(length(zones), 1)
-    v isa Real && return fill(Float64(v), nz)
+    one(x) = V === Real ? Float64(x) : x
+    v isa V && return fill(one(v), nz)
     if v isa AbstractDict
         isempty(zones) && throw(ArgumentError("$what: values by zone name, but there are no zones"))
         for k ∈ keys(v)
@@ -12,26 +15,28 @@ function zone_values(v, zones::AbstractVector{Zone}, what::AbstractString)
         end
         missing = [z.name for z ∈ zones if !haskey(v, z.name)]
         isempty(missing) || throw(ArgumentError("$what: no value for the zone(s) $(join(missing, ", "))"))
-        return Float64[v[z.name] for z ∈ zones]
+        return V === Real ? Float64[v[z.name] for z ∈ zones] : [v[z.name] for z ∈ zones]
     end
     length(v) == nz || throw(ArgumentError("$what: $(length(v)) values for $nz zone(s)"))
-    return Float64.(collect(v))
+    return V === Real ? Float64.(collect(v)) : collect(v)
+end
+# the constitutive model of each zone, likewise
+function zone_models(v, zones::AbstractVector{Zone})
+    return zone_values(v, zones, "Skeleton model", AbstractConstitutiveModel)
 end
 
-# a value given by zone, checked when a part is made (its zones are matched later, `zone_values`): a number, a `Dict`
-# of numbers by zone name, or a vector of numbers in the zones' order
-function by_zone(v, what::AbstractString)
-    v isa Real && return v
-    v isa AbstractDict && all(k -> k isa AbstractString, keys(v)) && all(x -> x isa Real, values(v)) && return v
-    v isa AbstractVector && all(x -> x isa Real, v) && return v
-    throw(ArgumentError("$what: a number, a Dict of numbers by zone name or a vector of numbers in the zones' order, not $(repr(v))"))
+# a value given by zone, checked when a part is made (its zones are matched later, `zone_values`): a number (a model,
+# `V`), a `Dict` of them by zone name, or a vector of them in the zones' order
+function by_zone(v, what::AbstractString, ::Type{V}=Real) where {V}
+    v isa V && return v
+    v isa AbstractDict && all(k -> k isa AbstractString, keys(v)) && all(x -> x isa V, values(v)) && return v
+    v isa AbstractVector && all(x -> x isa V, v) && return v
+    noun = V === Real ? "number" : "model"
+    throw(ArgumentError("$what: a $noun, a Dict of $(noun)s by zone name or a vector of $(noun)s in the zones' order, not $(repr(v))"))
 end
 # a constitutive model given by zone, likewise
 function models_by_zone(v)
-    v isa AbstractConstitutiveModel && return v
-    v isa AbstractDict && all(k -> k isa AbstractString, keys(v)) && all(x -> x isa AbstractConstitutiveModel, values(v)) && return v
-    v isa AbstractVector && all(x -> x isa AbstractConstitutiveModel, v) && return v
-    throw(ArgumentError("Skeleton model: a model, a Dict of models by zone name or a vector of models, not $(repr(v))"))
+    return by_zone(v, "Skeleton model", AbstractConstitutiveModel)
 end
 
 # a by-zone value that may be absent (`nothing`: not given; required only by the fields that read it, `Continuum`)
@@ -97,11 +102,45 @@ end
 function Skeleton(; ρs=nothing, n=0.0, deforming::Bool=false, cs=nothing, κs=nothing, β=0.0, model=nothing,
                   law::AbstractElasticLaw=HenckySolid(), k=nothing, kJ::Integer=0, retention::Retention=Saturated(),
                   freezing::AbstractSFCC=NoFreezing(), dc=0.0, dφ=0.0, ηc=0.0, impedance::Real=0.0, χ::Real=0.0)
+    in_range(ρs, "Skeleton ρs", >(0), "positive")          # the physical ranges (until 2026-11-17 none: ν = 0.6 or
+    in_range(n, "Skeleton n", x -> 0 ≤ x < 1, "in [0, 1)")   # n₀ = 1.5 ran, then stopped on a "limit load")
+    in_range(cs, "Skeleton cs", >(0), "positive")
+    in_range(κs, "Skeleton κs", >=(0), "not negative")      # 0: adiabatic (the shear-heating check)
+    in_range(k, "Skeleton k", >(0), "positive")
+    0 ≤ χ ≤ 1 || throw(ArgumentError("Skeleton χ: the plastic work's fraction turned to heat is in [0, 1], got $χ"))
+    model === nothing || foreach(check_model, model isa AbstractDict ? values(model) : model isa AbstractVector ? model : (model,))
     return Skeleton(maybe_by_zone(ρs, "Skeleton ρs"), by_zone(n, "Skeleton n"), deforming, maybe_by_zone(cs, "Skeleton cs"),
                     maybe_by_zone(κs, "Skeleton κs"), by_zone(β, "Skeleton β"),
                     model === nothing ? nothing : models_by_zone(model), law, maybe_by_zone(k, "Skeleton k"), Int(kJ),
                     retention, freezing, by_zone(dc, "Skeleton dc"), by_zone(dφ, "Skeleton dφ"), by_zone(ηc, "Skeleton ηc"),
                     Float64(impedance), Float64(χ))
+end
+
+# every value of a property given by zone (a number, a `Dict` by zone name or a vector) `ok`, else an `ArgumentError`
+# saying it must be `what`; `nothing` (not given) passes
+function in_range(v, name, ok, what)
+    v === nothing && return nothing
+    vals = v isa AbstractDict ? values(v) : v isa AbstractVector ? v : (v,)
+    for x ∈ vals
+        x isa Real && !ok(x) && throw(ArgumentError("$name must be $what, got $x"))
+    end
+    return nothing
+end
+
+# a constitutive model's elastic and strength parameters in their physical ranges: `G`, `K` positive and finite (E > 0,
+# −1 < ν < ½), the cohesion not negative, the friction and dilatancy angles in [0°, 90°)
+function check_model(m)
+    m isa AbstractConstitutiveModel || return nothing
+    0 < m.Gc < Inf || throw(ArgumentError("Skeleton model: G = $(m.Gc) must be positive and finite (E > 0, ν > −1)"))
+    0 < m.Kc < Inf || throw(ArgumentError("Skeleton model: K = $(m.Kc) must be positive and finite (E > 0, ν < 0.5)"))
+    for f ∈ (:c₀, :cᵣ)
+        hasproperty(m, f) && getproperty(m, f) < 0 && throw(ArgumentError("Skeleton model: $f = $(getproperty(m, f)) is negative"))
+    end
+    for f ∈ (:ϕ₀, :ψ₀)
+        hasproperty(m, f) && !(0 ≤ getproperty(m, f) < π / 2) &&
+            throw(ArgumentError("Skeleton model: $f = $(getproperty(m, f)) rad is not in [0°, 90°)"))
+    end
+    return nothing
 end
 
 """
@@ -119,6 +158,9 @@ struct Water
     Tm ::Float64
 end
 function Water(; ρw::Real=1000.0, Kw::Real=2.2e9, cw::Real=4200.0, κw::Real=0.6, Tm::Real=273.15)
+    for (x, s) ∈ ((ρw, "ρw"), (Kw, "Kw"), (cw, "cw"), (κw, "κw"), (Tm, "Tm"))
+        x > 0 || throw(ArgumentError("Water $s must be positive, got $x"))
+    end
     return Water(Float64(ρw), Float64(Kw), Float64(cw), Float64(κw), Float64(Tm))
 end
 
@@ -136,26 +178,12 @@ struct Ice
     Lf ::Float64
 end
 function Ice(; ρc::Real=917.0, cc::Real=2060.0, κc::Real=2.2, Lf::Real=3.34e5)
+    for (x, s) ∈ ((ρc, "ρc"), (cc, "cc"), (κc, "κc"), (Lf, "Lf"))
+        x > 0 || throw(ArgumentError("Ice $s must be positive, got $x"))
+    end
     return Ice(Float64(ρc), Float64(cc), Float64(κc), Float64(Lf))
 end
 
-# the models by zone, in the zones' order (`zone_values`' checks: until 2026-11-16 a `Dict` naming no zone passed, and
-# with no zones gave no model, a `BoundsError` when the discretum was built)
-function zone_models(v, zones::AbstractVector{Zone})
-    nz = max(length(zones), 1)
-    v isa AbstractConstitutiveModel && return fill(v, nz)
-    if v isa AbstractDict
-        isempty(zones) && throw(ArgumentError("Skeleton model: models by zone name, but there are no zones"))
-        for k ∈ keys(v)
-            any(z -> z.name == k, zones) || throw(ArgumentError("Skeleton model: no zone named \"$k\""))
-        end
-        missing = [z.name for z ∈ zones if !haskey(v, z.name)]
-        isempty(missing) || throw(ArgumentError("Skeleton model: no model for the zone(s) $(join(missing, ", "))"))
-        return [v[z.name] for z ∈ zones]
-    end
-    length(v) == nz || throw(ArgumentError("Skeleton model: $(length(v)) models for $nz zone(s)"))
-    return collect(v)
-end
 
 
 """

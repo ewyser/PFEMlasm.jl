@@ -171,6 +171,7 @@ struct Initial
     pw ::Any
 end
 function Initial(; T=nothing, pw=nothing)
+    T isa Function || in_range(T, "Initial T", >(0), "positive (in K)")
     return Initial(initial_value(T, "Initial T"), initial_value(pw, "Initial pw"))
 end
 function initial_value(v, what)

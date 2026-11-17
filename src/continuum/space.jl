@@ -75,9 +75,13 @@ end
 
 # the group named `name`
 function space_group(s::Space, name::AbstractString)
+    return s.groups[group_index(s, name)]
+end
+# the group's index among the space's (its bit in the particles' membership)
+function group_index(s::Space, name::AbstractString)
     i = findfirst(g -> g.name == name, s.groups)
     i === nothing && throw(ArgumentError("no group named \"$name\" ($(join([g.name for g ∈ s.groups], ", ")))"))
-    return s.groups[i]
+    return i
 end
 
 # whether the point `x` lies on one of the domain's `sides` (names, "left", "right", "bottom", "top"), within `tol`

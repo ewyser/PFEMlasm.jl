@@ -45,6 +45,8 @@ struct ExponentialSFCC{T2} <: AbstractSFCC
     M    ::T2
 end
 function ExponentialSFCC(; Sres::Real=0.05, Tf::Real=273.15, M::Real=0.5)
+    0 ≤ Sres < 1 || throw(ArgumentError("ExponentialSFCC: Sres must lie in [0, 1), got $Sres"))
+    Tf > 0 && M > 0 || throw(ArgumentError("ExponentialSFCC: Tf [K] and M must be positive, got $Tf, $M"))
     return ExponentialSFCC{Float64}(Sres, Tf, M)
 end
 
@@ -76,6 +78,8 @@ struct VanGenuchtenSFCC{T2} <: AbstractSFCC
     Tp ::T2
 end
 function VanGenuchtenSFCC(; λ::Real=0.5, P0::Real=1.0e5)
+    0 < λ < 1 || throw(ArgumentError("VanGenuchtenSFCC: λ must lie in (0, 1), got $λ"))
+    P0 > 0 || throw(ArgumentError("VanGenuchtenSFCC: P0 must be positive, got $P0"))
     return VanGenuchtenSFCC{Float64}(λ, P0, NaN, NaN, NaN)
 end
 

@@ -19,14 +19,14 @@ for k ∈ 1:35
     ok === :converged || error("increment $k not accepted after $it iterations ($ok)")
     geo = P.FiniteElements(B.mesh)
     V   = sum(geo.dΩ)
-    σ̄   = sum(get_τII(B.τ[i]) / B.J[i] * geo.dΩ[i] for i ∈ eachindex(B.τ)) / V
-    ϵ̄p  = sum(B.ϵp[i] * geo.dΩ[i] for i ∈ eachindex(B.ϵp)) / V
+    σ̄   = sum(get_τII(B.state.τ[i]) / B.state.J[i] * geo.dΩ[i] for i ∈ eachindex(B.state.τ)) / V
+    ϵ̄p  = sum(B.state.ϵp[i] * geo.dΩ[i] for i ∈ eachindex(B.state.ϵp)) / V
     push!(series.ε, k * Δε); push!(series.σ, σ̄); push!(series.ϵp, ϵ̄p); push!(series.it, it); push!(series.wall, wall)
     println("ε = $(round(k * Δε, sigdigits=3)): σ̄ = $(round(σ̄ / 1e6, digits=3)) MPa, ϵ̄p = $(round(ϵ̄p, sigdigits=3)), ",
-            "max ϵp = $(round(maximum(B.ϵp), sigdigits=3)), $it DR iterations, $(round(wall, digits=1)) s")
+            "max ϵp = $(round(maximum(B.state.ϵp), sigdigits=3)), $it DR iterations, $(round(wall, digits=1)) s")
     if k ∈ (25, 27, 35)
-        snaps[k] = (; xq=vec(copy(geo.xq)), ϵp=vec(copy(B.ϵp)), p=vec([B.τ[i].p / B.J[i] for i ∈ eachindex(B.τ)]),
-                      u=copy(B.u[1:B.mesh.nv]), x=copy(B.mesh.x[1:B.mesh.nv]), e2n=copy(B.mesh.e2n[1:3, :]))
+        snaps[k] = (; xq=vec(copy(geo.xq)), ϵp=vec(copy(B.state.ϵp)), p=vec([B.state.τ[i].p / B.state.J[i] for i ∈ eachindex(B.state.τ)]),
+                      u=copy(B.mechanical.u[1:B.mesh.nv]), x=copy(B.mesh.x[1:B.mesh.nv]), e2n=copy(B.mesh.e2n[1:3, :]))
     end
     jldsave(joinpath(@__DIR__, "out", "duretz_$tag.jld2"); series, snaps)
 end

@@ -175,13 +175,13 @@ function time_step(::Val{:darcy}, B::Body{T2}, r::PeriodRun, o) where {T2}
 end
 function advance!(k::DarcyStep{<:Body{T2}}, t, dt, cap, admissible, λv) where {T2}
     B, r = k.body, k.run
-    pw   = copy(B.pw)                                        # the body's only once accepted (a refused step leaves it)
+    pw   = copy(B.hydraulic.pw)                                        # the body's only once accepted (a refused step leaves it)
     water_varies(B.physics, r.period) &&                     # its held values at the step's end
         (k.d = hydraulic_points(B; f=water_factor(r.period, t + dt)))
     g  = SVector(zero(T2), -T2(B.physics.conditions.G * ramp_factor(r.period, t + dt)))
     it = darcy_step!(pw, B.mesh, k.geo, k.d, dt, g; tol=k.tol, itmax=cap)
     status = step_status(false, false, it ≥ cap)
-    status === :converged && copyto!(B.pw, pw)
+    status === :converged && copyto!(B.hydraulic.pw, pw)
     return it, status, "relax $it"
 end
 
@@ -218,7 +218,7 @@ end
 # iterations short of 1e-9). The −pf/K part is the
 # skeleton's compressibility as a storage, which keeps the pore pressure's block well conditioned for an
 # incompressible fluid (Duretz et al.'s (P − Pf)/((1 − φ)ηφ) term, here elastic).
-function hydro_residual!(r::AbstractVector{T2}, B, geo::FiniteElements{T2,NN,NQ}, d::HydraulicPoints{T2}, mx, J, pw, pwn, Jn, Δt::T2,
+function hydro_residual!(r::AbstractVector{T2}, B, S::Step, geo::FiniteElements{T2,NN,NQ}, d::HydraulicPoints{T2}, mx, J, pw, pwn, Jn, Δt::T2,
                          g::SVector{2,T2}) where {T2,NN,NQ}
     mesh = B.mesh
     darcy_residual!(r, mesh, geo, d, pw, pwn, Δt, g)
@@ -227,10 +227,10 @@ function hydro_residual!(r::AbstractVector{T2}, B, geo::FiniteElements{T2,NN,NQ}
         re = zero(SVector{3,T2})
         for q ∈ 1:NQ
             ret = d.retention
-            pf  = pore_law(B.law, pw, mesh.e2n, geo, e, q, J[q, e], ret)
-            pfn = pore_law(B.law, pwn, mesh.e2n, geo, e, q, Jn[q, e], ret)
+            pf  = pore_law(S.law, pw, mesh.e2n, geo, e, q, J[q, e], ret)
+            pfn = pore_law(S.law, pwn, mesh.e2n, geo, e, q, Jn[q, e], ret)
             Sw  = saturation(ret, dot(W * geo.N[q], corners(pw, mesh.e2n, e)))
-            re += W * geo.N[q] * (Sw * (((mx.ps[q, e] - mx.pn[q, e]) - (pf - pfn)) / B.cmp[q, e].Kc)) * geo.dΩ[q, e]
+            re += W * geo.N[q] * (Sw * (((mx.ps[q, e] - mx.pn[q, e]) - (pf - pfn)) / S.models[q, e].Kc)) * geo.dΩ[q, e]
         end
         for a ∈ 1:3
             r[mesh.e2n[a, e]] += re[a]
@@ -256,11 +256,12 @@ cyclic box, so inertia's stiffness alone is not why):
   quasi-static value.
 """
 function hydro_penalty(B::Body{T2}, d::HydraulicPoints{T2}, dynamic::Bool) where {T2}
-    M = maximum(c -> c.Kc + T2(4 / 3) * c.Gc, B.cmp)
+    cm = point_models(B)
+    M = maximum(c -> c.Kc + T2(4 / 3) * c.Gc, cm)
     (dynamic && isfinite(d.Kw)) || return T2(2) * M
-    γ = T2(10) * maximum(c -> c.Gc, B.cmp)
+    γ = T2(10) * maximum(c -> c.Gc, cm)
     for e ∈ axes(d.n, 2), q ∈ axes(d.n, 1)
-        γ = max(γ, T2(10) * (B.cmp[q, e].Kc + d.Kw / d.n[q, e]))
+        γ = max(γ, T2(10) * (cm[q, e].Kc + d.Kw / d.n[q, e]))
     end
     return γ
 end
@@ -270,11 +271,11 @@ end
 # water a porosity change brings is not counted, as in the saturated body, whose density is constant.
 function gain_water!(B::Body{T2}, geo::FiniteElements{T2,NN,NQ}, d::HydraulicPoints{T2}, pwn, pw, J) where {T2,NN,NQ}
     W = p1_weights(Val(NN), T2)
-    for e ∈ axes(B.ρ₀, 2), q ∈ 1:NQ
+    for e ∈ axes(B.state.ρ₀, 2), q ∈ 1:NQ
         Nh = W * geo.N[q]
         p  = dot(Nh, corners(pw, B.mesh.e2n, e))
         pn = dot(Nh, corners(pwn, B.mesh.e2n, e))
-        B.ρ₀[q, e] += d.ρw * d.n[q, e] * J[q, e] * (saturation(d.retention, p) - saturation(d.retention, pn))
+        B.state.ρ₀[q, e] += d.ρw * d.n[q, e] * J[q, e] * (saturation(d.retention, p) - saturation(d.retention, pn))
     end
     return B
 end
@@ -283,12 +284,12 @@ end
     PorePressure(B, geo, d, Δt)
 
 The pore pressure as an unknown of a consolidation step of the body `B` (a period solving `(:u, :pw)`, built by `relax!` from its `fluid`), relaxed with the
-displacement increment (`solve!(Δu, B, S, p)`) and accepted into `B.pw` with it.
+displacement increment (`solve!(Δu, B, S, p)`) and accepted into `B.hydraulic.pw` with it.
 
 # Fields
 - `d ::D`: the pore fluid (`HydraulicPoints`).
 - `x ::Vector{T2}`: the iterate per vertex [Pa], the drained vertices at their values.
-- `pwn ::Vector{T2}`: the pore pressure at the step's start [Pa], the body's (`B.pw`, held at the period's start,
+- `pwn ::Vector{T2}`: the pore pressure at the step's start [Pa], the body's (`B.hydraulic.pw`, held at the period's start,
   `hold_period_start!`): a drained vertex whose held value changes within the period counts its change over the step
   as any other vertex (until 2026-11-16 every step's start was held, so that change was not seen by the storage nor
   the skeleton's volume change), the convention of every field (`Temperature`).
@@ -306,8 +307,8 @@ struct PorePressure{T2,D}
     λ   ::T2
 end
 function PorePressure(B::Body{T2}, geo, d::HydraulicPoints{T2}, Δt::Real) where {T2}
-    pwn = copy(B.pw)                                          # the start: the body's state, then the held values set
-    dg, λ = flow_operator(B.mesh, geo, d, T2(Δt), pwn; B.cmp)
+    pwn = copy(B.hydraulic.pw)                                          # the start: the body's state, then the held values set
+    dg, λ = flow_operator(B.mesh, geo, d, T2(Δt), pwn; cmp=point_models(B))
     return PorePressure(d, hold!(copy(pwn), d.held, d.value), pwn, T2(Δt), dg, λ)
 end
 
@@ -319,12 +320,13 @@ function coupling(p::PorePressure)
 end
 function accept!(p::PorePressure, B, S)
     p.d.retention isa Saturated || gain_water!(B, S.geo, p.d, p.pwn, p.x, S.J)
-    B.pw .= p.x
+    B.hydraulic.pw .= p.x
     return B
 end
 function start_pressure!(π0, p::PorePressure, B, geo)
+    law = body_law(B)
     for e ∈ axes(π0, 2), q ∈ axes(π0, 1)
-        π0[q, e] += pore_law(B.law, p.pwn, B.mesh.e2n, geo, e, q, B.J[q, e], p.d.retention)
+        π0[q, e] += pore_law(law, p.pwn, B.mesh.e2n, geo, e, q, B.state.J[q, e], p.d.retention)
     end
     return π0
 end
@@ -357,12 +359,12 @@ function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, S::Step, p::PorePressur
     momentum! = (r, u) -> resu!(r, u, p.x)                   # at the pore pressure's iterate
     nf    = max(external_norm(B, S), pore_force_norm(resu!, Δu, p.x))
     dgu, nu, λu, stop = displacement_setup(B, S, Δu, momentum!, ru, nf; λstart, λmax_safety, diverge, diverged)
-    res!  = (ru, rp, u, pw) -> (resu!(ru, u, pw); hydro_residual!(rp, B, geo, d, S.mixed, S.J, pw, p.pwn, B.J, dt, S.g))
+    res!  = (ru, rp, u, pw) -> (resu!(ru, u, pw); hydro_residual!(rp, B, S, geo, d, S.mixed, S.J, pw, p.pwn, B.state.J, dt, S.g))
     res!(ru, rp, Δu, p.x)
-    M̄     = sum(c -> c.Kc + T2(4 / 3) * c.Gc, B.cmp) / length(B.cmp)
+    M̄     = sum(c -> c.Kc + T2(4 / 3) * c.Gc, S.models) / length(S.models)
     np    = scalar_scale(rp, nu * element_size(geo) / M̄)
     dg₀   = copy(p.dg)                                   # unsaturated: the diagonal at the iterate, never below
-    rebuild = ret isa Saturated ? nothing : Rebuild(x -> flow_operator(B.mesh, geo, d, dt, x; B.cmp, floor=dg₀), 1)
+    rebuild = ret isa Saturated ? nothing : Rebuild(x -> flow_operator(B.mesh, geo, d, dt, x; cmp=S.models, floor=dg₀), 1)
     fu    = Relaxing(Δu, ru, dgu, λu(Δu), nu; c_cfl=T2(c_cfl), refresh=Remeasure(λu, nλ))
     fp    = Relaxing(p.x, rp, p.dg, p.λ, np; c_cfl=T2(c_cfl), refresh=rebuild)
     return dyrel!((fu, fp), F -> res!(ru, rp, Δu, p.x); tol=T2(tol), itmax, c_cfl, c_damp, ncheck,
@@ -387,7 +389,7 @@ A time step of a period evolving the displacement and the pore pressure (`run!`,
 0.6, `γ`, `tol`, `tol_c`, `outer_max`, `itmax` the period's solver's, its `consolidate` defaults in
 `get_solver_defaults`): the consolidation of the saturated body `B` (a mixed element, `T7Element` or
 `T7StraightElement`) with its physics' pore pressure, evaluated on it at each step (`hydraulic_points`: the porosity
-follows the volume change), its pore pressure `B.pw` [Pa] on the vertices, each step by backward Euler. Three fields, as Duretz et al. (2026, §7.2): the displacement, the total pressure (the mixed
+follows the volume change), its pore pressure `B.hydraulic.pw` [Pa] on the vertices, each step by backward Euler. Three fields, as Duretz et al. (2026, §7.2): the displacement, the total pressure (the mixed
 formulation's element pressure, P1disc, a Powell–Hestenes variable with penalty `γ`, default `hydro_penalty`)
 and the pore pressure. Each step is one `relax!` with the pore pressure as an unknown (`PorePressure`, `solve!(Δu, B,
 S, p)`): within each Powell–Hestenes iteration the displacement and the pore pressure are relaxed together by `dyrel!` (the momentum with the total stress, `residual!`'s `mixed` and `pore`; the fluid mass balance with
@@ -399,7 +401,7 @@ Terzaghi's step load), then held; the forces scaled instead by the period's `loa
 cyclic load), gravity still ramped (Tang et al.'s cyclic test: gravity over 0.1 s, then the cyclic load). Dynamic
 (the period's inertia), the mixture's
 inertia (u–p: the fluid's relative acceleration neglected, Zienkiewicz's low-frequency form): each step is one of the
-θ-scheme's (`Dynamic`, as the mechanics'), its internal force at the start the total one (with `B.pw`), `B.v` updated as
+θ-scheme's (`Dynamic`, as the mechanics'), its internal force at the start the total one (with `B.hydraulic.pw`), `B.mechanical.v` updated as
 `relax!` does; the fluid's mass balance stays backward Euler. `θ = 0.6`, not `run!`'s ½: with ½ the trapezoidal
 momentum and the backward-Euler fluid balance grew a step-to-step oscillation (Liu et al.'s column, from ~0.3 s to
 1 MPa at 0.53 s under a 1 kPa load); 0.55 and 0.6 are stable and agree to 0.4% (Δt = 1 ms too), a stated choice
@@ -447,8 +449,8 @@ function advance!(k::ConsolidationStep{<:Body{T2}}, t, dt, cap, admissible, λv)
     dyn  = nothing
     if dynamic                                               # the step's start: velocities, the total internal force
         fₙ  = zeros(SVector{2,T2}, length(B.mesh.x))
-        T2(θ₁) < 1 && (residual!(fₙ, B, Step(B), zero(fₙ); pore=B.pw, retention=d.retention); fₙ .= .-fₙ)
-        dyn = Dynamic{T2}(dt, T2(θ₁), T2(θ₂), copy(B.v), fₙ)
+        T2(θ₁) < 1 && (residual!(fₙ, B, Step(B), zero(fₙ); pore=B.hydraulic.pw, retention=d.retention); fₙ .= .-fₙ)
+        dyn = Dynamic{T2}(dt, T2(θ₁), T2(θ₂), copy(B.mechanical.v), fₙ)
     end
     λs   = power_start(SVector{2,T2}, length(B.mesh.x))       # the power iteration's start, kept over the step
     # mixed always: the consolidation's total pressure is an unknown (a P2+ element, `time_step`), whatever the

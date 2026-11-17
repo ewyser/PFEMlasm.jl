@@ -122,7 +122,7 @@ end
     case_groups(case, xv, tri) -> (; member, held, shift, force, traction)
 
 The case's groups of nodes (`case.layout.groups`, their kinds in `case.settings.groups`, `get_group_kinds`) on the
-particles (vertices `xv` of the triangles `tri`, 3 × triangles), as `Body` takes them: `member`, each particle's groups
+particles (vertices `xv` of the triangles `tri`, 3 × triangles), as the body reads them (`mechanical_table`): `member`, each particle's conditions
 as bits (group `g`: bit `g`), found among the boundary vertices as the window shows them
 (`PFEMDraw.boundary_vertices`, `PFEMDraw.group_members`: a `Spot`'s nearest boundary vertex, a `Block`'s within
 round-off, a `Polygon`'s inside): a node held inside the material is not a boundary condition, so a group never holds

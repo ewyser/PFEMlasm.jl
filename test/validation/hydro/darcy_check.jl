@@ -31,7 +31,7 @@ for (nz, el, mk) ∈ ((10, T6Element(), :circle), (20, T6Element(), :rect), (20,
     B  = Body(Discretization(C, m; steps=[TimeSteps(0.002H^2 / c)]))
     Ts = [0.05, 0.2, 0.5]
     snaps = Dict{Float64,Vector{Float64}}()
-    its = only(solve!(Problem(B; after=(B, s) -> for T ∈ Ts; abs(s.t - T * H^2 / c) < 1e-6 * H^2 / c && (snaps[T] = copy(B.pw)); end))).iterations
+    its = only(solve!(Problem(B; after=(B, s) -> for T ∈ Ts; abs(s.t - T * H^2 / c) < 1e-6 * H^2 / c && (snaps[T] = copy(B.hydraulic.pw)); end))).iterations
     z = getindex.(m.x[1:m.nv], 2)
     for T ∈ Ts
         e = maximum(abs.(snaps[T] .- series.(H .- z, T))) / p0
@@ -51,7 +51,7 @@ d  = Continuum(Space(; groups=[Group("top", Block([-1e3, H], [1e3, H]))]), Time(
                Physics(; skeleton=Skeleton(; n, k), water=Water(; Kw=Inf), unknowns=(:pw,), conditions=Conditions(; groups=[GroupCondition("top", Drained())])))
 B  = Body(Discretization(d, m; steps=[TimeSteps(1.0)]))           # rigid, under gravity (9.81)
 solve!(Problem(B))
-pw = B.pw
+pw = B.hydraulic.pw
 z  = getindex.(m.x[1:m.nv], 2)
 println("hydrostatic: max |pw − ρw g (H − z)| = ", maximum(abs.(pw .- 1000 * 9.81 .* (H .- z))), " Pa (of ", 1000 * 9.81 * H, ")")
 record_result(@__DIR__, "darcy_check"; hydrostatic=maximum(abs.(pw .- 1000 * 9.81 .* (H .- z))) / (1000 * 9.81 * H))

@@ -21,7 +21,7 @@ Ba = mesh_body(m, Continuum(ends, Time(), Physics(; skeleton=sk, water=Water(; K
 Bb = mesh_body(m, Continuum(ends, Time(), Physics(; skeleton=sk, water=Water(; Kw=1e8), unknowns=(:T, :pw), conditions=Conditions(; G=0.0, groups=th))))
 solve_period!(Ba, (:T,), "quasi-static"; duration=2e4, Δt=1e3)
 solve_period!(Bb, (:T, :pw), "quasi-static"; duration=2e4, Δt=1e3)
-Ta, Tb = Ba.T, Bb.T
+Ta, Tb = Ba.thermal.T, Bb.thermal.T
 println("(a) no flow: max |T(T + H) − T(T)| = ", maximum(abs.(Ta .- Tb)), " K")
 record_result(d, "th_check"; no_flow=maximum(abs.(Ta .- Tb)))
 # (b) the inlet at 2648.7 Pa (9 % over 3 m, Interfrost's Case 3 gradient, here over L): q = K Δp/(ρw g₀ L)
@@ -45,7 +45,7 @@ for (nx, nt) ∈ ((400, 50), (400, 100), (400, 200), (400, 400))
     hy = [GroupCondition("right", Drained()), GroupCondition("left", HeldPressure(; p=p1))]
     B  = mesh_body(m, Continuum(ends, Time(), Physics(; skeleton=sk, water=Water(; Kw=1e8, cw=4200.0), unknowns=(:T, :pw), conditions=Conditions(; G=0.0, groups=[th; hy]))))
     its = solve_period!(B, (:T, :pw), "quasi-static"; duration=tend, Δt=tend / nt).iterations
-    T, pw = B.T, B.pw
+    T, pw = B.thermal.T, B.hydraulic.pw
     x = getindex.(m.x[1:m.nv], 1)
     ep = maximum(abs.(pw .- p1 .* (1 .- x ./ L)))
     e  = maximum(abs.(T .- ob.(x, tend)))

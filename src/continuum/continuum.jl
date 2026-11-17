@@ -21,7 +21,8 @@ made. `Time()` is no initial state and no history yet (`extend!` adds to it once
   does not have; a held or loaded side the domain does not have (its size infinite there); an initial temperature or
   pore pressure without the thermal or hydraulic physics; a field present without the skeleton, or whose skeleton
   leaves out what it reads (`get_skeleton_needs`); a ramp on a period after the first; a period's physics with another
-  material (skeleton, water, ice: fixed for a run) or other mechanical conditions; a period evolving a field its
+  material (skeleton, water, ice: fixed for a run; the conditions may change), or adding or removing the
+  displacement; a period evolving a field its
   physics has no part for.
 
 # Examples
@@ -65,10 +66,6 @@ function check_time(space::Space, time::Time, P::Physics)
         has_field(p.physics, :u) == has_field(P, :u) ||
             throw(ArgumentError("Continuum: period $k's physics adds or removes the displacement (the body is built " *
                                 "with or without it)"))
-        Cp, C0 = p.physics.conditions, P.conditions
-        same_data(mechanical_groups(Cp), mechanical_groups(C0)) && same_data(mechanical_sides(Cp), mechanical_sides(C0)) ||
-            throw(ArgumentError("Continuum: period $k's physics changes the mechanical conditions (the body's sides " *
-                                "and groups are built once, until the body reads them from the physics in force)"))
         check_continuum(space, p.physics)
     end
     for (k, (p, Pk)) ∈ enumerate(zip(time.periods, physics_in_force(time.periods, P)))

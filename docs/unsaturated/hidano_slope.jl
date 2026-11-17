@@ -51,26 +51,26 @@ space = Space(; L=Pc.space.L, zones=Pc.space.zones, tol=Pc.space.tol,
 B  = Body(PFEMlasm.case_discretization(case, Continuum(space, Time(; initial=Initial(; pw=p0)), water(GroupCondition[]))))   # ρ₀: Sw(p0)
 nv = B.mesh.nv
 println("mesh: $nv vertices, $(size(B.mesh.e2n, 2)) elements, Sw0 = $(round(Sw0, digits=4))")
-B.pw .= p0
+B.hydraulic.pw .= p0
 surface = GroupCondition("free surface", Seepage())
 inflow  = GroupCondition("inflow", HydrostaticPressure(0.62))
 # the initial state: gravity ramped over 2 s on the unsaturated sand, every vertex held at p0
 init = @sprintf("hidano_init_h%.3f.jls", h)                  # cached: ~2 min
-state(B) = (B.mesh.x, B.u, B.v, B.pw, B.ϵ, B.τ, B.ϵp, B.J, B.ρ₀)   # the arrays only
+state(B) = (B.mesh.x, B.mechanical.u, B.mechanical.v, B.hydraulic.pw, B.state.ϵ, B.state.τ, B.state.ϵp, B.state.J, B.state.ρ₀)   # the arrays only
 if isfile(init)
     foreach(copyto!, state(B), deserialize(init))
 else
     held = water([GroupCondition("all", HeldPressure(p0))])
     extend!(B, [Period(; duration=4.0, ramp=2.0, plastic=true, physics=held)]; steps=[TimeSteps(1.0)])
     w = @elapsed its0 = only(solve!(Problem(B))).iterations
-    println("initial state: DR its $its0, $(round(w, digits=1)) s, max |u| $(round(1e3 * maximum(norm, B.u), sigdigits=3)) mm, ",
-            "max ϵp $(round(maximum(B.ϵp), sigdigits=3))")
+    println("initial state: DR its $its0, $(round(w, digits=1)) s, max |u| $(round(1e3 * maximum(norm, B.mechanical.u), sigdigits=3)) mm, ",
+            "max ϵp $(round(maximum(B.state.ϵp), sigdigits=3))")
     serialize(init, state(B))
 end
-B.u .= Ref(zero(SVector{2,Float64}))
-B.v .= Ref(zero(SVector{2,Float64}))
+B.mechanical.u .= Ref(zero(SVector{2,Float64}))
+B.mechanical.v .= Ref(zero(SVector{2,Float64}))
 
-snap(B, t) = (; t, x=copy(B.mesh.x), e2n=copy(B.mesh.e2n), nv=B.mesh.nv, pw=copy(B.pw), ϵp=copy(B.ϵp), u=copy(B.u))
+snap(B, t) = (; t, x=copy(B.mesh.x), e2n=copy(B.mesh.e2n), nv=B.mesh.nv, pw=copy(B.hydraulic.pw), ϵp=copy(B.state.ϵp), u=copy(B.mechanical.u))
 t0 = parse(Float64, get(ARGS, 5, "0"))                        # a restart from a saved state
 t0 > 0 && foreach(copyto!, state(B), deserialize("hidano_$(tag)_t$(round(Int, t0)).jls"))
 snaps = [snap(B, t0)]
@@ -79,9 +79,9 @@ wall = Ref(time())
 function after(B, s)                                          # each step: a line, a snapshot every minute, a state every 5
     s.step == 0 && return
     t  = s.t
-    sw = saturation.(Ref(ret), B.pw[1:B.mesh.nv])
+    sw = saturation.(Ref(ret), B.hydraulic.pw[1:B.mesh.nv])
     line = @sprintf("t %7.1f  %6.1f s  max|u| %8.3g mm  max|v| %8.3g mm/s  max ϵp %8.3g  saturated %4d of %d",
-                    t, time() - wall[], 1e3 * maximum(norm, B.u), 1e3 * maximum(norm, B.v), maximum(B.ϵp),
+                    t, time() - wall[], 1e3 * maximum(norm, B.mechanical.u), 1e3 * maximum(norm, B.mechanical.v), maximum(B.state.ϵp),
                     count(>(0.999), sw), B.mesh.nv)
     wall[] = time()
     println(line); println(io, line); flush(io)
@@ -92,7 +92,7 @@ rise  = LoadHistory([0.0, 120.0] .- t0, [0.0, 1.0])          # the tank's head o
 extend!(B, [Period(; duration=t_end - t0, inertia=dyn, plastic=true, load=rise, physics=water([surface, inflow]))];
         steps=[TimeSteps(Δt)])
 solver = Solver(; itmax, outer_max=(itmax < 1000000 ? 2 : 200))
-tb    = B.t                                                   # the body's time so far (the initial state's, if solved)
+tb    = B.progress.t                                                   # the body's time so far (the initial state's, if solved)
 try
     solve!(Problem(B, solver; after=(B, s) -> after(B, merge(s, (; t=t0 + (s.t - tb))))))
 catch err

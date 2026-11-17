@@ -4,11 +4,11 @@
     @testset "hypoelastic law: column, displacement and mixed" begin
         for mixed ∈ (false, true)
             xv, tri = rectangle_triangles((1.0, 8.0), (1, 8))
-            B  = Body(TriMesh(xv, tri), vm, 1000.0; law=HypoelasticSolid(), fixed=roll(1.0))
+            B  = body(TriMesh(xv, tri), vm, 1000.0; law=HypoelasticSolid(), rollers(1.0)...)
             Z  = vec(getindex.(FiniteElements(B.mesh).xq, 2))
             it, ok, outer = P.relax!(B, SVector(0.0, -10.0); mixed)
             ex = -1.0e4 .* (8.0 .- Z)
-            @test ok === :converged && eltype(B.ϵ) <: InfinitesimalStrain
+            @test ok === :converged && eltype(B.state.ϵ) <: InfinitesimalStrain
             @test norm(vec(quadrature_field(B, :σzz)) .- ex) / norm(ex) < 2e-5
             test_figure("hypoelastic_column_" * (mixed ? "mixed" : "displacement"),
                         "The hypoelastic law on the self-weight column ($(mixed ? "mixed T7/P1disc" : "displacement") " *
@@ -27,7 +27,7 @@
         B   = body(TriMesh(xv, tri), vm, ρ; G=g, rollers(W)...)
         Z   = vec(getindex.(FiniteElements(B.mesh).xq, 2))
         its = solve_period!(B, (:u,), "static"; load_steps=1)
-        σzz = [get_tensor(B.τ[i], Val(2))[2, 2] / B.J[i] for i ∈ eachindex(B.τ)]
+        σzz = [get_tensor(B.state.τ[i], Val(2))[2, 2] / B.state.J[i] for i ∈ eachindex(B.state.τ)]
         @test norm(σzz .+ ρ * g .* (H .- Z)) / norm(ρ * g .* (H .- Z)) < 2e-5   # 1.2e-5 measured
         test_figure("selfweight_column", "Self-weight column, T7, uniaxial strain: the Cauchy σzz (τzz/J) against −ρ₀g(H − Z), " *
                                          "and the error relative to ρ₀gH (2e-5 overall).") do
@@ -72,7 +72,7 @@
             geo = FiniteElements(B.mesh)
             Z, V = vec(getindex.(geo.xq, 2)), vec(geo.dΩ)
             solve_period!(B, (:u,), "static"; load_steps=50)
-            σzz = [get_tensor(B.τ[i], Val(2))[2, 2] / B.J[i] for i ∈ eachindex(B.τ)]
+            σzz = [get_tensor(B.state.τ[i], Val(2))[2, 2] / B.state.J[i] for i ∈ eachindex(B.state.τ)]
             return B, sum(abs.(σzz .+ ρ * 10.0 .* (l0 .- Z)) .* V) / (ρ * 10.0 * l0 * W * l0)
         end
         errors = []                                                      # (element, [e4, e8]) for the figure
@@ -81,7 +81,7 @@
             @test log2(e4 / e) ≈ rate atol=0.05
             @test e ≈ e8 rtol=0.02
             Bg, eg = coombs_column(el, 8; groups=true)
-            @test Bg.fixed == Bs.fixed && Bg.τ == Bs.τ && eg == e
+            @test node_fixed(Bg) == node_fixed(Bs) && Bg.state.τ == Bs.state.τ && eg == e
             push!(errors, (el, [e4, e]))
         end
         test_figure("coombs_convergence", "Coombs et al. (2018) §4.1 elastic column, 4 and 8 elements high: the stress error " *
@@ -99,27 +99,28 @@
             fig
         end
         Bg, eg = coombs_column(T7Element(), 8; groups=true)                              # bubble nodes too
-        @test Bg.fixed == coombs_column(T7Element(), 8)[1].fixed
+        @test node_fixed(Bg) == node_fixed(coombs_column(T7Element(), 8)[1])
     end
 
     @testset "loaded by held displacements only: pure shear of a box, free slip" begin
         xv, tri = rectangle_triangles((2.0, 1.0), (6, 3))
-        box = Sides((2.0, 1.0); left=Roller(), right=Roller(), bottom=Roller(), top=Roller())
-        Bp = Body(TriMesh(xv, tri), VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; fixed=box)
+        box = domain((2.0, 1.0); left=Roller(), right=Roller(), bottom=Roller(), top=Roller())
+        Bp = body(TriMesh(xv, tri), VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; box...)
         ε  = 1.0e-4                                                    # held components only; the inside starts at 0
-        Δu = [SVector(-ε * (x[1] - 1.0), ε * (x[2] - 0.5)) .* Bp.fixed[n] for (n, x) ∈ enumerate(Bp.mesh.x)]
+        fixed_Bp = node_fixed(Bp)
+        Δu = [SVector(-ε * (x[1] - 1.0), ε * (x[2] - 0.5)) .* fixed_Bp[n] for (n, x) ∈ enumerate(Bp.mesh.x)]
         it, ok = P.relax!(Bp, SVector(0.0, 0.0); guess=Δu)
         @test ok === :converged && it > 0
-        @test maximum(n -> norm(Bp.u[n] - SVector(-ε * (xv[n][1] - 1.0), ε * (xv[n][2] - 0.5))), eachindex(xv)) < 1e-6 * ε
-        @test all(t -> isapprox(get_τII(t), 2G * ε; rtol=1e-3), Bp.τ)  # Hencky: log(1 ± ε) ≈ ±ε to 1e-4
+        @test maximum(n -> norm(Bp.mechanical.u[n] - SVector(-ε * (xv[n][1] - 1.0), ε * (xv[n][2] - 0.5))), eachindex(xv)) < 1e-6 * ε
+        @test all(t -> isapprox(get_τII(t), 2G * ε; rtol=1e-3), Bp.state.τ)  # Hencky: log(1 ± ε) ≈ ±ε to 1e-4
         test_figure("pure_shear", "Pure shear of a box by held displacements only (the inside starts at rest): the " *
                                   "displacement (arrows, exaggerated) and the stress τII/2Gε, uniform at 1 (to 1e-3).") do
             fig = Figure(size=(900, 380))
             ax  = Axis(fig[1, 1]; aspect=DataAspect(), title="displacement")
             mesh_lines!(ax, Bp.mesh.x, Bp.mesh.e2n)
-            arrows2d!(ax, Point2f.(xv), Vec2f.(Bp.u[1:length(xv)] ./ ε .* 0.1))
+            arrows2d!(ax, Point2f.(xv), Vec2f.(Bp.mechanical.u[1:length(xv)] ./ ε .* 0.1))
             ax2 = Axis(fig[1, 2]; aspect=DataAspect(), title="τII / 2Gε")
-            m   = plot_field!(ax2, Bp, [get_τII(t) / (2G * ε) for t ∈ Bp.τ]; colorrange=(0.99, 1.01))
+            m   = plot_field!(ax2, Bp, [get_τII(t) / (2G * ε) for t ∈ Bp.state.τ]; colorrange=(0.99, 1.01))
             Colorbar(fig[1, 3], m)
             fig
         end
@@ -128,14 +129,14 @@
     @testset "mixed T7/P1disc: column at ν = 0.4999, and P1 projection" begin
         Km, Gm = get_elastic_moduli(1.0e7, 0.4999)
         xv, tri = rectangle_triangles((1.0, 8.0), (1, 8))
-        Bm = Body(TriMesh(xv, tri), VonMises{Float64,2}(Gm, Km, 0.0, 1e12, 1e12), 1000.0; fixed=roll(1.0))
+        Bm = body(TriMesh(xv, tri), VonMises{Float64,2}(Gm, Km, 0.0, 1e12, 1e12), 1000.0; rollers(1.0)...)
         Z  = vec(getindex.(FiniteElements(Bm.mesh).xq, 2))
         it, ok, outer = P.relax!(Bm, SVector(0.0, -10.0); mixed=true)
-        σzz = [get_tensor(Bm.τ[i], Val(2))[2, 2] / Bm.J[i] for i ∈ eachindex(Bm.τ)]
+        σzz = [get_tensor(Bm.state.τ[i], Val(2))[2, 2] / Bm.state.J[i] for i ∈ eachindex(Bm.state.τ)]
         ex  = -1.0e4 .* (8.0 .- Z)
         @test ok === :converged && 1 < outer < 20
         @test norm(σzz .- ex) / norm(ex) < 1e-6
-        Bc = Body(TriMesh(xv, tri), VonMises{Float64,2}(Gm, Km, 0.0, 1e12, 1e12), 1000.0; fixed=roll(1.0))
+        Bc = body(TriMesh(xv, tri), VonMises{Float64,2}(Gm, Km, 0.0, 1e12, 1e12), 1000.0; rollers(1.0)...)
         ic, okc, _ = P.relax!(Bc, SVector(0.0, -10.0); mixed=true, solver=Solver(; itmax=it - 1))
         @test okc === :capped && ic ≤ it - 1                                    # `itmax` caps the step's iterations, summed over its
                                                                      # outer ones (each solve's until 2026-11-16: accepted)
@@ -230,10 +231,10 @@
         c = block_case(; h=2.0)
         c.settings.options["material"]["model"] = "DPC"
         B = case_body(c)
-        @test B.cmp[1] isa CappedDruckerPrager && B.cmp[1].pT == -1.0e4
+        @test PFEMlasm.point_models(B)[1] isa CappedDruckerPrager && PFEMlasm.point_models(B)[1].pT == -1.0e4
         solve!(Problem(B))                                                   # its period: plastic, 10 load steps
-        F = [first(cap_yield(cap_geometry(B.cmp[q].ϕ₀, B.cmp[q].ψ₀, B.cmp[q].c₀, B.cmp[q].pT), get_τII(B.τ[q]), B.τ[q].p)) for q ∈ eachindex(B.τ)]
-        @test maximum(F) < 1e-6 * 2.0e4 && maximum(B.ϵp) > 0
+        F = [first(cap_yield(cap_geometry(PFEMlasm.point_models(B)[q].ϕ₀, PFEMlasm.point_models(B)[q].ψ₀, PFEMlasm.point_models(B)[q].c₀, PFEMlasm.point_models(B)[q].pT), get_τII(B.state.τ[q]), B.state.τ[q].p)) for q ∈ eachindex(B.state.τ)]
+        @test maximum(F) < 1e-6 * 2.0e4 && maximum(B.state.ϵp) > 0
         test_figure("capped_drucker_prager", "Popov et al. (2025) Fig 5 reproduced: the 0D stress integration tests on " *
                                              "Table 1's capped cone, stepped as their §3.6 in steps of 2 yr. (a) volumetric extension " *
                                              "θ̇ = 7e-15 /s: p stops at pT = −0.5 MPa at 12 yr; (b) deviatoric shear ε̇II = 7e-14 " *
@@ -278,11 +279,11 @@
                 scatter!(ax, [p0 / 1e6], [τ0 / 1e6]; color=:dodgerblue, markersize=9)
                 scatter!(ax, [p1 / 1e6], [τ1 / 1e6]; color=:orangered, markersize=9)
             end
-            gb  = cap_geometry(B.cmp[1].ϕ₀, B.cmp[1].ψ₀, B.cmp[1].c₀, B.cmp[1].pT)
-            pq  = vec([B.τ[q].p for q ∈ eachindex(B.τ)]) ./ 1e6
+            gb  = cap_geometry(PFEMlasm.point_models(B)[1].ϕ₀, PFEMlasm.point_models(B)[1].ψ₀, PFEMlasm.point_models(B)[1].c₀, PFEMlasm.point_models(B)[1].pT)
+            pq  = vec([B.state.τ[q].p for q ∈ eachindex(B.state.τ)]) ./ 1e6
             ax  = Axis(fig[1, 2]; xlabel="p [MPa]", ylabel="τII [MPa]", title="the capped block's points, after loading")
             meridian!(ax, gb, 1.05 * maximum(pq) * 1e6)
-            s   = scatter!(ax, pq, vec([get_τII(B.τ[q]) for q ∈ eachindex(B.τ)]) ./ 1e6; color=vec(B.ϵp), colormap=:inferno, markersize=4)
+            s   = scatter!(ax, pq, vec([get_τII(B.state.τ[q]) for q ∈ eachindex(B.state.τ)]) ./ 1e6; color=vec(B.state.ϵp), colormap=:inferno, markersize=4)
             Colorbar(fig[1, 3], s; label="ϵp")
             fig
         end
@@ -319,7 +320,7 @@
         @test_throws ArgumentError Unknowns(:u, :Temp)                # not a field
         @test_throws ArgumentError Unknowns(:u, :u)                   # twice
         @test_throws ArgumentError Unknowns()                         # none
-        B  = Body(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...), vm, 1000.0; fixed=roll(1.0))
+        B  = body(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...), vm, 1000.0; rollers(1.0)...)
         th = continuum(Physics(; skeleton=Skeleton(; ρs=1000.0, cs=2000.0, κs=2.0), unknowns=(:T,)))
         fl = continuum(Physics(; skeleton=Skeleton(; n=0.3, k=1e-6), unknowns=(:pw,)))
         @test_throws ArgumentError P.relax!(B, SVector(0.0, -10.0); thermal=th)                  # no duration
@@ -381,7 +382,6 @@
         @test_throws ArgumentError mk([Period(; duration=1.0, unknowns=(:u, :T))])               # no thermal part
         @test_throws ArgumentError Period(; unknowns=(:u, :Temp))                                # not a field
         @test_throws ArgumentError Problem(mk(), [Solver(), Solver()])                          # one solver per period
-        @test_throws ArgumentError Problem(Body(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...), vm, 1000.0))   # no discretization
         @test_throws ArgumentError Solver(; analysis="static")                                   # the period's now
         @test_throws ArgumentError Period(; duration=1.0, physics=Pm.conditions)                 # not a Physics
         @test_throws ArgumentError Solver(; lstep=2)                                              # not an option
@@ -409,7 +409,7 @@
         other = Skeleton(; model=vm, ρs=2000.0, cs=2000.0, κs=2.0)
         @test_throws ArgumentError mk([Period(; duration=1.0, physics=Physics(; skeleton=other, conditions=again, unknowns=(:u,)))])   # another material
         held  = Conditions(; G=10.0, sides=["left" => Roller()])
-        @test_throws ArgumentError mk([Period(; duration=1.0, physics=Physics(; skeleton=same, conditions=held, unknowns=(:u,)))])    # other conditions
+        @test mk([Period(; duration=1.0, physics=Physics(; skeleton=same, conditions=held, unknowns=(:u,)))]) isa Body   # other conditions: read in force
         @test_throws ArgumentError mk([Period(), Period(; duration=1.0, ramp=0.5)], [LoadSteps(), TimeSteps(1.0)])  # a ramp later
         @test_throws ArgumentError TimeSteps(1.0; Δt_max=0.5)                                    # the step beyond its bounds
         @test TimeSteps(1.0).Δt_min == 1.0 / 1024 && TimeSteps(1.0).Δt_max == 1.0               # the bounds resolved there
@@ -420,18 +420,18 @@
         @test_throws ArgumentError mk([Period(; duration=1.0, physics=Physics(; skeleton=Pm.skeleton, unknowns=(:T,)))])   # no mechanics: refused
         B1 = mk([Period(), Period(; duration=0.2)], [LoadSteps(2), TimeSteps(0.1)])
         r  = solve!(Problem(B1, [Solver(), Solver(; tol=1.0e-6)]))
-        @test length(r[1]) == 2 && r[2].t ≈ [0.0, 0.1, 0.2] && maximum(norm, B1.u) > 0
-        @test B1.solved == 2 && B1.t ≈ 0.2 && isempty(Problem(B1).solvers)                     # nothing left
+        @test length(r[1]) == 2 && r[2].t ≈ [0.0, 0.1, 0.2] && maximum(norm, B1.mechanical.u) > 0
+        @test B1.progress.solved == 2 && B1.progress.t ≈ 0.2 && isempty(Problem(B1).solvers)                     # nothing left
         extend!(B1, [Period(; duration=0.1)]; steps=[TimeSteps(0.1)])                           # its history extended:
         Pb = Problem(B1)
         extend!(B1, [Period(; duration=0.1)]; steps=[TimeSteps(0.1)])                           # again, after the problem:
-        @test only(solve!(Pb)).t ≈ [0.2, 0.3] && B1.solved == 3                                 # it solves its own period only
+        @test only(solve!(Pb)).t ≈ [0.2, 0.3] && B1.progress.solved == 3                                 # it solves its own period only
         @test_throws ArgumentError solve!(Pb)                                                    # the body has moved on
-        @test only(solve!(Problem(B1))).t ≈ [0.3, 0.4] && B1.solved == 4                        # the next problem, the rest
+        @test only(solve!(Problem(B1))).t ≈ [0.3, 0.4] && B1.progress.solved == 4                        # the next problem, the rest
         dry = Physics(; skeleton=Pm.skeleton, conditions=Pm.conditions, unknowns=(:u,))       # a field dropped in a period:
         Ct  = continuum(th; L=[1.0, Inf], time=Time(; initial=Initial(; T=270.0), periods=[Period(; duration=0.1, physics=dry)]))
         Bt  = Body(Discretization(Ct, TriMesh(rectangle_triangles((1.0, 2.0), (2, 4))...); steps=[TimeSteps(0.1)]))
-        @test Bt.T[1] == 270.0 && only(solve!(Problem(Bt))).t ≈ [0.0, 0.1] && Bt.physics === dry  # solved, the physics in force
+        @test Bt.thermal.T[1] == 270.0 && only(solve!(Problem(Bt))).t ≈ [0.0, 0.1] && Bt.physics === dry  # solved, the physics in force
         h = LoadHistory([0.0, 1.0, 2.0], [0.0, 2.0, 2.0])                                      # data: linear, then held
         @test h(-1.0) == 0.0 && h(0.5) == 1.0 && h(3.0) == 2.0
         @test_throws ArgumentError LoadHistory([1.0, 0.0], [0.0, 1.0])
@@ -440,16 +440,16 @@
         Bd    = mkd()
         itop  = findall(x -> x[2] > 2.0 - 1e-9, Bd.mesh.x)
         solve_period!(Bd, (:u,), "quasi-static"; duration=1.0, Δt=0.25, load=LoadHistory([0.0, 1.0], [0.0, 0.5]))
-        @test all(i -> Bd.u[i][2] ≈ -0.005, itop)                                                # follows the load: half
+        @test all(i -> Bd.mechanical.u[i][2] ≈ -0.005, itop)                                                # follows the load: half
         Bd    = mkd()
         solve_period!(Bd, (:u,), "quasi-static"; duration=1.0, Δt=0.5)                           # at once: at the first step
-        @test all(i -> Bd.u[i][2] ≈ -0.01, itop) && Bd.factor == 1.0
+        @test all(i -> Bd.mechanical.u[i][2] ≈ -0.01, itop) && Bd.progress.factor == 1.0
         Bd    = mkd()
         solve_period!(Bd, (:u,), "static"; load_steps=2)                                         # applied once, whatever
         solve_period!(Bd, (:u,), "static"; load_steps=2)                                         # the periods (each added
-        @test all(i -> Bd.u[i][2] ≈ -0.01, itop)                                                 # it again before)
+        @test all(i -> Bd.mechanical.u[i][2] ≈ -0.01, itop)                                                 # it again before)
         solve_period!(Bd, (:u,), "quasi-static"; duration=1.0, Δt=0.5)
-        @test all(i -> Bd.u[i][2] ≈ -0.01, itop)
+        @test all(i -> Bd.mechanical.u[i][2] ≈ -0.01, itop)
         @test_throws ArgumentError solve_period!(mkd(), (:u,), "dynamic"; duration=1.0, Δt=0.5)   # dynamic: held as they start
         top = target("top", at_z(1.0), HeldTemperature(; T=1.0))
         Br = mesh_body(TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...),                     # rigid: no mechanics
@@ -459,6 +459,26 @@
         Br = mesh_body(TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...),
                        continuum(Physics(; skeleton=Skeleton(; ρs=1000.0, cs=2000.0, κs=2.0), unknowns=(:T,), conditions=Conditions(; groups=[top.condition])); groups=[top]))
         solve_period!(Br, (:T,), "quasi-static"; duration=1.0e12, Δt=1.0e12)                        # one step: the steady state
-        @test all(T -> isapprox(T, 1.0; atol=1e-6), Br.T) && all(iszero, Br.u)                   # heated through, still
+        @test all(T -> isapprox(T, 1.0; atol=1e-6), Br.thermal.T) && Br.mechanical === nothing                   # heated through, still
+    end
+
+    @testset "a period changes the conditions: the body reads those in force" begin
+        # a column under a traction q on its top, then 2q: the same as 2q at once (Hencky, hyperelastic), and a side
+        # freed by the second period's conditions releases its nodes
+        q, msh = 1.0e4, () -> TriMesh(rectangle_triangles((1.0, 2.0), (1, 4))...; element=T6Element())
+        load(tz) = target("top", at_z(2.0), Traction(; tz))
+        Bq = body(msh(), vm, 1000.0; G=0.0, rollers(1.0)..., groups=[load(-q)])
+        itop = findall(x -> x[2] > 2.0 - 1e-9, Bq.mesh.x)                       # before it moves
+        P2 = Physics(; skeleton=Bq.physics.skeleton, unknowns=(:u,),
+                     conditions=Conditions(; G=0.0, sides=collect(rollers(1.0).sides), groups=[load(-2q).condition]))
+        extend!(Bq, [Period(), Period(; physics=P2)]; steps=[LoadSteps(2), LoadSteps(2)])
+        solve!(Problem(Bq))
+        B2 = body(msh(), vm, 1000.0; G=0.0, rollers(1.0)..., groups=[load(-2q)])
+        solve_period!(B2, (:u,), "static"; load_steps=2)
+        @test all(i -> isapprox(Bq.mechanical.u[i], B2.mechanical.u[i]; rtol=1e-6), itop) && B2.mechanical.u[itop[1]][2] < -1e-3
+        Pf = Physics(; skeleton=Bq.physics.skeleton, unknowns=(:u,),
+                     conditions=Conditions(; G=0.0, sides=["bottom" => Roller()], groups=[load(-2q).condition]))
+        Bq.physics = Pf                                                         # the walls freed: their nodes too
+        @test !any(f -> f[1], node_fixed(Bq)) && any(f -> f[2], node_fixed(Bq))
     end
 end

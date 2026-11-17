@@ -20,7 +20,8 @@ geo = FiniteElements(B.mesh)
 a_geo = @allocated FiniteElements(B.mesh); println("FiniteElements alloc               : $a_geo bytes")
 t_step = tmin(() -> PF.Step(B; g, plastic=true, geo)); println("Step(B)                      : $(round(1e6t_step,digits=1)) us")
 S  = PF.Step(B; g, plastic=true, geo)
-Δu = [SVector(1e-4*sin(i), -1e-4*cos(i)) .* SVector(!B.fixed[i][1], !B.fixed[i][2]) for i in 1:length(B.mesh.x)]
+fixed_B = node_fixed(B)
+Δu = [SVector(1e-4*sin(i), -1e-4*cos(i)) .* SVector(!fixed_B[i][1], !fixed_B[i][2]) for i in 1:length(B.mesh.x)]
 r  = similar(Δu)
 for pl in (true, false)
     Sx = PF.Step(B; g, plastic=pl, geo)
@@ -30,6 +31,7 @@ for pl in (true, false)
 end
 # trial-state share: time elastic_step alone vs residual
 Sx = PF.Step(B; g, plastic=true, geo)
+law, cm = Sx.law, Sx.models
 let e2n=B.mesh.e2n
   NQ = size(geo.dΩ,1); NN=size(e2n,1)
   function trial_only()
@@ -38,7 +40,7 @@ let e2n=B.mesh.e2n
         U = SMatrix{NN,2,Float64,2NN}(ntuple(k -> Δu[e2n[(k-1)%NN+1,e]][(k-1)÷NN+1], Val(2NN)))
         for q in 1:NQ
             ΔF = SMatrix{2,2}(I) + U' * geo.∇N[q,e]
-            ϵ, τ = PF.elastic_step(B.law, ΔF, B.ϵ[q,e], B.τ[q,e], B.cmp[q,e], B.J[q,e])
+            ϵ, τ = PF.elastic_step(law, ΔF, B.state.ϵ[q,e], B.state.τ[q,e], cm[q,e], B.state.J[q,e])
             s += ϵ.vol
         end
     end
@@ -77,8 +79,8 @@ for (nm, f, ty) in [("residual!", PF.residual!, (typeof(r), typeof(B), typeof(S)
                     ("power_λmax", PF.power_λmax, (typeof(Δu), typeof(res!), typeof(dg), Float64)),
                     ("update!", PF.update!, (PF.Relaxing{typeof(Δu),typeof(dg),Float64,PF.Remeasure{typeof(identity)}},)),
                     ("stiffness_estimate", PF.stiffness_estimate, (typeof(B), typeof(geo))),
-                    ("elastic_step", PF.elastic_step, (typeof(B.law), SMatrix{2,2,Float64,4}, eltype(B.ϵ), eltype(B.τ), eltype(B.cmp), Float64)),
-                    ("plastic_step", PF.plastic_step, (typeof(B.law), eltype(B.ϵ), eltype(B.τ), Float64, eltype(B.cmp), Float64))]
+                    ("elastic_step", PF.elastic_step, (typeof(law), SMatrix{2,2,Float64,4}, eltype(B.state.ϵ), eltype(B.state.τ), eltype(cm), Float64)),
+                    ("plastic_step", PF.plastic_step, (typeof(law), eltype(B.state.ϵ), eltype(B.state.τ), Float64, eltype(cm), Float64))]
     try
         ls = warn_lines(f, ty)
         println("-- $nm: $(length(ls)) lines with Any/Union"); foreach(l -> println("     ", first(l, 160)), first(ls, 12))

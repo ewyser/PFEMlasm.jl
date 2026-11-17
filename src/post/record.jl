@@ -37,8 +37,21 @@ struct Frame{T2,M,S}
     g    ::T2
 end
 function Frame(B::Body{T2}, s) where {T2}
-    return Frame(deepcopy(B.mesh), copy(B.u), copy(B.τ), copy(B.J), copy(B.ϵp), copy(B.T), copy(B.pw), Int(s.step),
+    F = as_frame(B)
+    return Frame(deepcopy(F.mesh), copy(F.u), copy(F.τ), copy(F.J), copy(F.ϵp), copy(F.T), copy(F.pw), Int(s.step),
                  T2(get(s, :t, NaN)), T2(get(s, :g, NaN)))
+end
+
+# the body as a frame (its arrays, not copies), what the quantities read (`get_quantities`); a frame as it is
+function as_frame(B::Body{T2}) where {T2}
+    nn, nv = length(B.mesh.x), B.mesh.nv                    # a field the body has not: zero, as a frame stores it
+    u  = B.mechanical === nothing ? zeros(SVector{2,T2}, nn) : B.mechanical.u
+    T  = B.thermal === nothing ? zeros(T2, nv) : B.thermal.T
+    pw = B.hydraulic === nothing ? zeros(T2, nv) : B.hydraulic.pw
+    return Frame(B.mesh, u, B.state.τ, B.state.J, B.state.ϵp, T, pw, 0, T2(B.progress.t), T2(B.progress.gravity))
+end
+function as_frame(F::Frame)
+    return F
 end
 
 """

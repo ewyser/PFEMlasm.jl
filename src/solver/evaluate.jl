@@ -6,7 +6,9 @@ export thermal_points, hydraulic_points
 # the vertices the group a condition is on picks (among the boundary ones `bnd`, unless the group is not a boundary
 # target) at their initial positions `X`
 function group_vertices(c::GroupCondition, space::Space, X, bnd)
-    g = space_group(space, c.group)
+    return group_vertices(space_group(space, c.group), space, X, bnd)
+end
+function group_vertices(g::Group, space::Space, X, bnd)
     g.boundary && return PFEMDraw.group_members(g.shape, X, bnd; tol=space.tol)
     return PFEMDraw.group_members(g.shape, X; tol=space.tol)
 end
@@ -23,42 +25,69 @@ function side_fixity(space::Space, sides::AbstractDict)
 end
 
 """
-    body_groups(groups, space, xv, tri) -> (; member, held, shift, force, traction)
+    space_membership(space, xv, tri) -> Vector{UInt64}
 
-The mechanical group conditions (the `Conditions`' `mechanical_groups`, on `space`'s groups) on the particles (vertices `xv` of the triangles `tri`, 3 × triangles), as `Body`
-takes them: `member`, each particle's groups as bits (group `g`: bit `g`), picked among the boundary vertices
-(`group_vertices`); `held`, the components each group holds; `shift`, the displacement [m] each holds them at, at full
-load (zero but for a `displacement` group); `force`, the force [N/m] on each at full load (zero but for a `force`
-group), or its traction [Pa] (a `Traction`, flagged in `traction`): each condition's (`held_components`, `held_shift`,
-`group_load`). A `Free` group holds nothing, a `Fixed` one both components, a `Displacement` those it has a value for.
-A `Roller` group slides along the direction its nodes spread over most: wider in x than in z, z is held; otherwise x
-is (a stated choice).
+The space's groups each particle (vertex `xv` of the triangles `tri`, 3 × triangles) belongs to, as bits (the space's
+group `g`: bit `g`): a group's vertices picked among the boundary vertices (`group_vertices`; or every vertex, for a group
+with `boundary = false`). What the body keeps (`B.particles.member`): the particles carry it through every remesh, so a group
+follows the material, whatever condition the physics in force puts on it.
 
 # Throws
-- `ArgumentError`: a roller group with fewer than two nodes (no direction: use `Fixed`), more than 64 groups (a
-  condition's missing values are refused when it is made).
+- `ArgumentError`: more than 64 groups.
 """
-function body_groups(groups::AbstractVector{GroupCondition}, space::Space, xv, tri)
+function space_membership(space::Space, xv, tri)
+    length(space.groups) ≤ 64 || throw(ArgumentError("at most 64 groups, got $(length(space.groups))"))
+    member = zeros(UInt64, length(xv))
+    bnd    = PFEMDraw.boundary_vertices(tri, length(xv))
+    for (g, sg) ∈ enumerate(space.groups), k ∈ group_vertices(sg, space, xv, bnd)
+        member[k] |= one(UInt64) << (g - 1)
+    end
+    return member
+end
+
+"""
+    mechanical_table(groups, space, member, X) -> (; member, held, shift, force, traction)
+
+The mechanical group conditions `groups` (the `Conditions`' `mechanical_groups`) on the particles: `member`, each
+particle's conditions as bits (condition `j`: bit `j`), those of its space groups (`member`, `space_membership`'s);
+`held`, the components each condition holds; `shift`, the displacement [m] it holds them at, at full load (zero but for
+a `Displacement`); `force`, the force [N/m] on its group at full load (zero but for a `Force`), or its traction [Pa] (a
+`Traction`, flagged in `traction`): each condition's (`held_components`, `held_shift`, `group_load`). A `Free` group
+holds nothing, a `Fixed` one both components, a `Displacement` those it has a value for. A `Roller` group slides along
+the direction its particles spread over most at their initial positions `X` (one per particle): wider in x than in z, z
+is held; otherwise x is (a stated choice). Read from the physics in force at each step (`mechanical_table(B)`), so a
+period may change them.
+
+# Throws
+- `ArgumentError`: a roller group with fewer than two nodes (no direction: use `Fixed`), more than 64 conditions.
+"""
+function mechanical_table(groups::AbstractVector{GroupCondition}, space::Space, member::AbstractVector{UInt64}, X)
     mech     = [g for g ∈ groups if g.condition isa MechanicalCondition]
-    length(mech) ≤ 64 || throw(ArgumentError("at most 64 groups of nodes, got $(length(mech))"))
-    member   = zeros(UInt64, length(xv))
+    length(mech) ≤ 64 || throw(ArgumentError("at most 64 mechanical group conditions, got $(length(mech))"))
+    table    = zeros(UInt64, length(member))
     held     = SVector{2,Bool}[]
     shift    = SVector{2,Float64}[]
     force    = SVector{2,Float64}[]
     traction = Bool[]
-    bnd      = PFEMDraw.boundary_vertices(tri, length(xv))
     for (j, g) ∈ enumerate(mech)
-        c  = g.condition
-        ks = group_vertices(g, space, xv, bnd)
-        push!(held, c isa Roller ? roller_components(g, xv, ks) : held_components(c))
+        c   = g.condition
+        bit = one(UInt64) << (findfirst(s -> s.name == g.group, space.groups) - 1)
+        ks  = [k for k ∈ eachindex(member) if member[k] & bit != 0]
+        push!(held, c isa Roller ? roller_components(g, X, ks) : held_components(c))
         push!(shift, held_shift(c))
         push!(force, group_load(c))                          # a dead load: nothing held, the sides' kept
         push!(traction, c isa Traction)
         for k ∈ ks
-            member[k] |= one(UInt64) << (j - 1)
+            table[k] |= one(UInt64) << (j - 1)
         end
     end
-    return (; member, held, shift, force, traction)
+    return (; member=table, held, shift, force, traction)
+end
+
+# the mechanical group conditions on the vertices `xv` of the triangles `tri`, as the window and the case layer show
+# them (`case_groups`): `mechanical_table` of the particles' membership at those positions
+function body_groups(groups::AbstractVector{GroupCondition}, space::Space, xv, tri)
+    return mechanical_table(groups, space, space_membership(space, xv, tri), xv)
 end
 
 # the component a roller group holds: across the direction its nodes `ks` spread over most (wider in x than in z: z)
@@ -130,10 +159,10 @@ function thermal_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing, 
                          at(sk.dφ, "Skeleton dφ"), at(sk.ηc, "Skeleton ηc"), sk.χ)
 end
 function thermal_points(C::Continuum, B::Body)
-    return thermal_points(C.space, C.physics, B.mesh; B.u, B.J)
+    return thermal_points(C.space, C.physics, B.mesh; u=body_displacement(B), B.state.J)
 end
 function thermal_points(B::Body)
-    return thermal_points(body_space(B), B.physics, B.mesh; B.u, B.J)
+    return thermal_points(body_space(B), B.physics, B.mesh; u=body_displacement(B), B.state.J)
 end
 
 """
@@ -146,7 +175,7 @@ later group winning, `hydraulic_hold`): `Drained` at zero, `HeldPressure` at `f 
 `ρw G (f s − z)` below the water's surface `s` (`z` the vertex's current height; above it, not held), `Seepage` at zero
 where `pw ≥ 0` (the pore pressure at the
 step's start, needed then). `f` is the period's load factor (`LoadHistory`; 1 without). `hydraulic_points(C, B; f)`
-evaluates it on a body, its pore pressure `B.pw`; `hydraulic_points(B; f)` the body's physics in force (`B.physics`).
+evaluates it on a body, its pore pressure `B.hydraulic.pw`; `hydraulic_points(B; f)` the body's physics in force (`B.physics`).
 """
 function hydraulic_points(C::Continuum, mesh::TriMesh; u=nothing, J=nothing, pw=nothing, f::Real=1)
     return hydraulic_points(C.space, C.physics, mesh; u, J, pw, f)
@@ -206,15 +235,14 @@ function hydraulic_hold(::Seepage, x, i, at, ::Type{T2}) where {T2}   # held at 
     return at.pw[i] ≥ 0, zero(T2)
 end
 function hydraulic_points(C::Continuum, B::Body; f::Real=1)
-    return hydraulic_points(C.space, C.physics, B.mesh; B.u, B.J, B.pw, f)
+    return hydraulic_points(C.space, C.physics, B.mesh; u=body_displacement(B), B.state.J, B.hydraulic.pw, f)
 end
 function hydraulic_points(B::Body; f::Real=1)
-    return hydraulic_points(body_space(B), B.physics, B.mesh; B.u, B.J, B.pw, f)
+    return hydraulic_points(body_space(B), B.physics, B.mesh; u=body_displacement(B), B.state.J, B.hydraulic.pw, f)
 end
 
 # the space of the continuum the body discretizes
 function body_space(B::Body)
-    B.discretization === nothing && throw(ArgumentError("the body has no continuum (build it with Body(D))"))
     return B.discretization.continuum.space
 end
 
@@ -226,31 +254,42 @@ function body_density(sk::Skeleton, water::Water, zones)
 end
 
 """
-    continuum_body(mesh, C::Continuum; spacing=nothing) -> Body
+    body_fields(C) -> Vector{Symbol}
 
-What `Body(D)` builds through: a body of the mesh `mesh` made of the continuum `C`: each quadrature point's model and
-density from its zone (the skeleton's model, `body_density`), the skeleton's elastic law, the nodes' fixity from the sides (`side_fixity`) and the group conditions
-(`body_groups`); `spacing`, the particles' (one per vertex, for the remesh); its physics in force `C.physics`, its
-initial state `C.time.initial` (`initial_state!`). Without mechanics the body is rigid: no model (`nothing` at every
-point), no density, nothing held; a `Problem` then refuses a period solving its displacement, and its temperature and
+The fields a body of the continuum `C` holds unknowns for (`AbstractUnknowns`): those of its physics and of every
+period's (`physics_fields`), each once.
+"""
+function body_fields(C::Continuum)
+    names = Symbol[physics_fields(C.physics)...]
+    for p ∈ C.time.periods
+        p.physics === nothing || append!(names, physics_fields(p.physics))
+    end
+    return unique(names)
+end
+
+"""
+    continuum_body(mesh, D::Discretization; spacing=nothing) -> Body
+
+What `Body(D)` builds through: a body of the mesh `mesh` made of the continuum `C = D.continuum`: each quadrature point's zone and
+density from its zone (`body_density`; its model read from the zone, `point_models`), each particle's groups
+(`space_membership`; the conditions on them are read from the physics in force, `mechanical_table`); `spacing`, the particles' (one per vertex, for the remesh); its physics in force `C.physics`, its
+initial state `C.time.initial` (`initial_state!`). Without mechanics the body is rigid: no density, nothing held; a `Problem` then refuses a period solving its displacement, and its temperature and
 pore pressure are solved through it.
 """
-function continuum_body(mesh::TriMesh{T2}, C::Continuum; spacing=nothing) where {T2}
-    space, cs = C.space, C.physics.conditions
+function continuum_body(mesh::TriMesh{T2}, D::Discretization; spacing=nothing) where {T2}
+    C = D.continuum
+    space, sk = C.space, C.physics.skeleton
+    zq = [zone_index(space.zones, x) for x ∈ FiniteElements(mesh).xq]
+    member = space_membership(space, mesh.x[1:mesh.nv], mesh.e2n[1:3, :])
     B = if !has_field(C.physics, :u)
-        Body(mesh, nothing, zero(T2); spacing)
+        new_body(mesh, State(zq, zeros(T2, size(zq)), sk === nothing ? HenckySolid() : sk.law), D, C.physics, body_fields(C);
+                 spacing, member)
     else
-        xq = FiniteElements(mesh).xq
-        zq = [zone_index(space.zones, x) for x ∈ xq]
-        sk     = C.physics.skeleton
-        models = zone_models(sk.model, space.zones)
         ρz     = body_density(sk, C.physics.water, space.zones)
-        nv     = mesh.nv
-        mg     = mechanical_groups(cs)
-        groups = isempty(mg) ? nothing : body_groups(mg, space, mesh.x[1:nv], mesh.e2n[1:3, :])
-        Body(mesh, [models[z] for z ∈ zq], [ρz[z] for z ∈ zq]; sk.law, fixed=side_fixity(space, cs), spacing, groups)
+        zone_models(sk.model, space.zones)                    # checked: one model per zone
+        new_body(mesh, State(zq, T2[ρz[z] for z ∈ zq], sk.law), D, C.physics, body_fields(C); spacing, member)
     end
-    B.physics = C.physics
+    mechanical_table(B)                                      # checked: a roller has a direction
     initial_state!(B, C)
     wet_density!(B, C)
     return B
@@ -266,13 +305,13 @@ function wet_density!(B::Body{T2}, C::Continuum) where {T2}
     (!has_field(P, :u) || !has_field(P, :pw) || P.skeleton.retention isa Saturated) && return B
     sk, zones = P.skeleton, C.space.zones
     nz, ρs = zone_values(sk.n, zones, "Skeleton n"), zone_values(sk.ρs, zones, "Skeleton ρs")
-    _, zq = initial_zones(C.space, B.mesh, B.u)
+    _, zq = initial_zones(C.space, B.mesh, B.mechanical.u)
     N  = quadrature_shapes(B.mesh.element, T2)
     W  = p1_weights(Val(size(B.mesh.e2n, 1)), T2)
-    for e ∈ axes(B.ρ₀, 2), q ∈ axes(B.ρ₀, 1)
+    for e ∈ axes(B.state.ρ₀, 2), q ∈ axes(B.state.ρ₀, 1)
         z  = zq[q, e]
-        Sw = saturation(sk.retention, dot(W * N[q], corners(B.pw, B.mesh.e2n, e)))
-        B.ρ₀[q, e] = (1 - nz[z]) * ρs[z] + nz[z] * Sw * P.water.ρw
+        Sw = saturation(sk.retention, dot(W * N[q], corners(B.hydraulic.pw, B.mesh.e2n, e)))
+        B.state.ρ₀[q, e] = (1 - nz[z]) * ρs[z] + nz[z] * Sw * P.water.ρw
     end
     return B
 end
@@ -292,7 +331,7 @@ the mean of their specific heat; the same where the zones' grains agree, as in e
 function initial_state!(B::Body{T2}, C::Continuum) where {T2}
     ini = C.time.initial
     ini.T === nothing && ini.pw === nothing && return B
-    nv, X = B.mesh.nv, B.mesh.x .- B.u
+    nv, X = B.mesh.nv, initial_positions(B)
     zs = [Set{Int}() for _ ∈ 1:nv]
     for e ∈ axes(B.mesh.e2n, 2)
         v = B.mesh.e2n[1:3, e]
@@ -302,7 +341,7 @@ function initial_state!(B::Body{T2}, C::Continuum) where {T2}
     end
     if ini.T !== nothing
         if ini.T isa Function
-            B.T[1:nv] .= [T2(ini.T(X[i])) for i ∈ 1:nv]
+            B.thermal.T[1:nv] .= [T2(ini.T(X[i])) for i ∈ 1:nv]
         else
             th = thermal_points(C, B)
             Tz = zone_values(ini.T, C.space.zones, "Initial T")
@@ -314,15 +353,15 @@ function initial_state!(B::Body{T2}, C::Continuum) where {T2}
                 mean(v) = sum(k -> v[k], z) / length(z)
                 return mean_enthalpy_temperature(th, mean(nz), mean(Cz), [Tz[k] for k ∈ z])
             end
-            B.T[1:nv] .= [vertex_temperature(z) for z ∈ zs]
+            B.thermal.T[1:nv] .= [vertex_temperature(z) for z ∈ zs]
         end
     end
     if ini.pw !== nothing
         if ini.pw isa Function
-            B.pw[1:nv] .= [T2(ini.pw(X[i])) for i ∈ 1:nv]
+            B.hydraulic.pw[1:nv] .= [T2(ini.pw(X[i])) for i ∈ 1:nv]
         else
             pz = zone_values(ini.pw, C.space.zones, "Initial pw")
-            B.pw[1:nv] .= [isempty(z) ? 0.0 : sum(k -> pz[k], z) / length(z) for z ∈ zs]
+            B.hydraulic.pw[1:nv] .= [isempty(z) ? 0.0 : sum(k -> pz[k], z) / length(z) for z ∈ zs]
         end
     end
     return B
@@ -338,7 +377,5 @@ until a period gives another). What the periods solve.
 """
 function Body(D::Discretization)
     m = discretize(D)
-    B = continuum_body(m.mesh, D.continuum; spacing=m.spacing)
-    B.discretization = D
-    return B
+    return continuum_body(m.mesh, D; spacing=m.spacing)
 end

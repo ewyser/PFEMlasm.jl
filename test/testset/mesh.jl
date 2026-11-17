@@ -30,7 +30,7 @@
         columns = []                                                     # (element, Z, σzz) for the figure
         for (name, el) ∈ pairs(get_elements())
             xv, tri = rectangle_triangles((1.0, 1.0), (3, 3))          # a uniform strain is in equilibrium
-            B   = Body(TriMesh(xv, tri; element=el), vm, 1000.0)
+            B   = body(TriMesh(xv, tri; element=el), vm, 1000.0)
             H   = SMatrix{2,2}(1e-3, 2e-4, -1e-4, -5e-4)
             Δu  = [H * x for x ∈ B.mesh.x]
             r   = zeros(SVector{2,Float64}, length(Δu))
@@ -69,7 +69,7 @@
         B  = body(TriMesh(xv, tri), vm, 1000.0; rollers(2.0)...)
         solve_period!(B, (:u,), "static"; load_steps=1)
         m0 = body_mass(B)
-        τ0 = copy(B.τ)
+        τ0 = copy(B.state.τ)
         remesh!(B; h=0.5, smooth=0.0)                                         # Delaunay may flip the diagonals
         @test body_mass(B) ≈ m0 rtol=1e-8                                     # same area; flipped elements fit ρ₀, J (2e-10)
         @test size(B.mesh.e2n, 2) == 32 && B.mesh.nv == 25
@@ -78,14 +78,14 @@
             solve_period!(Bk, (:u,), "static"; load_steps=1)
             mk = body_mass(Bk)
             remesh!(Bk; h=0.5, smooth=0.0)
-            @test Bk.mesh.element === el && size(Bk.τ, 1) == length(P.quadrature_rule(el, Float64).ω)
+            @test Bk.mesh.element === el && size(Bk.state.τ, 1) == length(P.quadrature_rule(el, Float64).ω)
             @test body_mass(Bk) ≈ mk rtol=(el isa T3Element ? 1e-4 : 1e-8)   # T3: ρ₀, J constant per element (8.5e-6)
         end
         # a stretched base edge under a low particle: the old mesh's flat triangle (circumradius 0.86 > α h) is kept, the
         # edge split before the alpha shape (it cut a notch into the body before)
         xs = [SVector(0.0, 0.0), SVector(0.5, 0.0), SVector(1.44, 0.0), SVector(2.0, 0.0), SVector(0.97, 0.14),
               [SVector(x, z) for z ∈ (0.5, 1.0) for x ∈ 0.0:0.5:2.0]...]
-        Bs = Body(TriMesh(xs, P.alpha_triangles(xs, 10.0, 0.5)), vm, 1000.0)
+        Bs = body(TriMesh(xs, P.alpha_triangles(xs, 10.0, 0.5)), vm, 1000.0)
         a0 = sum(FiniteElements(Bs.mesh).dΩ)
         before = (copy(Bs.mesh.x), copy(Bs.mesh.e2n))
         remesh!(Bs; h=0.5, smooth=0.0)
@@ -105,29 +105,29 @@
         R  = SMatrix{2,2,Float64}(cos(0.3), sin(0.3), -sin(0.3), cos(0.3))
         c  = SVector(1.5, -0.7)
         for el ∈ get_elements()
-            Br = Body(TriMesh(xs, P.alpha_triangles(xs, 10.0, 0.5); element=el), vm, 1000.0)
+            Br = body(TriMesh(xs, P.alpha_triangles(xs, 10.0, 0.5); element=el), vm, 1000.0)
             X0 = copy(Br.mesh.x)
             Br.mesh.x .= [R * x + c for x ∈ X0]
-            Br.u      .= Br.mesh.x .- X0
+            Br.mechanical.u      .= Br.mesh.x .- X0
             remesh!(Br; h=0.5, smooth=0.0)
             @test Br.mesh.nv > length(xs)
-            @test maximum(n -> norm(Br.mesh.x[n] - Br.u[n] - R' * (Br.mesh.x[n] - c)), eachindex(Br.mesh.x)) < 1e-12
+            @test maximum(n -> norm(Br.mesh.x[n] - Br.mechanical.u[n] - R' * (Br.mesh.x[n] - c)), eachindex(Br.mesh.x)) < 1e-12
         end
         # a mesh already Delaunay with unique diagonals: an equilateral patch keeps every element's state
         xe = [SVector(i + 0.5 * isodd(k), k * √3 / 2) for k ∈ 0:3 for i ∈ 0:3]
-        Be = Body(TriMesh(xe, P.alpha_triangles(xe, 1.5, 1.0)), vm, 1000.0)
-        Be.τ .= reshape([KirchhoffStress(1.0e3 * i, zero(SVector{6,Float64})) for i ∈ eachindex(Be.τ)], size(Be.τ))
+        Be = body(TriMesh(xe, P.alpha_triangles(xe, 1.5, 1.0)), vm, 1000.0)
+        Be.state.τ .= reshape([KirchhoffStress(1.0e3 * i, zero(SVector{6,Float64})) for i ∈ eachindex(Be.state.τ)], size(Be.state.τ))
         xq = FiniteElements(Be.mesh).xq
-        p  = Dict(round.(xq[i], digits=9) => Be.τ[i].p for i ∈ eachindex(xq))
+        p  = Dict(round.(xq[i], digits=9) => Be.state.τ[i].p for i ∈ eachindex(xq))
         remesh!(Be; h=1.0, smooth=0.0, rmin=0.0, lmax=10.0)
         xq = FiniteElements(Be.mesh).xq
-        @test all(p[round.(xq[i], digits=9)] == Be.τ[i].p for i ∈ eachindex(xq))
+        @test all(p[round.(xq[i], digits=9)] == Be.state.τ[i].p for i ∈ eachindex(xq))
     end
 
     @testset "field recovery and plot data" begin
         xv, tri = rectangle_triangles((4.0, 2.0), (4, 2))
         Kr, Gr  = get_elastic_moduli(1.0e6, 0.3)
-        Bf      = Body(TriMesh(xv, tri), VonMises{Float64,2}(Gr, Kr, 0.0, 1e12, 1e12), 1000.0)
+        Bf      = body(TriMesh(xv, tri), VonMises{Float64,2}(Gr, Kr, 0.0, 1e12, 1e12), 1000.0)
         f(x)    = 1 + 2x[1] - x[2] + 0.5x[1]^2 + x[1] * x[2] - 3x[2]^2   # quadratic: recovered exactly
         v       = f.(FiniteElements(Bf.mesh).xq)
         for smooth ∈ (false, true)
@@ -142,7 +142,7 @@
         @test length(pts) == 6ne && size(faces) == (4ne, 3)
         @test all(P.cross2(pts[faces[j, 2]] - pts[faces[j, 1]], pts[faces[j, 3]] - pts[faces[j, 1]]) > 0 for j ∈ axes(faces, 1))
         @test_throws ArgumentError quadrature_field(Bf, :nope)
-        @test all(k -> size(quadrature_field(Bf, k)) == size(Bf.τ), keys(get_quantities()))
+        @test all(k -> size(quadrature_field(Bf, k)) == size(Bf.state.τ), keys(get_quantities()))
         test_figure("field_recovery", "A quadratic field given at the quadrature points, recovered at the element nodes " *
                                       "(continuous) and drawn as plot_field draws it, beside the field itself; recovery is " *
                                       "exact for a quadratic (to 1e-10).") do
@@ -173,7 +173,7 @@
         m  = discretize(De)
         @test m.mesh.element === T7Element() && length(m.spacing) == m.mesh.nv && sort(unique(m.zone)) == [1, 2]
         B  = Body(De)
-        @test B.mesh.x == m.mesh.x && B.spacing == m.spacing && extrema(B.ρ₀) == (1800.0, 2400.0)
+        @test B.mesh.x == m.mesh.x && B.particles.spacing == m.spacing && extrema(B.state.ρ₀) == (1800.0, 2400.0)
     end
     @testset "a continuum's time: its periods and initial state, checked; the body's initial state" begin
         @test_throws ArgumentError Period(; inertia=true)                         # inertia in an equilibrium
@@ -188,11 +188,11 @@
         C   = Continuum(sp, Time(; initial=Initial(; pw=Dict("soil" => 10.0, "core" => 30.0))), Ph)
         B   = Body(Discretization(C; h=0.5))
         X   = B.mesh.x[1:B.mesh.nv]
-        @test all(B.pw[i] == 30.0 for i ∈ eachindex(X) if 1.01 < X[i][1] < 1.99 && 0.51 < X[i][2] < 1.49)  # inside the core
-        @test all(B.pw[i] == 10.0 for i ∈ eachindex(X) if X[i][1] > 2.01 || X[i][2] > 1.51)             # in the soil only
+        @test all(B.hydraulic.pw[i] == 30.0 for i ∈ eachindex(X) if 1.01 < X[i][1] < 1.99 && 0.51 < X[i][2] < 1.49)  # inside the core
+        @test all(B.hydraulic.pw[i] == 10.0 for i ∈ eachindex(X) if X[i][1] > 2.01 || X[i][2] > 1.51)             # in the soil only
         Cf  = Continuum(sp, Time(; initial=Initial(; pw=x -> 1.0e4 * (2 - x[2]))), Ph)       # hydrostatic, a function
         Bf  = Body(Discretization(Cf; h=0.5))
-        @test Bf.pw[1:Bf.mesh.nv] ≈ [1.0e4 * (2 - x[2]) for x ∈ Bf.mesh.x[1:Bf.mesh.nv]]
+        @test Bf.hydraulic.pw[1:Bf.mesh.nv] ≈ [1.0e4 * (2 - x[2]) for x ∈ Bf.mesh.x[1:Bf.mesh.nv]]
     end
     @testset "a discretization in time: one entry of steps per period, of its kind; on a given mesh" begin
         sp = Space(; L=[4.0, 2.0], zones=[Zone("soil", Block([0, 0], [4, 2]))])
@@ -209,6 +209,6 @@
         @test Discretization(Continuum(sp, Time(; periods=[Period()]), Pm); h=0.5).steps[1].n == 10   # an equilibrium's default
         mesh = TriMesh(rectangle_triangles((4.0, 2.0), (4, 2))...)
         Bm = Body(Discretization(C, mesh; steps=[LoadSteps(), TimeSteps(0.1)]))
-        @test Bm.mesh === mesh && Bm.discretization.steps[2].Δt == 0.1 && all(isnan, Bm.spacing)
+        @test Bm.mesh === mesh && Bm.discretization.steps[2].Δt == 0.1 && all(isnan, Bm.particles.spacing)
     end
 end

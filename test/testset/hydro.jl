@@ -14,15 +14,15 @@
         m  = TriMesh(rectangle_triangles((1.0, H), (1, 20))...; element=T6Element())
         top = target("top", at_z(H), Drained())
         Bw = mesh_body(m, continuum(Physics(; skeleton=Skeleton(; n, k), water=Water(; Kw), unknowns=(:pw,), conditions=Conditions(; G=0.0, groups=[top.condition])); groups=[top]))   # rigid
-        Bw.pw .= p0
+        Bw.hydraulic.pw .= p0
         solve_period!(Bw, (:pw,), "quasi-static"; duration=0.2H^2 / c, Δt=0.002H^2 / c)
-        pw = Bw.pw
+        pw = Bw.hydraulic.pw
         z  = getindex.(m.x[1:m.nv], 2)
         @test maximum(abs.(pw .- series.(H .- z, 0.2))) < 2.0e-3 * p0       # measured 7.5e-4 (Δt's: first order)
         pd = copy(pw)
         Bw = mesh_body(m, continuum(Physics(; skeleton=Skeleton(; n, k), water=Water(; Kw=Inf), unknowns=(:pw,), conditions=Conditions(; G=9.81, groups=[top.condition])); groups=[top]))   # gravity, incompressible:
         solve_period!(Bw, (:pw,), "quasi-static"; duration=1.0, Δt=1.0)                       # hydrostatic
-        pw = Bw.pw
+        pw = Bw.hydraulic.pw
         @test maximum(abs.(pw .- 1000 * 9.81 .* (H .- z))) < 1.0e-6 * 1000 * 9.81 * H
         test_figure("darcy", "Darcy flow on a rigid column (T6, 20 elements high), left: diffusion out of a drained top at " *
                              "T = 0.2 against Terzaghi's series (within 0.2 % of p₀); right: incompressible water under " *
@@ -74,7 +74,8 @@
         @test all(i -> hydraulic_points(Ph, m).held[i] == (x[i][2] < 0.6), right)   # free above its surface
         fx = target("wall", at_x(1.0), Fixed())                          # held mechanically, still drained
         Bf = body(m, vm, 2000.0; G=10.0, L=[1.0, 1.0], groups=[fx], skeleton=(; n=0.3, k=1e-5), unknowns=(:u, :pw), drained=["right"])
-        @test all(i -> Bf.fixed[i] == SVector(true, true) && P.hydraulic_points(Bf).held[i], right)
+        fixed_Bf = node_fixed(Bf)
+        @test all(i -> fixed_Bf[i] == SVector(true, true) && P.hydraulic_points(Bf).held[i], right)
         top, cv = target("top", at_z(1.0), HeldTemperature(; T=280.0)), target("right", at_x(1.0), Convection(; h=10.0, Ta=270.0))
         corner  = findfirst(xi -> xi[1] > 1 - 1e-9 && xi[2] > 1 - 1e-9, x)
         for (groups, held) ∈ (([top, cv], false), ([cv, top], true))    # the corner: the later group's condition only
@@ -99,7 +100,7 @@
         @test_throws ArgumentError solve_period!(terzaghi(TriMesh(rectangle_triangles((1.0, H), (1, 2))...; element=T6Element())),
                                                 (:u, :pw), "quasi-static"; duration=1.0, Δt=1.0)   # no total pressure
         solve_period!(Bt, (:u, :pw), "quasi-static"; duration=1e-4 * H^2 / cv, Δt=1e-4 * H^2 / cv)
-        pw = Bt.pw
+        pw = Bt.hydraulic.pw
         @test isapprox(pw[argmin(z)], q; rtol=1e-3)                   # undrained: the water takes the load (B = 1)
         pu = copy(pw)
         solve_period!(Bt, (:u, :pw), "quasi-static"; duration=0.2 * H^2 / cv, Δt=0.02 * H^2 / cv)
@@ -128,11 +129,11 @@
                   VonMises{Float64,2}(Gc, Kc, 0.0, 1e12, 1e12), 2000.0; G=10.0, L=[1.0, 2.0],
                   sides=Dict("left" => Roller(), "right" => Roller(), "bottom" => Roller()),
                   skeleton=(; n=0.3, k=1.0e-5), water=Water(; Kw=Inf), unknowns=(:u, :pw), drained=["top"])
-        state = deepcopy((Bc.mesh.x, Bc.u, Bc.pw, Bc.τ, Bc.J))
+        state = deepcopy((Bc.mesh.x, Bc.mechanical.u, Bc.hydraulic.pw, Bc.state.τ, Bc.state.J))
         flip  = [SVector(0.0, -2x[2]) for x ∈ Bc.mesh.x]             # every element turned upside down
         it, ok, _ = P.relax!(Bc, SVector(0.0, -10.0); fluid=P.hydraulic_points(Bc), Δt=1.0, mixed=true, guess=flip)
         @test ok === :inverted
-        @test (Bc.mesh.x, Bc.u, Bc.pw, Bc.τ, Bc.J) == state
+        @test (Bc.mesh.x, Bc.mechanical.u, Bc.hydraulic.pw, Bc.state.τ, Bc.state.J) == state
     end
 
     @testset "consolidation driven by a held displacement: Mandel's plate, undrained" begin
@@ -148,8 +149,8 @@
         top = findall(y -> y[2] ≈ h, Bm.mesh.x)
         dt  = 1.0                                                    # 0.01 a²/c: drained near x = a only
         solve_period!(Bm, (:u, :pw), "quasi-static"; duration=dt, Δt=dt, load=LoadHistory([0.0, dt], [0.0, 1.0]))
-        @test all(u -> isapprox(u[2], h * εu; rtol=1e-6), Bm.u[top])   # the plate followed its load
-        @test maximum(abs.(Bm.pw[x .≤ 0.4a] ./ (q / 2) .- 1)) < 0.005   # p0 = q/2 inside (Mandel's undrained value)
+        @test all(u -> isapprox(u[2], h * εu; rtol=1e-6), Bm.mechanical.u[top])   # the plate followed its load
+        @test maximum(abs.(Bm.hydraulic.pw[x .≤ 0.4a] ./ (q / 2) .- 1)) < 0.005   # p0 = q/2 inside (Mandel's undrained value)
     end
 
     @testset "dynamic consolidation: Liu et al. (2024) §4.1 (hydro step 4)" begin
@@ -164,8 +165,8 @@
         ts = 0:1.0e-4:0.1                                             # ramped, then cyclic: the load as data, sampled
         f1 = LoadHistory(ts, [t ≤ 0.02 ? t / 0.02 : 1 + 0.25 * sin(20π * (t - 0.02)) for t ∈ ts])
         hist = Tuple{Float64,Float64}[]
-        solve_period!(Bl, (:u, :pw), "dynamic"; duration=0.1, Δt=0.002, load=f1, after=(B, s) -> push!(hist, (s.t, B.u[iA][2])))
-        @test isapprox(1e3 * Bl.u[iA][2], -0.098; rtol=0.03)          # their Fig 4a at 0.1 s (PFEMlasm: −0.0983 mm)
+        solve_period!(Bl, (:u, :pw), "dynamic"; duration=0.1, Δt=0.002, load=f1, after=(B, s) -> push!(hist, (s.t, B.mechanical.u[iA][2])))
+        @test isapprox(1e3 * Bl.mechanical.u[iA][2], -0.098; rtol=0.03)          # their Fig 4a at 0.1 s (PFEMlasm: −0.0983 mm)
         test_figure("liu_dynamic", "Dynamic consolidation, Liu et al. (2024) §4.1, to 0.1 s: the top's displacement under " *
                                    "the ramped, then oscillating load, and their Fig 4a's value at 0.1 s (within 3 %; the full " *
                                    "comparison is in test/validation/hydro).") do
@@ -185,7 +186,7 @@
         Bz = case_body(tz)
         Fz = node_force(Bz)                                        # a traction: consistent forces, the resultant t·width
         @test sum(Fz) ≈ SVector(0.0, -1.0e4) && all(n -> iszero(Fz[n]) || Bz.mesh.x[n][2] ≈ 10.0, eachindex(Fz))
-        @test Bz.ρ₀[1] ≈ 0.7 * 2650 + 0.3 * 1000                    # the mixture's density, rho0 the grains'
+        @test Bz.state.ρ₀[1] ≈ 0.7 * 2650 + 0.3 * 1000                    # the mixture's density, rho0 the grains'
         bad = deepcopy(tz); bad.settings.options["mesh"]["element"] = "T6"
         @test any(occursin("P2+ element", e) for e ∈ check_case(bad).errors)
         mp = mesh_preview(tz)                                       # the Boundaries page: the top drained and loaded
@@ -204,21 +205,21 @@
         @test any(occursin("THM (thermo-hydro-mechanical) problem", e) && occursin("not yet", e) for e ∈ check_case(bad).errors)
         bad = deepcopy(tz); bad.settings.run["analysis"] = "consolidation"           # the old form: refused, not ignored
         @test any(occursin("run.analysis", e) for e ∈ check_case(bad).errors)
-        Bd = Body(TriMesh(rectangle_triangles((1.0, 10.0), (1, 4))...; element=T7Element()), vm, 1000.0;   # a dry
-                  fixed=Sides(; bottom=Roller()), groups=(; member=zeros(UInt64, 10), held=[SVector(true, true)]))
-        @test Bd.pw == zeros(Bd.mesh.nv)
+        Bd = body(TriMesh(rectangle_triangles((1.0, 10.0), (1, 4))...; element=T7Element()), vm, 1000.0;   # a dry
+                  domain(; bottom=Roller())...)
+        @test Bd.hydraulic === nothing && Bd.thermal === nothing                       # no pore pressure, nor temperature
         dz = deepcopy(tz)                                           # a drained group: no member, the sides untouched
         push!(dz.layout.groups, Zone("drain", Block([-0.1, -0.1], [1.1, 0.1])))
         dz.settings.groups["drain"] = "drained"
         Bg, gz = case_body(dz), case_groups(dz, Bz.mesh.x[1:Bz.mesh.nv], Bz.mesh.e2n[1:3, :])
         g0 = case_groups(tz, Bz.mesh.x[1:Bz.mesh.nv], Bz.mesh.e2n[1:3, :])
-        @test Bg.fixed == Bz.fixed && gz.member == g0.member && gz.held == g0.held   # not a mechanical group
+        @test node_fixed(Bg) == node_fixed(Bz) && gz.member == g0.member && gz.held == g0.held   # not a mechanical group
         fl = hydraulic_points(case_continuum(dz), Bg)
         @test all(i -> fl.held[i] == (Bg.mesh.x[i][2] > 10 - 1e-9 || Bg.mesh.x[i][2] < 1e-9), 1:Bg.mesh.nv)
         Br = case_body(tz)                                          # the remesh keeps each particle's pore pressure
-        Br.pw .= [1.0e3 * x[2] for x ∈ Br.mesh.x[1:Br.mesh.nv]]
+        Br.hydraulic.pw .= [1.0e3 * x[2] for x ∈ Br.mesh.x[1:Br.mesh.nv]]
         remesh!(Br; smooth=0.0)
-        @test maximum(abs(Br.pw[i] - 1.0e3 * Br.mesh.x[i][2]) for i ∈ 1:Br.mesh.nv) < 1e-9
+        @test maximum(abs(Br.hydraulic.pw[i] - 1.0e3 * Br.mesh.x[i][2]) for i ∈ 1:Br.mesh.nv) < 1e-9
         tz.settings.sequence[1]["duration"], tz.settings.sequence[1]["steps"]["dt"] = 982.0, 98.2   # T = 0.1 in 10 steps, against the series
         tz.settings.options["plot"]["status"] = "off"
         Bt, r = run_case(tz)
@@ -226,15 +227,15 @@
         cv = 1.0e-5 / 9810 / (0.3 / 2.2e9 + 1 / 1.0e7)
         p0 = 1.0e4 * 1.0e-7 / (0.3 / 2.2e9 + 1.0e-7)
         se(ζ) = sum(2p0 / m * sin(m * ζ / 10) * exp(-m^2 * 982 * cv / 100) for m ∈ (π * (2j + 1) / 2 for j ∈ 0:400))
-        Z  = [Bt.mesh.x[i][2] - Bt.u[i][2] for i ∈ 1:Bt.mesh.nv]
-        @test length(its) == 10 && maximum(abs.(Bt.pw .- se.(10 .- Z))) < 0.02 * 1.0e4   # ΔT = 0.01 (backward Euler)
+        Z  = [Bt.mesh.x[i][2] - Bt.mechanical.u[i][2] for i ∈ 1:Bt.mesh.nv]
+        @test length(its) == 10 && maximum(abs.(Bt.hydraulic.pw .- se.(10 .- Z))) < 0.02 * 1.0e4   # ΔT = 0.01 (backward Euler)
         test_figure("terzaghi_case", "The Terzaghi case file (test/case/terzaghi) through run_case, to T = 0.1 in 10 steps: " *
                                      "the pore pressure against the series with a compressible fluid (within 2 % of q).") do
             fig = Figure(size=(560, 440))
             zz  = range(0, 10, 200)
             ax  = Axis(fig[1, 1]; xlabel="pw [kPa]", ylabel="z [m]")
             lines!(ax, se.(10 .- zz) ./ 1e3, zz; color=:black, label="series")
-            scatter!(ax, Bt.pw ./ 1e3, Z; color=:orangered, markersize=5, label="PFEMlasm")
+            scatter!(ax, Bt.hydraulic.pw ./ 1e3, Z; color=:orangered, markersize=5, label="PFEMlasm")
             axislegend(ax; position=:lb)
             fig
         end
@@ -263,14 +264,14 @@
         B  = column(all_)                                            # drained everywhere: the weight on the skeleton
         nv = B.mesh.nv
         solve_period!(B, (:u, :pw), "quasi-static"; duration=1.0, Δt=1.0)
-        @test maximum(abs, B.pw) == 0
+        @test maximum(abs, B.hydraulic.pw) == 0
         mass = body_mass(B)
         base = column(base_).physics                       # then through its base only: the period's physics
         solve_period!(B, (:u, :pw), "quasi-static"; duration=600.0, Δt=120.0, physics=base)
         @test B.physics === base
         top = argmax(i -> B.mesh.x[i][2], 1:nv)
-        @test -6e3 < B.pw[top] < -2e3                        # the 1D reference: −4.2 kPa at 5 min, −5.3 at 10
-        @test saturation(m, B.pw[top]) < 1 && B.u[top][2] < 0
+        @test -6e3 < B.hydraulic.pw[top] < -2e3                        # the 1D reference: −4.2 kPa at 5 min, −5.3 at 10
+        @test saturation(m, B.hydraulic.pw[top]) < 1 && B.mechanical.u[top][2] < 0
         @test body_mass(B) < mass
         test_figure("unsaturated", "Retention: saturation and relative conductivity of the three models against suction " *
                                    "(Liakopoulos: Liu et al. Eq 60); and Liakopoulos's column after 10 minutes of drainage " *
@@ -288,7 +289,7 @@
             ylims!(ax, 0, 1.02)                                     # Liakopoulos's fit goes negative past its range
             axislegend(ax; position=:lb)
             ax3 = Axis(fig[1, 3]; xlabel="pw [kPa]", ylabel="z [m]", title="column after 10 min")
-            scatter!(ax3, B.pw ./ 1e3, getindex.(B.mesh.x[1:nv], 2); markersize=6)
+            scatter!(ax3, B.hydraulic.pw ./ 1e3, getindex.(B.mesh.x[1:nv], 2); markersize=6)
             fig
         end
     end

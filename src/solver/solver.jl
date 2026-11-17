@@ -35,7 +35,7 @@ The remeshing (`remesh!`, from `load!` and `run!`, the displacement alone or wit
 - `remesh ::Bool`: remesh before a step when the smallest element angle is below `remesh_angle` [°] (in (0°, 90°];
   20° by default, ESPFEM2D's criterion; 90° remeshes before every step). Off by default in a `Solver` (scripts and
   tests remesh only when asked); a drawn case's `mesh.remesh` is on by default (PFEM remeshes), a stated difference.
-- `α`, `smooth`: the alpha shape's factor and the smoothing. The particles' spacing is the body's (`B.spacing`, from
+- `α`, `smooth`: the alpha shape's factor and the smoothing. The particles' spacing is the body's (`B.particles.spacing`, from
   its `Discretization`).
 What is reported:
 - `monitor`: points whose nearest vertex's displacement `run!` records.

@@ -29,11 +29,11 @@ t_case = @elapsed Bc, _ = run_case(case)
 nv(B)      = B.mesh.nv
 runout(B)  = maximum(x[1] for x ∈ B.mesh.x[1:nv(B)] if abs(x[2]) < 1.0e-6)  # the toe: the farthest base vertex
 height(B)  = maximum(x[2] for x ∈ B.mesh.x[1:nv(B)])
-same       = B.mesh.x == Bc.mesh.x && B.τ == Bc.τ && B.ϵp == Bc.ϵp
+same       = B.mesh.x == Bc.mesh.x && B.state.τ == Bc.state.τ && B.state.ϵp == Bc.state.ϵp
 println("in code: $(sum(its)) DR iterations over $(length(its)) load steps, $(round(t_code, digits=1)) s")
 println("as a case: $(round(t_case, digits=1)) s; same body (positions, stresses, plastic strain): $same")
 println("toe at $(round(runout(B), digits=3)) m (8 m at rest): run-out $(round(runout(B) - 8, digits=3)) m; height $(round(height(B), digits=3)) m, ",
-        "max plastic strain $(round(maximum(B.ϵp), digits=3))")
+        "max plastic strain $(round(maximum(B.state.ϵp), digits=3))")
 
 fig = Figure(; size=(1000, 520))
 ax  = Axis(fig[1, 1]; aspect=DataAspect(), xlabel="x [m]", ylabel="z [m]",

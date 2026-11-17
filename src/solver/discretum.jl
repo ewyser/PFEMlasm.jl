@@ -117,6 +117,9 @@ How far the discretum has gone through its continuum's history, and the load it 
   held displacements (`node_force`, `node_shift`): the load reached, 0 at first. Each step applies the load from there
   (`load!`, `run!`): a later equilibrium starts from the full load, not from zero, and a held displacement is applied
   once, whatever the periods (`held_increment`).
+- `conditions ::Union{Conditions,Nothing}`: the conditions it reached that load under (a reference to the physics'
+  then; `nothing` at first): the held displacements it stands at are theirs times `factor`, so a period that changes a
+  held displacement applies the difference (`held_increment`; until 2026-11-17 it was ignored once at full load).
 - `interrupted ::Bool`: a period stopped by an error part way (`solve!`): the discretum has moved past where `solved` and `t`
   say, so no `Problem` takes it any more (until 2026-11-16 a new problem ran that period again from its start on the
   moved discretum).
@@ -126,9 +129,10 @@ mutable struct Progress
     t           ::Float64
     gravity     ::Float64
     factor      ::Float64
+    conditions  ::Union{Conditions,Nothing}
     interrupted ::Bool
 end
-Progress() = Progress(0, 0.0, 0.0, 0.0, false)
+Progress() = Progress(0, 0.0, 0.0, 0.0, nothing, false)
 
 """
     PointModels{CM} <: AbstractMatrix{CM}
@@ -244,9 +248,9 @@ end
 The mechanical group conditions of the physics in force on `D`'s particles (`mechanical_table(groups, space, member,
 X)`), the rollers' directions from the particles' initial positions `x − u`.
 """
-function mechanical_table(D::Discretum)
+function mechanical_table(D::Discretum, C::Conditions=D.physics.conditions)
     X  = initial_positions(D)[1:D.mesh.nv]
-    return mechanical_table(mechanical_groups(D.physics.conditions), D.continuum.space, D.particles.member, X)
+    return mechanical_table(mechanical_groups(C), D.continuum.space, D.particles.member, X)
 end
 
 # the domain's sides of the physics in force (`Sides`): a node's held components from its position

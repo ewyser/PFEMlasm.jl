@@ -84,4 +84,19 @@
         @test quadrature_field(F[end], :p) == quadrature_field(B, :p) && F[end].mesh.x == B.mesh.x   # the last: the body's
         @test size(recover(F[end], quadrature_field(F[end], :ϵp))) == (6, size(B.mesh.e2n, 2))
     end
+    @testset "a mixed discretum at rest stays at rest in a dynamic period" begin
+        # the step's start force is the stored (converged) stress's: rebuilt by the law from the stored strain, which
+        # carries the trial pressure, it set a mixed block at rest moving (vmax 0.081 m/s over 0.2 s, until 2026-11-17)
+        Km, Gm = get_elastic_moduli(1.0e6, 0.3)
+        xv, tri = rectangle_triangles((4.0, 2.0), (8, 4))
+        for mixed ∈ (false, true)
+            B = discretum(TriMesh(xv, tri), VonMises{Float64,2}(Gm, Km, 0.0, 1e12, 1e12), 2000.0;
+                          domain((4.0, Inf); left=Roller(), bottom=Roller())..., mixed)
+            solve_period!(B, (:u,), "static"; load_steps=2)
+            u0  = copy(B.mechanical.u)
+            res = solve_period!(B, (:u,), "dynamic"; duration=0.2, Δt=0.01, adaptive=false)
+            @test maximum(res.vmax) < 1e-4                    # the static solve's tolerance (2e-5 out of balance)
+            @test maximum(norm, B.mechanical.u .- u0) < 1e-6
+        end
+    end
 end

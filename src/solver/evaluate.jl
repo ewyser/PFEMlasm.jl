@@ -99,10 +99,15 @@ function roller_components(g::GroupCondition, xv, ks)
     return dx ≥ dz ? SVector(false, true) : SVector(true, false)
 end
 
-# the nodes' initial positions (`x − u`; the current ones without `u`) and the zone of each quadrature point there
-function initial_zones(space::Space, mesh::TriMesh{T2}, u) where {T2}
-    N   = quadrature_shapes(mesh.element, T2)                # the shape functions only: no geometry of the mesh
+# the nodes' initial positions (`x − u`; the current ones without `u`) and the zone of each quadrature point: `zone`
+# given (a discretum's `state.zone`, the one source of a point's zone once it exists, carried through a remesh), else
+# found at the point's initial position (a mesh without a discretum, or the discretum being made). Until 2026-11-17 a
+# discretum's points were looked up again here, and after a remesh a few took their model from one zone (`state.zone`)
+# and their conductivity, porosity or β from another
+function initial_zones(space::Space, mesh::TriMesh{T2}, u; zone=nothing) where {T2}
     X   = u === nothing ? mesh.x : [mesh.x[i] - u[i] for i ∈ eachindex(mesh.x)]
+    zone === nothing || return X, zone
+    N   = quadrature_shapes(mesh.element, T2)                # the shape functions only: no geometry of the mesh
     e2n = mesh.e2n
     NN, NQ = size(e2n, 1), length(N)
     Xq  = [sum(N[q][a] * X[e2n[a, e]] for a ∈ 1:NN) for q ∈ 1:NQ, e ∈ axes(e2n, 2)]
@@ -134,11 +139,11 @@ space.
 function thermal_points(C::Continuum, mesh::TriMesh; u=nothing, J=nothing)
     return thermal_points(C.space, C.physics, mesh; u, J)
 end
-function thermal_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing, J=nothing) where {T2}
+function thermal_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing, J=nothing, zone=nothing) where {T2}
     has_field(P, :T) || throw(ArgumentError("thermal_points: the problem has no temperature"))
     tg = thermal_groups(P.conditions)
     sk, wa, ic = P.skeleton, P.water, P.ice
-    X, zq = initial_zones(space, mesh, u)
+    X, zq = initial_zones(space, mesh, u; zone)
     nv  = mesh.nv
     e2n = mesh.e2n
     at(v, what) = (vals = zone_values(v, space.zones, what); [vals[z] for z ∈ zq])
@@ -159,10 +164,10 @@ function thermal_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing, 
                          at(sk.dφ, "Skeleton dφ"), at(sk.ηc, "Skeleton ηc"), sk.χ)
 end
 function thermal_points(C::Continuum, D::Discretum)
-    return thermal_points(C.space, C.physics, D.mesh; u=nodal_displacement(D), D.state.J)
+    return thermal_points(C.space, C.physics, D.mesh; u=nodal_displacement(D), D.state.J, D.state.zone)
 end
 function thermal_points(D::Discretum)
-    return thermal_points(D.continuum.space, D.physics, D.mesh; u=nodal_displacement(D), D.state.J)
+    return thermal_points(D.continuum.space, D.physics, D.mesh; u=nodal_displacement(D), D.state.J, D.state.zone)
 end
 
 """
@@ -180,10 +185,11 @@ evaluates it on a discretum, its pore pressure `D.hydraulic.pw`; `hydraulic_poin
 function hydraulic_points(C::Continuum, mesh::TriMesh; u=nothing, J=nothing, pw=nothing, f::Real=1)
     return hydraulic_points(C.space, C.physics, mesh; u, J, pw, f)
 end
-function hydraulic_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing, J=nothing, pw=nothing, f::Real=1) where {T2}
+function hydraulic_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing, J=nothing, pw=nothing, f::Real=1,
+                          zone=nothing) where {T2}
     has_field(P, :pw) || throw(ArgumentError("hydraulic_points: the problem has no pore pressure"))
     hg, ds = hydraulic_groups(P.conditions), drained_sides(P.conditions)
-    X, zq = initial_zones(space, mesh, u)
+    X, zq = initial_zones(space, mesh, u; zone)
     nv  = mesh.nv
     sk, wa = P.skeleton, P.water
     n   = porosity(sk.n, sk.deforming, space, zq, J, "Skeleton")
@@ -235,10 +241,10 @@ function hydraulic_hold(::Seepage, x, i, at, ::Type{T2}) where {T2}   # held at 
     return at.pw[i] ≥ 0, zero(T2)
 end
 function hydraulic_points(C::Continuum, D::Discretum; f::Real=1)
-    return hydraulic_points(C.space, C.physics, D.mesh; u=nodal_displacement(D), D.state.J, D.hydraulic.pw, f)
+    return hydraulic_points(C.space, C.physics, D.mesh; u=nodal_displacement(D), D.state.J, D.hydraulic.pw, f, D.state.zone)
 end
 function hydraulic_points(D::Discretum; f::Real=1)
-    return hydraulic_points(D.continuum.space, D.physics, D.mesh; u=nodal_displacement(D), D.state.J, D.hydraulic.pw, f)
+    return hydraulic_points(D.continuum.space, D.physics, D.mesh; u=nodal_displacement(D), D.state.J, D.hydraulic.pw, f, D.state.zone)
 end
 
 # the discretum's density by zone [kg/m³]: the grains and the water filling the pores, (1 − n₀)ρs + n₀ρw (the porosity at
@@ -274,7 +280,7 @@ pore pressure are solved through it.
 """
 function make_discretum(mesh::TriMesh{T2}, C::Continuum, steps, mixed::Bool; spacing=nothing) where {T2}
     space, sk = C.space, C.physics.skeleton
-    zq = [zone_index(space.zones, x) for x ∈ FiniteElements(mesh).xq]
+    _, zq = initial_zones(space, mesh, nothing)              # each point's zone, from now on `state.zone`'s
     member = space_membership(space, mesh.x[1:mesh.nv], mesh.e2n[1:3, :])
     D = if !has_field(C.physics, :u)
         new_discretum(mesh, State(zq, zeros(T2, size(zq)), sk === nothing ? HenckySolid() : sk.law), C, steps, mixed, C.physics, continuum_fields(C);
@@ -300,7 +306,7 @@ function wet_density!(D::Discretum{T2}, C::Continuum) where {T2}
     (!has_field(P, :u) || !has_field(P, :pw) || P.skeleton.retention isa Saturated) && return D
     sk, zones = P.skeleton, C.space.zones
     nz, ρs = zone_values(sk.n, zones, "Skeleton n"), zone_values(sk.ρs, zones, "Skeleton ρs")
-    _, zq = initial_zones(C.space, D.mesh, D.mechanical.u)
+    zq = D.state.zone
     N  = quadrature_shapes(D.mesh.element, T2)
     W  = p1_weights(Val(size(D.mesh.e2n, 1)), T2)
     for e ∈ axes(D.state.ρ₀, 2), q ∈ axes(D.state.ρ₀, 1)
@@ -323,22 +329,22 @@ vertex on a frozen inclusion's edge then holds half its share of ice, so the inc
 `dump/thermal/th2.jl`). (In the case layer until the continuum had a time, with the mean of the grains' density times
 the mean of their specific heat; the same where the zones' grains agree, as in every case file.)
 """
-function initial_state!(D::Discretum{T2}, C::Continuum) where {T2}
+function initial_state!(D::Discretum{T2}, C::Continuum; fields=(:T, :pw)) where {T2}
     ini = C.time.initial
+    ini = Initial(:T ∈ fields && D.thermal !== nothing ? ini.T : nothing, :pw ∈ fields && D.hydraulic !== nothing ? ini.pw : nothing)
     ini.T === nothing && ini.pw === nothing && return D
     nv, X = D.mesh.nv, initial_positions(D)
-    zs = [Set{Int}() for _ ∈ 1:nv]
-    for e ∈ axes(D.mesh.e2n, 2)
-        v = D.mesh.e2n[1:3, e]
-        c = sum(X[v]) / 3
-        z = zone_index(C.space.zones, c)
-        foreach(i -> push!(zs[i], z), v)
+    zs = [Set{Int}() for _ ∈ 1:nv]                           # each vertex's zones: those of its elements' points
+    for e ∈ axes(D.mesh.e2n, 2), q ∈ axes(D.state.zone, 1), i ∈ D.mesh.e2n[1:3, e]
+        push!(zs[i], D.state.zone[q, e])
     end
     if ini.T !== nothing
         if ini.T isa Function
             D.thermal.T[1:nv] .= [T2(ini.T(X[i])) for i ∈ 1:nv]
         else
-            th = thermal_points(C, D)
+            Pt = first(P for P ∈ [C.physics; [p.physics for p ∈ C.time.periods if p.physics !== nothing]] if has_field(P, :T))
+            th = thermal_points(C.space, Pt, D.mesh; u=nodal_displacement(D), D.state.J, D.state.zone)   # the physics
+                                                                                     # with the temperature (a period's)
             Tz = zone_values(ini.T, C.space.zones, "Initial T")
             nz = zone_values(C.physics.skeleton.n, C.space.zones, "Skeleton n")
             Cz = grains_capacity(C.physics.skeleton, C.space.zones)

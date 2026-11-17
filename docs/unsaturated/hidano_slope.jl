@@ -56,7 +56,7 @@ surface = GroupCondition("free surface", Seepage())
 inflow  = GroupCondition("inflow", HydrostaticPressure(0.62))
 # the initial state: gravity ramped over 2 s on the unsaturated sand, every vertex held at p0
 init = @sprintf("hidano_init_h%.3f.jls", h)                  # cached: ~2 min
-state(B) = (B.mesh.x, B.u, B.v, B.pw, B.ϵ, B.τ, B.ϵp, B.J, B.ρ₀)   # the arrays only
+state(B) = (B.mesh.x, B.u, B.v, B.pw, B.state.ϵ, B.state.τ, B.state.ϵp, B.state.J, B.state.ρ₀)   # the arrays only
 if isfile(init)
     foreach(copyto!, state(B), deserialize(init))
 else
@@ -64,13 +64,13 @@ else
     extend!(B, [Period(; duration=4.0, ramp=2.0, plastic=true, physics=held)]; steps=[TimeSteps(1.0)])
     w = @elapsed its0 = only(solve!(Problem(B))).iterations
     println("initial state: DR its $its0, $(round(w, digits=1)) s, max |u| $(round(1e3 * maximum(norm, B.u), sigdigits=3)) mm, ",
-            "max ϵp $(round(maximum(B.ϵp), sigdigits=3))")
+            "max ϵp $(round(maximum(B.state.ϵp), sigdigits=3))")
     serialize(init, state(B))
 end
 B.u .= Ref(zero(SVector{2,Float64}))
 B.v .= Ref(zero(SVector{2,Float64}))
 
-snap(B, t) = (; t, x=copy(B.mesh.x), e2n=copy(B.mesh.e2n), nv=B.mesh.nv, pw=copy(B.pw), ϵp=copy(B.ϵp), u=copy(B.u))
+snap(B, t) = (; t, x=copy(B.mesh.x), e2n=copy(B.mesh.e2n), nv=B.mesh.nv, pw=copy(B.pw), ϵp=copy(B.state.ϵp), u=copy(B.u))
 t0 = parse(Float64, get(ARGS, 5, "0"))                        # a restart from a saved state
 t0 > 0 && foreach(copyto!, state(B), deserialize("hidano_$(tag)_t$(round(Int, t0)).jls"))
 snaps = [snap(B, t0)]
@@ -81,7 +81,7 @@ function after(B, s)                                          # each step: a lin
     t  = s.t
     sw = saturation.(Ref(ret), B.pw[1:B.mesh.nv])
     line = @sprintf("t %7.1f  %6.1f s  max|u| %8.3g mm  max|v| %8.3g mm/s  max ϵp %8.3g  saturated %4d of %d",
-                    t, time() - wall[], 1e3 * maximum(norm, B.u), 1e3 * maximum(norm, B.v), maximum(B.ϵp),
+                    t, time() - wall[], 1e3 * maximum(norm, B.u), 1e3 * maximum(norm, B.v), maximum(B.state.ϵp),
                     count(>(0.999), sw), B.mesh.nv)
     wall[] = time()
     println(line); println(io, line); flush(io)

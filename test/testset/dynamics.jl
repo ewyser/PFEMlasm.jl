@@ -4,21 +4,21 @@
     @testset "implicit dynamics: mass, static limit, free fall, rigid motion, remesh" begin
         xv, tri = rectangle_triangles((1.0, 2.0), (2, 4))
         for el ∈ (T3Element(), T6Element(), T6StraightElement(), T7Element(), T7StraightElement())   # consistent mass
-            Bm  = Body(TriMesh(xv, tri; element=el), vm, 1000.0)
+            Bm  = body(TriMesh(xv, tri; element=el), vm, 1000.0)
             geo = FiniteElements(Bm.mesh)
             Ms  = [P.element_mass(Bm, geo, e) for e ∈ axes(Bm.mesh.e2n, 2)]
             @test sum(sum, Ms) ≈ 2000.0 && all(M -> M ≈ M', Ms)
         end
         # T6straight's exact mass equals T6's 6-point (degree 4, exact) one on the same straight mesh
-        B6, B6s = (Body(TriMesh(xv, tri; element=el), vm, 1000.0) for el ∈ (T6Element(), T6StraightElement()))
+        B6, B6s = (body(TriMesh(xv, tri; element=el), vm, 1000.0) for el ∈ (T6Element(), T6StraightElement()))
         g6, g6s = FiniteElements(B6.mesh), FiniteElements(B6s.mesh)
         @test all(P.element_mass(B6, g6, e) ≈ P.element_mass(B6s, g6s, e) for e ∈ axes(B6.mesh.e2n, 2))
         # Δt → ∞ with backward Euler: the static step
-        Bs = Body(TriMesh(xv, tri), vm, 1000.0; fixed=roll(1.0)); Bd = deepcopy(Bs)
+        Bs = body(TriMesh(xv, tri), vm, 1000.0; rollers(1.0)...); Bd = deepcopy(Bs)
         P.relax!(Bs, SVector(0.0, -10.0)); P.step!(Bd, SVector(0.0, -10.0), 1.0e6; θ₁=1, θ₂=1)
         @test maximum(norm.(Bs.u .- Bd.u)) < 1e-9 * maximum(norm, Bs.u)
         # free fall, average acceleration: exact for a constant acceleration (u = ½gt², v = gt), no stress
-        Bf = Body(TriMesh(xv, tri), vm, 1000.0)
+        Bf = body(TriMesh(xv, tri), vm, 1000.0)
         fall = [(0.0, 0.0, 0.0)]                                        # (t, u, v) of a node, for the figure
         for k ∈ 1:4
             P.step!(Bf, SVector(0.0, -10.0), 0.05)
@@ -39,7 +39,7 @@
         end
         @test all(u -> isapprox(u, SVector(0.0, -0.5 * 10 * 0.2^2); rtol=1e-6), Bf.u)
         @test all(v -> isapprox(v, SVector(0.0, -2.0); rtol=1e-6), Bf.v)
-        @test maximum(τ -> abs(τ.p), Bf.τ) < 1e-3
+        @test maximum(τ -> abs(τ.p), Bf.state.τ) < 1e-3
         # a rigid translation without gravity keeps its velocity
         Bt = body(TriMesh(xv, tri), vm, 1000.0; G=0.0); fill!(Bt.v, SVector(1.0, 0.5))
         out = solve_period!(Bt, (:u,), "dynamic"; duration=0.3, Δt=0.1, adaptive=false)
@@ -53,7 +53,7 @@
         @test nsteps == (3, 6)
         @test P.strain_increment(FiniteElements(Bt.mesh), Bt.mesh.e2n, fill(SVector(1.0, 2.0), length(Bt.mesh.x))) < 1e-12
         # the predictor changes the iteration's start, not the step's solution
-        Bp = Body(TriMesh(xv, tri), vm, 1000.0; fixed=roll(1.0)); Bp.v .= [SVector(0.0, -1.0) .* .!f for f ∈ Bp.fixed]
+        Bp = body(TriMesh(xv, tri), vm, 1000.0; rollers(1.0)...); Bp.v .= [SVector(0.0, -1.0) .* .!f for f ∈ Bp.fixed]
         Bq = deepcopy(Bp)
         P.step!(Bp, SVector(0.0, -10.0), 0.02; solver=Solver(; predict=true)); P.step!(Bq, SVector(0.0, -10.0), 0.02; solver=Solver(; predict=false))
         @test maximum(norm.(Bp.u .- Bq.u)) < 1e-7 * maximum(norm, Bp.u)
@@ -61,7 +61,7 @@
         for el ∈ (T7Element(), T7StraightElement())
             xr, tr = rectangle_triangles((2.0, 2.0), (4, 4))
             xr[13] += SVector(0.2, 0.0)                         # a vertex off the grid: Delaunay changes the mesh
-            Br = Body(TriMesh(xr, tr; element=el), vm, 1000.0; spacing=fill(0.5, length(xr)))
+            Br = body(TriMesh(xr, tr; element=el), vm, 1000.0; spacing=fill(0.5, length(xr)))
             rigid(x) = SVector(0.3, -0.1) + 0.7 * SVector(-(x[2] - 1.0), x[1] - 1.0)
             Br.v .= rigid.(Br.mesh.x)
             remesh!(Br; smooth=0.0)

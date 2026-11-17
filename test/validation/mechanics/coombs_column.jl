@@ -24,7 +24,7 @@ for (name, el) ∈ pairs(get_elements())
         Z   = getindex.(geo.xq, 2)                                 # the points' initial height
         V   = copy(geo.dΩ)                                         # and initial volume
         t   = @elapsed it = only(solve!(Problem(B)))
-        σ   = [get_tensor(B.τ[i], Val(2)) / B.J[i] for i ∈ CartesianIndices(B.τ)]
+        σ   = [get_tensor(B.state.τ[i], Val(2)) / B.state.J[i] for i ∈ CartesianIndices(B.state.τ)]
         e   = sum(abs(σ[i][2, 2] + ρ0 * g * (l0 - Z[i])) * V[i] for i ∈ eachindex(σ)) / (ρ0 * g * l0 * W * l0)
         push!(err, e); push!(sxx, maximum(s -> abs(s[1, 1]), σ) / (ρ0 * g * l0)); push!(its, sum(it)); push!(wall, t)
         println("$name nz = $nz: error $(round(e, sigdigits=3)), max |σxx|/(ρ₀gl₀) $(round(sxx[end], sigdigits=2)), ",

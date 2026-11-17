@@ -130,10 +130,10 @@ function thermal_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing, 
                          at(sk.dφ, "Skeleton dφ"), at(sk.ηc, "Skeleton ηc"), sk.χ)
 end
 function thermal_points(C::Continuum, B::Body)
-    return thermal_points(C.space, C.physics, B.mesh; B.u, B.J)
+    return thermal_points(C.space, C.physics, B.mesh; B.u, B.state.J)
 end
 function thermal_points(B::Body)
-    return thermal_points(body_space(B), B.physics, B.mesh; B.u, B.J)
+    return thermal_points(body_space(B), B.physics, B.mesh; B.u, B.state.J)
 end
 
 """
@@ -206,15 +206,14 @@ function hydraulic_hold(::Seepage, x, i, at, ::Type{T2}) where {T2}   # held at 
     return at.pw[i] ≥ 0, zero(T2)
 end
 function hydraulic_points(C::Continuum, B::Body; f::Real=1)
-    return hydraulic_points(C.space, C.physics, B.mesh; B.u, B.J, B.pw, f)
+    return hydraulic_points(C.space, C.physics, B.mesh; B.u, B.state.J, B.pw, f)
 end
 function hydraulic_points(B::Body; f::Real=1)
-    return hydraulic_points(body_space(B), B.physics, B.mesh; B.u, B.J, B.pw, f)
+    return hydraulic_points(body_space(B), B.physics, B.mesh; B.u, B.state.J, B.pw, f)
 end
 
 # the space of the continuum the body discretizes
 function body_space(B::Body)
-    B.discretization === nothing && throw(ArgumentError("the body has no continuum (build it with Body(D))"))
     return B.discretization.continuum.space
 end
 
@@ -226,31 +225,28 @@ function body_density(sk::Skeleton, water::Water, zones)
 end
 
 """
-    continuum_body(mesh, C::Continuum; spacing=nothing) -> Body
+    continuum_body(mesh, D::Discretization; spacing=nothing) -> Body
 
-What `Body(D)` builds through: a body of the mesh `mesh` made of the continuum `C`: each quadrature point's model and
-density from its zone (the skeleton's model, `body_density`), the skeleton's elastic law, the nodes' fixity from the sides (`side_fixity`) and the group conditions
+What `Body(D)` builds through: a body of the mesh `mesh` made of the continuum `C = D.continuum`: each quadrature point's zone and
+density from its zone (`body_density`; its model read from the zone, `point_models`), the skeleton's elastic law, the nodes' fixity from the sides (`side_fixity`) and the group conditions
 (`body_groups`); `spacing`, the particles' (one per vertex, for the remesh); its physics in force `C.physics`, its
-initial state `C.time.initial` (`initial_state!`). Without mechanics the body is rigid: no model (`nothing` at every
-point), no density, nothing held; a `Problem` then refuses a period solving its displacement, and its temperature and
+initial state `C.time.initial` (`initial_state!`). Without mechanics the body is rigid: no density, nothing held; a `Problem` then refuses a period solving its displacement, and its temperature and
 pore pressure are solved through it.
 """
-function continuum_body(mesh::TriMesh{T2}, C::Continuum; spacing=nothing) where {T2}
-    space, cs = C.space, C.physics.conditions
+function continuum_body(mesh::TriMesh{T2}, D::Discretization; spacing=nothing) where {T2}
+    C = D.continuum
+    space, cs, sk = C.space, C.physics.conditions, C.physics.skeleton
+    zq = [zone_index(space.zones, x) for x ∈ FiniteElements(mesh).xq]
     B = if !has_field(C.physics, :u)
-        Body(mesh, nothing, zero(T2); spacing)
+        new_body(mesh, State(zq, zeros(T2, size(zq)), sk === nothing ? HenckySolid() : sk.law), D, C.physics; spacing)
     else
-        xq = FiniteElements(mesh).xq
-        zq = [zone_index(space.zones, x) for x ∈ xq]
-        sk     = C.physics.skeleton
-        models = zone_models(sk.model, space.zones)
         ρz     = body_density(sk, C.physics.water, space.zones)
         nv     = mesh.nv
         mg     = mechanical_groups(cs)
         groups = isempty(mg) ? nothing : body_groups(mg, space, mesh.x[1:nv], mesh.e2n[1:3, :])
-        Body(mesh, [models[z] for z ∈ zq], [ρz[z] for z ∈ zq]; sk.law, fixed=side_fixity(space, cs), spacing, groups)
+        zone_models(sk.model, space.zones)                    # checked: one model per zone
+        new_body(mesh, State(zq, T2[ρz[z] for z ∈ zq], sk.law), D, C.physics; fixed=side_fixity(space, cs), spacing, groups)
     end
-    B.physics = C.physics
     initial_state!(B, C)
     wet_density!(B, C)
     return B
@@ -269,10 +265,10 @@ function wet_density!(B::Body{T2}, C::Continuum) where {T2}
     _, zq = initial_zones(C.space, B.mesh, B.u)
     N  = quadrature_shapes(B.mesh.element, T2)
     W  = p1_weights(Val(size(B.mesh.e2n, 1)), T2)
-    for e ∈ axes(B.ρ₀, 2), q ∈ axes(B.ρ₀, 1)
+    for e ∈ axes(B.state.ρ₀, 2), q ∈ axes(B.state.ρ₀, 1)
         z  = zq[q, e]
         Sw = saturation(sk.retention, dot(W * N[q], corners(B.pw, B.mesh.e2n, e)))
-        B.ρ₀[q, e] = (1 - nz[z]) * ρs[z] + nz[z] * Sw * P.water.ρw
+        B.state.ρ₀[q, e] = (1 - nz[z]) * ρs[z] + nz[z] * Sw * P.water.ρw
     end
     return B
 end
@@ -338,7 +334,5 @@ until a period gives another). What the periods solve.
 """
 function Body(D::Discretization)
     m = discretize(D)
-    B = continuum_body(m.mesh, D.continuum; spacing=m.spacing)
-    B.discretization = D
-    return B
+    return continuum_body(m.mesh, D; spacing=m.spacing)
 end

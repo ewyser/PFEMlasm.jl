@@ -25,11 +25,11 @@ out  = [0.0 0.0 0.0]
 snaps = Dict{Float64,Any}()
 # √(3J₂) of the Cauchy stress per element (their "deviatoric stress"; the paper does not define it)
 function qdev(B)
-    q = zeros(size(B.τ, 2))
-    for e ∈ axes(B.τ, 2)
-        for k ∈ axes(B.τ, 1)
-            d = B.τ[k, e].dev ./ B.J[k, e]
-            q[e] += sqrt(1.5 * (d[1]^2 + d[2]^2 + d[3]^2 + 2 * (d[4]^2 + d[5]^2 + d[6]^2))) / size(B.τ, 1)
+    q = zeros(size(B.state.τ, 2))
+    for e ∈ axes(B.state.τ, 2)
+        for k ∈ axes(B.state.τ, 1)
+            d = B.state.τ[k, e].dev ./ B.state.J[k, e]
+            q[e] += sqrt(1.5 * (d[1]^2 + d[2]^2 + d[3]^2 + 2 * (d[4]^2 + d[5]^2 + d[6]^2))) / size(B.state.τ, 1)
         end
     end
     return q

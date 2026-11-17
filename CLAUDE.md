@@ -1208,6 +1208,18 @@ conditions; 3. the unknowns (`MechanicalUnknowns`, `ThermalUnknowns`, `Hydraulic
   hydraulic=Hydraulic(; sides, groups))` is `Physics(; unknowns=(:u, :T, :pw), conditions=Conditions(; G, sides=[side =>
   kind…; drained => Drained()…], groups=[…]))`.
 
+**Stage 3, the body: unknowns and state** (branch `refactor-state`; the user's choices: explicit paths, no aliases;
+the low-level `Body` removed; `fixed` computed per step). Sub-steps, each digest-identical:
+1. **`State`** (`body.jl`): `B.state` holds the history at the quadrature points, `ϵ`, `τ`, `ϵp`, `J`, `ρ₀` and `zone` (the
+   material's zone index, carried through a remesh: a new point takes its old element's). `B.cmp` and `B.law` are gone:
+   the model at a point is its zone's (`point_models(B)`, a `PointModels <: AbstractMatrix` over `skeleton.model` by
+   zone, read not stored), the law the skeleton's (`body_law(B)`); a `Step` reads both once (`S.law`, `S.models`), so the
+   element loops stay concretely typed. `Body(D)` is the only constructor (`new_body`, internal); the tests build a
+   continuum (`test/period.jl`'s `body(mesh, model, ρs; domain(L; left=Roller())..., groups=[target(…)])`). Plots read a
+   `Frame` (`as_frame(B)`: the body's arrays, no copy).
+   **Reading older notes:** `B.ϵ`, `B.τ`, `B.ϵp`, `B.J`, `B.ρ₀` are `B.state.…`; `B.cmp[q, e]` is `point_models(B)[q, e]`;
+   `Body(mesh, model, ρ₀; fixed=Sides(…))` is `body(mesh, model, ρ₀; domain(…)...)` in the tests.
+
 ## Tests (`test/`)
 
 - `test/runtests.jl` drives `test/testset/<area>.jl`, one file per area (`mesh`, `mechanics`, `dynamics`, `hydro`,

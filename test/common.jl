@@ -4,12 +4,9 @@
 const K, G = get_elastic_moduli(1.0e7, 0.3)
 const vm   = VonMises{Float64,2}(G, K, 0.0, 2.0e4, 2.0e4)
 
-function roll(W)
-    return Sides((W, Inf); left=Roller(), right=Roller(), bottom=Roller())
-end
-# the same as a continuum's: the domain's size and its sides' conditions (`body(…; rollers(W)...)`)
+# rollers on the walls and the base of a box of width W (`body(…; rollers(W)...)`)
 function rollers(W)
-    return (; L=[W, Inf], sides=Dict("left" => Roller(), "right" => Roller(), "bottom" => Roller()))
+    return domain((W, Inf); left=Roller(), right=Roller(), bottom=Roller())
 end
 
 # shapes picking nodes for a group (`Group`): the line z = c or x = c (within the space's tolerance), and everything

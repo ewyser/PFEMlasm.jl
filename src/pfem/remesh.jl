@@ -60,7 +60,7 @@ added or removed) and the state's mapping.
 """
 function body_mass(B)
     geo = FiniteElements(B.mesh)
-    return sum(geo.dΩ .* B.ρ₀ ./ B.J)
+    return sum(geo.dΩ .* B.state.ρ₀ ./ B.state.J)
 end
 
 """
@@ -123,10 +123,10 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
     P, ids = resample_particles(B, h; smooth, rmin, lmax)   # steps 1–3
     tri    = retriangulate!(P, ids, α, lmax)                # step 4
     mesh, same, from = new_mesh(old, P.x, tri, ids, ix)     # step 5: the nodes
-    ϵ, τ, ϵp, J, ρ₀, cmp = map_state(B, geo, fits, mesh, same, ids, ix.around)
+    state = map_state(B, geo, fits, mesh, same, ids, ix.around)
     u = remesh_displacement(B, old, mesh, ids, ix.around, P.u, from)
     v = remesh_velocity(B, old, mesh, ids, ix.around)
-    B.mesh, B.ϵ, B.τ, B.ϵp, B.J, B.ρ₀, B.cmp = mesh, ϵ, τ, ϵp, J, ρ₀, cmp
+    B.mesh, B.state = mesh, state
     B.fixed  = node_fixed(mesh, B.fixity, P.member, B.held; force=B.force)
     B.member = P.member
     B.T      = P.T
@@ -256,21 +256,21 @@ function containing_element(old::TriMesh, mesh::TriMesh, ids, around, e::Int, x)
 end
 
 # the quadrature-point state on the new mesh (UEM): an element that existed keeps its points' state, a new element's
-# points take the fit (`fits`) of the old element containing them
+# points take the fit (`fits`) of the old element containing them, and its zone (its first point's)
 function map_state(B, geo::FiniteElements{T2,NN0,NQ}, fits, mesh, same, ids, around) where {T2,NN0,NQ}
     old  = B.mesh
     ne   = size(mesh.e2n, 2)
     ngeo = FiniteElements(mesh)
-    ϵ    = Matrix{eltype(B.ϵ)}(undef, NQ, ne)
+    ϵ    = Matrix{eltype(B.state.ϵ)}(undef, NQ, ne)
     τ    = Matrix{KirchhoffStress{T2}}(undef, NQ, ne)
     ϵp, J, ρ₀ = (Matrix{T2}(undef, NQ, ne) for _ ∈ 1:3)
-    cmp  = Matrix{eltype(B.cmp)}(undef, NQ, ne)
+    zone = Matrix{Int}(undef, NQ, ne)
     Threads.@threads for e ∈ 1:ne                        # each new element's points, in parallel
         eo = same[e]
         if eo > 0                                         # the same element: its state, point by point (the
             for q ∈ 1:NQ                                  # vertices may be listed from another one: match by place)
                 qo = argmin([norm(geo.xq[k, eo] - ngeo.xq[q, e]) for k ∈ 1:NQ])
-                ϵ[q, e], τ[q, e], ϵp[q, e], J[q, e], ρ₀[q, e], cmp[q, e] = B.ϵ[qo, eo], B.τ[qo, eo], B.ϵp[qo, eo], B.J[qo, eo], B.ρ₀[qo, eo], B.cmp[qo, eo]
+                ϵ[q, e], τ[q, e], ϵp[q, e], J[q, e], ρ₀[q, e], zone[q, e] = B.state.ϵ[qo, eo], B.state.τ[qo, eo], B.state.ϵp[qo, eo], B.state.J[qo, eo], B.state.ρ₀[qo, eo], B.state.zone[qo, eo]
             end
             continue
         end
@@ -279,13 +279,13 @@ function map_state(B, geo::FiniteElements{T2,NN0,NQ}, fits, mesh, same, ids, aro
             eo = containing_element(old, mesh, ids, around, e, x)
             C, xc = fits[eo]
             f  = C' * SVector(one(T2), x[1] - xc[1], x[2] - xc[2])
-            ϵ[q, e]  = eltype(B.ϵ)(f[1], trace_free(f[SVector(2, 3, 4, 5, 6, 7)]))
+            ϵ[q, e]  = eltype(B.state.ϵ)(f[1], trace_free(f[SVector(2, 3, 4, 5, 6, 7)]))
             τ[q, e]  = KirchhoffStress(f[8], trace_free(f[SVector(9, 10, 11, 12, 13, 14)]))
             ϵp[q, e], J[q, e], ρ₀[q, e] = max(f[15], zero(T2)), f[16], f[17]
-            cmp[q, e] = B.cmp[1, eo]
+            zone[q, e] = B.state.zone[1, eo]
         end
     end
-    return ϵ, τ, ϵp, J, ρ₀, cmp
+    return State(ϵ, τ, ϵp, J, ρ₀, zone)
 end
 
 # each new node's velocity: a particle (a kept vertex) keeps its own; an added vertex, an edge or a bubble node takes the
@@ -342,8 +342,8 @@ end
 # an element's 17 quadrature-point fields, `NQ × 17`: the elastic strain (vol, dev), the Kirchhoff stress (p, dev), ϵp,
 # J, ρ₀; what a remesh carries over
 function state_fields(B, ::FiniteElements{T2,NN,NQ}, e::Int) where {T2,NN,NQ}
-    return hcat(ntuple(q -> vcat(SVector(B.ϵ[q, e].vol), B.ϵ[q, e].dev, SVector(B.τ[q, e].p), B.τ[q, e].dev,
-                                 SVector(B.ϵp[q, e], B.J[q, e], B.ρ₀[q, e])), Val(NQ))...)'
+    return hcat(ntuple(q -> vcat(SVector(B.state.ϵ[q, e].vol), B.state.ϵ[q, e].dev, SVector(B.state.τ[q, e].p), B.state.τ[q, e].dev,
+                                 SVector(B.state.ϵp[q, e], B.state.J[q, e], B.state.ρ₀[q, e])), Val(NQ))...)'
 end
 
 # how far inside old element `e`'s straight triangle the point is: its smallest barycentric coordinate

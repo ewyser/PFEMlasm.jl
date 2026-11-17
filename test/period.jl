@@ -14,6 +14,10 @@ function body(mesh, model, ρs; G=10.0, sides=Dict{String,SideCondition}(), drai
     return Body(Discretization(C, mesh; spacing, mixed))
 end
 
+# a domain of size `L` and its sides' conditions, as `body` takes them (`body(…; domain((1, 1); left=Roller())...)`)
+function domain(L=(Inf, Inf); kinds...)
+    return (; L=collect(Float64, L), sides=Dict{String,SideCondition}(string(k) => v for (k, v) ∈ kinds))
+end
 # a group with one condition on it: its target (`Group`, the space's) and the condition (`GroupCondition`, the physics')
 function target(name, shape, c::AbstractCondition; boundary::Bool=true)
     return (; group=Group(name, shape; boundary), condition=GroupCondition(name, c))

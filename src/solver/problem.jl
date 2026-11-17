@@ -32,7 +32,6 @@ struct Problem{B<:Body}
     after   ::Any
 end
 function Problem(body::Body, solvers::AbstractVector; after=nothing)
-    body.discretization === nothing && throw(ArgumentError("Problem: the body has no discretization (build it with Body(D))"))
     no_interruption(body, "Problem")
     plan = period_plan(body)
     length(solvers) == length(plan) ||
@@ -45,7 +44,7 @@ function Problem(body::Body, solvers::AbstractVector; after=nothing)
     return Problem(body, body.solved, collect(Solver, solvers), after)
 end
 function Problem(body::Body, solver::Solver=Solver(); after=nothing)
-    left = body.discretization === nothing || body.interrupted ? 0 : length(period_plan(body))
+    left = body.interrupted ? 0 : length(period_plan(body))
     return Problem(body, fill(solver, left); after)
 end
 

@@ -10,7 +10,7 @@
         B = case_body(c)                                                    # rollers: left fixes x, bottom fixes z
         x = B.mesh.x
         @test all(B.fixed[i][1] == (x[i][1] < 1e-9) && B.fixed[i][2] == (x[i][2] < 1e-9) for i ∈ eachindex(x))
-        @test B.mesh.element isa T7Element && B.cmp[1] isa VonMises && B.cmp[1].Gc ≈ get_elastic_moduli(1.0e6, 0.3)[2]
+        @test B.mesh.element isa T7Element && PFEMlasm.point_models(B)[1] isa VonMises && PFEMlasm.point_models(B)[1].Gc ≈ get_elastic_moduli(1.0e6, 0.3)[2]
         @test isempty(check_case(c).errors)
         bad = Case(c.layout, Settings(; zones=c.settings.zones, sides=c.settings.sides,
                                         options=Dict("mesh" => Dict("element" => "T6"), "solver" => Dict("formulation" => "mixed"))))
@@ -101,7 +101,7 @@
         sl = slump_case(; h=2.0)
         xv, tri, zone = case_mesh(sl)
         Bl = case_body(sl)
-        @test sort(unique(zone)) == [1, 2] && all(==(2430.0), Bl.ρ₀)
+        @test sort(unique(zone)) == [1, 2] && all(==(2430.0), Bl.state.ρ₀)
         @test all(i -> Bl.fixed[i][2] == (Bl.mesh.x[i][2] < 1e-9), eachindex(Bl.mesh.x))
         test_figure("case_meshes", "Meshes made from cases: two zones meshed at 32 and 200 elements (the fine one keeps " *
                                    "more particles through a remesh), and ElastoPlasm's slump, its two zones; colour: zone.") do
@@ -157,12 +157,12 @@
             geo = FiniteElements(B.mesh)
             Z, V = vec(getindex.(geo.xq, 2)), vec(geo.dΩ)
             solve!(Problem(B))                                                  # the case's one period: G, its load steps
-            σzz = [get_tensor(B.τ[i], Val(2))[2, 2] / B.J[i] for i ∈ eachindex(B.τ)]
+            σzz = [get_tensor(B.state.τ[i], Val(2))[2, 2] / B.state.J[i] for i ∈ eachindex(B.state.τ)]
             ρg, l0 = case_option(c, "G") * 80.0, c.layout.L[2]
             return B, sum(abs.(σzz .+ ρg .* (l0 .- Z)) .* V) / (ρg * l0 * prod(c.layout.L))
         end
         (B1, e1), (B2, e2) = column("column_case.toml"), column("column_groups_case.toml")
-        @test e1 < 2.5e-6 && B1.fixed == B2.fixed && B1.τ == B2.τ && e1 == e2
+        @test e1 < 2.5e-6 && B1.fixed == B2.fixed && B1.state.τ == B2.state.τ && e1 == e2
         # Duretz et al.'s Test 1 (2018) from its file: pure shear by four displacement groups, each side's normal
         # component held at its value, the other free; on a coarse mesh, elastic, in two steps: the sides reach their
         # values, and far from the inclusion the stress is the homogeneous pure shear's, √J₂ = 2Gε
@@ -180,9 +180,9 @@
         @test all(n -> side(xd[n])[1] && !side(xd[n])[3] && !side(xd[n])[4] ? !Bd.fixed[n][2] : true, eachindex(xd))   # free slip
         solve!(Problem(Bd))                                         # G = 0: the case's
         @test all(n -> side(xd[n] - Bd.u[n])[2] ? isapprox(Bd.u[n][1], -3.5; atol=1e-9) : true, 1:Bd.mesh.nv)
-        far = [i for i ∈ CartesianIndices(Bd.τ) if norm(FiniteElements(Bd.mesh).xq[i] - SVector(Lx / 2, Lz / 2)) > 1500]
-        Gd  = Bd.cmp[first(far)].Gc
-        @test maximum(i -> abs(get_τII(Bd.τ[i]) / Bd.J[i] / (2Gd * 1.75e-3) - 1), far) < 0.02
+        far = [i for i ∈ CartesianIndices(Bd.state.τ) if norm(FiniteElements(Bd.mesh).xq[i] - SVector(Lx / 2, Lz / 2)) > 1500]
+        Gd  = PFEMlasm.point_models(Bd)[first(far)].Gc
+        @test maximum(i -> abs(get_τII(Bd.state.τ[i]) / Bd.state.J[i] / (2Gd * 1.75e-3) - 1), far) < 0.02
         # Coombs & Augarde's AMPLE cantilever (2020 §5.2) from its file: the end face a force group (a dead load shared by
         # its nodes, holding nothing), the root a roller side and a fixed node at mid-depth; under 1/100 of its load
         # (linear) on a coarse mesh, the tip deflects as a Timoshenko beam in plane strain: PL³/3EI + PL/κGA
@@ -211,7 +211,7 @@
             lines!(ax, [-0.8 * 50, 0.0], [0.0, 50.0]; color=:black)
             scatter!(ax, vec(quadrature_field(B1, :σzz)) ./ 1e3, Z; color=:orangered, markersize=4)
             ax2 = Axis(fig[1, 2]; aspect=DataAspect(), title="Duretz Test 1: τII/2Gε")
-            m   = plot_field!(ax2, Bd, [get_τII(Bd.τ[i]) / Bd.J[i] / (2Gd * 1.75e-3) for i ∈ CartesianIndices(Bd.τ)]; edges=false)
+            m   = plot_field!(ax2, Bd, [get_τII(Bd.state.τ[i]) / Bd.state.J[i] / (2Gd * 1.75e-3) for i ∈ CartesianIndices(Bd.state.τ)]; edges=false)
             Colorbar(fig[1, 3], m)
             ax3 = Axis(fig[2, 1:3]; aspect=DataAspect(), title="cantilever, tip $(round(1e3 * -Bc.u[tipc][2]; digits=2)) mm " *
                                                              "(beam $(round(1e3 * δ; digits=2)))")
@@ -226,12 +226,9 @@
         # an edge node is pinned where both its edge's vertices are
         xv, tri = rectangle_triangles((2.0, 2.0), (2, 2))
         at(xs, p) = findfirst(x -> norm(x - SVector(p...)) < 1e-12, xs)
-        member = zeros(UInt64, length(xv))
-        member[at(xv, (0.0, 2.0))] = member[at(xv, (1.0, 2.0))] = 1
-        Bp = Body(TriMesh(xv, tri; element=T6Element()), vm, 1000.0; groups=(; member, held=[SVector(true, true)]))
+        Bp = body(TriMesh(xv, tri; element=T6Element()), vm, 1000.0; groups=[target("pin", Block([-0.1, 1.9], [1.1, 2.1]), Fixed())])
         @test Bp.fixed[at(Bp.mesh.x, (0.5, 2.0))] == SVector(true, true)          # between two pinned particles
         @test Bp.fixed[at(Bp.mesh.x, (1.5, 2.0))] == SVector(false, false)        # beside a free one
-        @test_throws ArgumentError Body(TriMesh(xv, tri), vm, 1000.0; groups=(; member=member[1:3], held=[SVector(true, true)]))
         # the elastic §4.3 block: its top centre particle fixed (a click), a roller along its free face (a box: nodes on a
         # vertical line, so x held) and a roller along part of its top (nodes on a horizontal line, so z held)
         c  = block_case(; h=1.0, plastic=false)
@@ -271,10 +268,8 @@
         # roller (z held)
         function strip()
             xv, tri = rectangle_triangles((4.0, 1.0), (4, 1))
-            member = zeros(UInt64, length(xv))
-            foreach(x -> member[at(xv, (x, 1.0))] |= 1, 0:2)
-            foreach(x -> member[at(xv, (x, 1.0))] |= 2, 3:4)
-            return Body(TriMesh(xv, tri; element=T3Element()), vm, 1000.0; groups=(; member, held=[SVector(true, true), SVector(false, true)]))
+            return body(TriMesh(xv, tri; element=T3Element()), vm, 1000.0;
+                        groups=[target("fixed", Block([-0.1, 0.9], [2.1, 1.1]), Fixed()), target("roller", Block([2.9, 0.9], [4.1, 1.1]), Roller())])
         end
         Ba = strip()                                                               # stretched twice along x: every
         Ba.mesh.x .= [SVector(2x[1], x[2]) for x ∈ Ba.mesh.x]                      # horizontal edge is split

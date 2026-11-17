@@ -128,11 +128,11 @@
                   VonMises{Float64,2}(Gc, Kc, 0.0, 1e12, 1e12), 2000.0; G=10.0, L=[1.0, 2.0],
                   sides=Dict("left" => Roller(), "right" => Roller(), "bottom" => Roller()),
                   skeleton=(; n=0.3, k=1.0e-5), water=Water(; Kw=Inf), unknowns=(:u, :pw), drained=["top"])
-        state = deepcopy((Bc.mesh.x, Bc.u, Bc.pw, Bc.τ, Bc.J))
+        state = deepcopy((Bc.mesh.x, Bc.u, Bc.pw, Bc.state.τ, Bc.state.J))
         flip  = [SVector(0.0, -2x[2]) for x ∈ Bc.mesh.x]             # every element turned upside down
         it, ok, _ = P.relax!(Bc, SVector(0.0, -10.0); fluid=P.hydraulic_points(Bc), Δt=1.0, mixed=true, guess=flip)
         @test ok === :inverted
-        @test (Bc.mesh.x, Bc.u, Bc.pw, Bc.τ, Bc.J) == state
+        @test (Bc.mesh.x, Bc.u, Bc.pw, Bc.state.τ, Bc.state.J) == state
     end
 
     @testset "consolidation driven by a held displacement: Mandel's plate, undrained" begin
@@ -185,7 +185,7 @@
         Bz = case_body(tz)
         Fz = node_force(Bz)                                        # a traction: consistent forces, the resultant t·width
         @test sum(Fz) ≈ SVector(0.0, -1.0e4) && all(n -> iszero(Fz[n]) || Bz.mesh.x[n][2] ≈ 10.0, eachindex(Fz))
-        @test Bz.ρ₀[1] ≈ 0.7 * 2650 + 0.3 * 1000                    # the mixture's density, rho0 the grains'
+        @test Bz.state.ρ₀[1] ≈ 0.7 * 2650 + 0.3 * 1000                    # the mixture's density, rho0 the grains'
         bad = deepcopy(tz); bad.settings.options["mesh"]["element"] = "T6"
         @test any(occursin("P2+ element", e) for e ∈ check_case(bad).errors)
         mp = mesh_preview(tz)                                       # the Boundaries page: the top drained and loaded
@@ -204,8 +204,8 @@
         @test any(occursin("THM (thermo-hydro-mechanical) problem", e) && occursin("not yet", e) for e ∈ check_case(bad).errors)
         bad = deepcopy(tz); bad.settings.run["analysis"] = "consolidation"           # the old form: refused, not ignored
         @test any(occursin("run.analysis", e) for e ∈ check_case(bad).errors)
-        Bd = Body(TriMesh(rectangle_triangles((1.0, 10.0), (1, 4))...; element=T7Element()), vm, 1000.0;   # a dry
-                  fixed=Sides(; bottom=Roller()), groups=(; member=zeros(UInt64, 10), held=[SVector(true, true)]))
+        Bd = body(TriMesh(rectangle_triangles((1.0, 10.0), (1, 4))...; element=T7Element()), vm, 1000.0;   # a dry
+                  domain(; bottom=Roller())...)
         @test Bd.pw == zeros(Bd.mesh.nv)
         dz = deepcopy(tz)                                           # a drained group: no member, the sides untouched
         push!(dz.layout.groups, Zone("drain", Block([-0.1, -0.1], [1.1, 0.1])))

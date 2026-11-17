@@ -34,18 +34,22 @@ One load or time step of the body `B`: what its residual reads besides the itera
 - `dynamic ::DY`: a `Dynamic` (inertia), or `nothing`.
 - `mixed ::MX`: a `Mixed` (the mixed formulation's pressure), or `nothing`.
 - `plastic ::Bool`: whether the return map runs.
+- `law ::EL`: the skeleton's elastic law (`body_law`), and `models ::CM` the constitutive model at each quadrature
+  point (`point_models`): read from the physics in force once per step, so the element loops see concrete types.
 - `ϵ`, `τ`, `ϵp`, `J`: the trial state at the quadrature points, written by `residual!`, copied into `B` when the step
   is accepted (`accept_step!`).
 - `inverted ::Base.RefValue{Bool}`: set by `residual!` when an iterate inverts a quadrature point.
 - `work ::W`: `residual!`'s buffers (`residual_work`).
 """
-struct Step{T2,G,F,DY,MX,ST,W}
+struct Step{T2,G,F,DY,MX,EL,CM,ST,W}
     geo      ::G
     g        ::SVector{2,T2}
     force    ::F
     dynamic  ::DY
     mixed    ::MX
     plastic  ::Bool
+    law      ::EL
+    models   ::CM
     ϵ        ::Matrix{ST}
     τ        ::Matrix{KirchhoffStress{T2}}
     ϵp       ::Matrix{T2}
@@ -56,7 +60,7 @@ end
 function Step(B::Body{T2}; g=zero(SVector{2,T2}), force=nothing, dynamic=nothing, mixed=nothing, plastic::Bool=false,
               geo=FiniteElements(B.mesh)) where {T2}
     work = residual_work(geo, size(B.mesh.e2n, 2))
-    return Step(geo, SVector{2,T2}(g), force, dynamic, mixed, plastic, copy(B.ϵ), copy(B.τ), copy(B.ϵp), copy(B.J),
+    return Step(geo, SVector{2,T2}(g), force, dynamic, mixed, plastic, body_law(B), point_models(B), copy(B.state.ϵ), copy(B.state.τ), copy(B.state.ϵp), copy(B.state.J),
                 Ref(false), work)
 end
 
@@ -96,6 +100,7 @@ given, holds the buffers (`residual_work`), so that repeated calls allocate noth
 function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, S::Step{T2,<:FiniteElements{T2,NN,NQ,L}}, Δu; pore=nothing,
                    retention::Retention=Saturated(), heat=nothing, masked::Bool=true) where {T2,NN,NQ,L}
     geo, g, force, dynamic, mixed, plastic = S.geo, S.g, S.force, S.dynamic, S.mixed, S.plastic
+    law, cm = S.law, S.models
     ϵ, τ, ϵp, J = S.ϵ, S.τ, S.ϵp, S.J
     e2n = B.mesh.e2n
     ne  = size(e2n, 2)
@@ -112,32 +117,32 @@ function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, S::Step{T2,<:FiniteEle
                 bad[e] = true
                 break
             end
-            ϵ[q, e], τ[q, e] = elastic_step(B.law, ΔF, B.ϵ[q, e], B.τ[q, e], B.cmp[q, e], B.J[q, e])
-            J[q, e] = B.J[q, e] * det(ΔF)
+            ϵ[q, e], τ[q, e] = elastic_step(law, ΔF, B.state.ϵ[q, e], B.state.τ[q, e], cm[q, e], B.state.J[q, e])
+            J[q, e] = B.state.J[q, e] * det(ΔF)
             if heat !== nothing                              # the thermal strain of the step's temperature change
-                ϵ[q, e], τ[q, e] = thermal_step(B.law, ϵ[q, e], τ[q, e], B.cmp[q, e],
+                ϵ[q, e], τ[q, e] = thermal_step(law, ϵ[q, e], τ[q, e], cm[q, e],
                                                 T2(3) * heat.th.β[q, e] * point_value(heat.T, heat.Tn, e2n, geo, e, q), J[q, e])
             end
         end
         bad[e] && continue
         if mixed !== nothing                                 # the element's pressure replaces the trial pressure
             pf = pore === nothing ? ntuple(q -> zero(T2), Val(NQ)) :      # with a pore pressure, the element's pressure
-                 ntuple(q -> pore_law(B.law, pore, e2n, geo, e, q, J[q, e], retention), Val(NQ))   # the total: effective + pore
-            pt = ntuple(q -> law_pressure(B.law, τ[q, e], J[q, e]) + pf[q], Val(NQ))
+                 ntuple(q -> pore_law(law, pore, e2n, geo, e, q, J[q, e], retention), Val(NQ))   # the total: effective + pore
+            pt = ntuple(q -> law_pressure(law, τ[q, e], J[q, e]) + pf[q], Val(NQ))
             ps = mixed_pressure(geo, e, ntuple(q -> mixed.π[q, e], Val(NQ)), pt, ntuple(q -> mixed.pn[q, e], Val(NQ)),
-                                ntuple(q -> B.cmp[q, e].Kc, Val(NQ)), mixed.γ)
+                                ntuple(q -> cm[q, e].Kc, Val(NQ)), mixed.γ)
             for q ∈ 1:NQ
                 mixed.pt[q, e], mixed.ps[q, e] = pt[q], ps[q]
-                τ[q, e] = with_pressure(B.law, τ[q, e], ps[q] - pf[q], J[q, e])   # the effective part, for the return map
+                τ[q, e] = with_pressure(law, τ[q, e], ps[q] - pf[q], J[q, e])   # the effective part, for the return map
             end
         end
         for q ∈ 1:NQ                                         # the return map, then the element's forces
-            ϵpq = B.ϵp[q, e]
+            ϵpq = B.state.ϵp[q, e]
             if plastic
-                cmp = heat === nothing ? B.cmp[q, e] : cemented(heat.th, B.cmp[q, e], e2n, geo, e, q, heat.T)
+                cmp = heat === nothing ? cm[q, e] : cemented(heat.th, cm[q, e], e2n, geo, e, q, heat.T)
                 τtr = τ[q, e]
-                ϵ[q, e], τ[q, e], ϵpq = plastic_step(B.law, ϵ[q, e], τ[q, e], ϵpq, cmp, J[q, e])
-                heat === nothing || (heat.wp[q, e] = plastic_work(τtr, τ[q, e], cmp) / B.J[q, e])
+                ϵ[q, e], τ[q, e], ϵpq = plastic_step(law, ϵ[q, e], τ[q, e], ϵpq, cmp, J[q, e])
+                heat === nothing || (heat.wp[q, e] = plastic_work(τtr, τ[q, e], cmp) / B.state.J[q, e])
             elseif heat !== nothing
                 heat.wp[q, e] = zero(T2)
             end
@@ -149,7 +154,7 @@ function residual!(r::Vector{SVector{2,T2}}, B::Body{T2}, S::Step{T2,<:FiniteEle
             end
             ∇ₓN = geo.∇N[q, e] * inv(ΔFs[q])                 # ∂Nₐ/∂x on the current configuration
             dΩ  = det(ΔFs[q]) * geo.dΩ[q, e]                  # the current volume of the point
-            ρ   = B.ρ₀[q, e] / J[q, e]
+            ρ   = B.state.ρ₀[q, e] / J[q, e]
             f  += (geo.N[q] * (ρ * gθ)' - ∇ₓN * σ) * dΩ
         end
         if dynamic !== nothing                               # inertia: M̃ (vₙΔt − Δu)/Δt², M̃ = M/(θ₁θ₂)
@@ -216,14 +221,14 @@ dropped, a stated choice; the mass exact).
 function element_mass(B::Body{T2}, geo::FiniteElements{T2,NN,NQ}, e::Int) where {T2,NN,NQ}
     M = zero(SMatrix{NN,NN,T2,NN * NN})
     for q ∈ 1:NQ
-        M += (B.ρ₀[q, e] / B.J[q, e] * geo.dΩ[q, e]) * (geo.N[q] * geo.N[q]')
+        M += (B.state.ρ₀[q, e] / B.state.J[q, e] * geo.dΩ[q, e]) * (geo.N[q] * geo.N[q]')
     end
     return M
 end
 function element_mass(B::Body{T2,<:TriMesh{T2,T6StraightElement}}, geo::FiniteElements{T2,6,NQ}, e::Int) where {T2,NQ}
     m = zero(T2)                                             # the element's mass, exact with its 3-point rule
     for q ∈ 1:NQ
-        m += B.ρ₀[q, e] / B.J[q, e] * geo.dΩ[q, e]
+        m += B.state.ρ₀[q, e] / B.state.J[q, e] * geo.dΩ[q, e]
     end
     return m * p2_unit_mass(T2)
 end

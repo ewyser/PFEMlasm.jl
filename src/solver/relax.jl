@@ -13,7 +13,8 @@ once per solve, exact for the linear elastic step and not updated as the tangent
 solve's `Kγ/(K + γ)` (`mixed_pressure`), taken pointwise: the projection only lowers the stiffness, so the row sums
 stay a bound. With `dynamic`, the consistent mass `M̃/Δt²` added (`residual!`), which raises the diagonal.
 """
-function stiffness_estimate(B::Body{T2}, geo::FiniteElements{T2,NN,NQ}; γ::Real=Inf, dynamic=nothing) where {T2,NN,NQ}
+function stiffness_estimate(B::Body{T2}, geo::FiniteElements{T2,NN,NQ}; γ::Real=Inf, dynamic=nothing,
+                            models=point_models(B)) where {T2,NN,NQ}
     e2n = B.mesh.e2n
     nn  = length(B.mesh.x)
     ne  = size(e2n, 2)
@@ -22,7 +23,7 @@ function stiffness_estimate(B::Body{T2}, geo::FiniteElements{T2,NN,NQ}; γ::Real
     Threads.@threads for e ∈ 1:ne
         Ke = zero(SMatrix{2NN,2NN,T2,4NN * NN})              # dofs: u_x of nodes 1–NN, then u_z
         for q ∈ 1:NQ
-            c  = B.cmp[q, e]
+            c  = models[q, e]
             K  = isinf(γ) ? c.Kc : c.Kc * T2(γ) / (c.Kc + T2(γ))   # the mixed inner solve's volumetric stiffness
             M, λ, G = K + T2(4.0) / 3 * c.Gc, K - T2(2.0) / 3 * c.Gc, c.Gc
             C  = SMatrix{3,3,T2}(M, λ, 0, λ, M, 0, 0, 0, G)  # (ϵxx, ϵzz, γxz) → (σxx, σzz, σxz)
@@ -94,7 +95,7 @@ end
 # step, else the force the held displacements alone need or the body's stresses exert, else 1), `λnow(x)` (`λmax_estimate` at the iterate) and the
 # `stop` test (an inverted element, or the residual `diverge` times its start)
 function displacement_setup(B::Body{T2}, S::Step, Δu, res!, r, nf::T2; λstart, λmax_safety, diverge, diverged) where {T2}
-    dg, rs = stiffness_estimate(B, S.geo; γ=S.mixed === nothing ? Inf : S.mixed.γ, S.dynamic)
+    dg, rs = stiffness_estimate(B, S.geo; γ=S.mixed === nothing ? Inf : S.mixed.γ, S.dynamic, S.models)
     nn     = length(Δu)
     h      = element_size(S.geo)           # a typical element size, for power_λmax's finite difference
     if S.dynamic !== nothing                                   # the step's own scale: also the inertia of vₙ (no gravity)
@@ -135,7 +136,7 @@ function external_norm(B::Body{T2}, S::Step{T2,<:FiniteElements{T2,NN,NQ}}) wher
     geo, g, force = S.geo, S.g, S.force
     f = force === nothing ? zeros(SVector{2,T2}, length(B.mesh.x)) : copy(force)
     for e ∈ axes(B.mesh.e2n, 2), q ∈ 1:NQ
-        ρ = B.ρ₀[q, e] / B.J[q, e]
+        ρ = B.state.ρ₀[q, e] / B.state.J[q, e]
         for a ∈ 1:NN
             n     = B.mesh.e2n[a, e]
             f[n] += geo.N[q][a] * ρ * g * geo.dΩ[q, e]
@@ -144,13 +145,18 @@ function external_norm(B::Body{T2}, S::Step{T2,<:FiniteElements{T2,NN,NQ}}) wher
     return sqrt(sum(n -> sum(abs2, f[n] .* .!B.fixed[n]), eachindex(f)))
 end
 
+# the law's pressure at each quadrature point (`law_pressure`)
+function law_pressures(law, τ, J)
+    return [law_pressure(law, τ[i], J[i]) for i ∈ CartesianIndices(τ)]
+end
+
 # the Powell–Hestenes loop's continuity error `max|Π(pₜ − π)/K|`, at the pressure unknown `π` before its update (not
 # `(pₜ − p*)/K = (pₜ − π)/(K + γ)`, which a large `γ` hides)
-function continuity_error(B::Body{T2}, geo::FiniteElements, mx) where {T2}
+function continuity_error(models, geo::FiniteElements{T2}, mx) where {T2}
     rc = zero(T2)
     NQ = size(mx.π, 1)
     for e ∈ axes(mx.π, 2)
-        c  = project_p1(geo, e, ntuple(q -> (mx.pt[q, e] - mx.π[q, e]) / B.cmp[q, e].Kc, Val(NQ)))
+        c  = project_p1(geo, e, ntuple(q -> (mx.pt[q, e] - mx.π[q, e]) / models[q, e].Kc, Val(NQ)))
         rc = max(rc, maximum(abs, c))
     end
     return rc
@@ -208,8 +214,8 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; dynamic=nothing, admissible=nothi
     end
     mx = nothing
     if mixed
-        γm = γ === nothing ? T2(10.0) * maximum(c -> c.Gc, B.cmp) : T2(γ)
-        π0 = [law_pressure(B.law, B.τ[i], B.J[i]) for i ∈ CartesianIndices(B.τ)]
+        γm = γ === nothing ? T2(10.0) * maximum(c -> c.Gc, point_models(B)) : T2(γ)
+        π0 = law_pressures(body_law(B), B.state.τ, B.state.J)
         foreach(o -> start_pressure!(π0, o, B, geo), others)   # the total pressure: with a pore pressure, its part
         mx = Mixed(π0, γm, similar(π0), similar(π0), copy(π0))
     end
@@ -223,7 +229,7 @@ function relax!(B::Body{T2}, g::SVector{2,T2}; dynamic=nothing, admissible=nothi
         residual!(r, B, S, Δu; couplings(others)...)        # the state of Δu
         outer += 1
         mixed || break
-        rc  = continuity_error(B, S.geo, mx)
+        rc  = continuity_error(S.models, S.geo, mx)
         copyto!(mx.π, mx.ps)
         rc < tol_c && break
         outer ≥ outer_max && (@warn "relax!: max|r_c| = $rc after $outer_max outer iterations"; break)
@@ -282,7 +288,7 @@ end
 # a converged step taken: the body's state at the quadrature points, its velocity (with inertia `dynamic`, vₙ₊₁ =
 # (Δu/Δt − (1 − θ₂)vₙ)/θ₂, Zhang et al. Eq 9; without, the step's own rate Δu/Δt, or at rest) and the mesh moved by Δu
 function accept_step!(B::Body{T2}, Δu, S::Step, Δt) where {T2}
-    copyto!(B.ϵ, S.ϵ); copyto!(B.τ, S.τ); copyto!(B.ϵp, S.ϵp); copyto!(B.J, S.J)
+    copyto!(B.state.ϵ, S.ϵ); copyto!(B.state.τ, S.τ); copyto!(B.state.ϵp, S.ϵp); copyto!(B.state.J, S.J)
     dynamic = S.dynamic
     if dynamic !== nothing
         θ₂, dt = dynamic.θ₂, dynamic.Δt

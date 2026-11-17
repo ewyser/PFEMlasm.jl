@@ -6,7 +6,7 @@ function PFEMlasm.plot_field!(ax, B::Union{PFEMlasm.Body,PFEMlasm.Frame}, v; smo
                              log::Bool=false, kwargs...)
     if v isa Symbol                                          # a quantity: shown in its unit, with its colour map
         Q = get_quantities()[v]
-        q = Q.data(B) .* Q.scale
+        q = Q.data(PFEMlasm.as_frame(B)) .* Q.scale
         m = max(maximum(abs, q), eps())
         kwargs = Q.centred && !log ? (; colormap=Q.colormap, colorrange=(-m, m), kwargs...) : (; colormap=Q.colormap, kwargs...)
     else

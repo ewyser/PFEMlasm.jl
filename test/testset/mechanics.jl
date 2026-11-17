@@ -4,11 +4,11 @@
     @testset "hypoelastic law: column, displacement and mixed" begin
         for mixed ∈ (false, true)
             xv, tri = rectangle_triangles((1.0, 8.0), (1, 8))
-            B  = Body(TriMesh(xv, tri), vm, 1000.0; law=HypoelasticSolid(), fixed=roll(1.0))
+            B  = body(TriMesh(xv, tri), vm, 1000.0; law=HypoelasticSolid(), rollers(1.0)...)
             Z  = vec(getindex.(FiniteElements(B.mesh).xq, 2))
             it, ok, outer = P.relax!(B, SVector(0.0, -10.0); mixed)
             ex = -1.0e4 .* (8.0 .- Z)
-            @test ok === :converged && eltype(B.ϵ) <: InfinitesimalStrain
+            @test ok === :converged && eltype(B.state.ϵ) <: InfinitesimalStrain
             @test norm(vec(quadrature_field(B, :σzz)) .- ex) / norm(ex) < 2e-5
             test_figure("hypoelastic_column_" * (mixed ? "mixed" : "displacement"),
                         "The hypoelastic law on the self-weight column ($(mixed ? "mixed T7/P1disc" : "displacement") " *
@@ -27,7 +27,7 @@
         B   = body(TriMesh(xv, tri), vm, ρ; G=g, rollers(W)...)
         Z   = vec(getindex.(FiniteElements(B.mesh).xq, 2))
         its = solve_period!(B, (:u,), "static"; load_steps=1)
-        σzz = [get_tensor(B.τ[i], Val(2))[2, 2] / B.J[i] for i ∈ eachindex(B.τ)]
+        σzz = [get_tensor(B.state.τ[i], Val(2))[2, 2] / B.state.J[i] for i ∈ eachindex(B.state.τ)]
         @test norm(σzz .+ ρ * g .* (H .- Z)) / norm(ρ * g .* (H .- Z)) < 2e-5   # 1.2e-5 measured
         test_figure("selfweight_column", "Self-weight column, T7, uniaxial strain: the Cauchy σzz (τzz/J) against −ρ₀g(H − Z), " *
                                          "and the error relative to ρ₀gH (2e-5 overall).") do
@@ -72,7 +72,7 @@
             geo = FiniteElements(B.mesh)
             Z, V = vec(getindex.(geo.xq, 2)), vec(geo.dΩ)
             solve_period!(B, (:u,), "static"; load_steps=50)
-            σzz = [get_tensor(B.τ[i], Val(2))[2, 2] / B.J[i] for i ∈ eachindex(B.τ)]
+            σzz = [get_tensor(B.state.τ[i], Val(2))[2, 2] / B.state.J[i] for i ∈ eachindex(B.state.τ)]
             return B, sum(abs.(σzz .+ ρ * 10.0 .* (l0 .- Z)) .* V) / (ρ * 10.0 * l0 * W * l0)
         end
         errors = []                                                      # (element, [e4, e8]) for the figure
@@ -81,7 +81,7 @@
             @test log2(e4 / e) ≈ rate atol=0.05
             @test e ≈ e8 rtol=0.02
             Bg, eg = coombs_column(el, 8; groups=true)
-            @test Bg.fixed == Bs.fixed && Bg.τ == Bs.τ && eg == e
+            @test Bg.fixed == Bs.fixed && Bg.state.τ == Bs.state.τ && eg == e
             push!(errors, (el, [e4, e]))
         end
         test_figure("coombs_convergence", "Coombs et al. (2018) §4.1 elastic column, 4 and 8 elements high: the stress error " *
@@ -104,14 +104,14 @@
 
     @testset "loaded by held displacements only: pure shear of a box, free slip" begin
         xv, tri = rectangle_triangles((2.0, 1.0), (6, 3))
-        box = Sides((2.0, 1.0); left=Roller(), right=Roller(), bottom=Roller(), top=Roller())
-        Bp = Body(TriMesh(xv, tri), VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; fixed=box)
+        box = domain((2.0, 1.0); left=Roller(), right=Roller(), bottom=Roller(), top=Roller())
+        Bp = body(TriMesh(xv, tri), VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; box...)
         ε  = 1.0e-4                                                    # held components only; the inside starts at 0
         Δu = [SVector(-ε * (x[1] - 1.0), ε * (x[2] - 0.5)) .* Bp.fixed[n] for (n, x) ∈ enumerate(Bp.mesh.x)]
         it, ok = P.relax!(Bp, SVector(0.0, 0.0); guess=Δu)
         @test ok === :converged && it > 0
         @test maximum(n -> norm(Bp.u[n] - SVector(-ε * (xv[n][1] - 1.0), ε * (xv[n][2] - 0.5))), eachindex(xv)) < 1e-6 * ε
-        @test all(t -> isapprox(get_τII(t), 2G * ε; rtol=1e-3), Bp.τ)  # Hencky: log(1 ± ε) ≈ ±ε to 1e-4
+        @test all(t -> isapprox(get_τII(t), 2G * ε; rtol=1e-3), Bp.state.τ)  # Hencky: log(1 ± ε) ≈ ±ε to 1e-4
         test_figure("pure_shear", "Pure shear of a box by held displacements only (the inside starts at rest): the " *
                                   "displacement (arrows, exaggerated) and the stress τII/2Gε, uniform at 1 (to 1e-3).") do
             fig = Figure(size=(900, 380))
@@ -119,7 +119,7 @@
             mesh_lines!(ax, Bp.mesh.x, Bp.mesh.e2n)
             arrows2d!(ax, Point2f.(xv), Vec2f.(Bp.u[1:length(xv)] ./ ε .* 0.1))
             ax2 = Axis(fig[1, 2]; aspect=DataAspect(), title="τII / 2Gε")
-            m   = plot_field!(ax2, Bp, [get_τII(t) / (2G * ε) for t ∈ Bp.τ]; colorrange=(0.99, 1.01))
+            m   = plot_field!(ax2, Bp, [get_τII(t) / (2G * ε) for t ∈ Bp.state.τ]; colorrange=(0.99, 1.01))
             Colorbar(fig[1, 3], m)
             fig
         end
@@ -128,14 +128,14 @@
     @testset "mixed T7/P1disc: column at ν = 0.4999, and P1 projection" begin
         Km, Gm = get_elastic_moduli(1.0e7, 0.4999)
         xv, tri = rectangle_triangles((1.0, 8.0), (1, 8))
-        Bm = Body(TriMesh(xv, tri), VonMises{Float64,2}(Gm, Km, 0.0, 1e12, 1e12), 1000.0; fixed=roll(1.0))
+        Bm = body(TriMesh(xv, tri), VonMises{Float64,2}(Gm, Km, 0.0, 1e12, 1e12), 1000.0; rollers(1.0)...)
         Z  = vec(getindex.(FiniteElements(Bm.mesh).xq, 2))
         it, ok, outer = P.relax!(Bm, SVector(0.0, -10.0); mixed=true)
-        σzz = [get_tensor(Bm.τ[i], Val(2))[2, 2] / Bm.J[i] for i ∈ eachindex(Bm.τ)]
+        σzz = [get_tensor(Bm.state.τ[i], Val(2))[2, 2] / Bm.state.J[i] for i ∈ eachindex(Bm.state.τ)]
         ex  = -1.0e4 .* (8.0 .- Z)
         @test ok === :converged && 1 < outer < 20
         @test norm(σzz .- ex) / norm(ex) < 1e-6
-        Bc = Body(TriMesh(xv, tri), VonMises{Float64,2}(Gm, Km, 0.0, 1e12, 1e12), 1000.0; fixed=roll(1.0))
+        Bc = body(TriMesh(xv, tri), VonMises{Float64,2}(Gm, Km, 0.0, 1e12, 1e12), 1000.0; rollers(1.0)...)
         ic, okc, _ = P.relax!(Bc, SVector(0.0, -10.0); mixed=true, solver=Solver(; itmax=it - 1))
         @test okc === :capped && ic ≤ it - 1                                    # `itmax` caps the step's iterations, summed over its
                                                                      # outer ones (each solve's until 2026-11-16: accepted)
@@ -230,10 +230,10 @@
         c = block_case(; h=2.0)
         c.settings.options["material"]["model"] = "DPC"
         B = case_body(c)
-        @test B.cmp[1] isa CappedDruckerPrager && B.cmp[1].pT == -1.0e4
+        @test PFEMlasm.point_models(B)[1] isa CappedDruckerPrager && PFEMlasm.point_models(B)[1].pT == -1.0e4
         solve!(Problem(B))                                                   # its period: plastic, 10 load steps
-        F = [first(cap_yield(cap_geometry(B.cmp[q].ϕ₀, B.cmp[q].ψ₀, B.cmp[q].c₀, B.cmp[q].pT), get_τII(B.τ[q]), B.τ[q].p)) for q ∈ eachindex(B.τ)]
-        @test maximum(F) < 1e-6 * 2.0e4 && maximum(B.ϵp) > 0
+        F = [first(cap_yield(cap_geometry(PFEMlasm.point_models(B)[q].ϕ₀, PFEMlasm.point_models(B)[q].ψ₀, PFEMlasm.point_models(B)[q].c₀, PFEMlasm.point_models(B)[q].pT), get_τII(B.state.τ[q]), B.state.τ[q].p)) for q ∈ eachindex(B.state.τ)]
+        @test maximum(F) < 1e-6 * 2.0e4 && maximum(B.state.ϵp) > 0
         test_figure("capped_drucker_prager", "Popov et al. (2025) Fig 5 reproduced: the 0D stress integration tests on " *
                                              "Table 1's capped cone, stepped as their §3.6 in steps of 2 yr. (a) volumetric extension " *
                                              "θ̇ = 7e-15 /s: p stops at pT = −0.5 MPa at 12 yr; (b) deviatoric shear ε̇II = 7e-14 " *
@@ -278,11 +278,11 @@
                 scatter!(ax, [p0 / 1e6], [τ0 / 1e6]; color=:dodgerblue, markersize=9)
                 scatter!(ax, [p1 / 1e6], [τ1 / 1e6]; color=:orangered, markersize=9)
             end
-            gb  = cap_geometry(B.cmp[1].ϕ₀, B.cmp[1].ψ₀, B.cmp[1].c₀, B.cmp[1].pT)
-            pq  = vec([B.τ[q].p for q ∈ eachindex(B.τ)]) ./ 1e6
+            gb  = cap_geometry(PFEMlasm.point_models(B)[1].ϕ₀, PFEMlasm.point_models(B)[1].ψ₀, PFEMlasm.point_models(B)[1].c₀, PFEMlasm.point_models(B)[1].pT)
+            pq  = vec([B.state.τ[q].p for q ∈ eachindex(B.state.τ)]) ./ 1e6
             ax  = Axis(fig[1, 2]; xlabel="p [MPa]", ylabel="τII [MPa]", title="the capped block's points, after loading")
             meridian!(ax, gb, 1.05 * maximum(pq) * 1e6)
-            s   = scatter!(ax, pq, vec([get_τII(B.τ[q]) for q ∈ eachindex(B.τ)]) ./ 1e6; color=vec(B.ϵp), colormap=:inferno, markersize=4)
+            s   = scatter!(ax, pq, vec([get_τII(B.state.τ[q]) for q ∈ eachindex(B.state.τ)]) ./ 1e6; color=vec(B.state.ϵp), colormap=:inferno, markersize=4)
             Colorbar(fig[1, 3], s; label="ϵp")
             fig
         end
@@ -319,7 +319,7 @@
         @test_throws ArgumentError Unknowns(:u, :Temp)                # not a field
         @test_throws ArgumentError Unknowns(:u, :u)                   # twice
         @test_throws ArgumentError Unknowns()                         # none
-        B  = Body(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...), vm, 1000.0; fixed=roll(1.0))
+        B  = body(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...), vm, 1000.0; rollers(1.0)...)
         th = continuum(Physics(; skeleton=Skeleton(; ρs=1000.0, cs=2000.0, κs=2.0), unknowns=(:T,)))
         fl = continuum(Physics(; skeleton=Skeleton(; n=0.3, k=1e-6), unknowns=(:pw,)))
         @test_throws ArgumentError P.relax!(B, SVector(0.0, -10.0); thermal=th)                  # no duration
@@ -381,7 +381,6 @@
         @test_throws ArgumentError mk([Period(; duration=1.0, unknowns=(:u, :T))])               # no thermal part
         @test_throws ArgumentError Period(; unknowns=(:u, :Temp))                                # not a field
         @test_throws ArgumentError Problem(mk(), [Solver(), Solver()])                          # one solver per period
-        @test_throws ArgumentError Problem(Body(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...), vm, 1000.0))   # no discretization
         @test_throws ArgumentError Solver(; analysis="static")                                   # the period's now
         @test_throws ArgumentError Period(; duration=1.0, physics=Pm.conditions)                 # not a Physics
         @test_throws ArgumentError Solver(; lstep=2)                                              # not an option

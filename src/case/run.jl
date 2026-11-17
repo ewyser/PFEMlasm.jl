@@ -42,7 +42,7 @@ function run_case(case::Case; kwargs...)
     B      = case_body(case)
     flow   = case_periods(case)
     γ      = !has_field(B.physics, :u) ? nothing :          # the mixed penalty; none for a rigid body
-             Float64(case_option(case, "solver.gamma")) * maximum(c -> c.Gc, B.cmp)
+             Float64(case_option(case, "solver.gamma")) * maximum(c -> c.Gc, PFEMlasm.point_models(B))
     record = case_option(case, "plot.status") == "on"
     folder = isempty(case.layout.folder) ? joinpath(pwd(), "run") : case.layout.folder
     frames = joinpath(folder, "frames.jld2")

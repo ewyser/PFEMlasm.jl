@@ -218,7 +218,7 @@ end
 # iterations short of 1e-9). The −pf/K part is the
 # skeleton's compressibility as a storage, which keeps the pore pressure's block well conditioned for an
 # incompressible fluid (Duretz et al.'s (P − Pf)/((1 − φ)ηφ) term, here elastic).
-function hydro_residual!(r::AbstractVector{T2}, B, geo::FiniteElements{T2,NN,NQ}, d::HydraulicPoints{T2}, mx, J, pw, pwn, Jn, Δt::T2,
+function hydro_residual!(r::AbstractVector{T2}, B, S::Step, geo::FiniteElements{T2,NN,NQ}, d::HydraulicPoints{T2}, mx, J, pw, pwn, Jn, Δt::T2,
                          g::SVector{2,T2}) where {T2,NN,NQ}
     mesh = B.mesh
     darcy_residual!(r, mesh, geo, d, pw, pwn, Δt, g)
@@ -227,10 +227,10 @@ function hydro_residual!(r::AbstractVector{T2}, B, geo::FiniteElements{T2,NN,NQ}
         re = zero(SVector{3,T2})
         for q ∈ 1:NQ
             ret = d.retention
-            pf  = pore_law(B.law, pw, mesh.e2n, geo, e, q, J[q, e], ret)
-            pfn = pore_law(B.law, pwn, mesh.e2n, geo, e, q, Jn[q, e], ret)
+            pf  = pore_law(S.law, pw, mesh.e2n, geo, e, q, J[q, e], ret)
+            pfn = pore_law(S.law, pwn, mesh.e2n, geo, e, q, Jn[q, e], ret)
             Sw  = saturation(ret, dot(W * geo.N[q], corners(pw, mesh.e2n, e)))
-            re += W * geo.N[q] * (Sw * (((mx.ps[q, e] - mx.pn[q, e]) - (pf - pfn)) / B.cmp[q, e].Kc)) * geo.dΩ[q, e]
+            re += W * geo.N[q] * (Sw * (((mx.ps[q, e] - mx.pn[q, e]) - (pf - pfn)) / S.models[q, e].Kc)) * geo.dΩ[q, e]
         end
         for a ∈ 1:3
             r[mesh.e2n[a, e]] += re[a]
@@ -256,11 +256,12 @@ cyclic box, so inertia's stiffness alone is not why):
   quasi-static value.
 """
 function hydro_penalty(B::Body{T2}, d::HydraulicPoints{T2}, dynamic::Bool) where {T2}
-    M = maximum(c -> c.Kc + T2(4 / 3) * c.Gc, B.cmp)
+    cm = point_models(B)
+    M = maximum(c -> c.Kc + T2(4 / 3) * c.Gc, cm)
     (dynamic && isfinite(d.Kw)) || return T2(2) * M
-    γ = T2(10) * maximum(c -> c.Gc, B.cmp)
+    γ = T2(10) * maximum(c -> c.Gc, cm)
     for e ∈ axes(d.n, 2), q ∈ axes(d.n, 1)
-        γ = max(γ, T2(10) * (B.cmp[q, e].Kc + d.Kw / d.n[q, e]))
+        γ = max(γ, T2(10) * (cm[q, e].Kc + d.Kw / d.n[q, e]))
     end
     return γ
 end
@@ -270,11 +271,11 @@ end
 # water a porosity change brings is not counted, as in the saturated body, whose density is constant.
 function gain_water!(B::Body{T2}, geo::FiniteElements{T2,NN,NQ}, d::HydraulicPoints{T2}, pwn, pw, J) where {T2,NN,NQ}
     W = p1_weights(Val(NN), T2)
-    for e ∈ axes(B.ρ₀, 2), q ∈ 1:NQ
+    for e ∈ axes(B.state.ρ₀, 2), q ∈ 1:NQ
         Nh = W * geo.N[q]
         p  = dot(Nh, corners(pw, B.mesh.e2n, e))
         pn = dot(Nh, corners(pwn, B.mesh.e2n, e))
-        B.ρ₀[q, e] += d.ρw * d.n[q, e] * J[q, e] * (saturation(d.retention, p) - saturation(d.retention, pn))
+        B.state.ρ₀[q, e] += d.ρw * d.n[q, e] * J[q, e] * (saturation(d.retention, p) - saturation(d.retention, pn))
     end
     return B
 end
@@ -307,7 +308,7 @@ struct PorePressure{T2,D}
 end
 function PorePressure(B::Body{T2}, geo, d::HydraulicPoints{T2}, Δt::Real) where {T2}
     pwn = copy(B.pw)                                          # the start: the body's state, then the held values set
-    dg, λ = flow_operator(B.mesh, geo, d, T2(Δt), pwn; B.cmp)
+    dg, λ = flow_operator(B.mesh, geo, d, T2(Δt), pwn; cmp=point_models(B))
     return PorePressure(d, hold!(copy(pwn), d.held, d.value), pwn, T2(Δt), dg, λ)
 end
 
@@ -323,8 +324,9 @@ function accept!(p::PorePressure, B, S)
     return B
 end
 function start_pressure!(π0, p::PorePressure, B, geo)
+    law = body_law(B)
     for e ∈ axes(π0, 2), q ∈ axes(π0, 1)
-        π0[q, e] += pore_law(B.law, p.pwn, B.mesh.e2n, geo, e, q, B.J[q, e], p.d.retention)
+        π0[q, e] += pore_law(law, p.pwn, B.mesh.e2n, geo, e, q, B.state.J[q, e], p.d.retention)
     end
     return π0
 end
@@ -357,12 +359,12 @@ function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, S::Step, p::PorePressur
     momentum! = (r, u) -> resu!(r, u, p.x)                   # at the pore pressure's iterate
     nf    = max(external_norm(B, S), pore_force_norm(resu!, Δu, p.x))
     dgu, nu, λu, stop = displacement_setup(B, S, Δu, momentum!, ru, nf; λstart, λmax_safety, diverge, diverged)
-    res!  = (ru, rp, u, pw) -> (resu!(ru, u, pw); hydro_residual!(rp, B, geo, d, S.mixed, S.J, pw, p.pwn, B.J, dt, S.g))
+    res!  = (ru, rp, u, pw) -> (resu!(ru, u, pw); hydro_residual!(rp, B, S, geo, d, S.mixed, S.J, pw, p.pwn, B.state.J, dt, S.g))
     res!(ru, rp, Δu, p.x)
-    M̄     = sum(c -> c.Kc + T2(4 / 3) * c.Gc, B.cmp) / length(B.cmp)
+    M̄     = sum(c -> c.Kc + T2(4 / 3) * c.Gc, S.models) / length(S.models)
     np    = scalar_scale(rp, nu * element_size(geo) / M̄)
     dg₀   = copy(p.dg)                                   # unsaturated: the diagonal at the iterate, never below
-    rebuild = ret isa Saturated ? nothing : Rebuild(x -> flow_operator(B.mesh, geo, d, dt, x; B.cmp, floor=dg₀), 1)
+    rebuild = ret isa Saturated ? nothing : Rebuild(x -> flow_operator(B.mesh, geo, d, dt, x; cmp=S.models, floor=dg₀), 1)
     fu    = Relaxing(Δu, ru, dgu, λu(Δu), nu; c_cfl=T2(c_cfl), refresh=Remeasure(λu, nλ))
     fp    = Relaxing(p.x, rp, p.dg, p.λ, np; c_cfl=T2(c_cfl), refresh=rebuild)
     return dyrel!((fu, fp), F -> res!(ru, rp, Δu, p.x); tol=T2(tol), itmax, c_cfl, c_damp, ncheck,

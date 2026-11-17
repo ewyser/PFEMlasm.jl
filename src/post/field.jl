@@ -51,7 +51,7 @@ A quantity of `get_quantities()` at the quadrature points, `NQ × elements`, in 
 function quadrature_field(B::Union{Body,Frame}, name::Symbol)
     q = get_quantities()
     haskey(q, name) || throw(ArgumentError("quadrature_field: unknown field $name; use one of $(keys(q))"))
-    return q[name].data(B)
+    return q[name].data(as_frame(B))
 end
 
 """

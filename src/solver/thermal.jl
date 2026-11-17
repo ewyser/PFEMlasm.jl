@@ -417,7 +417,7 @@ end
 function Temperature(B, th::ThermalPoints{T2}, Δt::Real) where {T2}
     length(th.held) == B.mesh.nv || throw(ArgumentError("the ThermalPoints's mesh has $(length(th.held)) vertices, the body $(B.mesh.nv)"))
     T = hold!(copy(B.T), th.held, th.value)
-    return Temperature(th, T, copy(B.T), T2(Δt), zeros(T2, size(B.J)), Ref(false))
+    return Temperature(th, T, copy(B.T), T2(Δt), zeros(T2, size(B.state.J)), Ref(false))
 end
 
 # what the momentum's residual reads of the temperature (`residual!`'s `heat`), and the temperature accepted with the step
@@ -434,13 +434,13 @@ end
 
 # the scale of a thermal load: the thermal stress's element forces, ∫ 3Kβ ΔT ∇N dΩ, unassembled (their norm over every
 # element's nodes), for the temperature change T − Tₙ
-function thermal_force(B, geo::FiniteElements{T2,NN,NQ}, th::ThermalPoints{T2}, T, Tₙ) where {T2,NN,NQ}
+function thermal_force(B, geo::FiniteElements{T2,NN,NQ}, th::ThermalPoints{T2}, T, Tₙ; models=point_models(B)) where {T2,NN,NQ}
     e2n = B.mesh.e2n
     s   = zero(T2)
     for e ∈ axes(e2n, 2)
         f = zero(SMatrix{NN,2,T2})
         for q ∈ 1:NQ
-            f += geo.∇N[q, e] * (T2(3) * B.cmp[q, e].Kc * th.β[q, e] * point_value(T, Tₙ, e2n, geo, e, q) * geo.dΩ[q, e])
+            f += geo.∇N[q, e] * (T2(3) * models[q, e].Kc * th.β[q, e] * point_value(T, Tₙ, e2n, geo, e, q) * geo.dΩ[q, e])
         end
         s += sum(abs2, f)
     end
@@ -486,7 +486,7 @@ function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, S::Step, hs::Temperatur
         hs.predicted[] = true                                    # 2026-11-16 the predictor ran again, from it, without
     end                                                          # the plastic work's source)
     momentum! = resu!                                            # the momentum at the predicted temperature
-    nf = max(external_norm(B, S), thermal_force(B, geo, th, T, Tn))
+    nf = max(external_norm(B, S), thermal_force(B, geo, th, T, Tn; S.models))
     dg, nf, λu, stop = displacement_setup(B, S, Δu, momentum!, ru, nf; λstart, λmax_safety, diverge, diverged)
     fu = Relaxing(Δu, ru, dg, λu(Δu), nf; c_cfl=T2(c_cfl), refresh=Remeasure(λu, nλ))
     fT = operator_field(T, rT, x -> heat_operator(mesh, geo, th, x, Δt; Tn), nT; ncheck)

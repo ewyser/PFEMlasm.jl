@@ -8,6 +8,6 @@ case.settings.options["plot"]["status"] = "off"
 t = @elapsed B, its = run_case(case; verbose=false)
 geo = P.FiniteElements(B.mesh)
 V = sum(geo.dΩ)
-σ̄ = sum(get_τII(B.τ[i]) / B.J[i] * geo.dΩ[i] for i ∈ eachindex(B.τ)) / V
-ϵ̄p = sum(B.ϵp[i] * geo.dΩ[i] for i ∈ eachindex(B.ϵp)) / V
+σ̄ = sum(get_τII(B.state.τ[i]) / B.state.J[i] * geo.dΩ[i] for i ∈ eachindex(B.state.τ)) / V
+ϵ̄p = sum(B.state.ϵp[i] * geo.dΩ[i] for i ∈ eachindex(B.state.ϵp)) / V
 println("from the case: σ̄ = $(round(σ̄ / 1e6, digits=3)) MPa, ϵ̄p = $(round(ϵ̄p, sigdigits=3)), $(length(its)) steps, $(sum(its)) DR iterations, $(round(t)) s")

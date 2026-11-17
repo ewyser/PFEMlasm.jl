@@ -21,7 +21,7 @@ t_code = @elapsed its = only(solve!(Problem(B)))            # the displacement s
 
 # --- 2. as a case ----------------------------------------------------------------------------------------------------
 case = block_case(; h=0.5)
-case.settings.options["mesh"]["remesh"] = 0.0    # no remeshing, as above: remeshed (the default, below 20°), this
+case.settings.options["mesh"]["remesh"] = "off"  # no remeshing, as above: remeshed (the default, below 20°), this
                                                  # static run inverts a T7 element near g = 6 m/s² (an open bug)
 t_case = @elapsed Bc, _ = run_case(case)
 

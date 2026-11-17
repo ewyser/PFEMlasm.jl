@@ -1009,8 +1009,9 @@ The discretisation has four kinds of locations (Fig.~\ref{fig:locations}).
   element and discontinuous between elements (each element has its own three coefficients). In the code it is held by
   its values at the element's quadrature points.
 \item \textbf{The quadrature points} (7 for T7, Dunavant's rule): the material state, elastic strain, Kirchhoff stress,
-  equivalent plastic strain, $J$, reference density and constitutive model, and the properties of the physics
-  (porosity, conductivities, capacities). Nothing interpolates them: they exist only at the points.
+  equivalent plastic strain, $J$, reference density and the zone of the material (its constitutive model is the
+  zone's), and the material's properties evaluated there (porosity, conductivities, capacities). Nothing interpolates
+  them: they exist only at the points.
 \end{itemize}
 
 \begin{figure}[!htbp]\centering
@@ -1037,7 +1038,7 @@ The discretisation has four kinds of locations (Fig.~\ref{fig:locations}).
   $\vec u$, $\Delta\vec u$, $\vec v$};
 \draw[red!75!black, semithick] (0,-3.8) ++(-2.6pt,-2.6pt) -- ++(5.2pt,5.2pt) (0,-3.8) ++(-2.6pt,2.6pt) -- ++(5.2pt,-5.2pt);
 \node[right, text width=62mm, align=left] at (0.25,-3.8) {\textbf{quadrature point} (7): $\vec\varepsilon^e$, $\vec\tau$,
-  $\bar\epsilon^p$, $J$, $\rho_0$, model; $\pi$, $p_t$, $p^*$, $p_n$; $n$, $k$, $C$, $\kappa$, $\beta$; $w_p$};
+  $\bar\epsilon^p$, $J$, $\rho_0$, zone; $\pi$, $p_t$, $p^*$, $p_n$; $n$, $k$, $C$, $\kappa$, $\beta$; $w_p$};
 \end{scope}
 \end{tikzpicture}
 
@@ -1071,8 +1072,9 @@ has no bubble (6 points), T3 neither edge nodes nor bubble (3 points); the strai
 
 Table~\ref{tab:variables} lists every variable. Four lifetimes:
 \begin{itemize}
-\item \textbf{kept}: on the \code{Body}, from one step to the next, carried through a remesh, and in each recorded frame
-  when marked \emph{(frame)};
+\item \textbf{kept}: on the \code{Body} (its \code{State}, its unknowns, its \code{Particles} or \code{Progress}), from one
+  step to the next, carried through a remesh, and in each recorded frame when marked \emph{(frame)};
+\item \textbf{problem}: the material, given once in the physics and fixed for a run;
 \item \textbf{step}: built at the start of a load or time step, discarded at its end (the \code{Step}, the \code{Mixed}
   pressure, the \code{Temperature} and \code{PorePressure} unknowns, the physics rebuilt from the body);
 \item \textbf{evaluation}: rewritten at every evaluation of the residuals, i.e.\ at every DR iteration (the trial state);
@@ -1081,11 +1083,12 @@ Table~\ref{tab:variables} lists every variable. Four lifetimes:
 Four roles: \textbf{solved}, an unknown of the step (the fields that evolve over the period, \code{period_unknowns}: $\Delta\vec u$, $T$, $p_w$; and the
 Powell--Hestenes pressure $\pi$ in the outer loop); \textbf{state}, stored and updated when a step is accepted;
 \textbf{derived}, computed from other variables where it is needed, not stored; \textbf{given}, data of the problem
-(properties, conditions, loads). Pressures are positive in compression throughout.
+(material, conditions, loads), read where it is needed and never copied onto the body. Pressures are positive in
+compression throughout.
 
 \clearpage
 {\footnotesize\setlength{\tabcolsep}{3pt}
-\begin{longtable}{>{\raggedright\arraybackslash}p{13mm}>{\raggedright\arraybackslash}p{46mm}>{\raggedright\arraybackslash}p{25mm}>{\raggedright\arraybackslash}p{19mm}>{\raggedright\arraybackslash}p{17mm}>{\raggedright\arraybackslash}p{32mm}}
+\begin{longtable}{>{\raggedright\arraybackslash}p{13mm}>{\raggedright\arraybackslash}p{40mm}>{\raggedright\arraybackslash}p{35mm}>{\raggedright\arraybackslash}p{16mm}>{\raggedright\arraybackslash}p{15mm}>{\raggedright\arraybackslash}p{31mm}}
 \caption{Every variable of the method. Location: nodes = all nodes of the element (P2/P2+), vertices = P1, element =
 P1\textsuperscript{disc}, q.p.\ = quadrature points.}\label{tab:variables}\\\toprule
 Symbol & Meaning [unit] & Code & Location & Lifetime & Role\\\midrule\endfirsthead
@@ -1093,50 +1096,53 @@ Symbol & Meaning [unit] & Code & Location & Lifetime & Role\\\midrule\endfirsthe
 \midrule\multicolumn{6}{r}{\emph{continued}}\\\endfoot\bottomrule\endlastfoot
 \multicolumn{6}{l}{\emph{Kinematics}}\\
 $\vec x_a$ & node coordinates, current configuration [m] & \code{B.mesh.x} & nodes, vertices first & kept (frame) & state: $\vec x\leftarrow\vec x + \Delta\vec u$ on acceptance; rebuilt by a remesh\\
-$\vec u$ & total displacement since the start [m] & \code{B.u} & nodes & kept (frame) & state: $\vec u\leftarrow\vec u + \Delta\vec u$; after a remesh only the particles keep theirs (new edge and bubble nodes start at 0)\\
+$\vec u$ & total displacement since the start [m] & \code{B.mechanical.u} & nodes & kept (frame) & state: $\vec u\leftarrow\vec u + \Delta\vec u$; after a remesh the particles keep theirs, new edge and bubble nodes take the old field interpolated\\
 $\Delta\vec u$ & displacement increment of the step [m] & \code{Δu} (\code{relax!}) & nodes & step & \textbf{solved} (\code{:u})\\
-$\vec v$ & velocity [m/s] & \code{B.v} & nodes & kept & state: $\theta$-scheme (Eq.~\ref{eq:theta2}) with inertia, $\Delta\vec u/\Delta t$ in time without, 0 for a load step\\
+$\vec v$ & velocity [m/s] & \code{B.mechanical.v} & nodes & kept & state: $\theta$-scheme (Eq.~\ref{eq:theta2}) with inertia, $\Delta\vec u/\Delta t$ in time without, 0 for a load step\\
 $\vec v_n$, $\vec f^{int}_n$ & velocity and internal force at the step's start & \code{Dynamic.v}, \code{.f}$_n$ & nodes & step & given (copied from the body)\\
 $\Delta\vec F$ & incremental deformation gradient, $\vec I + \nabla_n\Delta\vec u$ & local & q.p. & evaluation & derived\\
-$J$ & $\det\vec F$ from the initial configuration & \code{B.J}; trial \code{S.J} & q.p. & kept (frame) & state: $J = J_n\det\Delta\vec F$\\
+$J$ & $\det\vec F$ from the initial configuration & \code{B.state.J}; trial \code{S.J} & q.p. & kept (frame) & state: $J = J_n\det\Delta\vec F$\\
 \multicolumn{6}{l}{\emph{Strain, stress, plasticity}}\\
-$\vec\varepsilon^e$ & elastic logarithmic strain, volume and deviator (Hencky) & \code{B.ϵ}; trial \code{S.ϵ} & q.p. & kept & state (zero for the hypoelastic law)\\
-$\vec\tau$ & Kirchhoff stress, pressure $p_\tau = -\tr\vec\tau/3$ and deviator; the \emph{effective} stress when there is pore water & \code{B.τ}; trial \code{S.τ} & q.p. & kept (frame) & state\\
-$\bar\epsilon^p$ & equivalent plastic strain & \code{B.ϵp}; trial \code{S.ϵp} & q.p. & kept (frame) & state\\
+$\vec\varepsilon^e$ & elastic logarithmic strain, volume and deviator (Hencky) & \code{B.state.ϵ}; trial \code{S.ϵ} & q.p. & kept & state (zero for the hypoelastic law)\\
+$\vec\tau$ & Kirchhoff stress, pressure $p_\tau = -\tr\vec\tau/3$ and deviator; the \emph{effective} stress when there is pore water & \code{B.state.τ}; trial \code{S.τ} & q.p. & kept (frame) & state\\
+$\bar\epsilon^p$ & equivalent plastic strain & \code{B.state.ϵp}; trial \code{S.ϵp} & q.p. & kept (frame) & state\\
 $\vec\sigma'$ & Cauchy (effective) stress, $\vec\tau/J$ & local & q.p. & evaluation & derived\\
 $\vec\sigma$ & total stress, $\vec\sigma' - S_wp_w\vec I$ & local & q.p. & evaluation & derived (the momentum integrates it)\\
 $w_p$ & plastic work of the step per unit volume [J/m³] & \code{Temperature.wp} & q.p. & evaluation & derived (heat source $\chi w_p$)\\
 \multicolumn{6}{l}{\emph{Pressures} (Section~\ref{sec:pressures})}\\
-$p$ & the stress's pressure in the law's measure: $p_\tau$ (Hencky), $p_\tau/J$ (hypoelastic) & \code{law_pressure(B.τ)} & q.p. & kept, inside $\vec\tau$ & state\\
+$p$ & the stress's pressure in the law's measure: $p_\tau$ (Hencky), $p_\tau/J$ (hypoelastic) & \code{law_pressure(B.state.τ)} & q.p. & kept, inside $\vec\tau$ & state\\
 $p_t$ & trial pressure of the elastic law; with pore water, plus the pore part $S_wp_w$ (a total pressure) & \code{Mixed.pt} & q.p. & evaluation & derived\\
 $\pi$ & mixed formulation's pressure (total with pore water) & \code{Mixed.π} & element & step & \textbf{solved} (outer, Powell--Hestenes)\\
 $p^*$ & pressure the return map starts from, $p_n + \Pi[(\pi + (\gamma/K)p_t)/(1+\gamma/K) - p_n]$ & \code{Mixed.ps} & q.p. & evaluation & derived\\
 $p_n$ & total pressure at the step's start, point by point & \code{Mixed.pn} & q.p. & step & given (from $\vec\tau$, $p_w$)\\
 $\gamma$ & Powell--Hestenes penalty [Pa] & \code{Mixed.γ} & --- & step & given (\stated)\\
-$p_w$ & pore pressure [Pa] & \code{B.pw}; iterate \code{PorePressure.x}; start \code{.pwn} & vertices & kept (frame) & \textbf{solved} (\code{:pw})\\
+$p_w$ & pore pressure [Pa] & \code{B.hydraulic.pw}; iterate \code{PorePressure.x}; start \code{.pwn} & vertices & kept (frame) & \textbf{solved} (\code{:pw})\\
 $S_wp_w$ & the pore pressure the skeleton feels (Bishop, $\chi = S_w$) & \code{pore_law} & q.p. & evaluation & derived\\
 \multicolumn{6}{l}{\emph{Heat}}\\
-$T$ & temperature [K] & \code{B.T}; iterate \code{Temperature.T}; start \code{.Tn} & vertices & kept (frame) & \textbf{solved} (\code{:T})\\
+$T$ & temperature [K] & \code{B.thermal.T}; iterate \code{Temperature.T}; start \code{.Tn} & vertices & kept (frame) & \textbf{solved} (\code{:T})\\
 $S_l$ & liquid fraction of the pore water, $S_l(T)$ & local & q.p., vertices & evaluation & derived (SFCC)\\
 $\Delta H$ & heat taken up over the step [J/m³] & local & vertices (lumped) & evaluation & derived\\
-\multicolumn{6}{l}{\emph{Material and physics}}\\
-$\rho_0$ & reference density of the mixture [kg/m³]; $\rho = \rho_0/J$ & \code{B.ρ₀} & q.p. & kept & given; grows with the water an unsaturated step gains\\
-$G$, $K$, $H_p$, $c_0$, $c_r$, $\phi$, $\psi$, $p_T$ & constitutive model & \code{B.cmp} & q.p. & kept & given (per zone)\\
-$n_0$, $\rho_w$, $K_w$ & initial porosity, water's density and bulk modulus & \code{Pores} (one part, read by both) & by zone; constants & problem & given\\
+\multicolumn{6}{l}{\emph{Material}}\\
+$\rho_0$ & reference density of the mixture [kg/m³]; $\rho = \rho_0/J$ & \code{B.state.ρ₀} & q.p. & kept & derived when the body is made, $(1-n_0)\rho_s + n_0\rho_w$; grows with the water an unsaturated step gains\\
+zone & the zone of the material at the point & \code{B.state.zone} & q.p. & kept & given (the point's place when the body is made; a new point of a remesh its old element's)\\
+$G$, $K$, $H_p$, $c_0$, $c_r$, $\phi$, $\psi$, $p_T$ & constitutive model, and the elastic law & \code{Skeleton.model}, \code{.law}; read through \code{point_models(B)} (\code{S.models}, \code{S.law}) & by zone & problem & given\\
+$\rho_s$, $n_0$ & grains' density, initial porosity & \code{Skeleton.ρs}, \code{.n} & by zone & problem & given\\
+$\rho_w$, $K_w$ & water's density and bulk modulus & \code{Water.ρw}, \code{.Kw} & constants & problem & given\\
 $n$ & porosity, $1 - (1 - n_0)/J$ & \code{HydraulicPoints.n}, \code{ThermalPoints.n} & q.p. & step & derived (rebuilt from the body)\\
-$k$, $S_w(p_w)$, $k_r$ & conductivity [m/s], retention & \code{Hydraulic} & q.p.; constants & step & given\\
-$C_s$, $\kappa_s$, $\beta$, $\Delta c$, $\Delta\phi$, $\eta$ & grains' capacity and conductivity, expansivity, ice cementation & \code{Thermal}, \code{ThermoMechanics} & q.p. & step & given\\
-$c_l\ldots$, $L_f$, $\chi$ & water's heat and ice's constants (the ice's also the freezing curve's), latent heat, Taylor--Quinney & \code{Thermal}, \code{ThermoMechanics} & constants & step & given\\
+$k$, $S_w(p_w)$, $k_r$ & conductivity [m/s], retention & \code{Skeleton.k}, \code{.retention}; at the points \code{HydraulicPoints} & by zone; q.p. & problem; step & given\\
+$C_s$, $\kappa_s$, $\beta$, $\Delta c$, $\Delta\phi$, $\eta$ & grains' capacity and conductivity, expansivity, ice cementation & \code{Skeleton}; at the points \code{ThermalPoints} & by zone; q.p. & problem; step & given\\
+$c_l\ldots$, $L_f$, $\chi$ & water's heat and ice's constants (the ice's also the freezing curve's), latent heat, Taylor--Quinney & \code{Water}, \code{Ice}, \code{Skeleton.χ} & constants & problem & given\\
 \multicolumn{6}{l}{\emph{Conditions and loads}}\\
-fixed & held displacement components of each node & \code{B.fixed} & nodes & kept & given; rebuilt after a remesh\\
-groups & each particle's groups (bits), each group's held components, shift, force, traction & \code{B.member}, \code{.held}, \code{.shift}, \code{.force}, \code{.traction} & vertices; per group & kept & given\\
+groups & each particle's membership of the space's groups (bits) & \code{B.particles.member} & vertices & kept & given (picked once, then following the particles)\\
+--- & the conditions on the groups and the sides & \code{Conditions} (\code{B.physics}); on the particles \code{mechanical_table(B)}, \code{body_sides(B)} & per group; sides & problem; a period may change them & given\\
+fixed & held displacement components of each node & \code{S.fixed} (\code{node_fixed(B)}) & nodes & step & derived from the conditions in force\\
 drained, $p_w^b$ & drained vertices and the value they are held at & \code{HydraulicPoints.held}, \code{.value} & vertices & step & given\\
 held, $T^b$; $h$, $T_a$ & held temperatures; convective edges & \code{ThermalPoints.held}, \code{.value}; \code{.edges}, \code{.h}, \code{.Ta} & vertices; edges & step & given\\
 $\vec g$, $\vec f$ & gravity [m/s²], nodal forces [N/m] & \code{S.g}, \code{S.force} & ---; nodes & step & given (ramped by the driver)\\
-$g$, $f$ & the load reached: gravity [m/s²], the groups' factor & \code{B.gravity}, \code{B.factor} & --- & kept & derived (each accepted step)\\
+$g$, $f$ & the load reached: gravity [m/s²], the groups' factor & \code{B.progress.gravity}, \code{.factor} & --- & kept & derived (each accepted step)\\
 \multicolumn{6}{l}{\emph{Discretisation and solver}}\\
 $N_a$, $\nabla N_a$, $\dd\Omega$, $\vec x_q$ & shape functions, gradients, weights, point positions at the step's start & \code{FiniteElements} (\code{S.geo}) & q.p. & step & derived\\
-$h$ & each particle's target spacing [m] & \code{B.spacing} & vertices & kept & given (per zone)\\
+$h$ & each particle's target spacing [m] & \code{B.particles.spacing} & vertices & kept & given (per zone)\\
 --- & the fields that evolve, solved for & \code{Period}'s \code{unknowns} (\code{period_unknowns}) & --- & per period & given (or derived)\\
 $\Delta t$, $n$ & a period's first time step, or an equilibrium's load steps & \code{TimeSteps}, \code{LoadSteps} (\code{D.steps}) & --- & per period & given\\
 $\vec r$, $\vec r_0$, $\vec p$ & residual, its last value, DR momentum & \code{Relaxing} & as the field & solve & derived\\
@@ -1183,9 +1189,9 @@ evaluated at the iterates, and the acceptance, which writes the converged trial 
 \begin{figure}[!htbp]\centering
 \resizebox{\textwidth}{!}{\begin{tikzpicture}[every node/.style={font=\small}]
 % the step's start state and loads
-\node[dat, align=left, text width=40mm] (bq) at (0,0) {\textbf{Body, q.p.}\\ $\vec\varepsilon^e_n$, $\vec\tau_n$, $\bar\epsilon^p_n$, $J_n$, $\rho_0$, model};
-\node[dat, align=left, text width=40mm] (bn) at (0,-1.5) {\textbf{Body, nodes}\\ $\vec x_n$ (\code{FiniteElements}), $\vec v_n$, fixed};
-\node[dat, align=left, text width=40mm] (st) at (0,-3.0) {\textbf{Step}\\ $\vec g$, $\vec f$, $\Delta t$, $\theta$; $\pi$, $\gamma$, $p_n$};
+\node[dat, align=left, text width=40mm] (bq) at (0,0) {\textbf{Body, q.p.} (\code{State})\\ $\vec\varepsilon^e_n$, $\vec\tau_n$, $\bar\epsilon^p_n$, $J_n$, $\rho_0$, zone};
+\node[dat, align=left, text width=40mm] (bn) at (0,-1.5) {\textbf{Body, nodes}\\ $\vec x_n$ (\code{FiniteElements}), $\vec v_n$};
+\node[dat, align=left, text width=40mm] (st) at (0,-3.0) {\textbf{Step} (from the physics in force)\\ $\vec g$, $\vec f$, $\Delta t$, $\theta$; law, models, fixed;\\ $\pi$, $\gamma$, $p_n$};
 % iterates
 \node[dat, fill=blue!12, align=left, text width=28mm] (du) at (5.0,0.9) {iterate $\Delta\vec u$\\ (nodes)};
 \node[dat, fill=green!12, align=left, text width=28mm] (T) at (5.0,-5.4) {iterate $T$, start $T_n$\\ (vertices)};
@@ -1209,12 +1215,12 @@ evaluated at the iterates, and the acceptance, which writes the converged trial 
 \draw[flow, green!50!black] (th) -- (T); \draw[flow, green!50!black] (T) -- (en);
 \draw[flow, green!50!black] (T.north) ++(0.6,0) -- node[pos=0.45, left, font=\scriptsize, align=right]{$3\beta(T-T_n)$,\\ ice} ([xshift=-14mm]mom.south);
 \draw[flow, green!50!black] ([xshift=6mm]mom.south) -- node[right, font=\scriptsize]{$w_p$} ([xshift=6mm]en.north);
-\draw[call, green!50!black] (en.east) -- node[above, font=\scriptsize]{\code{B.T} $\leftarrow T$} (en.east -| acc.south) -- (acc.south);
+\draw[call, green!50!black] (en.east) -- node[above, font=\scriptsize]{\code{B.thermal.T} $\leftarrow T$} (en.east -| acc.south) -- (acc.south);
 % HM
 \draw[flow, orange!80!black] (da) -- (pw); \draw[flow, orange!80!black] (pw) -- (wa);
 \draw[flow, orange!80!black] (pw.north) ++(1.1,0) -- node[pos=0.2, right, font=\scriptsize]{$S_wp_w$} ([xshift=-6mm]mom.south);
 \draw[flow, orange!80!black] (tr.south) -- node[pos=0.9, left, font=\scriptsize]{$p^*$, $J$} (tr.south |- wa.east) -- (wa.east);
-\draw[call, orange!80!black] ([yshift=-3mm]wa.south east) -- ++(0,-0.5) -| node[pos=0.25, below, font=\scriptsize]{\code{B.pw} $\leftarrow p_w$; water gained (unsaturated)} ([xshift=4mm]acc.south);
+\draw[call, orange!80!black] ([yshift=-3mm]wa.south east) -- ++(0,-0.5) -| node[pos=0.25, below, font=\scriptsize]{\code{B.hydraulic.pw} $\leftarrow p_w$; water gained (unsaturated)} ([xshift=4mm]acc.south);
 \end{tikzpicture}}
 \caption{What a step reads and writes. Black: every step (M); green: added with the temperature (T); orange: added
 with the pore pressure (H). Dashed: data read; solid: written on acceptance. The residuals are evaluated together at
@@ -1222,10 +1228,11 @@ each DR iteration (Fig.~\ref{fig:dyrel}); the momentum first, since the others r
 \end{figure}
 
 \paragraph{Through a remesh.} The particles carry their vertex fields ($\vec u$, $p_w$, $T$, groups, spacing; an added
-particle takes the mean of its edge's ends), the quadrature-point state ($\vec\varepsilon^e$, $\vec\tau$,
-$\bar\epsilon^p$, $J$, $\rho_0$, model) is mapped from the old element containing each new point
-(Section~\ref{sec:pfem}), and the velocity is interpolated at every new node. The physics of $T$ and $p_w$ (porosity and
-properties at the points) is rebuilt from the body at the next step.
+particle takes the mean of its edge's ends, and the groups both are in), the quadrature-point state ($\vec\varepsilon^e$,
+$\vec\tau$, $\bar\epsilon^p$, $J$, $\rho_0$, zone) is mapped from the old element containing each new point
+(Section~\ref{sec:pfem}), and the displacement and velocity of the new edge and bubble nodes are interpolated. The
+material and the conditions need no transfer: the next step reads them again from the physics in force (the model at a
+point from its zone, the held components from the groups and sides, the porosity and properties at the points).
 
 %======================================================================================================================
 \section{The particle finite element method}\label{sec:pfem}
@@ -2026,11 +2033,24 @@ drawn or written to a solved body. It follows one chain,
 \;\xrightarrow{\ +\ \text{Solvers}\ }\; \text{Problem} \;\xrightarrow{\ \code{solve!}\ }\; \text{the solved body},
 \]
 and one rule: each object knows only those to its left. The continuum, what is modelled, knows no mesh, no time step
-and no solver; the discretisation knows no solver; the solver's options know no physics. Section~\ref{sec:arch} places
-the code in its packages and layers, Section~\ref{sec:data} describes the four objects of the chain,
-Section~\ref{sec:pipeline} how a problem is solved, Section~\ref{sec:caseimpl} how a case file becomes these objects,
-Section~\ref{sec:draw} the drawing window, and the last section the tests. The diagrams share one notation
-(Fig.~\ref{fig:legend}); the names in \code{typewriter} are the code's.
+and no solver; the discretisation knows no solver; the solver's options know no physics. Across the chain, every
+variable belongs to one of four concepts, each given or stored in one place only:
+\begin{description}
+\item[Material] what the body is made of: the \code{Skeleton} (the solid matrix with its pore space, by zone), the
+  \code{Water} and the \code{Ice} (the same everywhere). Given in the physics, fixed for a run.
+\item[Conditions] what holds and loads it: the gravity, the conditions on the groups and on the sides. Given in the
+  physics; a period may change them.
+\item[Unknowns] the fields solved: the displacement and velocity, the temperature, the pore pressure. Carried by the
+  body, one type per field.
+\item[State] the material's history at the quadrature points: strain, stress, plastic strain, $J$, density, zone.
+  Carried by the body.
+\end{description}
+Everything else is derived when a step needs it (the model at a point from its zone, the held components of a node
+from the conditions in force, the porosity from $J$) and never stored a second time. Section~\ref{sec:arch} places the
+code in its packages and layers, Section~\ref{sec:data} describes the objects of the chain, Section~\ref{sec:pipeline}
+how a problem is solved, Section~\ref{sec:caseimpl} how a case file becomes these objects, Section~\ref{sec:draw} the
+drawing window, and the last section the tests. The diagrams share one notation (Fig.~\ref{fig:legend}); the names in
+\code{typewriter} are the code's.
 
 \begin{figure}[!htbp]\centering
 \begin{tikzpicture}[node distance=4mm]
@@ -2055,8 +2075,9 @@ the values their meaning and solves. Its source is in layers, each using only th
 \begin{description}
 \item[\code{src/constitutive/}] stresses, strains, the elastic laws and the return maps (von Mises, Drucker--Prager,
   capped Drucker--Prager), copied from SPHlasm.jl, itself from ElastoPlasm.jl;
-\item[\code{src/continuum/}] what is modelled, as plain data: the \code{Space}, the \code{Physics}, the \code{Time},
-  together a \code{Continuum}; the materials' laws (freezing, retention); the table of the fields that can evolve;
+\item[\code{src/continuum/}] what is modelled, as plain data: the \code{Space}, the \code{Time}, the \code{Physics}
+  (material, conditions, fields), together a \code{Continuum}; the typed conditions; the materials' laws (freezing,
+  retention); the table of the fields;
 \item[\code{src/fem/}] reference elements, shape functions and quadrature (copied from FEMTools.jl), the triangle mesh
   (\code{TriMesh}) and its elements' quadrature data (\code{FiniteElements}), and the \code{Discretization} of a
   continuum, in space and in time;
@@ -2104,7 +2125,8 @@ continuum and calls the constitutive laws directly); PFEMDraw knows nothing of P
 
 Fig.~\ref{fig:data} shows the types of the chain with their fields. Three of them are descriptions, plain data made once
 and checked when made (\code{Continuum}, \code{Discretization}, \code{Solver}); two evolve (\code{Body}, which holds the
-state, and the history it has gone through, and \code{Problem}, which records where it starts).
+unknowns, the state and how far it has gone, and \code{Problem}, which records where it starts). The body refers to its
+physics and its discretisation and copies nothing of them.
 
 \begin{landscape}
 \begin{figure}[p]\centering
@@ -2112,31 +2134,32 @@ state, and the history it has gone through, and \code{Problem}, which records wh
   T/.style={dat, align=left, anchor=north west, text width=#1},
   lab/.style={font=\scriptsize, text=black!70, fill=white, inner sep=1pt}]
 % the continuum
-\node[T=64mm] (space) at (0,0) {\textbf{\code{Space}}\\[1pt] \code{L}: the domain $[0,L_1]\times[0,L_2]$\\ \code{zones}: named shapes (PFEMDraw)\\ \code{groups}: named \code{Group}s (a shape,\\ \quad boundary or not)\\ \code{tol}: of the sides and groups};
-\node[T=64mm] (phys) at (0,-3.0) {\textbf{\code{Physics}}\\[1pt] \code{G}: the gravity\\ \code{mechanics}: model, $\rho$, sides, groups\\ \code{thermal}, \code{hydraulic}: values by zone, conditions\\ \quad by group or side\\ \code{thermomechanics}, \code{thermohydraulic}\\ (each part \code{nothing} when absent)};
-\node[T=64mm] (time) at (0,-7.0) {\textbf{\code{Time}}\\[1pt] \code{initial}: \code{Initial} ($T$, $p_w$ by zone,\\ \quad or a function of the point)\\ \code{periods}: \code{Vector{Period}}};
-\node[T=64mm] (period) at (0,-9.4) {\textbf{\code{Period}}\\[1pt] \code{duration}: seconds, or \code{nothing}: an equilibrium\\ \code{inertia}, \code{plastic}: \code{Bool}\\ \code{ramp}: seconds (the first period only)\\ \code{load}: a \code{LoadHistory}, or \code{nothing}\\ \code{physics}: in force from then on, or \code{nothing}\\ \code{unknowns}: \code{Unknowns}, or \code{nothing}: derived};
-\node[T=50mm] (cont) at (8.3,-4.2) {\textbf{\code{Continuum}}\\[1pt] \code{space}, \code{time}, \code{physics}\\ (the physics at the start)};
+\node[T=60mm] (space) at (0,0) {\textbf{\code{Space}}\\[1pt] \code{L}: the domain $[0,L_1]\times[0,L_2]$\\ \code{zones}: named shapes (PFEMDraw)\\ \code{groups}: named \code{Group}s (a shape,\\ \quad boundary or not)\\ \code{tol}: of the sides and groups};
+\node[T=60mm] (phys) at (0,-3.0) {\textbf{\code{Physics}}\\[1pt] \code{skeleton}: \code{Skeleton}, values by zone\\ \code{water}, \code{ice}: \code{Water}, \code{Ice}\\ \code{conditions}: \code{Conditions}\\ \code{unknowns}: the fields, an \code{Unknowns}\\ \quad (\code{:u}, \code{:T}, \code{:pw}), or \code{nothing}};
+\node[T=60mm] (mat) at (0,-6.2) {\textbf{\code{Skeleton}} $\rho_s$, $n$, \code{model}, \code{law}, $c_s$, $\kappa_s$, $\beta$,\\ \quad $k$, \code{retention}, \code{freezing}, cementation, \ldots\\ \textbf{\code{Water}} $\rho_w$, $K_w$, $c_w$, $\kappa_w$, $T_m$\quad \textbf{\code{Ice}} $\rho_c$, $c_c$, $\kappa_c$, $L_f$\\[2pt] \textbf{\code{Conditions}} \code{G}; \code{groups}: \code{GroupCondition}s\\ \quad (a group's name, a typed condition); \code{sides}};
+\node[T=60mm] (time) at (0,-9.4) {\textbf{\code{Time}}\\[1pt] \code{initial}: \code{Initial} ($T$, $p_w$ by zone, or a function)\\ \code{periods}: \code{Period}s: \code{duration} (or \code{nothing}:\\ \quad an equilibrium), \code{inertia}, \code{plastic}, \code{ramp},\\ \quad \code{load}, \code{physics} (in force from then on), \code{unknowns}};
+\node[T=50mm] (cont) at (7.8,-4.2) {\textbf{\code{Continuum}}\\[1pt] \code{space}, \code{time}, \code{physics}\\ (the physics at the start)};
 % the discretization
-\node[T=55mm] (disc) at (8.3,-7.4) {\textbf{\code{Discretization{S}}}\\[1pt] \code{continuum}\\ \code{meshing ::S}: a \code{Meshing} (element,\\ \quad elements per zone, \code{min_angle}) or\\ \quad a \code{GivenMesh} (mesh, spacing)\\ \code{mixed}: the mechanics' periods' pair\\ \code{steps}: one per period, \code{TimeSteps}\\ \quad ($\Delta t$, bounds, $\theta$) or \code{LoadSteps} ($n$)};
+\node[T=55mm] (disc) at (7.8,-7.4) {\textbf{\code{Discretization{S}}}\\[1pt] \code{continuum}\\ \code{meshing ::S}: a \code{Meshing} (element,\\ \quad elements per zone, \code{min_angle}) or\\ \quad a \code{GivenMesh} (mesh, spacing)\\ \code{mixed}: the mechanics' periods' pair\\ \code{steps}: one per period, \code{TimeSteps}\\ \quad ($\Delta t$, bounds, $\theta$) or \code{LoadSteps} ($n$)};
 % the body and the problem
-\node[T=62mm] (body) at (15.6,0) {\textbf{\code{Body}} (mutable)\\[1pt] \code{mesh}: the current configuration\\ at the nodes: \code{u}, \code{v}, \code{T}, \code{pw}\\ at the quadrature points: \code{ϵ}, \code{τ}, \code{ϵp}, \code{J}, \code{ρ₀}, \code{cmp}\\ the conditions: \code{fixed}, \code{fixity} (sides),\\ \quad \code{member}, \code{held}, \code{shift}, \code{force}, \code{traction}\\ \code{spacing}: what the remesh keeps\\ \code{physics}: the physics in force\\ \code{discretization}: what it was built from\\ \code{solved}, \code{t}: the periods gone through, the time\\ \code{gravity}, \code{factor}: the load reached};
-\node[T=62mm] (prob) at (15.6,-6.2) {\textbf{\code{Problem}}\\[1pt] \code{body}\\ \code{start}: \code{body.solved} when made\\ \code{solvers}: one \code{Solver} per period left\\ \code{after}: called after each step, or \code{nothing}};
-\node[T=62mm] (solver) at (15.6,-9.2) {\textbf{\code{Solver}}\\[1pt] the iterations (\code{tol}, \code{itmax}, \ldots), the mixed\\ penalty, the step control (\code{adaptive}, \code{β}, \ldots),\\ the load-step splitting, the remeshing;\\ \code{nothing}: the kind of step's default};
-\node[T=48mm] (run) at (8.3,-11.8) {\textbf{\code{PeriodRun}} (made by \code{solve!})\\[1pt] \code{unknowns}, \code{solver}, \code{period},\\ \code{steps}, \code{mixed}};
+\node[T=66mm] (body) at (15.0,0) {\textbf{\code{Body}} (mutable)\\[1pt] \code{mesh}: the current configuration\\ \code{state}: \code{State} ($\epsilon$, $\tau$, $\epsilon_p$, $J$, $\rho_0$, \code{zone}), q.p.\\ \code{mechanical}: \code{MechanicalUnknowns} ($u$, $v$), nodes\\ \code{thermal}: \code{ThermalUnknowns} ($T$), vertices\\ \code{hydraulic}: \code{HydraulicUnknowns} ($p_w$), vertices\\ \quad (each \code{nothing} for a field the problem has not)\\ \code{particles}: \code{Particles} (\code{spacing}, \code{member})\\ \code{physics}: the physics in force (a reference)\\ \code{discretization}: what it was built from\\ \code{progress}: \code{Progress} (\code{solved}, \code{t}, \code{gravity},\\ \quad \code{factor}, \code{interrupted})};
+\node[T=62mm] (prob) at (15.0,-6.4) {\textbf{\code{Problem}}\\[1pt] \code{body}\\ \code{start}: \code{progress.solved} when made\\ \code{solvers}: one \code{Solver} per period left\\ \code{after}: called after each step, or \code{nothing}};
+\node[T=62mm] (solver) at (15.0,-9.4) {\textbf{\code{Solver}}\\[1pt] the iterations (\code{tol}, \code{itmax}, \ldots), the mixed\\ penalty, the step control (\code{adaptive}, \code{β}, \ldots),\\ the load-step splitting, the remeshing;\\ \code{nothing}: the kind of step's default};
+\node[T=48mm] (run) at (7.8,-11.6) {\textbf{\code{PeriodRun}} (made by \code{solve!})\\[1pt] \code{unknowns}, \code{solver}, \code{period},\\ \code{steps}, \code{mixed}};
 \draw[flow] (space.east) -- ++(0.5,0) |- (cont.west);
 \draw[flow] (phys.east) -- (cont.west |- phys.east);
+\draw[flow] (mat.north) -- (phys.south);
 \draw[flow] (time.east) -- ++(0.5,0) |- ([yshift=-3mm]cont.west);
-\draw[flow] (period.north) -- (time.south);
 \draw[flow] (cont.south) -- (disc.north);
 \draw[flow] (disc.east) -- ++(0.6,0) |- node[lab, pos=0.25, left]{\code{Body(D)}} (body.west);
 \draw[flow] ([yshift=-3mm]body.south) -- node[lab, right]{\code{Problem(B, solvers)}} (prob.north);
 \draw[flow] (solver.north) -- (prob.south);
 \draw[flow] (prob.west) -- ++(-0.9,0) |- node[lab, pos=0.75, below]{\code{solve!}, per period} (run.east);
 \end{tikzpicture}
-\caption{The data model. Left, the continuum (what is modelled); middle, its discretisation in space and in time; right,
-the body, the problem and the solver's options. A period's \code{physics} replaces the physics in force from that
-period on; the body holds the one in force (\code{B.physics}), its discretisation the whole history.}\label{fig:data}
+\caption{The data model. Left, the continuum (what is modelled: the material and the conditions in the physics);
+middle, its discretisation in space and in time; right, the body (the unknowns and the state), the problem and the
+solver's options. A period's \code{physics} replaces the physics in force from that period on; the body refers to the
+one in force (\code{B.physics}), its discretisation holds the whole history.}\label{fig:data}
 \end{figure}
 \end{landscape}
 
@@ -2146,38 +2169,53 @@ period on; the body holds the one in force (\code{B.physics}), its discretisatio
 \begin{itemize}
 \item The \code{Space} is the geometry in the reference configuration: the domain $[0,L_1]\times[0,L_2]$ (an infinite
   size has no side there), its named zones (a point belongs to the last zone containing it) and its named groups, the
-  material targets of conditions (a group's shape picks particles, which it then follows). The domain's sides
-  (\code{left}, \code{right}, \code{bottom}, \code{top}) are the spatial targets.
-\item The \code{Physics} is one part per field that can evolve and the couplings between them, each part's values by
-  zone (a number, a \code{Dict} by zone name, or a vector in the zones' order) and its conditions by group or side name;
-  a part absent is \code{nothing}. What two parts share is a part of its own, given once: the \code{Pores} (the
-  porosity by zone, whether it follows the volume change, the water's density and bulk modulus), read by the thermal
-  and hydraulic parts (none: a dry body); the ice's density and latent heat are the thermal part's, which builds its
-  freezing curve with them. A condition is a type of its own, under its physics' abstract type
-  (\code{MechanicalCondition}: \code{Free}, \code{Roller}, \code{Fixed}, \code{Displacement}, \code{Force},
-  \code{Traction}; \code{ThermalCondition}: \code{HeldTemperature}, \code{Convection}; \code{HydraulicCondition}:
-  \code{Drained}, \code{HeldPressure}, \code{HydrostaticPressure}, \code{Seepage}), checking its values when made; a
-  \code{GroupCondition} puts one on a group, each part takes those of its type, and the evaluation on a mesh dispatches
-  on them. The case layer's kind names (\code{free}, \code{hydrostatic}, \ldots) map to the types through one table
-  (\code{get_condition_kinds()}). One table relates a field to its part (\code{get_unknown_fields()},
-  Table~\ref{tab:fields}); every check, every derived set of unknowns and every name reads it.
+  material targets of conditions (a group's shape picks particles once, which it then follows). The domain's sides
+  (\code{left}, \code{right}, \code{bottom}, \code{top}) are the spatial targets: walls where they stand, which hold a
+  node while it is on them.
+\item The \code{Physics} holds the material, the conditions and the problem's fields, each value once.
+  \begin{itemize}\sloppy
+  \item The \emph{material}: the \code{Skeleton}, by zone (a number, a \code{Dict} by zone name, or a vector in the
+    zones' order): the grains' density $\rho_s$, the porosity $n$ (following the volume change when \code{deforming}),
+    the constitutive model and the elastic law, the grains' heat capacity and conductivity, the thermal expansivity,
+    the hydraulic conductivity and the retention curve, the freezing curve, the ice's cementation and impedance, the
+    Taylor--Quinney fraction; the \code{Water} and the \code{Ice}, their intrinsic constants, the same everywhere (the
+    freezing curve is bound to them when the physics is made, \code{with_ice}). A material describes itself: a value
+    nothing reads is allowed, a value a field present reads is required (\code{get_skeleton_needs}: the mechanics
+    \code{model} and $\rho_s$, the temperature $\rho_s$, $c_s$, $\kappa_s$, the pore pressure $k$). The body's
+    density is derived, $(1-n_0)\rho_s + n_0\rho_w$, never given.
+  \item The \emph{conditions}: \code{Conditions(; G, groups, sides)}, the gravity, the conditions on groups and those
+    on the sides. A condition is a type of its own, under its field's abstract type (\code{MechanicalCondition}:
+    \code{Free}, \code{Roller}, \code{Fixed}, \code{Displacement}, \code{Force}, \code{Traction};
+    \code{ThermalCondition}: \code{HeldTemperature}, \code{Convection}; \code{HydraulicCondition}: \code{Drained},
+    \code{HeldPressure}, \code{HydrostaticPressure}, \code{Seepage}), checking its values when made. A
+    \code{GroupCondition} puts one on a group; a side takes a \code{SideCondition} once, or \code{Drained}. Each field
+    reads the conditions of its type (\code{mechanical_groups}, \code{thermal_groups}, \code{hydraulic_groups},
+    \code{mechanical_sides}, \code{drained_sides}), and the evaluation on a mesh dispatches on them. The case layer's
+    kind names (\code{free}, \code{hydrostatic}, \ldots) map to the types through one table
+    (\code{get_condition_kinds()}).
+  \item The \emph{fields}: \code{unknowns}, the problem's fields as an \code{Unknowns} (\code{(:u, :T)} is converted),
+    \code{nothing} for none. One table relates a field to its condition type, letter and word
+    (\code{get_unknown_fields()}, Table~\ref{tab:fields}); every check, every derived set of unknowns and every name
+    reads it.
+  \end{itemize}
 \item The \code{Time} is the initial state (\code{Initial}: the temperature and the pore pressure by zone, or as a
   function of the point; the initial stress is not given, an equilibrium finds it) and the \code{Period}s the
   continuum goes through, in order, each from the state the previous one left.
 \end{itemize}
 
 \begin{table}[!htbp]\centering\small
-\begin{tabular}{llll}
+\begin{tabular}{lllll}
 \toprule
-field & stored on the body & part of the physics & name of a problem of it\\
+field & its unknowns on the body & located at & its conditions & a problem of it\\
 \midrule
-\code{:u} & \code{B.u} (the mesh moves with it) & \code{Mechanics} & M (mechanical)\\
-\code{:T} & \code{B.T} & \code{Thermal} & T (thermal)\\
-\code{:pw} & \code{B.pw} & \code{Hydraulic} & H (hydraulic)\\
+\code{:u} & \code{B.mechanical} (\code{u}, \code{v}) & nodes & \code{MechanicalCondition} & M (mechanical)\\
+\code{:T} & \code{B.thermal} (\code{T}) & vertices & \code{ThermalCondition} & T (thermal)\\
+\code{:pw} & \code{B.hydraulic} (\code{pw}) & vertices & \code{HydraulicCondition} & H (hydraulic)\\
 \bottomrule
 \end{tabular}
-\caption{The fields that can evolve (\code{get_unknown_fields()}), in the order they are solved. A set of them is an
-\code{Unknowns}, kept in this order.}\label{tab:fields}
+\caption{The fields (\code{get_unknown_fields()}), in the order they are solved. A set of them is an \code{Unknowns},
+kept in this order; on the body each is an \code{AbstractUnknowns} subtype, \code{nothing} for a field the problem has
+not. The mesh moves with \code{u}.}\label{tab:fields}
 \end{table}
 
 A \code{Period} without a \code{duration} is an \emph{equilibrium}: no time passes and the body is brought to
@@ -2186,21 +2224,24 @@ without (quasi-static); \code{period_analysis} names the three \code{"static"}, 
 \code{"dynamic"}. A period also says whether the material yields (\code{plastic}), how the load rises (\code{ramp}, the
 first period only: once a period has been gone through the load is in full), the groups' load factor over its time
 (\code{load}, a \code{LoadHistory}: factors at times, linear between), and the physics in force from it on
-(\code{physics}: a drained boundary opened, a temperature changed). Its mechanics must hold the same values as before,
-since the body's model, density, sides and groups are built from it once.
+(\code{physics}). A period's physics may change the conditions (a drained boundary opened, a support removed, a load
+doubled) but not the material, which is fixed for a run: a soil that wets or thaws changes through its state and its
+laws, not by being replaced.
 
 \paragraph{What evolves.} The fields that evolve over a period are the period's \code{unknowns} if given, else derived
 from the physics in force (\code{period_unknowns}, by one rule, \code{derived_unknowns}, which the case layer follows
-too): in time, every field the physics has a part for; in an equilibrium, the displacement alone, the temperature held
-(no time passes, so nothing diffuses), unless the body holds pore water, whose equilibrium is not separated from its
-flow. Giving \code{unknowns} is a modelling assumption, e.g.\ the skeleton held still while heat diffuses,
+too): in time, every field of the physics; in an equilibrium, the displacement alone, the temperature held (no time
+passes, so nothing diffuses), unless the body holds pore water, whose equilibrium is not separated from its flow.
+Giving \code{unknowns} is a modelling assumption, e.g.\ the skeleton held still while heat diffuses,
 \code{unknowns = (:T,)}.
 
 \paragraph{Checked when made.} \code{Continuum} refuses: a value by zone naming no zone, or not one per zone; a
-condition on a group the space does not have, or on a side the domain does not have; an initial temperature or pore
-pressure without its part; a ramp after the first period; a period's physics with other mechanics; a period evolving a
-field its physics has no part for. The physics in force over each period is \code{physics_in_force(periods, P)}: a
-period's own, else the one before. The continuum's checks, the problem and its run all read it from there.
+condition on a group the space does not have, on a side the domain does not have, or for a field the problem does not
+have; a field present without the material values it reads; an initial temperature or pore pressure without its field;
+a ramp after the first period; a period's physics with another material, or adding or removing the displacement (the
+body is built with or without it); a period evolving a field its physics does not have. The physics in force over each
+period is \code{physics_in_force(periods, P)}: a period's own, else the one before. The continuum's checks, the problem
+and its run all read it from there.
 
 \subsection{The discretisation}
 
@@ -2227,33 +2268,137 @@ discretisation's.
 
 \subsection{The body}
 
-The \code{Body} is the discretised continuum and all that evolves (\code{src/solver/body.jl}). Its mesh is the current
-configuration, updated Lagrangian; the nodes carry the displacement from the initial configuration, the velocity, the
-temperature and the pore pressure; the quadrature points the elastic strain, the Kirchhoff stress, the equivalent
-plastic strain, $J$, the initial density and the constitutive model. The conditions are held as data: the sides
-(\code{fixity}, a node's fixed components from its position) and the groups (\code{member}: each particle's groups as
-bits, kept through every remesh; per group the components it holds, the displacement it holds them at, its force, and
-whether that force is a traction). Beside the state, the body records
+The \code{Body} is the discretised solution (\code{src/solver/body.jl}): what evolves, and references to what it is
+a solution of. Its nine fields (Fig.~\ref{fig:body}):
 \begin{itemize}
-\item the physics in force (\code{physics}) and the \code{Discretization} it was built from (\code{discretization}:
-  the continuum with its whole history, and the periods' steps);
-\item the periods it has gone through (\code{solved}) and the time it has reached (\code{t});
-\item the load it stands under: the gravity (\code{gravity}) and the factor of its groups' forces and held displacements
-  (\code{factor}), 0 at first. Every step applies the load from there (\code{step_load}), so that a held displacement
-  is applied once whatever the periods, and a later equilibrium starts from the load in full rather than from zero.
+\item \code{mesh}: the current configuration, updated Lagrangian; its vertices are the particles;
+\item \code{state}: the \code{State}, the material's history at the quadrature points: the elastic strain, the
+  Kirchhoff stress, the equivalent plastic strain, $J$, the initial density, and the \code{zone} the material at the
+  point belongs to;
+\item the unknowns, one \code{AbstractUnknowns} subtype per field: \code{mechanical} (\code{MechanicalUnknowns}: the
+  displacement from the initial configuration and the velocity, at the nodes), \code{thermal}
+  (\code{ThermalUnknowns}: the temperature) and \code{hydraulic} (\code{HydraulicUnknowns}: the pore pressure), at the
+  vertices. A body has those of the fields its continuum's physics or any of its periods' has (\code{body_fields};
+  \code{extend!} adds a field a new period brings); the others are \code{nothing}: a rigid body has no displacement, a
+  dry one no pore pressure;
+\item \code{particles}: what the particles carry of their own, their \code{spacing} (what the remesh keeps) and their
+  \code{member}ship of the space's groups (bits, one per group, picked once at their initial positions);
+\item \code{physics}: the physics in force, a reference (\code{solve!} sets a period's);
+\item \code{discretization}: the \code{Discretization} it was built from (the continuum with its whole history, the
+  periods' steps);
+\item \code{progress}: the \code{Progress}: the periods it has gone through (\code{solved}), the time it has reached
+  (\code{t}), the load it stands under (the \code{gravity} and the \code{factor} of its groups' forces and held
+  displacements, 0 at first; every step applies the load from there, \code{step_load}, so a held displacement is
+  applied once whatever the periods, and a later equilibrium starts from the load in full), and whether a period
+  stopped part way (\code{interrupted}).
 \end{itemize}
 
-\code{Body(D)} meshes $D$ (\code{discretize}) and builds the body through \code{continuum_body}: each quadrature point's
-model and density from its zone, the fixity from the mechanics' sides, the groups' nodes picked at their initial
-positions (\code{body_groups}), and the initial state (\code{initial_state!}): a vertex inside one zone takes that
-zone's initial value; a vertex between zones takes the mean pore pressure, and the temperature of the zones' mean heat
-content \stated. Without mechanics the body is rigid: no model, nothing held; its temperature and pore pressure are
-solved through it.
+\begin{figure}[!htbp]\centering
+\resizebox{\textwidth}{!}{\begin{tikzpicture}[x=1cm, y=1cm,
+  T/.style={dat, align=left, anchor=north west, text width=#1, font=\footnotesize},
+  R/.style={mod, align=left, anchor=north west, text width=#1, font=\footnotesize},
+  rem/.style={font=\scriptsize\itshape, text=black!65},
+  fld/.style={font=\footnotesize\ttfamily, anchor=west},
+  lab/.style={font=\scriptsize, text=black!70, fill=white, inner sep=1pt}]
+% left column: what the body carries, each with its rule through a remesh
+\node[T=62mm] (mesh) at (0,0) {\textbf{\code{TriMesh}}\hfill the current configuration\\
+  \code{x} (nodes, vertices first), \code{e2n}, \code{nv}, \code{element}\\
+  {\color{black!65}\scriptsize\itshape remesh: rebuilt on the particles (alpha shape)}};
+\node[T=62mm] (state) at ($(mesh.south west)+(0,-0.35)$) {\textbf{\code{State}}\hfill quadrature points\\
+  \code{ϵ}, \code{τ}, \code{ϵp}, \code{J}, \code{ρ₀}: the material's history\\
+  \code{zone}: its zone (the model is the zone's)\\
+  {\color{black!65}\scriptsize\itshape remesh: copied where the element is kept, else the old element's fit and zone (UEM)}};
+\node[T=62mm] (unk) at ($(state.south west)+(0,-0.35)$) {\textbf{\code{AbstractUnknowns}}, one per field, or \code{nothing}\\
+  \code{MechanicalUnknowns}: \code{u}, \code{v}\hfill nodes\\
+  \code{ThermalUnknowns}: \code{T}\hfill vertices\\
+  \code{HydraulicUnknowns}: \code{pw}\hfill vertices\\
+  {\color{black!65}\scriptsize\itshape remesh: the particles keep theirs (an added one its edge's mean); new edge and bubble nodes: \code{u}, \code{v} interpolated}};
+\node[T=62mm] (part) at ($(unk.south west)+(0,-0.35)$) {\textbf{\code{Particles}}\hfill vertices\\
+  \code{spacing}: $h$, what the remesh keeps\\
+  \code{member}: the space's groups, bits\\
+  {\color{black!65}\scriptsize\itshape remesh: kept; an added particle takes its edge's mean $h$ and the groups both ends are in}};
+\node[T=62mm] (prog) at ($(part.south west)+(0,-0.35)$) {\textbf{\code{Progress}}\hfill the body's history\\
+  \code{solved}, \code{t}: periods gone through, time reached\\
+  \code{gravity}, \code{factor}: the load reached\\
+  \code{interrupted}: a period stopped part way};
+% the body, spanning the column, its fields level with what they hold
+\coordinate (bt) at ($(mesh.north east)+(1.6,0.7)$);
+\coordinate (bb) at ($(prog.south east)+(1.6,0)$);
+\node[draw, fill=orange!22, inner sep=0pt, fit={(bt) ($(bb)+(5.2,0)$)}] (body) {};
+\node[anchor=north, font=\small] at ($(body.north)+(0,-0.1)$) {\textbf{\code{Body}} (mutable)};
+\foreach \n/\t in {mesh/mesh, state/state, part/particles, prog/progress}
+  {\node[fld] at (body.west |- \n.east) {\,\t}; \draw[call] (body.west |- \n.east) -- (\n.east);}
+\node[fld, align=left] at (body.west |- unk.east) {\,mechanical\\[-1pt] \,thermal\\[-1pt] \,hydraulic};
+\draw[call] (body.west |- unk.east) -- (unk.east);
+% right column: what it refers to, and what a step reads of it
+\node[R=60mm, fill=orange!12, sharp corners] (phys) at ($(bt)+(7.2,0)$) {\textbf{\code{Physics}} in force\hfill a reference\\
+  \code{skeleton}: \code{Skeleton} by zone (\code{model}, \code{law},\\ \quad $\rho_s$, $n$, $k$, \ldots)\\
+  \code{water}, \code{ice}: \code{Water}, \code{Ice}\\
+  \code{conditions}: \code{G}, \code{groups}, \code{sides}\\
+  \code{unknowns}: the fields\\
+  {\color{black!65}\scriptsize\itshape a period's \code{physics} replaces it (\code{solve!}): the conditions may change, the material not}};
+\node[R=60mm, fill=orange!12, sharp corners] (disc) at ($(phys.south west)+(0,-0.35)$) {\textbf{\code{Discretization}}\hfill a reference\\
+  \code{continuum}: \code{Space} (zones, groups), \code{Time}\\ \quad (initial state, the whole history), \code{Physics}\\
+  \code{meshing}, \code{mixed}, \code{steps}\\
+  {\color{black!65}\scriptsize\itshape \code{extend!} appends periods, and the unknowns of a field they bring}};
+\node[R=60mm] (read) at ($(disc.south west)+(0,-0.35)$) {\textbf{read when a step needs it}\\
+  \code{point_models(B)}: \code{skeleton.model[state.zone]}\\
+  \code{body_law(B)}: \code{skeleton.law}\\
+  \code{mechanical_table(B)}: the groups' conditions\\ \quad on \code{particles.member}\\
+  \code{body_sides(B)}: the sides, at the current $\vec x$\\
+  \code{node_fixed}, \code{node_shift}, \code{node_force}\\
+  \code{thermal_points}, \code{hydraulic_points}\\
+  \code{initial_positions(B)}: $\vec x - \vec u$};
+\node[fld, anchor=east] at (body.east |- phys.west) {physics\,};
+\node[fld, anchor=east] at (body.east |- disc.west) {discretization\,};
+\draw[flow] (body.east |- phys.west) -- node[lab, above]{in force} (phys.west);
+\draw[flow] (body.east |- disc.west) -- node[lab, above]{built from} (disc.west);
+\draw[flow] (disc.south -| read.north) -- (read.north);
+% the step
+\node[T=50mm, fill=blue!12, anchor=north] (step) at ($(body.south)+(0,-0.9)$) {\textbf{\code{Step}} (one step)\\
+  \code{law}, \code{models}, \code{fixed}: read once\\
+  \code{g}, \code{force}, \code{geo}, \code{mixed}, \ldots\\
+  trial \code{ϵ}, \code{τ}, \code{ϵp}, \code{J}};
+\draw[flow] (read.south) |- node[lab, pos=0.75, above]{once per step} (step.east);
+\draw[call] (step.north) -- node[lab, right, align=left]{accepted: trial state $\to$ \code{state},\\ $\Delta\vec u$ $\to$ \code{u}, \code{x}} (body.south);
+\end{tikzpicture}}
+\caption{The body in detail. Left, what it carries: the mesh, the state at the quadrature points, the unknowns of its
+fields (\code{nothing} for a field its problem has not), what the particles carry of their own, and how far it has gone,
+each with its rule through a remesh (italics). Right, what it refers to and copies nothing of: the physics in force (the
+material and the conditions) and the discretisation (the history); below them, what a step reads of them, once: the
+law, the model at each point, the held components of each node.}\label{fig:body}
+\end{figure}
 
-The physics that is not the mechanics is evaluated on the mesh when a step needs it: \code{thermal_points(B)} and
-\code{hydraulic_points(B; f)} return each quadrature point's values from its zone at its initial position, the
-porosity from $J$ when it deforms, the held vertices and the convective edges. The hydraulic held values are scaled by
-the period's load factor $f$, and evaluated again at every step when they change in time.
+\paragraph{Read, not copied.} What the body needs of the material and the conditions it reads from the physics in force
+when a step needs it. The model at a quadrature point is its zone's (\code{point_models(B)}, an \code{AbstractMatrix}
+over the skeleton's models indexed by \code{state.zone}); the elastic law is the skeleton's (\code{body_law(B)}). The
+mechanical group conditions in force are laid on the particles' membership (\code{mechanical_table(B)}: for each
+condition its particles, the components it holds, the displacement it holds them at, its force and whether it is a
+traction; a roller's direction from its particles' initial positions); the sides are \code{body_sides(B)}, tested at the
+nodes' current positions. From these, \code{node_fixed(B)} gives each node's held components (a node in a group takes
+its groups', otherwise its sides'), \code{node_shift(B)} the held displacements, \code{node_force(B)} the forces. A
+\code{Step} reads the law, the models and the held components once (\code{S.law}, \code{S.models}, \code{S.fixed}), so
+the element loops see concrete types. So a period may change the conditions, and the next step follows. (Until
+2026-11-17 the body kept its own copies of the model, the law and the conditions, built once.)
+
+\code{Body(D)} meshes $D$ (\code{discretize}) and builds the body through \code{continuum_body}, the only way to make
+one: each quadrature point's zone and density, the particles' membership of the groups (\code{space_membership}), the
+unknowns at zero, then the initial state (\code{initial_state!}): a vertex inside one zone takes that zone's initial
+value; a vertex between zones takes the mean pore pressure, and the temperature of the zones' mean heat content
+\stated. With an unsaturated retention the density starts with the water actually in the pores,
+$(1-n_0)\rho_s + n_0S_w(p_{w0})\rho_w$ (\code{wet_density!}).
+
+The temperature's and the pore pressure's material and conditions are evaluated on the mesh when a step needs them:
+\code{thermal_points(B)} and \code{hydraulic_points(B; f)} return each quadrature point's values from its zone at its
+initial position (\code{initial_positions(B)}, $\vec x - \vec u$), the porosity from $J$ when it deforms, the held
+vertices and the convective edges. The hydraulic held values are scaled by the period's load factor $f$, and evaluated
+again at every step when they change in time.
+
+\paragraph{Through a remesh.} Each concept has its own rule (Section~\ref{sec:pfem}): the particles keep their
+displacement, temperature, pore pressure, spacing and membership (an added particle takes its edge's ends' mean, and
+the groups both are in); the new edge and bubble nodes take the old displacement and velocity interpolated; the state
+is mapped point by point (the unique element method, an element unchanged keeping its points' values, a new point
+taking its old element's fit and zone); the conditions need no transfer, being read again.
 
 %----------------------------------------------------------------------------------------------------------------------
 \section{Solving a problem}\label{sec:pipeline}
@@ -2288,11 +2433,11 @@ the period's load factor $f$, and evaluated again at every step when they change
 \code{run!} by whether it has a duration, and each step ends in a dynamic relaxation of the fields it solves.}\label{fig:solve}
 \end{figure}
 
-\paragraph{The plan and its checks.} \code{period_plan(B)} lists the periods left (from \code{B.solved + 1}), each with
+\paragraph{The plan and its checks.} \code{period_plan(B)} lists the periods left (from \code{progress.solved + 1}), each with
 its index, the physics in force over it (from the body's, \code{physics_in_force}) and its unknowns
-(\code{period_unknowns}). \code{Problem} refuses a body not built from a discretisation, a number of solvers other than
-the number of periods left, and a period whose unknowns and analysis cannot be solved yet (Table~\ref{tab:unknowns}).
-It records \code{start = B.solved}; \code{solve!} refuses to run once the body has gone through other periods since,
+(\code{period_unknowns}). \code{Problem} refuses a body stopped part way (\code{progress.interrupted}), a number of
+solvers other than the number of periods left, and a period whose unknowns and analysis cannot be solved yet (Table~\ref{tab:unknowns}).
+It records \code{start = B.progress.solved}; \code{solve!} refuses to run once the body has gone through other periods since,
 so that a problem never solves periods it was not made for.
 
 \begin{table}[!htbp]\centering\small
@@ -2315,11 +2460,12 @@ water.}\label{tab:unknowns}
 
 \paragraph{\code{solve!}.} For each period of the plan: the physics in force is set on the body (\code{B.physics}), a
 \code{PeriodRun} gathers the unknowns, the solver, the period, its steps and the mixed flag, and the period goes to
-\code{load!} (no duration) or \code{run!} (a duration, from the time the body has reached, \code{t0 = B.t}). Each period
-solved is counted (\code{B.solved}, and \code{B.t} by its duration). The result is each period's: \code{load!}'s DR
+\code{load!} (no duration) or \code{run!} (a duration, from the time the body has reached, \code{t0 = B.progress.t}). Each period
+solved is counted (\code{progress.solved}, and \code{progress.t} by its duration). The result is each period's: \code{load!}'s DR
 iterations per load step, \code{run!}'s time series (time, step, iterations, kinetic energy, largest speed, monitored
 displacements). \code{extend!(B, periods; steps)} appends periods to the body's history (the continuum and the
-discretisation are made again, so checked again); the next \code{Problem} solves them from the state the body stands in.
+discretisation are made again, so checked again; the body gains the unknowns of a field a new period brings); the next
+\code{Problem} solves them from the state the body stands in.
 
 \paragraph{The options.} A \code{Solver} holds plain values, \code{nothing} for those not given; each kind of step
 reads its own defaults (\code{get_solver_defaults()}, Table~\ref{tab:unknownmethods}) through \code{solver_options},
@@ -2347,9 +2493,11 @@ the rigid-body kinds take fixed steps whatever the option.}\label{tab:unknownmet
 \end{table}
 
 \paragraph{An equilibrium: \code{load!}.} The load goes in $n$ uniform steps from the load the body has reached
-(\code{B.gravity}, \code{B.factor}) to the full load: the first equilibrium applies the self-weight from zero, as
+(\code{progress.gravity}, \code{progress.factor}) to the full load: the first equilibrium applies the self-weight from zero, as
 ElastoPlasm's quasi-static solver; a later one, at full load already, only brings the body to equilibrium under what a
-period's physics changed. At each step \code{step_load} gives the body force, the groups' forces at the step's factor,
+period's physics changed: a force changed by the period's conditions is then applied in full in its first load step. (A
+held displacement changed by a later period is not applied yet: its increment is measured by the factor, already 1.)
+At each step \code{step_load} gives the body force, the groups' forces at the step's factor,
 and the held displacements' increment from the body's factor (\code{held_increment}), which \code{relax!} takes as its
 start and which DR keeps on the held components; once accepted, the load reached is recorded (\code{reached!}). A
 refused step (an inverted element, no convergence within its cap, a residual grown \code{diverge} times) is discarded
@@ -2369,9 +2517,11 @@ dynamic period is refused (it is applied in an equilibrium or a quasi-static per
 \subsection{Inside a step}
 
 A mechanical step is one call of \code{relax!} or \code{step!} on the body, with the period's options resolved once by
-the driver (\code{run_options}), which build a \code{Step} (the gravity, the
-groups' forces, the inertia's terms when dynamic, the mixed formulation's pressure when mixed, the plasticity) and
-relax the displacement increment. The temperature and the pore pressure are relaxed with it when they evolve
+the driver (\code{run_options}), which build a \code{Step} and relax the displacement increment. The \code{Step} holds
+what the step reads of the physics in force, once: the gravity and the groups' forces, the elastic law and the model at
+each point (\code{law}, \code{models}), each node's held components (\code{fixed}); and the inertia's terms when
+dynamic, the mixed formulation's pressure when mixed, the plasticity, and the trial state it writes, copied into the
+body's \code{State} when the step is accepted. The temperature and the pore pressure are relaxed with it when they evolve
 (\code{Temperature}, \code{PorePressure}: \code{thermal}, \code{fluid}); the converged increment can still be refused by
 the step-size test (\code{admissible}), the body then unchanged. The mixed formulation adds the Powell--Hestenes outer
 iterations around the relaxation (penalty \code{γ}, continuity tolerance \code{tol_c}). The rigid-body kinds advance
@@ -2478,15 +2628,17 @@ steps, is \code{block_case()}. Written in code, it is the chain of this part, on
 {\small
 \begin{verbatim}
 using PFEMlasm
-space = Space(; L=[20.0, 10.0], zones=[Zone("block", Block([0.0, 0.0], [8.0, 8.0]))])   # where
+space = Space(; L=[20.0, 10.0], zones=[Zone("block", Block([0.0, 0.0], [8.0, 8.0]))], tol=2.0e-8)   # where
 K, G  = get_elastic_moduli(1.0e6, 0.3)
 vm    = VonMises{Float64,2}(G, K, 0.0, 2.0e4, 2.0e4)                 # c0 = cr = 20 kPa
-sides = Dict("left" => "roller", "bottom" => "roller")
-P     = Physics(; G=10.0, mechanics=Mechanics(; model=[vm], ρ=[1000.0], sides))   # what laws
+P     = Physics(; skeleton=Skeleton(; model=vm, ρs=1000.0),          # what it is made of,
+                unknowns=(:u,),                                      # its fields,
+                conditions=Conditions(; G=10.0,                      # what holds and loads it
+                                      sides=["left" => Roller(), "bottom" => Roller()]))
 T     = Time(; periods=[Period(; plastic=true)])                     # when: one equilibrium
 C     = Continuum(space, T, P)                                       # what is modelled
 D     = Discretization(C; element=T7Element(), h=0.5, steps=[LoadSteps(10)])
-B     = Body(D)                                                      # the mesh, its state
+B     = Body(D)                                                      # the mesh, its unknowns, its state
 its   = only(solve!(Problem(B)))                                     # DR iterations per load step
 \end{verbatim}}
 \noindent Its one period is an equilibrium, so the displacement alone evolves; \code{Problem(B)} gives it the default
@@ -2573,8 +2725,9 @@ fields.}\label{fig:pages}
 
 \begin{itemize}
 \item \code{test/runtests.jl} runs \code{test/testset/<area>.jl} (mesh, mechanics, dynamics, hydro, thermal, cases;
-  403 checks); every solve goes through \code{solve!(Problem(…))}, on a body of one material whose history is
-  extended one period at a time (\code{test/period.jl}). With \code{PFEMLASM_TEST_FIGURES=1} each testset draws what it
+  463 checks); every solve goes through \code{solve!(Problem(…))}, on a body of one material whose history is
+  extended one period at a time (\code{test/period.jl}'s \code{body}, which builds the continuum: there is no other way
+  to make a body). With \code{PFEMLASM_TEST_FIGURES=1} each testset draws what it
   checks into \code{test/figures/}. PFEMDraw has its own suite (376 checks), which drives the editor as a user would and
   takes screenshots of the window offscreen.
 \item \code{test/case/}: the validation problems as case files, written by their generators (\code{make_cases.jl},

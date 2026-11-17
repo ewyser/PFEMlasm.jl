@@ -29,7 +29,7 @@ end
 
 The space's groups each particle (vertex `xv` of the triangles `tri`, 3 × triangles) belongs to, as bits (the space's
 group `g`: bit `g`): a group's vertices picked among the boundary vertices (`group_vertices`; or every vertex, for a group
-with `boundary = false`). What the body keeps (`B.member`): the particles carry it through every remesh, so a group
+with `boundary = false`). What the body keeps (`B.particles.member`): the particles carry it through every remesh, so a group
 follows the material, whatever condition the physics in force puts on it.
 
 # Throws

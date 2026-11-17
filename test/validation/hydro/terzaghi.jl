@@ -31,9 +31,9 @@ snaps = Dict{Float64,Tuple{Float64,Vector{Float64}}}()
 Tser, sser, its_all = Float64[], Float64[], Int[]
 results = solve!(Problem(B; after=(B, s) -> begin
                              s.step == 0 && return
-                             j  = B.solved + 1                 # the period being solved, from B.t on
+                             j  = B.progress.solved + 1                 # the period being solved, from B.progress.t on
                              dT = schedule[j][2]
-                             T  = starts[j] + (s.t - B.t) * cv / H^2
+                             T  = starts[j] + (s.t - B.progress.t) * cv / H^2
                              push!(Tser, T); push!(sser, -B.mechanical.u[itop][2])
                              for Ts ∈ Tsnap
                                  (!haskey(snaps, Ts) && abs(T - Ts) < 1e-9 + 0.5dT) && (snaps[Ts] = (T, copy(B.hydraulic.pw)))

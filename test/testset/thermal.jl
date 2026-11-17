@@ -21,7 +21,7 @@
             @test_throws "not converged" solve_period!(Bq, U, "quasi-static"; duration=1.0e3, Δt=1.0e3, itmax=1, after)
             @test fields(Bq) == start[] && (Bq.thermal === nothing) == (:T ∉ U) && (Bq.hydraulic === nothing) == (:pw ∉ U)                           # capped: refused, an error at a fixed step (until
                                                                      # 2026-11-16 the unconverged iterate was left in the body)
-            @test Bq.interrupted && Bq.solved == 0                   # left part way: no problem takes it again (one
+            @test Bq.progress.interrupted && Bq.progress.solved == 0                   # left part way: no problem takes it again (one
             @test_throws ArgumentError Problem(Bq)                   # would have rerun the period on the moved body)
         end
     end

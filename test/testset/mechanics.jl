@@ -421,13 +421,13 @@
         B1 = mk([Period(), Period(; duration=0.2)], [LoadSteps(2), TimeSteps(0.1)])
         r  = solve!(Problem(B1, [Solver(), Solver(; tol=1.0e-6)]))
         @test length(r[1]) == 2 && r[2].t ≈ [0.0, 0.1, 0.2] && maximum(norm, B1.mechanical.u) > 0
-        @test B1.solved == 2 && B1.t ≈ 0.2 && isempty(Problem(B1).solvers)                     # nothing left
+        @test B1.progress.solved == 2 && B1.progress.t ≈ 0.2 && isempty(Problem(B1).solvers)                     # nothing left
         extend!(B1, [Period(; duration=0.1)]; steps=[TimeSteps(0.1)])                           # its history extended:
         Pb = Problem(B1)
         extend!(B1, [Period(; duration=0.1)]; steps=[TimeSteps(0.1)])                           # again, after the problem:
-        @test only(solve!(Pb)).t ≈ [0.2, 0.3] && B1.solved == 3                                 # it solves its own period only
+        @test only(solve!(Pb)).t ≈ [0.2, 0.3] && B1.progress.solved == 3                                 # it solves its own period only
         @test_throws ArgumentError solve!(Pb)                                                    # the body has moved on
-        @test only(solve!(Problem(B1))).t ≈ [0.3, 0.4] && B1.solved == 4                        # the next problem, the rest
+        @test only(solve!(Problem(B1))).t ≈ [0.3, 0.4] && B1.progress.solved == 4                        # the next problem, the rest
         dry = Physics(; skeleton=Pm.skeleton, conditions=Pm.conditions, unknowns=(:u,))       # a field dropped in a period:
         Ct  = continuum(th; L=[1.0, Inf], time=Time(; initial=Initial(; T=270.0), periods=[Period(; duration=0.1, physics=dry)]))
         Bt  = Body(Discretization(Ct, TriMesh(rectangle_triangles((1.0, 2.0), (2, 4))...); steps=[TimeSteps(0.1)]))
@@ -443,7 +443,7 @@
         @test all(i -> Bd.mechanical.u[i][2] ≈ -0.005, itop)                                                # follows the load: half
         Bd    = mkd()
         solve_period!(Bd, (:u,), "quasi-static"; duration=1.0, Δt=0.5)                           # at once: at the first step
-        @test all(i -> Bd.mechanical.u[i][2] ≈ -0.01, itop) && Bd.factor == 1.0
+        @test all(i -> Bd.mechanical.u[i][2] ≈ -0.01, itop) && Bd.progress.factor == 1.0
         Bd    = mkd()
         solve_period!(Bd, (:u,), "static"; load_steps=2)                                         # applied once, whatever
         solve_period!(Bd, (:u,), "static"; load_steps=2)                                         # the periods (each added

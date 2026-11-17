@@ -10,7 +10,7 @@ defaults in `get_solver_defaults`), the mixed formulation the discretization's; 
 plastic as the period says; the displacement solved, the temperature and the pore pressure held (and not read by the
 step: the skeleton's equilibrium at its strength without the temperature's softening, a dry or drained skeleton).
 
-The load in `n` uniform steps from the load the body has reached (`B.gravity`, `B.factor`; none at first) to the full
+The load in `n` uniform steps from the load the body has reached (`B.progress.gravity`, `B.progress.factor`; none at first) to the full
 load: the first equilibrium applies the self-weight as ElastoPlasm's `elastoquasistatic!`, `g = (k/n)·G` downwards
 along z; a later one, at full load already, only brings the body to equilibrium under what changed (a period's physics,
 its gravity). The iterations of each accepted step (`relax!`). The groups' forces and held displacements follow the
@@ -18,7 +18,7 @@ same fraction (`step_load`): the forces (`node_force`: a case's `force` groups) 
 (Coombs & Augarde's cantilever, `test/case/cantilever/`), the held displacements (`node_shift`: a case's
 `displacement` groups) by their increment from the body's (`held_increment`), given to `relax!` as the start, which DR
 keeps on the held components; with `G = 0` they are the only load (Duretz et al.'s pure shear, `test/case/duretz/`). Before each step, PFEM's
-remesh (`remesh!`, with `α`, `smooth` and the particles' spacing `B.spacing`, the discretization's) when the smallest element angle is below
+remesh (`remesh!`, with `α`, `smooth` and the particles' spacing `B.particles.spacing`, the discretization's) when the smallest element angle is below
 `remesh_angle` degrees, with `remesh` (ESPFEM2D's criterion, 20°; 90 = every step). A step that `relax!` does not
 accept (an iterate inverted an element, or no convergence within `itmax`) is discarded and the load increment halved;
 after an accepted step it doubles again, up to the nominal `G/n` (it used to jump back to the next target at once,
@@ -45,7 +45,7 @@ choice.
 """
 function load!(B::Body{T2}, r::PeriodRun; after=nothing) where {T2}
     G, plastic = B.physics.conditions.G, r.period.plastic
-    g0, f0 = B.gravity, B.factor                             # the load reached: the steps go from there to the full load
+    g0, f0 = B.progress.gravity, B.progress.factor                             # the load reached: the steps go from there to the full load
     gravity(f) = g0 + (G - g0) * f                           # at the fraction `f` of the way
     factor(f)  = f0 + (1 - f0) * f
     o = run_options(r, :load)
@@ -123,7 +123,7 @@ end
 
 # a body the options would remesh has the particles' spacing (`who` the driver, for the message)
 function can_remesh(B::Body, o, who::String)
-    o.remesh && !all(isfinite, B.spacing) &&
+    o.remesh && !all(isfinite, B.particles.spacing) &&
         throw(ArgumentError("$who: remeshing needs the particles' spacing: a body from a Discretization (Body(D))"))
     return nothing
 end

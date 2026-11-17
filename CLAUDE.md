@@ -1248,6 +1248,11 @@ the low-level `Body` removed; `fixed` computed per step). Sub-steps, each digest
    Tests: a mechanical body solved with a temperature declares it (`unknowns=(:u, :T)`, `withT` in `thermal.jl`,
    `tm_check.jl`). **Reading older notes:** `B.u`, `B.v` are `B.mechanical.u`, `.v`; `B.T` is `B.thermal.T`; `B.pw`
    is `B.hydraulic.pw`.
+4. **`Particles` and `Progress`** (`body.jl`): `B.particles` (`spacing`, `member`: what the particles carry of their
+   own, rebuilt by a remesh) and `B.progress` (mutable: `solved`, `t`, `gravity`, `factor`, `interrupted`). The body is
+   now `mesh`, `state`, `mechanical`, `thermal`, `hydraulic`, `particles`, `physics`, `discretization`, `progress`:
+   nothing in it a copy of the problem's description. **Reading older notes:** `B.spacing`, `B.member` are
+   `B.particles.…`; `B.solved`, `B.t`, `B.gravity`, `B.factor`, `B.interrupted` are `B.progress.…`.
 
 ## Tests (`test/`)
 

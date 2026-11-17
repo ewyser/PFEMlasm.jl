@@ -307,14 +307,14 @@ end
 """
     held_increment(B, f) -> Vector{SVector{2,T2}} or nothing
 
-The held displacements' increment that brings the body `B` from the factor it has reached (`B.factor`) to `f`: the
+The held displacements' increment that brings the body `B` from the factor it has reached (`B.progress.factor`) to `f`: the
 displacement groups' values at full load (`node_shift`) times the difference, given to `relax!` as its start (`guess`),
 which DR keeps on the held components; `nothing` when nothing moves. So a held displacement follows the period's load
 (its `ramp`, its `load`, or at once) and is applied once whatever the periods: a later equilibrium, at full load
 already, adds nothing (each added it again until the audit of 2026-11-16).
 """
 function held_increment(B::Body{T2}, f::Real) where {T2}
-    df = T2(f) - T2(B.factor)
+    df = T2(f) - T2(B.progress.factor)
     iszero(df) && return nothing
     U  = node_shift(B)
     any(!iszero, U) || return nothing
@@ -323,8 +323,8 @@ end
 
 # the load an accepted step brought the body to (`step_load`): its gravity and its groups' factor
 function reached!(B::Body, gravity::Real, f::Real)
-    B.gravity = Float64(gravity)
-    B.factor  = Float64(f)
+    B.progress.gravity = Float64(gravity)
+    B.progress.factor  = Float64(f)
     return B
 end
 

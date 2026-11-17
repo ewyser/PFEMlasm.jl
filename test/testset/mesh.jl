@@ -173,7 +173,7 @@
         m  = discretize(De)
         @test m.mesh.element === T7Element() && length(m.spacing) == m.mesh.nv && sort(unique(m.zone)) == [1, 2]
         B  = Body(De)
-        @test B.mesh.x == m.mesh.x && B.spacing == m.spacing && extrema(B.state.ρ₀) == (1800.0, 2400.0)
+        @test B.mesh.x == m.mesh.x && B.particles.spacing == m.spacing && extrema(B.state.ρ₀) == (1800.0, 2400.0)
     end
     @testset "a continuum's time: its periods and initial state, checked; the body's initial state" begin
         @test_throws ArgumentError Period(; inertia=true)                         # inertia in an equilibrium
@@ -209,6 +209,6 @@
         @test Discretization(Continuum(sp, Time(; periods=[Period()]), Pm); h=0.5).steps[1].n == 10   # an equilibrium's default
         mesh = TriMesh(rectangle_triangles((4.0, 2.0), (4, 2))...)
         Bm = Body(Discretization(C, mesh; steps=[LoadSteps(), TimeSteps(0.1)]))
-        @test Bm.mesh === mesh && Bm.discretization.steps[2].Δt == 0.1 && all(isnan, Bm.spacing)
+        @test Bm.mesh === mesh && Bm.discretization.steps[2].Δt == 0.1 && all(isnan, Bm.particles.spacing)
     end
 end

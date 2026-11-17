@@ -64,11 +64,11 @@ function body_mass(B)
 end
 
 """
-    remesh!(B; α=1.2, h=B.spacing, smooth=0.2, rmin=0.5, lmax=1.5) -> B
+    remesh!(B; α=1.2, h=B.particles.spacing, smooth=0.2, rmin=0.5, lmax=1.5) -> B
 
 Rebuild `B`'s mesh from its particles (the vertices, `B.mesh.x[1:nv]`), with `h` their spacing: one value, or one per
-particle (`B.spacing`, a zone's element size from `case_mesh`), where every threshold below takes the mean of the
-particles concerned, so that zones meshed at different sizes keep them; `B.spacing` follows the particles (an added one
+particle (`B.particles.spacing`, a zone's element size from `case_mesh`), where every threshold below takes the mean of the
+particles concerned, so that zones meshed at different sizes keep them; `B.particles.spacing` follows the particles (an added one
 takes the mean of its edge's):
 1. optional Laplacian smoothing of a vertex closer than `smooth·h` to another (ESPFEM2D's `mesh/mesh_lap_smoothing.m`,
    threshold 0.2; 0 = off);
@@ -78,7 +78,7 @@ takes the mean of its edge's):
 4. the alpha-shape Delaunay triangulation (`alpha_triangles`), then a vertex at the midpoint of every edge of it still
    longer than `lmax·h`, and the triangulation redone;
 5. new edge and bubble nodes (`TriMesh`), the fixed components from their positions (the sides) and the particles'
-   groups (`B.member`, which follow the particles as the spacing does: an added one belongs to the groups both its edge's ends
+   groups (`B.particles.member`, which follow the particles as the spacing does: an added one belongs to the groups both its edge's ends
    are; `node_fixed`) and temperatures (`B.thermal.T`: an added one its edge's ends' mean), and the
    quadrature-point state carried over.
 
@@ -111,7 +111,7 @@ Carried: the elastic strain (`vol`, `dev`), the Kirchhoff stress (`p`, `dev`), t
 constitutive model (the containing old element's). Vertices left in no triangle by the alpha shape keep their position
 and take no part until a later remesh includes them.
 """
-function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5, lmax::Real=1.5)
+function remesh!(B; α::Real=1.2, h=B.particles.spacing, smooth::Real=0.2, rmin::Real=0.5, lmax::Real=1.5)
     T2   = eltype(eltype(B.mesh.x))
     old  = B.mesh
     geo  = FiniteElements(old)
@@ -127,8 +127,7 @@ function remesh!(B; α::Real=1.2, h=B.spacing, smooth::Real=0.2, rmin::Real=0.5,
     u = remesh_displacement(B, old, mesh, ids, ix.around, P.u, from)
     v = remesh_velocity(B, old, mesh, ids, ix.around)
     B.mesh, B.state = mesh, state
-    B.member     = P.member
-    B.spacing    = P.h
+    B.particles  = Particles(P.h, P.member)
     B.mechanical = MechanicalUnknowns(u, v)
     B.thermal === nothing || (B.thermal = ThermalUnknowns(P.T))
     B.hydraulic === nothing || (B.hydraulic = HydraulicUnknowns(P.pw))
@@ -156,7 +155,7 @@ end
 # what follows the particles through a remesh, one vector each: positions, displacement, spacing, groups, and the
 # temperature and pore pressure of a body that has them; the list a new particle field is added to
 function particle_fields(B, xv, hv)
-    f = (; x=xv, u=B.mechanical.u[1:B.mesh.nv], h=hv, member=B.member)
+    f = (; x=xv, u=B.mechanical.u[1:B.mesh.nv], h=hv, member=B.particles.member)
     B.thermal === nothing || (f = merge(f, (; T=B.thermal.T)))
     B.hydraulic === nothing || (f = merge(f, (; pw=B.hydraulic.pw)))
     return f

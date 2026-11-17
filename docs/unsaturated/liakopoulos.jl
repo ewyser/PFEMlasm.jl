@@ -38,7 +38,7 @@ C    = Continuum(space, Time(; periods=[Period(; duration=1.0)]), column("all"))
 B    = Body(Discretization(C, mesh; steps=[TimeSteps(1.0)]))
 nv   = B.mesh.nv
 solve!(Problem(B))
-t1   = B.t                                                     # the drainage's start: its time from there
+t1   = B.progress.t                                                     # the drainage's start: its time from there
 B.mechanical.u .= Ref(zero(SVector{2,Float64}))
 X    = copy(B.mesh.x[1:nv])
 col  = sort(filter(i -> X[i][1] < 1e-9, 1:nv), by=i -> X[i][2])

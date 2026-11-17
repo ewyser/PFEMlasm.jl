@@ -36,9 +36,9 @@ function run_layers(k1, k2)
     snaps  = Dict{Float64,Tuple{Float64,Vector{Float64}}}()
     solve!(Problem(B; after=(B, s) -> begin
                s.step == 0 && return
-               j  = B.solved + 1                               # the period being solved, from B.t on
+               j  = B.progress.solved + 1                               # the period being solved, from B.progress.t on
                dT = periods[j][2]
-               T  = starts[j] + (s.t - B.t) / tslow
+               T  = starts[j] + (s.t - B.progress.t) / tslow
                for f ∈ fractions
                    (!haskey(snaps, f) && abs(T - f) < 1e-9 + 0.5dT) && (snaps[f] = (T * tslow, copy(B.hydraulic.pw)))
                end

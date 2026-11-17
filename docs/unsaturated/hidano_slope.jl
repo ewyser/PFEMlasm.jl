@@ -92,7 +92,7 @@ rise  = LoadHistory([0.0, 120.0] .- t0, [0.0, 1.0])          # the tank's head o
 extend!(B, [Period(; duration=t_end - t0, inertia=dyn, plastic=true, load=rise, physics=water([surface, inflow]))];
         steps=[TimeSteps(Δt)])
 solver = Solver(; itmax, outer_max=(itmax < 1000000 ? 2 : 200))
-tb    = B.t                                                   # the body's time so far (the initial state's, if solved)
+tb    = B.progress.t                                                   # the body's time so far (the initial state's, if solved)
 try
     solve!(Problem(B, solver; after=(B, s) -> after(B, merge(s, (; t=t0 + (s.t - tb))))))
 catch err

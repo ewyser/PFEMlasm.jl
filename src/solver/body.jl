@@ -1,6 +1,6 @@
 # The body: its mesh, its state at the nodes and the quadrature points, the conditions its groups of nodes give.
 
-export Body, State, AbstractUnknowns, MechanicalUnknowns, ThermalUnknowns, HydraulicUnknowns, vertex_pins, node_fixed, node_shift, node_force
+export Body, State, Particles, Progress, AbstractUnknowns, MechanicalUnknowns, ThermalUnknowns, HydraulicUnknowns, vertex_pins, node_fixed, node_shift, node_force
 
 """
     State{T2,ST}
@@ -89,6 +89,49 @@ struct HydraulicUnknowns{T2} <: AbstractUnknowns
 end
 
 """
+    Particles{T2}
+
+What the particles (the vertices) carry of their own through every remesh, besides the unknowns at them: an added
+particle takes its edge's ends' mean spacing and the groups both are in (`remesh!`).
+
+# Fields
+- `spacing ::Vector{T2}`: each particle's spacing [m], what the remesh keeps (`remesh!`); NaN until set (`Body(D)` sets
+  each zone's element size, or the spacing given with a mesh).
+- `member ::Vector{UInt64}`: the space's groups each particle belongs to, bit `g` for the space's group `g`
+  (`space_membership`), whatever its position: a group follows the material. The conditions on the groups are the
+  physics in force's, read at each step (`mechanical_table`).
+"""
+struct Particles{T2}
+    spacing ::Vector{T2}
+    member  ::Vector{UInt64}
+end
+
+"""
+    Progress
+
+How far the body has gone through its continuum's history, and the load it stands under.
+
+# Fields
+- `solved ::Int`: how many periods it has gone through (`solve!`; `extend!` adds periods).
+- `t ::Float64`: the time it has reached [s] (the periods solved' durations).
+- `gravity ::Float64`: the gravity it stands under [m/s²], and `factor ::Float64` the factor of its groups' forces and
+  held displacements (`node_force`, `node_shift`): the load reached, 0 at first. Each step applies the load from there
+  (`load!`, `run!`): a later equilibrium starts from the full load, not from zero, and a held displacement is applied
+  once, whatever the periods (`held_increment`).
+- `interrupted ::Bool`: a period stopped by an error part way (`solve!`): the body has moved past where `solved` and `t`
+  say, so no `Problem` takes it any more (until 2026-11-16 a new problem ran that period again from its start on the
+  moved body).
+"""
+mutable struct Progress
+    solved      ::Int
+    t           ::Float64
+    gravity     ::Float64
+    factor      ::Float64
+    interrupted ::Bool
+end
+Progress() = Progress(0, 0.0, 0.0, 0.0, false)
+
+"""
     PointModels{CM} <: AbstractMatrix{CM}
 
 The constitutive model at each quadrature point, read, not stored: `m[q, e]` is the model of the point's zone
@@ -121,27 +164,13 @@ there, not copied.
 - `hydraulic ::Union{HydraulicUnknowns{T2},Nothing}`: the pore pressure `pw` at the vertices; `nothing` for a dry body.
   A body has the unknowns of every field its continuum's physics or any of its periods' has (`body_fields`; `extend!`
   adds those a new period brings). Until 2026-11-17 every body had `u`, `v`, `T` and `pw`, zero when unused.
-- `spacing ::Vector{T2}`: each particle's (vertex's) spacing [m], what the remesh keeps (`remesh!`); NaN until set
-  (`Body(D)` sets each zone's element size, or the spacing given with a mesh).
-- `member ::Vector{UInt64}`: the space's groups each particle (vertex) belongs to, bit `g` for the space's group `g`
-  (`space_membership`), kept through every remesh, whatever its position: a group follows the material. The conditions
-  on the groups are the physics in force's, read at each step (`mechanical_table`): what each node holds
-  (`node_fixed(B)`, with the sides), the held displacements (`node_shift`), the forces (`node_force`). Until 2026-11-17
-  the body kept copies of them (`fixed`, `fixity`, `held`, `shift`, `force`, `traction`), so a period could not change
-  them.
+- `particles ::Particles{T2}`: what the particles carry of their own (`spacing`, `member`).
 - `physics ::Physics`: the physics in force (`Body(D)`: the continuum's; `solve!` sets a period's, which the periods
   read: the material, the conditions, the fields).
 - `discretization ::Discretization`: the `Discretization` it was built from: the continuum (its space, its history),
   the periods' time steps.
-- `solved ::Int`: how many periods of its continuum's time it has gone through (`solve!`; `extend!` adds periods).
-- `t ::Float64`: the time it has reached [s] (the periods solved' durations).
-- `gravity ::Float64`: the gravity it stands under [m/s²], and `factor ::Float64` the factor of its groups' forces and
-  held displacements (`node_force`, `node_shift`): the load reached, 0 at first. Each step applies the load from there
-  (`load!`, `run!`): a later equilibrium starts from the full load, not from zero, and a held displacement is applied
-  once, whatever the periods (`held_increment`).
-- `interrupted ::Bool`: a period stopped by an error part way (`solve!`): the body has moved past where `solved` and `t`
-  say, so no `Problem` takes it any more (until 2026-11-16 a new problem ran that period again from its start on the
-  moved body).
+- `progress ::Progress`: how far it has gone (`solved`, `t`), the load it stands under (`gravity`, `factor`), whether
+  a period stopped part way (`interrupted`).
 
 Mutable: a remesh (`remesh!`) replaces the mesh and the state. `T2` is the float type, `M` the mesh's type, `ST` the
 strain's.
@@ -157,15 +186,10 @@ mutable struct Body{T2,M,ST}
     mechanical     ::Union{MechanicalUnknowns{T2},Nothing}
     thermal        ::Union{ThermalUnknowns{T2},Nothing}
     hydraulic      ::Union{HydraulicUnknowns{T2},Nothing}
-    spacing        ::Vector{T2}
-    member         ::Vector{UInt64}
+    particles      ::Particles{T2}
     physics        ::Physics
     discretization ::Discretization
-    solved         ::Int
-    t              ::Float64
-    gravity        ::Float64
-    factor         ::Float64
-    interrupted    ::Bool
+    progress       ::Progress
 end
 
 # a body at rest on `mesh` with the state `state`, of the discretization `D` and its physics in force `P`: the
@@ -174,8 +198,8 @@ end
 function new_body(mesh::TriMesh{T2}, state::State{T2}, D, P, fields; spacing=nothing,
                   member=zeros(UInt64, mesh.nv)) where {T2}
     length(member) == mesh.nv || throw(ArgumentError("Body: one group membership per vertex ($(mesh.nv)), got $(length(member))"))
-    B = Body(mesh, state, nothing, nothing, nothing, isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing),
-             UInt64.(member), P, D, 0, 0.0, 0.0, 0.0, false)
+    B = Body(mesh, state, nothing, nothing, nothing,
+             Particles(isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing), UInt64.(member)), P, D, Progress())
     return add_unknowns!(B, fields)
 end
 
@@ -216,7 +240,7 @@ X)`), the rollers' directions from the particles' initial positions `x − u`.
 """
 function mechanical_table(B::Body)
     X  = initial_positions(B)[1:B.mesh.nv]
-    return mechanical_table(mechanical_groups(B.physics.conditions), body_space(B), B.member, X)
+    return mechanical_table(mechanical_groups(B.physics.conditions), body_space(B), B.particles.member, X)
 end
 
 # the domain's sides of the physics in force (`Sides`): a node's held components from its position

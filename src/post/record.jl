@@ -48,7 +48,7 @@ function as_frame(B::Body{T2}) where {T2}
     u  = B.mechanical === nothing ? zeros(SVector{2,T2}, nn) : B.mechanical.u
     T  = B.thermal === nothing ? zeros(T2, nv) : B.thermal.T
     pw = B.hydraulic === nothing ? zeros(T2, nv) : B.hydraulic.pw
-    return Frame(B.mesh, u, B.state.τ, B.state.J, B.state.ϵp, T, pw, 0, T2(B.t), T2(B.gravity))
+    return Frame(B.mesh, u, B.state.τ, B.state.J, B.state.ϵp, T, pw, 0, T2(B.progress.t), T2(B.progress.gravity))
 end
 function as_frame(F::Frame)
     return F

@@ -32,7 +32,7 @@ function run_layers(k1, k2)
     starts = [0.0; [Tend for (Tend, _) ∈ periods[1:end-1]]]
     history = Time(; periods=[Period(; duration=(Tend - T0) * tslow) for ((Tend, _), T0) ∈ zip(periods, starts)])
     C      = Continuum(space, history, Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs=2000.0, n, k=Dict("upper" => k1, "lower" => k2)), water=Water(; Kw=Inf), conditions=conds, unknowns=(:u, :pw)))
-    B      = Body(Discretization(C, mesh; steps=[TimeSteps(dT * tslow) for (_, dT) ∈ periods]))
+    B      = discretize(C, mesh; steps=[TimeSteps(dT * tslow) for (_, dT) ∈ periods])
     snaps  = Dict{Float64,Tuple{Float64,Vector{Float64}}}()
     solve!(Problem(B; after=(B, s) -> begin
                s.step == 0 && return

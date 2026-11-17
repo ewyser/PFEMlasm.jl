@@ -25,7 +25,7 @@ else
                              water=Water(; ρw=1000.0, cw=4182.0, κw=0.6), ice=Ice(; ρc=920.0, cc=2060.0, κc=2.14),
                              unknowns=(:T,), conditions=Conditions(; groups=[GroupCondition("left", HeldTemperature(; T=278.15))])))
     th = thermal_points(Pt, m)
-    B  = Body(Discretization(Pt, m; steps=[TimeSteps(Δt)]))          # rigid: no mechanics
+    B  = discretize(Pt, m; steps=[TimeSteps(Δt)])          # rigid: no mechanics
     inside(x) = all(lo .- 1e-9 .≤ x .≤ hi .+ 1e-9)
     onedge(x) = inside(x) && !all(lo .+ 1e-9 .< x .< hi .- 1e-9)
     Te = mean_enthalpy_temperature(th, 0.37, 2650 * 835.0, [268.15, 278.15])

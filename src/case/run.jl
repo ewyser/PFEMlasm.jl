@@ -2,16 +2,16 @@
 # discretization, each period's `Solver`, solved as a `Problem`.
 
 """
-    run_case(case; kwargs...) -> (B, results)
+    run_case(case; kwargs...) -> (D, results)
 
-The case solved, period after period (`case_periods`, each with its steps), on one body (`case_body`),
+The case solved, period after period (`case_periods`, each with its steps), on one discretum (`case_discretum`),
 each from the state the previous one left: what evolves over a period is the problem's physics (`case_unknowns`:
 mechanical, thermal, hydraulic; the displacement alone in an equilibrium, `derived_unknowns`) under its analysis, through
 `get_solvable_periods()`; `results` holds each period's, in order. Time runs on across the periods in time (an equilibrium
 takes none). `kwargs` are `Solver` options set over every period's own (`case_solver`; `run_case(case; verbose=true)`);
 an option a period's driver does not use is ignored by it.
 
-- `static`: an equilibrium, the load in its `load_steps` from the load the body has reached (`load!`: the
+- `static`: an equilibrium, the load in its `load_steps` from the load the discretum has reached (`load!`: the
   self-weight `G` at first), the temperature and pore pressure as they are; the period's result the DR iterations of
   each load step.
 - `quasi-static`, `dynamic` (in time, for the period's `duration` from its step `Δt = dt`, also the largest;
@@ -39,10 +39,10 @@ is shown during the run.
 function run_case(case::Case; kwargs...)
     errors = check_case(case).errors
     isempty(errors) || throw(ArgumentError("run_case: " * join(errors, "; ")))
-    B      = case_body(case)
+    D      = case_discretum(case)
     flow   = case_periods(case)
-    γ      = !has_field(B.physics, :u) ? nothing :          # the mixed penalty; none for a rigid body
-             Float64(case_option(case, "solver.gamma")) * maximum(c -> c.Gc, PFEMlasm.point_models(B))
+    γ      = !has_field(D.physics, :u) ? nothing :          # the mixed penalty; none for a rigid body
+             Float64(case_option(case, "solver.gamma")) * maximum(c -> c.Gc, PFEMlasm.point_models(D))
     record = case_option(case, "plot.status") == "on"
     folder = isempty(case.layout.folder) ? joinpath(pwd(), "run") : case.layout.folder
     frames = joinpath(folder, "frames.jld2")
@@ -51,12 +51,12 @@ function run_case(case::Case; kwargs...)
     ctx    = (; γ, after,
                remesh=case_remesh(case),
                overrides=Solver(; kwargs...))
-    results = solve!(Problem(B, [case_solver(case, p, ctx) for p ∈ flow]; after))
+    results = solve!(Problem(D, [case_solver(case, p, ctx) for p ∈ flow]; after))
     if record
         @info "run_case: frames recorded in $frames; to look at them, using GLMakie and video_window(\"$frames\") " *
               "(quantities, colour scales, extent, Save video), or animate_frames(\"$frames\"; what, logscale) from code"
     end
-    return B, results
+    return D, results
 end
 
 """
@@ -64,7 +64,7 @@ end
 
 The fields the case's physics solves, in `get_unknown_fields()`'s order: `:u` (mechanical, `mechanical.status`),
 `:T` (thermal, `thermal.status`), `:pw` (hydraulic, `hydraulic.status`); none, an empty tuple. They name the problem
-(`physics_name`): mechanical off, the body is rigid.
+(`physics_name`): mechanical off, the discretum is rigid.
 """
 function case_unknowns(case::Case)
     on(key) = case_option(case, key) == "on"

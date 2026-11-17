@@ -11,7 +11,7 @@ println("strip: max |u| = $(round(1e3 * um[i], sigdigits=4)) mm at $(round.(B.me
 c  = load_case(joinpath(root, "tang_selfweight_case.toml"))
 P  = Dict{Float64,Tuple{Float64,Float64}}()
 nearest(B, x) = argmin([norm(B.mesh.x[k] - B.mechanical.u[k] - x) for k ∈ 1:B.mesh.nv])
-B0 = case_body(c); i1, i2 = nearest(B0, [1.0, 0.0]), nearest(B0, [1.0, 1.0])
+B0 = case_discretum(c); i1, i2 = nearest(B0, [1.0, 0.0]), nearest(B0, [1.0, 1.0])
 for te ∈ (0.1, 0.5)
     c.settings.sequence[1]["duration"] = te
     t = @elapsed B, r = run_case(c)

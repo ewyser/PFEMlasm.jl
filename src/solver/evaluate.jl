@@ -1,5 +1,5 @@
 # The continuum evaluated on a mesh: its physics' values at the quadrature points and the vertices, the nodes its
-# groups pick, and the body built from it. The numerics' reading of the continuum (`continuum/`), which knows no mesh.
+# groups pick, and the discretum built from it. The numerics' reading of the continuum (`continuum/`), which knows no mesh.
 
 export thermal_points, hydraulic_points
 
@@ -29,7 +29,7 @@ end
 
 The space's groups each particle (vertex `xv` of the triangles `tri`, 3 × triangles) belongs to, as bits (the space's
 group `g`: bit `g`): a group's vertices picked among the boundary vertices (`group_vertices`; or every vertex, for a group
-with `boundary = false`). What the body keeps (`B.particles.member`): the particles carry it through every remesh, so a group
+with `boundary = false`). What the discretum keeps (`D.particles.member`): the particles carry it through every remesh, so a group
 follows the material, whatever condition the physics in force puts on it.
 
 # Throws
@@ -55,7 +55,7 @@ a `Displacement`); `force`, the force [N/m] on its group at full load (zero but 
 `Traction`, flagged in `traction`): each condition's (`held_components`, `held_shift`, `group_load`). A `Free` group
 holds nothing, a `Fixed` one both components, a `Displacement` those it has a value for. A `Roller` group slides along
 the direction its particles spread over most at their initial positions `X` (one per particle): wider in x than in z, z
-is held; otherwise x is (a stated choice). Read from the physics in force at each step (`mechanical_table(B)`), so a
+is held; otherwise x is (a stated choice). Read from the physics in force at each step (`mechanical_table(D)`), so a
 period may change them.
 
 # Throws
@@ -86,7 +86,7 @@ end
 
 # the mechanical group conditions on the vertices `xv` of the triangles `tri`, as the window and the case layer show
 # them (`case_groups`): `mechanical_table` of the particles' membership at those positions
-function body_groups(groups::AbstractVector{GroupCondition}, space::Space, xv, tri)
+function vertex_groups(groups::AbstractVector{GroupCondition}, space::Space, xv, tri)
     return mechanical_table(groups, space, space_membership(space, xv, tri), xv)
 end
 
@@ -118,7 +118,7 @@ end
 function porosity(n, deforming::Bool, space::Space, zq, J, what)
     n0 = zone_values(n, space.zones, "$what n")
     deforming || return [n0[z] for z ∈ zq]
-    J === nothing && throw(ArgumentError("$what: a deforming porosity needs the body's J"))
+    J === nothing && throw(ArgumentError("$what: a deforming porosity needs the discretum's J"))
     return [clamp(1 - (1 - n0[zq[i]]) / J[i], 0.0, 1 - 1e-12) for i ∈ CartesianIndices(zq)]
 end
 
@@ -128,7 +128,7 @@ end
 The continuum `C`'s temperature physics (`thermal`, with `thermomechanics`) evaluated on `mesh`: each quadrature point's zone
 values found at its initial position (`x − u`, the nodes' displacement `u`; the current one without), the porosity
 from `J` when `deforming`, the held vertices and convective edges from the groups at the vertices' initial positions.
-`thermal_points(C, B)` evaluates it on a body; `thermal_points(B)` the body's physics in force (`B.physics`) on its
+`thermal_points(C, D)` evaluates it on a discretum; `thermal_points(D)` the discretum's physics in force (`D.physics`) on its
 space.
 """
 function thermal_points(C::Continuum, mesh::TriMesh; u=nothing, J=nothing)
@@ -158,11 +158,11 @@ function thermal_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing, 
                          [conv[a][2] for (a, _) ∈ edges], at(sk.β, "Skeleton β"), at(sk.dc, "Skeleton dc"),
                          at(sk.dφ, "Skeleton dφ"), at(sk.ηc, "Skeleton ηc"), sk.χ)
 end
-function thermal_points(C::Continuum, B::Body)
-    return thermal_points(C.space, C.physics, B.mesh; u=body_displacement(B), B.state.J)
+function thermal_points(C::Continuum, D::Discretum)
+    return thermal_points(C.space, C.physics, D.mesh; u=nodal_displacement(D), D.state.J)
 end
-function thermal_points(B::Body)
-    return thermal_points(body_space(B), B.physics, B.mesh; u=body_displacement(B), B.state.J)
+function thermal_points(D::Discretum)
+    return thermal_points(D.continuum.space, D.physics, D.mesh; u=nodal_displacement(D), D.state.J)
 end
 
 """
@@ -174,8 +174,8 @@ held vertices those on the drained sides and those the groups pick, at the verti
 later group winning, `hydraulic_hold`): `Drained` at zero, `HeldPressure` at `f p`, `HydrostaticPressure` at
 `ρw G (f s − z)` below the water's surface `s` (`z` the vertex's current height; above it, not held), `Seepage` at zero
 where `pw ≥ 0` (the pore pressure at the
-step's start, needed then). `f` is the period's load factor (`LoadHistory`; 1 without). `hydraulic_points(C, B; f)`
-evaluates it on a body, its pore pressure `B.hydraulic.pw`; `hydraulic_points(B; f)` the body's physics in force (`B.physics`).
+step's start, needed then). `f` is the period's load factor (`LoadHistory`; 1 without). `hydraulic_points(C, D; f)`
+evaluates it on a discretum, its pore pressure `D.hydraulic.pw`; `hydraulic_points(D; f)` the discretum's physics in force (`D.physics`).
 """
 function hydraulic_points(C::Continuum, mesh::TriMesh; u=nothing, J=nothing, pw=nothing, f::Real=1)
     return hydraulic_points(C.space, C.physics, mesh; u, J, pw, f)
@@ -190,7 +190,7 @@ function hydraulic_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing
     kz  = zone_values(sk.k, space.zones, "Skeleton k")
     k   = [kz[z] for z ∈ zq]
     if sk.kJ != 0
-        J === nothing && throw(ArgumentError("Skeleton: a conductivity following J needs the body's J"))
+        J === nothing && throw(ArgumentError("Skeleton: a conductivity following J needs the discretum's J"))
         k .*= J .^ sk.kJ
     end
     dr  = isempty(ds) ? falses(nv) : [on_sides(X[i], ds, space.L, space.tol) for i ∈ 1:nv]
@@ -234,32 +234,27 @@ function hydraulic_hold(::Seepage, x, i, at, ::Type{T2}) where {T2}   # held at 
     at.pw === nothing && throw(ArgumentError("hydraulic_points: a seepage face needs the pore pressure pw"))
     return at.pw[i] ≥ 0, zero(T2)
 end
-function hydraulic_points(C::Continuum, B::Body; f::Real=1)
-    return hydraulic_points(C.space, C.physics, B.mesh; u=body_displacement(B), B.state.J, B.hydraulic.pw, f)
+function hydraulic_points(C::Continuum, D::Discretum; f::Real=1)
+    return hydraulic_points(C.space, C.physics, D.mesh; u=nodal_displacement(D), D.state.J, D.hydraulic.pw, f)
 end
-function hydraulic_points(B::Body; f::Real=1)
-    return hydraulic_points(body_space(B), B.physics, B.mesh; u=body_displacement(B), B.state.J, B.hydraulic.pw, f)
-end
-
-# the space of the continuum the body discretizes
-function body_space(B::Body)
-    return B.discretization.continuum.space
+function hydraulic_points(D::Discretum; f::Real=1)
+    return hydraulic_points(D.continuum.space, D.physics, D.mesh; u=nodal_displacement(D), D.state.J, D.hydraulic.pw, f)
 end
 
-# the body's density by zone [kg/m³]: the grains and the water filling the pores, (1 − n₀)ρs + n₀ρw (the porosity at
+# the discretum's density by zone [kg/m³]: the grains and the water filling the pores, (1 − n₀)ρs + n₀ρw (the porosity at
 # the start; the mixture's density then follows the volume through ρ₀/J, and the water gained when unsaturated)
-function body_density(sk::Skeleton, water::Water, zones)
+function mixture_density(sk::Skeleton, water::Water, zones)
     nz, ρs = zone_values(sk.n, zones, "Skeleton n"), zone_values(sk.ρs, zones, "Skeleton ρs")
     return [(1 - nz[z]) * ρs[z] + nz[z] * water.ρw for z ∈ eachindex(nz)]
 end
 
 """
-    body_fields(C) -> Vector{Symbol}
+    continuum_fields(C) -> Vector{Symbol}
 
-The fields a body of the continuum `C` holds unknowns for (`AbstractUnknowns`): those of its physics and of every
+The fields a discretum of the continuum `C` holds unknowns for (`AbstractUnknowns`): those of its physics and of every
 period's (`physics_fields`), each once.
 """
-function body_fields(C::Continuum)
+function continuum_fields(C::Continuum)
     names = Symbol[physics_fields(C.physics)...]
     for p ∈ C.time.periods
         p.physics === nothing || append!(names, physics_fields(p.physics))
@@ -268,58 +263,58 @@ function body_fields(C::Continuum)
 end
 
 """
-    continuum_body(mesh, D::Discretization; spacing=nothing) -> Body
+    make_discretum(mesh, C, steps, mixed; spacing=nothing) -> Discretum
 
-What `Body(D)` builds through: a body of the mesh `mesh` made of the continuum `C = D.continuum`: each quadrature point's zone and
-density from its zone (`body_density`; its model read from the zone, `point_models`), each particle's groups
+What `discretize` builds through: a discretum of the mesh `mesh` made of the continuum `C` (its time discretization
+`steps`, `mixed`): each quadrature point's zone and
+density from its zone (`mixture_density`; its model read from the zone, `point_models`), each particle's groups
 (`space_membership`; the conditions on them are read from the physics in force, `mechanical_table`); `spacing`, the particles' (one per vertex, for the remesh); its physics in force `C.physics`, its
-initial state `C.time.initial` (`initial_state!`). Without mechanics the body is rigid: no density, nothing held; a `Problem` then refuses a period solving its displacement, and its temperature and
+initial state `C.time.initial` (`initial_state!`). Without mechanics the discretum is rigid: no density, nothing held; a `Problem` then refuses a period solving its displacement, and its temperature and
 pore pressure are solved through it.
 """
-function continuum_body(mesh::TriMesh{T2}, D::Discretization; spacing=nothing) where {T2}
-    C = D.continuum
+function make_discretum(mesh::TriMesh{T2}, C::Continuum, steps, mixed::Bool; spacing=nothing) where {T2}
     space, sk = C.space, C.physics.skeleton
     zq = [zone_index(space.zones, x) for x ∈ FiniteElements(mesh).xq]
     member = space_membership(space, mesh.x[1:mesh.nv], mesh.e2n[1:3, :])
-    B = if !has_field(C.physics, :u)
-        new_body(mesh, State(zq, zeros(T2, size(zq)), sk === nothing ? HenckySolid() : sk.law), D, C.physics, body_fields(C);
+    D = if !has_field(C.physics, :u)
+        new_discretum(mesh, State(zq, zeros(T2, size(zq)), sk === nothing ? HenckySolid() : sk.law), C, steps, mixed, C.physics, continuum_fields(C);
                  spacing, member)
     else
-        ρz     = body_density(sk, C.physics.water, space.zones)
+        ρz     = mixture_density(sk, C.physics.water, space.zones)
         zone_models(sk.model, space.zones)                    # checked: one model per zone
-        new_body(mesh, State(zq, T2[ρz[z] for z ∈ zq], sk.law), D, C.physics, body_fields(C); spacing, member)
+        new_discretum(mesh, State(zq, T2[ρz[z] for z ∈ zq], sk.law), C, steps, mixed, C.physics, continuum_fields(C); spacing, member)
     end
-    mechanical_table(B)                                      # checked: a roller has a direction
-    initial_state!(B, C)
-    wet_density!(B, C)
-    return B
+    mechanical_table(D)                                      # checked: a roller has a direction
+    initial_state!(D, C)
+    wet_density!(D, C)
+    return D
 end
 
-# the body's density at the start with the water actually in its pores: (1 − n₀)ρs + n₀ Sw(pw₀) ρw at each quadrature
-# point, Sw from the skeleton's retention at the initial pore pressure (`initial_state!`); only an unsaturated body's
-# changes (a `Saturated` retention gives `body_density`'s full pores, untouched: bit-identical). Without mechanics or
+# the discretum's density at the start with the water actually in its pores: (1 − n₀)ρs + n₀ Sw(pw₀) ρw at each quadrature
+# point, Sw from the skeleton's retention at the initial pore pressure (`initial_state!`); only an unsaturated discretum's
+# changes (a `Saturated` retention gives `mixture_density`'s full pores, untouched: bit-identical). Without mechanics or
 # without the pore pressure among the fields, nothing to do. Until 2026-11-16 a script gave the mixture's density
 # itself (Hidano's slope: `(1 − n₀)ρs + n₀Sw₀ρw` as the case's `rho0`).
-function wet_density!(B::Body{T2}, C::Continuum) where {T2}
+function wet_density!(D::Discretum{T2}, C::Continuum) where {T2}
     P = C.physics
-    (!has_field(P, :u) || !has_field(P, :pw) || P.skeleton.retention isa Saturated) && return B
+    (!has_field(P, :u) || !has_field(P, :pw) || P.skeleton.retention isa Saturated) && return D
     sk, zones = P.skeleton, C.space.zones
     nz, ρs = zone_values(sk.n, zones, "Skeleton n"), zone_values(sk.ρs, zones, "Skeleton ρs")
-    _, zq = initial_zones(C.space, B.mesh, B.mechanical.u)
-    N  = quadrature_shapes(B.mesh.element, T2)
-    W  = p1_weights(Val(size(B.mesh.e2n, 1)), T2)
-    for e ∈ axes(B.state.ρ₀, 2), q ∈ axes(B.state.ρ₀, 1)
+    _, zq = initial_zones(C.space, D.mesh, D.mechanical.u)
+    N  = quadrature_shapes(D.mesh.element, T2)
+    W  = p1_weights(Val(size(D.mesh.e2n, 1)), T2)
+    for e ∈ axes(D.state.ρ₀, 2), q ∈ axes(D.state.ρ₀, 1)
         z  = zq[q, e]
-        Sw = saturation(sk.retention, dot(W * N[q], corners(B.hydraulic.pw, B.mesh.e2n, e)))
-        B.state.ρ₀[q, e] = (1 - nz[z]) * ρs[z] + nz[z] * Sw * P.water.ρw
+        Sw = saturation(sk.retention, dot(W * N[q], corners(D.hydraulic.pw, D.mesh.e2n, e)))
+        D.state.ρ₀[q, e] = (1 - nz[z]) * ρs[z] + nz[z] * Sw * P.water.ρw
     end
-    return B
+    return D
 end
 
 """
-    initial_state!(B, C) -> B
+    initial_state!(D, C) -> D
 
-The continuum's initial temperature and pore pressure (`C.time.initial`) set on the body's vertices, each one not
+The continuum's initial temperature and pore pressure (`C.time.initial`) set on the discretum's vertices, each one not
 given left as it is (0). Given as a function, its value at the vertex. Given by zone, each vertex takes the zones of
 its elements (each element's zone at its centroid): one zone, its value; between zones, for the pore pressure the mean
 of theirs, for the temperature that of their mean heat content, one value per zone whatever the number of its
@@ -328,22 +323,22 @@ vertex on a frozen inclusion's edge then holds half its share of ice, so the inc
 `dump/thermal/th2.jl`). (In the case layer until the continuum had a time, with the mean of the grains' density times
 the mean of their specific heat; the same where the zones' grains agree, as in every case file.)
 """
-function initial_state!(B::Body{T2}, C::Continuum) where {T2}
+function initial_state!(D::Discretum{T2}, C::Continuum) where {T2}
     ini = C.time.initial
-    ini.T === nothing && ini.pw === nothing && return B
-    nv, X = B.mesh.nv, initial_positions(B)
+    ini.T === nothing && ini.pw === nothing && return D
+    nv, X = D.mesh.nv, initial_positions(D)
     zs = [Set{Int}() for _ ∈ 1:nv]
-    for e ∈ axes(B.mesh.e2n, 2)
-        v = B.mesh.e2n[1:3, e]
+    for e ∈ axes(D.mesh.e2n, 2)
+        v = D.mesh.e2n[1:3, e]
         c = sum(X[v]) / 3
         z = zone_index(C.space.zones, c)
         foreach(i -> push!(zs[i], z), v)
     end
     if ini.T !== nothing
         if ini.T isa Function
-            B.thermal.T[1:nv] .= [T2(ini.T(X[i])) for i ∈ 1:nv]
+            D.thermal.T[1:nv] .= [T2(ini.T(X[i])) for i ∈ 1:nv]
         else
-            th = thermal_points(C, B)
+            th = thermal_points(C, D)
             Tz = zone_values(ini.T, C.space.zones, "Initial T")
             nz = zone_values(C.physics.skeleton.n, C.space.zones, "Skeleton n")
             Cz = grains_capacity(C.physics.skeleton, C.space.zones)
@@ -353,29 +348,51 @@ function initial_state!(B::Body{T2}, C::Continuum) where {T2}
                 mean(v) = sum(k -> v[k], z) / length(z)
                 return mean_enthalpy_temperature(th, mean(nz), mean(Cz), [Tz[k] for k ∈ z])
             end
-            B.thermal.T[1:nv] .= [vertex_temperature(z) for z ∈ zs]
+            D.thermal.T[1:nv] .= [vertex_temperature(z) for z ∈ zs]
         end
     end
     if ini.pw !== nothing
         if ini.pw isa Function
-            B.hydraulic.pw[1:nv] .= [T2(ini.pw(X[i])) for i ∈ 1:nv]
+            D.hydraulic.pw[1:nv] .= [T2(ini.pw(X[i])) for i ∈ 1:nv]
         else
             pz = zone_values(ini.pw, C.space.zones, "Initial pw")
-            B.hydraulic.pw[1:nv] .= [isempty(z) ? 0.0 : sum(k -> pz[k], z) / length(z) for z ∈ zs]
+            D.hydraulic.pw[1:nv] .= [isempty(z) ? 0.0 : sum(k -> pz[k], z) / length(z) for z ∈ zs]
         end
     end
-    return B
+    return D
 end
 
 """
-    Body(D::Discretization) -> Body
+    discretize(C::Continuum; element=T7Element(), elements=nothing, h=nothing, min_angle=25.0, mixed=false, steps=nothing) -> Discretum
+    discretize(C::Continuum, mesh; spacing=nothing, mixed=false, steps=nothing) -> Discretum
 
-The continuum `D` discretizes, meshed as `D` says (`discretize`): `continuum_body(mesh, D.continuum; spacing)`, the
-particles' spacing the zones' element sizes (or the one given with a mesh); the body keeps `D` (`B.discretization`: the
-continuum, its space and its history, and their time steps) and the physics in force (`B.physics`, the continuum's
-until a period gives another). What the periods solve.
+The continuum `C` discretized in space and in time: what the periods solve (`Problem`). In space, its zones meshed into
+elements `element` (each zone asked for `elements`, a number for every zone, a `Dict` by zone name or a vector in the
+zones' order, or one element size `h` [m], each zone's count `2A/h²` from its area `A`; no angle below `min_angle`,
+`triangulate_zones`), or the mesh given (`mesh`, a `TriMesh`, its particles' `spacing` given or none). With `mixed`,
+the P2+/P1disc mixed formulation for the mechanics' periods (a `T7Element`/`T7StraightElement`; a consolidation always
+takes it). In time, one entry of `steps` per period of `C.time`: `TimeSteps` for a period with a duration, `LoadSteps`
+for an equilibrium (`LoadSteps()` there by default). Everything is checked before meshing (`discretization_plan`); the discretum keeps the continuum, the steps and `mixed` (`D.continuum`, `D.steps`, `D.mixed`), its physics in force the
+continuum's until a period gives another (`D.physics`). Until 2026-11-17: `Discretum(Discretization(C; …))`.
+
+# Throws
+- `ArgumentError`: as `discretization_plan` (the sizes, the domain, the steps, `mixed` without a P2+ element).
+
+# Examples
+```julia
+C = Continuum(Space(; L=[20, 10], zones=[Zone("soil", Block([0, 0], [20, 6]))]),
+              Time(; periods=[Period(), Period(; duration=1.0)]), P)          # P a Physics
+D = discretize(C; h=0.5, steps=[LoadSteps(10), TimeSteps(0.01)])
+```
 """
-function Body(D::Discretization)
-    m = discretize(D)
-    return continuum_body(m.mesh, D; spacing=m.spacing)
+function discretize(C::Continuum; kwargs...)
+    return discretize(C, discretization_plan(C; kwargs...))
+end
+function discretize(C::Continuum, mesh::TriMesh; kwargs...)
+    return discretize(C, discretization_plan(C, mesh; kwargs...))
+end
+# the plan carried out: the space meshed, the discretum made on it
+function discretize(C::Continuum, plan::NamedTuple)
+    m = mesh_space(C.space, plan.meshing)
+    return make_discretum(m.mesh, C, plan.steps, plan.mixed; spacing=m.spacing)
 end

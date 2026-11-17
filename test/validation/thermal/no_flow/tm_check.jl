@@ -22,7 +22,7 @@ g0 = SVector(0.0, 0.0)
 roll = domain(; left=Roller(), bottom=Roller())                     # left: x held, base: z held
 # (1)
 m  = TriMesh(rectangle_triangles((1.0, 1.0), (4, 4))...; element=T6Element())
-B  = body(m, model, 1000.0; withT..., roll...)
+B  = discretum(m, model, 1000.0; withT..., roll...)
 ΔT = 50.0
 th = Continuum(Space(; groups=[Group("all", Block([-1e3, -1e3], [1e3, 1e3]); boundary=false)]), Time(),
                Physics(; skeleton=Skeleton(; ρs=1.0, cs=2.0e6, κs=2.0, β), unknowns=(:T,),
@@ -37,7 +37,7 @@ say("(1) free heating: accepted $ok in $it iterations; u_right ", ux, " exact ",
         " (rel. ", abs(τy / (-E * b) - 1), "); T ", extrema(B.thermal.T))
 record_result(@__DIR__, "tm_check"; free_heating=abs(ux / (exp((1 + ν) * b) - 1) - 1), plane_strain_tyy=abs(τy / (-E * b) - 1))
 # (2)
-B2 = body(m, model, 1000.0; withT..., domain((1, 1); left=Roller(), right=Roller(), bottom=Roller(), top=Roller())...)
+B2 = discretum(m, model, 1000.0; withT..., domain((1, 1); left=Roller(), right=Roller(), bottom=Roller(), top=Roller())...)
 it, ok, _ = P.relax!(B2, g0; thermal=th, Δt=1.0)
 p2 = extrema(t -> t.p, B2.state.τ)
 say("(2) all rollers: max |u| ", maximum(norm, B2.mechanical.u), " m; p in ", p2, " exact 3KβΔT = ", 3K * b, " (rel. ", maximum(abs.(p2 ./ (3K * b) .- 1)), ")")
@@ -55,7 +55,7 @@ ax3 = Axis(fig[1, 1]; xlabel="Dt/H²", ylabel="top displacement [mm]", title="(3
 lines!(ax3, τs, 1e3 .* utop.(τs); color=:black)
 for (el, mixed, mk) ∈ ((T6Element(), false, :circle), (T7Element(), true, :utriangle))
     mc = TriMesh(rectangle_triangles((0.1, H), (1, 20))...; element=el)
-    Bc = body(mc, VonMises{Float64,2}(G, K, 0.0, 1.0e12, 1.0e12), 1000.0; withT..., domain((0.1, Inf); left=Roller(), right=Roller(), bottom=Roller())...)
+    Bc = discretum(mc, VonMises{Float64,2}(G, K, 0.0, 1.0e12, 1.0e12), 1000.0; withT..., domain((0.1, Inf); left=Roller(), right=Roller(), bottom=Roller())...)
     thc = Continuum(Space(; groups=[Group("top", Block([-1e3, H], [1e3, H]))]), Time(),
                     Physics(; skeleton=Skeleton(; ρs=1.0, cs=C, κs=κ, β), unknowns=(:T,),
                             conditions=Conditions(; groups=[GroupCondition("top", HeldTemperature(; T=100.0))])))
@@ -77,7 +77,7 @@ axislegend(ax3; position=:rb)
 c0 = 2.0e4
 mv = VonMises{Float64,2}(G, K, 0.0, c0, c0)
 m4 = TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...; element=T6Element())
-B4 = body(m4, mv, 1000.0; withT..., domain((Inf, 1); left=Roller(), bottom=Roller())...,   # pressed by its top's particles (a group:
+B4 = discretum(m4, mv, 1000.0; withT..., domain((Inf, 1); left=Roller(), bottom=Roller())...,   # pressed by its top's particles (a group:
           groups=[target("top", Block([-1.0e3, 1.0], [1.0e3, 1.0]), Roller())])   # a side is a wall where the nodes are)
 th4 = Continuum(Space(), Time(), Physics(; skeleton=Skeleton(; ρs=1.0, cs=2.0e6, κs=0.0, χ=1.0), unknowns=(:T,)))
 H4, rows = 1.0, []

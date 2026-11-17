@@ -1,4 +1,4 @@
-# A case read into PFEMlasm's descriptions: its options and zone values, its discretisation, its physics, its body.
+# A case read into PFEMlasm's descriptions: its options and zone values, its discretisation, its physics, its discretum.
 
 # a group of nodes' kind (`""` when none is set) and its values: those its kind takes (`condition_keys`; the window
 # keeps a group's values when its kind changes, `check_case` warns of the others)
@@ -78,9 +78,10 @@ function case_element(case::Case)
 end
 
 """
-    case_discretization(case, C=case_continuum(case)) -> Discretization
+    case_discretization(case, C=case_continuum(case)) -> (; meshing, mixed, steps)
 
-How the case's continuum `C` is discretized (`Discretization`). In space: its space's zones, its element
+How the case's continuum `C` is to be discretized, checked without meshing (`discretization_plan`; `discretize(C,
+plan)` carries it out, `case_discretum`). In space: its space's zones, its element
 (`mesh.element`), and each zone's number of elements by the option `mesh.sizing`: `elements`, the zone value
 `mesh.elements`; `h`, from one element size `mesh.h` (each zone's count from its area); the mixed formulation with
 `solver.formulation = "mixed"` (on a P2+ element; on another, `check_case` reports it). In time, one entry per period
@@ -92,10 +93,10 @@ function case_discretization(case::Case, C::Continuum=case_continuum(case))
     mixed = case_option(case, "solver.formulation") == "mixed" && has_pressure(el)
     steps = isempty(C.time.periods) ? nothing : [case_time_steps(case, p) for p ∈ case_periods(case)]
     if case_option(case, "mesh.sizing") == "h"
-        return Discretization(C; element=el, h=Float64(case_option(case, "mesh.h")), mixed, steps)
+        return discretization_plan(C; element=el, h=Float64(case_option(case, "mesh.h")), mixed, steps)
     end
     N = [zone_value(case, k, "mesh.elements") for k ∈ eachindex(case.layout.zones)]
-    return Discretization(C; element=el, elements=N, mixed, steps)
+    return discretization_plan(C; element=el, elements=N, mixed, steps)
 end
 
 # the case's space with no physics: what meshing needs
@@ -105,7 +106,8 @@ end
 
 # each zone's element size, area and number of elements (`zone_sizes`), the case's
 function zone_sizes(case::Case, p=PFEMDraw.partition(case; background=false))
-    return zone_sizes(case_discretization(case, case_geometry(case)), p)
+    C = case_geometry(case)
+    return zone_sizes(C.space, case_discretization(case, C).meshing, p)
 end
 
 """
@@ -115,20 +117,21 @@ The case's zones meshed (`triangulate_zones` of `case_discretization`): `xv` the
 3 × elements, `zone` each element's zone, `spacing` each particle's.
 """
 function case_mesh(case::Case)
-    return triangulate_zones(case_discretization(case, case_geometry(case)))
+    C = case_geometry(case)
+    return triangulate_zones(C.space, case_discretization(case, C).meshing)
 end
 
 """
     case_groups(case, xv, tri) -> (; member, held, shift, force, traction)
 
 The case's groups of nodes (`case.layout.groups`, their kinds in `case.settings.groups`, `get_group_kinds`) on the
-particles (vertices `xv` of the triangles `tri`, 3 × triangles), as the body reads them (`mechanical_table`): `member`, each particle's conditions
+particles (vertices `xv` of the triangles `tri`, 3 × triangles), as the discretum reads them (`mechanical_table`): `member`, each particle's conditions
 as bits (group `g`: bit `g`), found among the boundary vertices as the window shows them
 (`PFEMDraw.boundary_vertices`, `PFEMDraw.group_members`: a `Spot`'s nearest boundary vertex, a `Block`'s within
 round-off, a `Polygon`'s inside): a node held inside the material is not a boundary condition, so a group never holds
 one; `held`, the components each group holds; `shift`, the displacement [m] each holds them at, at full load (zero but
 for a `displacement` group); `force`, the force [N/m] on each at full load (zero but for a `force` group), or its traction [Pa] (a `traction`
-group, flagged in `traction`): `body_groups` of the case's mechanical conditions (`group_condition`). The
+group, flagged in `traction`): `vertex_groups` of the case's mechanical conditions (`group_condition`). The
 particles keep their groups through every remesh:
 a group follows the material. A group's nodes take its condition instead of their sides' (`node_fixed`).
 
@@ -144,7 +147,7 @@ held separately, so a roller slides along x or z only; a group along a slope tak
 function case_groups(case::Case, xv, tri)
     length(case.layout.groups) ≤ 64 || throw(ArgumentError("at most 64 groups of nodes, got $(length(case.layout.groups))"))
     C = case_continuum(case)
-    return body_groups(mechanical_groups(C.physics.conditions), C.space, xv, tri)
+    return vertex_groups(mechanical_groups(C.physics.conditions), C.space, xv, tri)
 end
 
 # each side's mechanical condition by name (the `Conditions`' sides): the case's kind, else the catalog's default, as a
@@ -219,15 +222,16 @@ function case_continuum(case::Case)
 end
 
 """
-    case_body(case) -> Body
+    case_discretum(case) -> Discretum
 
-The case's body, its continuum discretized, `Body(case_discretization(case))`: its zones meshed with
+The case's body, its continuum discretized, `discretize(C, case_discretization(case, C))`: its zones meshed with
 its element, each quadrature point's material from its zone, the elastic law, the nodes fixed by the sides they lie on
 and the particles pinned by its groups of nodes; with the thermal physics, each vertex's initial temperature from the
 zones' `T0` (`initial_state!`).
 """
-function case_body(case::Case)
-    return Body(case_discretization(case))
+function case_discretum(case::Case)
+    C = case_continuum(case)
+    return discretize(C, case_discretization(case, C))
 end
 
 # the case's freezing curve (`thermal.sfcc`)

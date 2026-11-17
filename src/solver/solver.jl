@@ -8,7 +8,7 @@ outer iterations, a step's predictor, the step-size control, the load steps' spl
 a field not given is `nothing`, which is read as the default of the kind of step the period takes
 (`get_solver_defaults`), so one `Solver` serves any period. An option a kind of step does not use is ignored by it. What
 a period is (its duration, inertia, plasticity, load) is the continuum's (`Period`), its time or load steps, the
-θ-scheme and the mixed formulation the discretization's (`TimeSteps`, `LoadSteps`, `Discretization`), the fields that
+θ-scheme and the mixed formulation the discretization's (`TimeSteps`, `LoadSteps`, `discretize`), the fields that
 evolve the period's (`unknowns`, `period_unknowns`). A `Problem` takes one per period, or one for all (`Problem(body, solver)`), and
 `solve!` runs it: there is no other way to pass these
 options.
@@ -35,8 +35,8 @@ The remeshing (`remesh!`, from `load!` and `run!`, the displacement alone or wit
 - `remesh ::Bool`: remesh before a step when the smallest element angle is below `remesh_angle` [°] (in (0°, 90°];
   20° by default, ESPFEM2D's criterion; 90° remeshes before every step). Off by default in a `Solver` (scripts and
   tests remesh only when asked); a drawn case's `mesh.remesh` is on by default (PFEM remeshes), a stated difference.
-- `α`, `smooth`: the alpha shape's factor and the smoothing. The particles' spacing is the body's (`B.particles.spacing`, from
-  its `Discretization`).
+- `α`, `smooth`: the alpha shape's factor and the smoothing. The particles' spacing is the discretum's (`D.particles.spacing`, from
+  `discretize`).
 What is reported:
 - `monitor`: points whose nearest vertex's displacement `run!` records.
 - `verbose ::Bool`, `progress ::Bool`: a line per step; the progress bar (`show_progress()` by default).
@@ -48,7 +48,7 @@ What is reported:
 ```julia
 s = Solver(; tol=1.0e-8, remesh=true)
 s = with(s; split=10)                       # a copy, `split` changed
-solve!(Problem(B, s))
+solve!(Problem(D, s))
 ```
 
 See also `get_solver_defaults`, `solver_options`.

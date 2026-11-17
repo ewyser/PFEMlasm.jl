@@ -183,7 +183,7 @@ end
 """
     heat_content(mesh, geo, th, T, Tₙ) -> ΔH
 
-The heat taken up by the body from `Tₙ` to `T` [J per unit thickness], as `heat_residual!` counts it (lumped: each
+The heat taken up by the discretum from `Tₙ` to `T` [J per unit thickness], as `heat_residual!` counts it (lumped: each
 vertex's `enthalpy` at its own temperatures, weighted by `∫ N̂ᵢ dΩ`): over a step, the heat in through the convective
 edges and held vertices plus the source.
 """
@@ -276,27 +276,27 @@ A time step of a period solving the temperature alone, through the rigid body (`
 once (`thermal_points`).
 
 # Fields
-- `body ::BD`: the body.
+- `discretum ::BD`: the discretum.
 - `th ::TH`: the temperature's physics evaluated on it (`thermal_points`).
 - `geo ::G`: the rigid mesh's geometry.
 - `tol`, `ncheck`: the DR tolerance and the iterations between two refreshes of the operator.
 """
 struct HeatStep{BD,TH,G,T2}
-    body   ::BD
+    discretum   ::BD
     th     ::TH
     geo    ::G
     tol    ::T2
     ncheck ::Int
 end
-function time_step(::Val{:heat}, B::Body{T2}, r::PeriodRun, o) where {T2}
-    return HeatStep(B, thermal_points(B), FiniteElements(B.mesh), T2(o.tol), Int(o.ncheck))
+function time_step(::Val{:heat}, D::Discretum{T2}, r::PeriodRun, o) where {T2}
+    return HeatStep(D, thermal_points(D), FiniteElements(D.mesh), T2(o.tol), Int(o.ncheck))
 end
 function advance!(k::HeatStep, t, dt, cap, admissible, λv)
-    B  = k.body
-    T  = copy(B.thermal.T)                                           # the body's only once accepted (a refused step leaves it)
-    it = heat_step!(T, B.mesh, k.geo, k.th, dt; tol=k.tol, itmax=cap, k.ncheck)
+    D  = k.discretum
+    T  = copy(D.thermal.T)                                           # the discretum's only once accepted (a refused step leaves it)
+    it = heat_step!(T, D.mesh, k.geo, k.th, dt; tol=k.tol, itmax=cap, k.ncheck)
     status = step_status(false, false, it ≥ cap)
-    status === :converged && copyto!(B.thermal.T, T)
+    status === :converged && copyto!(D.thermal.T, T)
     return it, status, "relax $it"
 end
 
@@ -312,8 +312,8 @@ function operator_field(x, r, op, nf; ncheck::Int=10)
     return Relaxing(x, r, dg, λ, nf; refresh=Rebound(again, ncheck))
 end
 
-# ---- thermo-mechanics: the temperature relaxed with the displacement in each step (monolithic DR, `solve!(Δu, B, S, T)`),
-# the step's thermal strain in the elastic step, the ice cementing the strength, the plastic work heating the body.
+# ---- thermo-mechanics: the temperature relaxed with the displacement in each step (monolithic DR, `solve!(Δu, D, S, T)`),
+# the step's thermal strain in the elastic step, the ice cementing the strength, the plastic work heating the discretum.
 
 export thermal_step, cemented, plastic_work, ice_measure, Temperature
 
@@ -389,15 +389,15 @@ and logarithmic strain, both conjugate); for the hypoelastic law the Kirchhoff s
 end
 
 """
-    Temperature(B, th, Δt)
+    Temperature(D, th, Δt)
 
-The temperature as an unknown of a thermo-mechanical step of the body `B` (a period solving `(:u, :T)`, built by `relax!` from its `thermal`), relaxed with the
-displacement increment (`solve!(Δu, B, S, T)`) and accepted into `B.thermal.T` with it.
+The temperature as an unknown of a thermo-mechanical step of the discretum `D` (a period solving `(:u, :T)`, built by `relax!` from its `thermal`), relaxed with the
+displacement increment (`solve!(Δu, D, S, T)`) and accepted into `D.thermal.T` with it.
 
 # Fields
 - `th ::TH`: the thermal properties (`ThermalPoints`).
 - `T ::Vector{T2}`: the iterate per vertex [K], the held vertices at their values.
-- `Tn ::Vector{T2}`: the temperature at the step's start [K], the body's (`B.thermal.T`, held at the period's start,
+- `Tn ::Vector{T2}`: the temperature at the step's start [K], the discretum's (`D.thermal.T`, held at the period's start,
   `hold_period_start!`): a held vertex's change within the period counted as any other's (its thermal strain), the
   convention of every field (`PorePressure`, `heat_step!`).
 - `Δt ::T2`: the step's duration [s].
@@ -414,28 +414,28 @@ struct Temperature{T2,TH}
     wp        ::Matrix{T2}
     predicted ::Base.RefValue{Bool}
 end
-function Temperature(B, th::ThermalPoints{T2}, Δt::Real) where {T2}
-    length(th.held) == B.mesh.nv || throw(ArgumentError("the ThermalPoints's mesh has $(length(th.held)) vertices, the body $(B.mesh.nv)"))
-    T = hold!(copy(B.thermal.T), th.held, th.value)
-    return Temperature(th, T, copy(B.thermal.T), T2(Δt), zeros(T2, size(B.state.J)), Ref(false))
+function Temperature(D, th::ThermalPoints{T2}, Δt::Real) where {T2}
+    length(th.held) == D.mesh.nv || throw(ArgumentError("the ThermalPoints's mesh has $(length(th.held)) vertices, the discretum $(D.mesh.nv)"))
+    T = hold!(copy(D.thermal.T), th.held, th.value)
+    return Temperature(th, T, copy(D.thermal.T), T2(Δt), zeros(T2, size(D.state.J)), Ref(false))
 end
 
 # what the momentum's residual reads of the temperature (`residual!`'s `heat`), and the temperature accepted with the step
 function coupling(t::Temperature)
     return (; heat=t)
 end
-function start_pressure!(π0, t::Temperature, B, geo)
+function start_pressure!(π0, t::Temperature, D, geo)
     return π0
 end
-function accept!(t::Temperature, B, S)
-    copyto!(B.thermal.T, t.T)
-    return B
+function accept!(t::Temperature, D, S)
+    copyto!(D.thermal.T, t.T)
+    return D
 end
 
 # the scale of a thermal load: the thermal stress's element forces, ∫ 3Kβ ΔT ∇N dΩ, unassembled (their norm over every
 # element's nodes), for the temperature change T − Tₙ
-function thermal_force(B, geo::FiniteElements{T2,NN,NQ}, th::ThermalPoints{T2}, T, Tₙ; models=point_models(B)) where {T2,NN,NQ}
-    e2n = B.mesh.e2n
+function thermal_force(D, geo::FiniteElements{T2,NN,NQ}, th::ThermalPoints{T2}, T, Tₙ; models=point_models(D)) where {T2,NN,NQ}
+    e2n = D.mesh.e2n
     s   = zero(T2)
     for e ∈ axes(e2n, 2)
         f = zero(SMatrix{NN,2,T2})
@@ -448,7 +448,7 @@ function thermal_force(B, geo::FiniteElements{T2,NN,NQ}, th::ThermalPoints{T2}, 
 end
 
 """
-    solve!(Δu, B, S, T::Temperature; kwargs...) -> iterations
+    solve!(Δu, D, S, T::Temperature; kwargs...) -> iterations
 
 `solve!` with the temperature (`T.T`, a `Temperature`) relaxed together with the displacement increment by `dyrel!`
 (monolithic: each field its own pseudo-time step and damping, as the pore pressure in a consolidation): the momentum
@@ -457,21 +457,21 @@ with the step's thermal strain, the ice's strength and the plastic work (`residu
 step (`heat_step!`'s, the mechanics frozen, no source), which also gives the mechanical residual's scale: the largest of
 `‖fᵉˣᵗ‖`, the out-of-balance at `Δu = 0` in a dynamic step (the inertia of `vₙ`) and the thermal stress's element forces before they are
 assembled, `‖∫ 3Kβ ΔT ∇N dΩ‖` over each element's nodes (`thermal_force`) for the predicted `ΔT` (a stated choice: a
-thermal load can be self-equilibrated, a body held on all sides, its assembled out-of-balance then round-off). The temperature's scale: its residual at the step's start, or the heat that warms every vertex by 1 K
+thermal load can be self-equilibrated, a discretum held on all sides, its assembled out-of-balance then round-off). The temperature's scale: its residual at the step's start, or the heat that warms every vertex by 1 K
 (`Σ C N̂ dΩ`), whichever is larger (stated). The energy balance's preconditioner is evaluated again at the iterate every
 `ncheck` iterations (the latent heat makes it nonlinear, `heat_operator`). `kwargs` as `solve!`'s.
 """
-function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, S::Step, hs::Temperature{T2}; tol::Real=1.0e-9,
+function solve!(Δu::Vector{SVector{2,T2}}, D::Discretum{T2}, S::Step, hs::Temperature{T2}; tol::Real=1.0e-9,
                 itmax::Int=1_000_000, c_cfl::Real=0.98, c_damp::Real=0.9, ncheck::Int=10, nλ::Int=500,
                 λmax_safety::Real=1.2, diverge::Real=Inf, diverged::Base.RefValue{Bool}=Ref(false),
                 λstart=nothing) where {T2}
     th, T, Tn, Δt = hs.th, hs.T, hs.Tn, hs.Δt
-    mesh  = B.mesh
+    mesh  = D.mesh
     geo   = S.geo
     ne    = size(mesh.e2n, 2)
     hwork = Vector{SVector{3,T2}}(undef, ne)
     src   = th.χ > 0 ? similar(hs.wp) : nothing
-    resu! = (r, x) -> residual!(r, B, S, x; heat=hs)        # at the temperature's iterate, hs.T
+    resu! = (r, x) -> residual!(r, D, S, x; heat=hs)        # at the temperature's iterate, hs.T
     function resT!(r, Tc)
         src === nothing || (src .= th.χ .* hs.wp)
         return heat_residual!(r, mesh, geo, th, Tc, Tn, Δt; source=src, work=hwork)
@@ -486,8 +486,8 @@ function solve!(Δu::Vector{SVector{2,T2}}, B::Body{T2}, S::Step, hs::Temperatur
         hs.predicted[] = true                                    # 2026-11-16 the predictor ran again, from it, without
     end                                                          # the plastic work's source)
     momentum! = resu!                                            # the momentum at the predicted temperature
-    nf = max(external_norm(B, S), thermal_force(B, geo, th, T, Tn; S.models))
-    dg, nf, λu, stop = displacement_setup(B, S, Δu, momentum!, ru, nf; λstart, λmax_safety, diverge, diverged)
+    nf = max(external_norm(D, S), thermal_force(D, geo, th, T, Tn; S.models))
+    dg, nf, λu, stop = displacement_setup(D, S, Δu, momentum!, ru, nf; λstart, λmax_safety, diverge, diverged)
     fu = Relaxing(Δu, ru, dg, λu(Δu), nf; c_cfl=T2(c_cfl), refresh=Remeasure(λu, nλ))
     fT = operator_field(T, rT, x -> heat_operator(mesh, geo, th, x, Δt; Tn), nT; ncheck)
     res! = F -> (resu!(ru, Δu); resT!(rT, T))

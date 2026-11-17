@@ -19,7 +19,7 @@ for (name, el) ∈ pairs(get_elements())
     for nz ∈ nzs
         xv, tri = rectangle_triangles((W, l0), (1, nz))
         C   = Continuum(Space(; L=[W, Inf]), Time(; periods=[Period()]), Physics(; skeleton=Skeleton(; model, ρs=ρ0), unknowns=(:u,), conditions=Conditions(; G=g, sides=roll)))
-        B   = Body(Discretization(C, TriMesh(xv, tri; element=el); steps=[LoadSteps(50)]))   # one equilibrium, 50 load steps
+        B   = discretize(C, TriMesh(xv, tri; element=el); steps=[LoadSteps(50)])   # one equilibrium, 50 load steps
         geo = P.FiniteElements(B.mesh)
         Z   = getindex.(geo.xq, 2)                                 # the points' initial height
         V   = copy(geo.dΩ)                                         # and initial volume

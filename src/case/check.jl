@@ -57,7 +57,7 @@ function check_case(case::Case)
         haskey(get(case.settings.options, sec, Dict()), key) && push!(errors, "$sec.$key is now $now")
     end
     for (name, vals) ∈ [("defaults", case.settings.defaults); [("zone $z", v) for (z, v) ∈ case.settings.zones]]
-        haskey(vals, "rho0") && push!(errors, "$name: rho0 is now rho_s, the grains' density (the body's is " *
+        haskey(vals, "rho0") && push!(errors, "$name: rho0 is now rho_s, the grains' density (the discretum's is " *
                                               "(1 − n0) rho_s + n0 ρw; a dry body: n0 = 0, rho_s its density)")
     end
     haskey(case.settings.run, "analysis") &&

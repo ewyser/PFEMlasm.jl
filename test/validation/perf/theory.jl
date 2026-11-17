@@ -4,7 +4,7 @@ const PF = PFEMlasm
 
 # only the case's first period (a static, elastic-start one), as run_case builds it, with its period and load steps
 function first_period(case)
-    B = case_body(case); p, st = case_periods(case)[1], case_steps(case)[1]
+    B = case_discretum(case); p, st = case_periods(case)[1], case_steps(case)[1]
     γ = Float64(case_option(case, "solver.gamma")) * maximum(c -> c.Gc, PFEMlasm.point_models(B))
     ctx = (; γ, after=nothing,
            remesh=PFEMlasm.case_remesh(case),

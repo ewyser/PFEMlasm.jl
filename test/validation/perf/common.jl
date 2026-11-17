@@ -27,7 +27,7 @@ end
 
 function measure(name; coarsen=nothing, compile=true)
     case = perf_case(name; coarsen)
-    ne = size(case_body(case).mesh.e2n, 2); nv = case_body(case).mesh.nv
+    ne = size(case_discretum(case).mesh.e2n, 2); nv = case_discretum(case).mesh.nv
     compile && (c0 = perf_case(name; coarsen=10.0); try run_case(c0) catch e; end)  # warm compile on a tiny mesh
     GC.gc()
     stats = @timed run_case(case)

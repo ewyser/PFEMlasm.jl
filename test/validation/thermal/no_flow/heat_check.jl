@@ -19,7 +19,7 @@ for (nz, el) ∈ ((10, T6Element()), (20, T6Element()), (20, T7Element()), (20, 
     m  = TriMesh(rectangle_triangles((0.1, H), (1, nz))...; element=el)
     top = target("top", Block([-1e3, H], [1e3, H]), HeldTemperature(; T=1.0))
     th = continuum(Physics(; skeleton=Skeleton(; ρs=1.0, cs=C, κs=κ), unknowns=(:T,), conditions=Conditions(; groups=[top.condition])); groups=[top])
-    B  = mesh_body(m, th)                                                  # rigid: no mechanics
+    B  = mesh_discretum(m, th)                                                  # rigid: no mechanics
     snaps = Dict{Float64,Vector{Float64}}()
     its = solve_period!(B, (:T,), "quasi-static"; duration=0.3H^2 / D, Δt=0.002H^2 / D,
                        after=(B, s) -> for τ ∈ τs; abs(s.t - τ * H^2 / D) < 1e-6 * H^2 / D && (snaps[τ] = copy(B.thermal.T)); end).iterations
@@ -44,7 +44,7 @@ dts, errs = Float64[], Float64[]
 for dτ ∈ (0.01, 0.005, 0.0025, 0.00125)
     top = target("top", Block([-1e3, H], [1e3, H]), HeldTemperature(; T=1.0))
     th = continuum(Physics(; skeleton=Skeleton(; ρs=1.0, cs=C, κs=κ), unknowns=(:T,), conditions=Conditions(; groups=[top.condition])); groups=[top])
-    B  = mesh_body(m, th)
+    B  = mesh_discretum(m, th)
     solve_period!(B, (:T,), "quasi-static"; duration=0.1H^2 / D, Δt=dτ * H^2 / D)
     T  = B.thermal.T
     push!(dts, dτ); push!(errs, maximum(abs.(T .- (1 .- series.(H .- z, 0.1)))))
@@ -59,7 +59,7 @@ hc, Ta = 10.0, 1.0
 m  = TriMesh(rectangle_triangles((0.1, H), (1, 10))...; element=T6Element())
 base, conv = target("base", Block([-1e3, 0.0], [1e3, 0.0]), HeldTemperature(; T=0.0)), target("top", Block([-1e3, H], [1e3, H]), Convection(; h=hc, Ta))
 th = continuum(Physics(; skeleton=Skeleton(; ρs=1.0, cs=C, κs=κ), unknowns=(:T,), conditions=Conditions(; groups=[base.condition, conv.condition])); groups=[base, conv])
-B  = mesh_body(m, th)
+B  = mesh_discretum(m, th)
 its = solve_period!(B, (:T,), "quasi-static"; duration=1.0e12, Δt=1.0e12).iterations
 T  = B.thermal.T
 z  = getindex.(m.x[1:m.nv], 2)
@@ -77,7 +77,7 @@ Pc  = continuum(Physics(; skeleton=Skeleton(; n=0.37, ρs=2650.0, cs=835.0, κs=
 th  = thermal_points(Pc, m)
 geo = FiniteElements(m)
 W   = p1_weights(Val(6), Float64)
-Bc  = mesh_body(m, Pc)
+Bc  = mesh_discretum(m, Pc)
 T   = Bc.thermal.T
 Δt  = 2000.0
 ts, Es, Qs = Float64[0.0], Float64[0.0], Float64[0.0]

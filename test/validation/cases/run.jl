@@ -7,7 +7,7 @@ for spec ∈ specs
     spec.name ∈ names || continue
     case = coarse_case(spec)
     mkpath(case.layout.folder)
-    println("== $(spec.name): $(size(case_body(case).mesh.e2n, 2)) elements"); flush(stdout)
+    println("== $(spec.name): $(size(case_discretum(case).mesh.e2n, 2)) elements"); flush(stdout)
     t0 = time()
     status = try
         run_case(case)

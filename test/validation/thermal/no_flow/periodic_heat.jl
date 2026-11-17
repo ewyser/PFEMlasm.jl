@@ -34,7 +34,7 @@ function run_heat(steps)
     n      = periods * steps                                # one period per step, the top held at its end's value
     hist   = Time(; initial=Initial(; T=T0),
                   periods=[Period(; duration=dt, physics=heat_physics(surface(j * dt))) for j ∈ 1:n])
-    B      = Body(Discretization(Continuum(space, hist, heat_physics(T0)), mesh; steps=fill(TimeSteps(dt), n)))
+    B      = discretize(Continuum(space, hist, heat_physics(T0)), mesh; steps=fill(TimeSteps(dt), n))
     t, T   = Float64[], Vector{Float64}[]
     solve!(Problem(B; after=(B, s) -> s.step == 0 || (push!(t, s.t); push!(T, copy(B.thermal.T)))))
     return (; t, T, z=getindex.(mesh.x[1:mesh.nv], 2))

@@ -7,7 +7,7 @@ include(joinpath(@__DIR__, "duretz_setup.jl"))
 using JLD2, StaticArrays, LinearAlgebra
 h, hi = parse(Float64, get(ARGS, 1, "40")), parse(Float64, get(ARGS, 2, "10"))
 element = get(ARGS, 3, "T6straight")
-B   = case_body(duretz_case(; h, hinc=hi, element))
+B   = case_discretum(duretz_case(; h, hinc=hi, element))
 Δε  = 5.0e-5
 tag = "h$(Int(h))_$(element)"
 println("$tag: $(size(B.mesh.e2n, 2)) elements, $(length(B.mesh.x)) nodes")

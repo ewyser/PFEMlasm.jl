@@ -26,7 +26,7 @@ C    = Continuum(space, Time(; initial=Initial(; pw=q), periods=[Period(; durati
                  Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n=n0, deforming=true, k, kJ=kλ2 ? 2 : 0,   # the porosity from the volume change
                                                      law=lawn == "hypo" ? HypoelasticSolid() : HenckySolid()),
                            water=Water(; Kw=2.2e9, ρw), conditions=conds, unknowns=(:u, :pw)))
-B    = Body(Discretization(C, mesh; steps=[TimeSteps(Δt)]))
+B    = discretize(C, mesh; steps=[TimeSteps(Δt)])
 X    = copy(B.mesh.x[1:B.mesh.nv])
 col  = sort(filter(i -> X[i][1] < 1e-9, 1:B.mesh.nv), by=i -> X[i][2])
 top  = nearest_vertex(B.mesh, (0.05, H))

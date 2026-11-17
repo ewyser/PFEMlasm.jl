@@ -1254,6 +1254,29 @@ the low-level `Body` removed; `fixed` computed per step). Sub-steps, each digest
    nothing in it a copy of the problem's description. **Reading older notes:** `B.spacing`, `B.member` are
    `B.particles.…`; `B.solved`, `B.t`, `B.gravity`, `B.factor`, `B.interrupted` are `B.progress.…`.
 
+**Continuum → `discretize` → `Discretum`** (branch `refactor-discretum`, 2026-11-17; the user: "drop Discretization as
+an object and use a function instead", "Discretum it is", "more poetic and inspired"). The chain is now
+`C = Continuum(space, time, physics)`, `D = discretize(C; element, elements | h, min_angle, mixed, steps)` (or
+`discretize(C, mesh; spacing, mixed, steps)`), `solve!(Problem(D))`.
+- **No `Discretization` type**: it was the recipe (meshing, `mixed`, steps), whose meshing was read once. Its checks are
+  `discretization_plan(C; …)` (internal, `(; meshing, mixed, steps)`), which `discretize` and `check_case` both call, so a
+  case is still checked without meshing; `mesh_space(space, meshing)` meshes (`triangulate_zones(space, m::Meshing)`,
+  `zone_sizes(space, m::Meshing)`). `case_discretization(case, C)` returns the plan; `case_discretum(case)` is
+  `discretize(C, plan)`.
+- **`Body` is `Discretum`** (the Latin pair *continuum* / *discretum*, Aristotle's continuous and discrete quantity; in
+  continuum mechanics the *body* is the material continuum itself, so the old name said the opposite). It holds
+  `continuum`, `steps`, `mixed` in place of `discretization`; `extend!` appends to `D.continuum` and `D.steps`.
+  `src/solver/discretum.jl` (was `body.jl`). In the source the variable is `D` (was `B`); the tests keep their local
+  names (`B`, `Bm`, …: several sit beside `D…` names). Physics terms stay: body force, rigid body, dry body, `body_mass`.
+- **Renamed**: `body_law` → `elastic_law`, `body_sides` → `side_fixity(D)` (a method of the existing function),
+  `body_fields` → `continuum_fields`, `body_space(B)` → `D.continuum.space`, `body_displacement` → `nodal_displacement`,
+  `body_density` → `mixture_density`, `continuum_body` → `make_discretum`, `new_body` → `new_discretum`, `body_groups` →
+  `vertex_groups`, `case_body` → `case_discretum`; the step types' and `Problem`'s field `body` → `discretum`
+  (`Problem{DT}`); the test helpers `body(…)` → `discretum(…)`, `mesh_body` → `mesh_discretum`.
+- **Reading older notes** (all of this file above): a `Body` is a `Discretum`, `B` is `D`; `Body(Discretization(C; …))`
+  is `discretize(C; …)`; `B.discretization.continuum` is `D.continuum`, `.steps`, `.mixed` the discretum's; `case_body`
+  is `case_discretum`.
+
 ## Tests (`test/`)
 
 - `test/runtests.jl` drives `test/testset/<area>.jl`, one file per area (`mesh`, `mechanics`, `dynamics`, `hydro`,

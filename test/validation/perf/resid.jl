@@ -3,7 +3,7 @@ include(joinpath(@__DIR__, "common.jl"))
 const PF = PFEMlasm
 tmin(f, n) = (f(); minimum(@elapsed(f()) for _ in 1:n))
 function bench(cs)
-    case = perf_case("slump"; coarsen=cs); B = case_body(case)
+    case = perf_case("slump"; coarsen=cs); B = case_discretum(case)
     geo = FiniteElements(B.mesh); ne = size(B.mesh.e2n, 2)
     g = SVector(0.0, -9.81); S = PF.Step(B; g, plastic=true, geo)
     fixed_B = node_fixed(B)

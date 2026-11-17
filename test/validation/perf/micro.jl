@@ -5,7 +5,7 @@ const PF = PFEMlasm
 tmin(f, n=20) = (f(); minimum(@elapsed(f()) for _ in 1:n))
 function warn_lines(f, types)
     s = sprint(io -> code_warntype(io, f, types))
-    bad = [l for l in split(s, '\n') if occursin(r"::(Any|Union|Core\.Box)|Body\{|Variables", l) == false && false]
+    bad = [l for l in split(s, '\n') if occursin(r"::(Any|Union|Core\.Box)|Discretum\{|Variables", l) == false && false]
     nonconc = [strip(l) for l in split(s, '\n') if occursin(r"::(Any\b|Union\{)", l)]
     return nonconc
 end
@@ -92,11 +92,11 @@ end
 ty_solve = (typeof(Δu), typeof(B), typeof(S))
 ls = warn_lines(PF.solve!, ty_solve); println("-- solve!: $(length(ls)) lines with Any/Union"); foreach(l -> println("     ", first(l, 160)), first(ls, 12))
 ls = warn_lines(PF.relax!, (typeof(B), typeof(g))); println("-- relax! (kw-less sig): $(length(ls)) lines with Any/Union")
-println("   (relax!'s keyword body: see Body type; Solver fields are untyped `Any`: struct Solver has no field types)")
+println("   (relax!'s keyword body: see Discretum type; Solver fields are untyped `Any`: struct Solver has no field types)")
 println("Solver fieldtypes all Any: ", all(==(Any), fieldtypes(PF.Solver)))
-println("Body type fully concrete: ", isconcretetype(typeof(B)))
+println("Discretum type fully concrete: ", isconcretetype(typeof(B)))
 for f in fieldnames(typeof(B))
-    ft = fieldtype(typeof(B), f); isconcretetype(ft) || println("   Body field not concrete: $f :: $ft")
+    ft = fieldtype(typeof(B), f); isconcretetype(ft) || println("   Discretum field not concrete: $f :: $ft")
 end
 
 println("\n### remesh!")
@@ -108,7 +108,7 @@ t_ma = tmin(() -> PF.min_angle(B.mesh), 50); println("min_angle: $(round(1e6t_ma
 for nm in ("th2_case2", "thaw_slump", "tang_selfweight")
     println("\n### $nm: point evaluation")
     try
-        c = perf_case(nm); Bt = case_body(c); C = Bt.discretization.continuum; P = C.physics
+        c = perf_case(nm); Bt = case_discretum(c); C = Bt.continuum; P = C.physics
         ne_t = size(Bt.mesh.e2n, 2); println("ne=$ne_t")
         if PF.has_field(P, :T)
             tp = tmin(() -> PF.thermal_points(C, Bt), 10); println("thermal_points(P,B): $(round(1e3tp,digits=3)) ms ($(round(1e6tp/ne_t,digits=2)) us/element)")

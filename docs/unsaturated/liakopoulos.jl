@@ -35,7 +35,7 @@ end
 # the initial state: gravity on the saturated column over 1 s (one step), every vertex drained (pw = 0: the steady
 # downward flow)
 C    = Continuum(space, Time(; periods=[Period(; duration=1.0)]), column("all"))
-B    = Body(Discretization(C, mesh; steps=[TimeSteps(1.0)]))
+B    = discretize(C, mesh; steps=[TimeSteps(1.0)])
 nv   = B.mesh.nv
 solve!(Problem(B))
 t1   = B.progress.t                                                     # the drainage's start: its time from there

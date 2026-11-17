@@ -30,7 +30,7 @@
         columns = []                                                     # (element, Z, σzz) for the figure
         for (name, el) ∈ pairs(get_elements())
             xv, tri = rectangle_triangles((1.0, 1.0), (3, 3))          # a uniform strain is in equilibrium
-            B   = body(TriMesh(xv, tri; element=el), vm, 1000.0)
+            B   = discretum(TriMesh(xv, tri; element=el), vm, 1000.0)
             H   = SMatrix{2,2}(1e-3, 2e-4, -1e-4, -5e-4)
             Δu  = [H * x for x ∈ B.mesh.x]
             r   = zeros(SVector{2,Float64}, length(Δu))
@@ -39,7 +39,7 @@
             @test maximum(norm, r[inner]) < 1e-6 * K * 1e-3
             @test sum(FiniteElements(B.mesh).dΩ) ≈ 1.0
             xv, tri = rectangle_triangles((1.0, 8.0), (1, 8))         # the column: σzz against −ρ₀g(H − Z)
-            B  = body(TriMesh(xv, tri; element=el), vm, 1000.0; rollers(1.0)...)
+            B  = discretum(TriMesh(xv, tri; element=el), vm, 1000.0; rollers(1.0)...)
             Z  = vec(getindex.(FiniteElements(B.mesh).xq, 2))
             solve_period!(B, (:u,), "static"; load_steps=1)
             σ  = vec(quadrature_field(B, :σzz))
@@ -66,7 +66,7 @@
 
     @testset "remesh" begin
         xv, tri = rectangle_triangles((2.0, 2.0), (4, 4))
-        B  = body(TriMesh(xv, tri), vm, 1000.0; rollers(2.0)...)
+        B  = discretum(TriMesh(xv, tri), vm, 1000.0; rollers(2.0)...)
         solve_period!(B, (:u,), "static"; load_steps=1)
         m0 = body_mass(B)
         τ0 = copy(B.state.τ)
@@ -74,7 +74,7 @@
         @test body_mass(B) ≈ m0 rtol=1e-8                                     # same area; flipped elements fit ρ₀, J (2e-10)
         @test size(B.mesh.e2n, 2) == 32 && B.mesh.nv == 25
         for el ∈ get_elements()                                               # every element: its own quadrature points
-            Bk = body(TriMesh(xv, tri; element=el), vm, 1000.0; rollers(2.0)...)
+            Bk = discretum(TriMesh(xv, tri; element=el), vm, 1000.0; rollers(2.0)...)
             solve_period!(Bk, (:u,), "static"; load_steps=1)
             mk = body_mass(Bk)
             remesh!(Bk; h=0.5, smooth=0.0)
@@ -85,7 +85,7 @@
         # edge split before the alpha shape (it cut a notch into the body before)
         xs = [SVector(0.0, 0.0), SVector(0.5, 0.0), SVector(1.44, 0.0), SVector(2.0, 0.0), SVector(0.97, 0.14),
               [SVector(x, z) for z ∈ (0.5, 1.0) for x ∈ 0.0:0.5:2.0]...]
-        Bs = body(TriMesh(xs, P.alpha_triangles(xs, 10.0, 0.5)), vm, 1000.0)
+        Bs = discretum(TriMesh(xs, P.alpha_triangles(xs, 10.0, 0.5)), vm, 1000.0)
         a0 = sum(FiniteElements(Bs.mesh).dΩ)
         before = (copy(Bs.mesh.x), copy(Bs.mesh.e2n))
         remesh!(Bs; h=0.5, smooth=0.0)
@@ -105,7 +105,7 @@
         R  = SMatrix{2,2,Float64}(cos(0.3), sin(0.3), -sin(0.3), cos(0.3))
         c  = SVector(1.5, -0.7)
         for el ∈ get_elements()
-            Br = body(TriMesh(xs, P.alpha_triangles(xs, 10.0, 0.5); element=el), vm, 1000.0)
+            Br = discretum(TriMesh(xs, P.alpha_triangles(xs, 10.0, 0.5); element=el), vm, 1000.0)
             X0 = copy(Br.mesh.x)
             Br.mesh.x .= [R * x + c for x ∈ X0]
             Br.mechanical.u      .= Br.mesh.x .- X0
@@ -115,7 +115,7 @@
         end
         # a mesh already Delaunay with unique diagonals: an equilateral patch keeps every element's state
         xe = [SVector(i + 0.5 * isodd(k), k * √3 / 2) for k ∈ 0:3 for i ∈ 0:3]
-        Be = body(TriMesh(xe, P.alpha_triangles(xe, 1.5, 1.0)), vm, 1000.0)
+        Be = discretum(TriMesh(xe, P.alpha_triangles(xe, 1.5, 1.0)), vm, 1000.0)
         Be.state.τ .= reshape([KirchhoffStress(1.0e3 * i, zero(SVector{6,Float64})) for i ∈ eachindex(Be.state.τ)], size(Be.state.τ))
         xq = FiniteElements(Be.mesh).xq
         p  = Dict(round.(xq[i], digits=9) => Be.state.τ[i].p for i ∈ eachindex(xq))
@@ -127,7 +127,7 @@
     @testset "field recovery and plot data" begin
         xv, tri = rectangle_triangles((4.0, 2.0), (4, 2))
         Kr, Gr  = get_elastic_moduli(1.0e6, 0.3)
-        Bf      = body(TriMesh(xv, tri), VonMises{Float64,2}(Gr, Kr, 0.0, 1e12, 1e12), 1000.0)
+        Bf      = discretum(TriMesh(xv, tri), VonMises{Float64,2}(Gr, Kr, 0.0, 1e12, 1e12), 1000.0)
         f(x)    = 1 + 2x[1] - x[2] + 0.5x[1]^2 + x[1] * x[2] - 3x[2]^2   # quadratic: recovered exactly
         v       = f.(FiniteElements(Bf.mesh).xq)
         for smooth ∈ (false, true)
@@ -156,23 +156,23 @@
             fig
         end
         steps = Int[]                                                  # a problem's `after`: the initial state, then each step
-        Bs = body(TriMesh(xv, tri), VonMises{Float64,2}(Gr, Kr, 0.0, 1e12, 1e12), 1000.0; rollers(4.0)...)
+        Bs = discretum(TriMesh(xv, tri), VonMises{Float64,2}(Gr, Kr, 0.0, 1e12, 1e12), 1000.0; rollers(4.0)...)
         solve_period!(Bs, (:u,), "static"; load_steps=2, after=(B, s) -> push!(steps, s.step))
         @test steps == [0, 1, 2]
     end
-    @testset "a discretization of a continuum, as data: Body(D) as a case builds it" begin
+    @testset "a continuum discretized: discretize, checked before meshing, as a case builds it" begin
         sp  = Space(; L=[4.0, 2.0], zones=[Zone("soil", Block([0, 0], [4, 2])), Zone("core", Block([1, 0.5], [2, 1.5]))])
         Pm  = Physics(; skeleton=Skeleton(; model=vm, ρs=Dict("soil" => 1800.0, "core" => 2400.0)), unknowns=(:u,))
         C   = Continuum(sp, Time(), Pm)
-        @test_throws ArgumentError Discretization(C)                              # neither elements nor h
-        @test_throws ArgumentError Discretization(C; elements=10, h=0.5)          # both
-        @test_throws ArgumentError Discretization(C; elements=Dict("soil" => 10)) # a zone without
-        Dh = Discretization(C; h=0.5, element=T6Element())
+        @test_throws ArgumentError discretize(C)                                  # neither elements nor h
+        @test_throws ArgumentError discretize(C; elements=10, h=0.5)              # both
+        @test_throws ArgumentError discretize(C; elements=Dict("soil" => 10))     # a zone without
+        Dh = P.discretization_plan(C; h=0.5, element=T6Element())                 # what discretize does, not meshed
         @test Dh.meshing.elements ≈ [2 * 7.0 / 0.25, 2 * 1.0 / 0.25]                        # 2A/h², the core taken out of the soil
-        De = Discretization(C; elements=Dict("soil" => 40, "core" => 12))
-        m  = discretize(De)
+        De = P.discretization_plan(C; elements=Dict("soil" => 40, "core" => 12))
+        m  = P.mesh_space(C.space, De.meshing)
         @test m.mesh.element === T7Element() && length(m.spacing) == m.mesh.nv && sort(unique(m.zone)) == [1, 2]
-        B  = Body(De)
+        B  = discretize(C; elements=Dict("soil" => 40, "core" => 12))
         @test B.mesh.x == m.mesh.x && B.particles.spacing == m.spacing && extrema(B.state.ρ₀) == (1800.0, 2400.0)
     end
     @testset "a continuum's time: its periods and initial state, checked; the body's initial state" begin
@@ -186,29 +186,29 @@
         @test_throws ArgumentError Continuum(sp, Time(; initial=Initial(; pw=Dict("rock" => 1.0))), Ph)   # no such zone
         @test_throws ArgumentError Continuum(sp, Time(; periods=[Period(; duration=1.0, physics=Physics())]), Ph)  # mechanics removed
         C   = Continuum(sp, Time(; initial=Initial(; pw=Dict("soil" => 10.0, "core" => 30.0))), Ph)
-        B   = Body(Discretization(C; h=0.5))
+        B   = discretize(C; h=0.5)
         X   = B.mesh.x[1:B.mesh.nv]
         @test all(B.hydraulic.pw[i] == 30.0 for i ∈ eachindex(X) if 1.01 < X[i][1] < 1.99 && 0.51 < X[i][2] < 1.49)  # inside the core
         @test all(B.hydraulic.pw[i] == 10.0 for i ∈ eachindex(X) if X[i][1] > 2.01 || X[i][2] > 1.51)             # in the soil only
         Cf  = Continuum(sp, Time(; initial=Initial(; pw=x -> 1.0e4 * (2 - x[2]))), Ph)       # hydrostatic, a function
-        Bf  = Body(Discretization(Cf; h=0.5))
+        Bf  = discretize(Cf; h=0.5)
         @test Bf.hydraulic.pw[1:Bf.mesh.nv] ≈ [1.0e4 * (2 - x[2]) for x ∈ Bf.mesh.x[1:Bf.mesh.nv]]
     end
     @testset "a discretization in time: one entry of steps per period, of its kind; on a given mesh" begin
         sp = Space(; L=[4.0, 2.0], zones=[Zone("soil", Block([0, 0], [4, 2]))])
         Pm = Physics(; skeleton=Skeleton(; model=vm, ρs=2000.0), unknowns=(:u,))
         C  = Continuum(sp, Time(; periods=[Period(), Period(; duration=1.0)]), Pm)
-        @test_throws ArgumentError Discretization(C; h=0.5)                                       # the period in time has no steps
-        @test_throws ArgumentError Discretization(C; h=0.5, steps=[TimeSteps(0.1)])               # one entry for two periods
-        @test_throws ArgumentError Discretization(C; h=0.5, steps=[TimeSteps(0.1), TimeSteps(0.1)])   # an equilibrium in time steps
-        @test_throws ArgumentError Discretization(C; h=0.5, element=T6Element(), mixed=true, steps=[LoadSteps(), TimeSteps(0.1)])
+        @test_throws ArgumentError discretize(C; h=0.5)                                           # the period in time has no steps
+        @test_throws ArgumentError discretize(C; h=0.5, steps=[TimeSteps(0.1)])                   # one entry for two periods
+        @test_throws ArgumentError discretize(C; h=0.5, steps=[TimeSteps(0.1), TimeSteps(0.1)])   # an equilibrium in time steps
+        @test_throws ArgumentError discretize(C; h=0.5, element=T6Element(), mixed=true, steps=[LoadSteps(), TimeSteps(0.1)])
         @test_throws ArgumentError TimeSteps(0.0)
         @test_throws ArgumentError LoadSteps(0)
-        D  = Discretization(C; h=0.5, mixed=true, steps=[LoadSteps(5), TimeSteps(0.1; Δt_max=0.2)])
-        @test D.steps[1].n == 5 && D.steps[2].Δt_max == 0.2 && D.mixed
-        @test Discretization(Continuum(sp, Time(; periods=[Period()]), Pm); h=0.5).steps[1].n == 10   # an equilibrium's default
+        D  = discretize(C; h=0.5, mixed=true, steps=[LoadSteps(5), TimeSteps(0.1; Δt_max=0.2)])
+        @test D.steps[1].n == 5 && D.steps[2].Δt_max == 0.2 && D.mixed && D.continuum === C
+        @test P.discretization_plan(Continuum(sp, Time(; periods=[Period()]), Pm); h=0.5).steps[1].n == 10   # an equilibrium's default
         mesh = TriMesh(rectangle_triangles((4.0, 2.0), (4, 2))...)
-        Bm = Body(Discretization(C, mesh; steps=[LoadSteps(), TimeSteps(0.1)]))
-        @test Bm.mesh === mesh && Bm.discretization.steps[2].Δt == 0.1 && all(isnan, Bm.particles.spacing)
+        Bm = discretize(C, mesh; steps=[LoadSteps(), TimeSteps(0.1)])
+        @test Bm.mesh === mesh && Bm.steps[2].Δt == 0.1 && all(isnan, Bm.particles.spacing)
     end
 end

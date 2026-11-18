@@ -39,8 +39,9 @@ end
 
 The yield function (Eq 18) and its derivatives (Eq A18) for `cap_geometry` `g`: the cone, `τII − k p − cd`, beyond the
 line from the cap's centre through the delimiter point (`τII (py − pd) ≥ τd (py − p)`), else the scaled cap
-`a (R̂y − Ry)`, `R̂y = √(τII² + (p − py)²)` (Eq 20). Eq 18 prints `a R̂y − Ry`; it is `a(R̂y − Ry)`, the form zero on
-the circle, equal to the cone's value along that line, and whose derivatives are Eq A18's.
+`a (R̂y − Ry)`, `R̂y = √(τII² + (p − py)²)` (Eq 20), as Eq 18 prints it (with its bracket: a text extraction of the
+PDF loses it, which an earlier note here took for a misprint): zero on the circle, equal to the cone's value along that
+line, its derivatives Eq A18's.
 """
 function cap_yield(g, τII::T2, p::T2) where {T2}
     if τII * (g.py - g.pd) ≥ g.τd * (g.py - p)

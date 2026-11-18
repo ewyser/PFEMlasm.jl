@@ -182,7 +182,7 @@ strain's.
 
 # Constructors
 - `discretize(C; element, elements | h, min_angle, mixed, steps)`, `discretize(C, mesh; spacing, mixed, steps)`: the
-  continuum `C` discretized (`evaluate.jl`), the only way to make one (until 2026-11-17 `Body(Discretization(C, …))`,
+  continuum `C` discretized (`discretize.jl`), the only way to make one (until 2026-11-17 `Body(Discretization(C, …))`,
   and before that also `Body(mesh, model, ρ₀; law, fixed, groups)`, which kept copies of the model, the law and the
   conditions).
 """

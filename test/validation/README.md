@@ -11,7 +11,7 @@ julia -t 4 --project=test/validation test/validation/<folder>/<script>.jl [argum
 
 Each area folder holds its scripts, `ref/` (digitized curves and the papers' figures, versioned) and `out/` (what a run
 writes, git-ignored). Where a case file exists the script reads it from `test/case/` (written by `test/case/make_th.jl`
-and `make_cases.jl`). Shared helpers: `common/` (`sample.jl`, point sampling on the mesh).
+and `make_cases.jl`). Shared helpers: `common/` (`sample.jl`, point sampling on the mesh; `results.jl`, `record_result`).
 The digitized curves in `ref/` are named after the figure they were read from: `nag_figN…` Yu et al. (2024, NAG),
 `liu_fig4…` Liu et al. (2024), `tang_figN…` Tang et al. (2025), Fig N.
 

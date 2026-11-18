@@ -125,15 +125,15 @@ end
     case_groups(case, xv, tri) -> (; member, held, shift, force, traction)
 
 The case's groups of nodes (`case.layout.groups`, their kinds in `case.settings.groups`, `get_group_kinds`) on the
-particles (vertices `xv` of the triangles `tri`, 3 × triangles), as the discretum reads them (`mechanical_table`): `member`, each particle's conditions
-as bits (group `g`: bit `g`), found among the boundary vertices as the window shows them
+particles (vertices `xv` of the triangles `tri`, 3 × triangles), as the discretum reads them (`mechanical_table`): `member`, each particle's mechanical
+conditions as bits (the case's `j`-th mechanical condition: bit `j`; not the space's group index), its space groups found among the boundary vertices as the window shows them
 (`PFEMDraw.boundary_vertices`, `PFEMDraw.group_members`: a `Spot`'s nearest boundary vertex, a `Block`'s within
 round-off, a `Polygon`'s inside): a node held inside the material is not a boundary condition, so a group never holds
-one; `held`, the components each group holds; `shift`, the displacement [m] each holds them at, at full load (zero but
+one; `held`, the components each condition holds; `shift`, the displacement [m] each holds them at, at full load (zero but
 for a `displacement` group); `force`, the force [N/m] on each at full load (zero but for a `force` group), or its traction [Pa] (a `traction`
-group, flagged in `traction`): `vertex_groups` of the case's mechanical conditions (`group_condition`). The
-particles keep their groups through every remesh:
-a group follows the material. A group's nodes take its condition instead of their sides' (`node_fixed`).
+group, flagged in `traction`): `vertex_groups` of the case's mechanical conditions (`group_condition`). A
+discretum's particles keep their space groups through every remesh (`D.particles.member`, `space_membership`), the table
+read on them again at each step: a group follows the material. A group's nodes take its condition instead of their sides' (`node_fixed`).
 
 A `free` group holds nothing, a `fixed` one both components, a `displacement` one those it has a value for (`ux`, `uz`). A `roller` group slides along the direction its nodes spread over most: wider in
 x than in z (nodes on a horizontal surface), z is held; otherwise (a vertical one) x is. A node's two components are

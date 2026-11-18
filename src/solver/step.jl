@@ -69,7 +69,7 @@ function Step(D::Discretum{T2}; g=zero(SVector{2,T2}), force=nothing, dynamic=no
 end
 
 """
-    residual!(r, D, S, Δu; pore=nothing, retention=Saturated(), heat=nothing) -> r
+    residual!(r, D, S, Δu; pore=nothing, retention=Saturated(), heat=nothing, masked=true) -> r
 
 The out-of-balance force `r = fᵉˣᵗ − fⁱⁿᵗ` of each node for the displacement increment `Δu` over the step `S` (a
 `Step`: its start configuration `geo`, gravity `g`, `force`, `plastic`, `mixed`, `dynamic`; the trial state `ϵ`, `τ`,
@@ -83,7 +83,7 @@ groups, `node_force`). With `pore`, a pore pressure per vertex [Pa] (linear in e
 `τ` is then the effective stress, and `fⁱⁿᵗ` uses the total `σ' − Sw pw I` (Biot coefficient 1, Bishop's `χ = Sw` with
 the degree of saturation `Sw` of the `retention` model, `Saturated()` by default; `hydro.jl`, `retention.jl`). (Pulled back to the step's start, the same integral is `∫ P̂ ∇N dΩₙ` with
 `P̂ = τ ΔF⁻ᵀ/Jₙ`, as ElastoPlasm's `dr_fint` writes it.) Components held fixed get `r = 0` (with `masked`; without, they keep theirs: the reactions). If `Δu`
-inverts a quadrature point (`det ΔF ≤ 0`, where the Hencky strain has no logarithm), `inverted[]` is set and `r` is
+inverts a quadrature point (`det ΔF ≤ 0`, where the Hencky strain has no logarithm), `S.inverted[]` is set and `r` is
 NaN: the increment is too large for the step's start mesh.
 
 With `heat` (`(; th, T, Tn, wp)`: the `ThermalPoints`, the temperature iterate and the step's start temperature per vertex,
@@ -98,8 +98,8 @@ the Drucker–Prager apex). Writes the trial pressures into `mixed.pt` and `mixe
 
 With `dynamic` (a `Dynamic`), one implicit time step of Zhang et al.'s θ-scheme (2013, Comput Geotech 54:133, Eqs 6–9):
 `r = fᵉˣᵗ/θ₁ − fⁱⁿᵗ(Δu) − ((1 − θ₁)/θ₁) fⁱⁿᵗₙ + M̃ (vₙΔt − Δu)/Δt²`, `M̃ = M/(θ₁θ₂)` with the consistent mass `M`
-(`element_mass`) and `fⁱⁿᵗₙ` the internal force at the step's start (`dynamic.fₙ`, used only if `θ₁ < 1`). `work`, if
-given, holds the buffers (`residual_work`), so that repeated calls allocate nothing.
+(`element_mass`) and `fⁱⁿᵗₙ` the internal force at the step's start (`dynamic.fₙ`, used only if `θ₁ < 1`). The buffers
+are the step's (`S.work`, `residual_work`), so that repeated calls allocate nothing.
 """
 function residual!(r::Vector{SVector{2,T2}}, D::Discretum{T2}, S::Step{T2,<:FiniteElements{T2,NN,NQ,L}}, Δu; pore=nothing,
                    retention::Retention=Saturated(), heat=nothing, masked::Bool=true) where {T2,NN,NQ,L}

@@ -1,7 +1,8 @@
-# PFEM: new in PFEMlasm. Saturated hydro-mechanics, step 1: transient Darcy flow on a rigid skeleton. The pore pressure
-# lives on the vertices (PFEM's particles), linear in each element (P1, Taylor–Hood with the quadratic displacement of
-# step 2); each step solved by DR, as the coupled problem will be (Duretz et al. 2026, GMD 19:5343, §7.2: the fluid
-# pressure relaxed with its own pseudo-time step and damping).
+# PFEM: new in PFEMlasm. Hydro-mechanics: transient Darcy flow on a rigid skeleton (`darcy_step!`, `DarcyStep`) and the
+# coupled consolidation (`ConsolidationStep`, `solve!` with a `PorePressure`), saturated or not (`retention`). The pore
+# pressure lives on the vertices (PFEM's particles), linear in each element (P1, Taylor–Hood with the quadratic
+# displacement); each step solved by DR (Duretz et al. 2026, GMD 19:5343, §7.2: the fluid pressure relaxed with its own
+# pseudo-time step and damping).
 
 
 """

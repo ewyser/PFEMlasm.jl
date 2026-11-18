@@ -5,6 +5,18 @@
 > The method-neutral note beside it, `problem_api.md`, stays a separate proposal, set aside.
 
 
+> **Superseded (2026-11-18):** the status block below was checked against the code of 2026-11-15/16; the restructures
+> since (`refactor-material`, `refactor-conditions-part`, `refactor-state`, `refactor-discretum`, the 2026-11-17 audit)
+> renamed what it and the proposal name. Read: `Discretization(C; …)` / `Discretization(C, mesh; …)` and `Body(…)` are
+> one call, `discretize(C; element, elements | h, min_angle, mixed, steps)` / `discretize(C, mesh; spacing, mixed,
+> steps)`, returning a `Discretum` (`D`, was `B`; it holds `continuum`, `steps`, `mixed` itself); the plan's checks are
+> `discretization_plan` (internal, `(; meshing, mixed, steps)`), the case's `case_discretization_plan`, and
+> `case_discretum(case)` builds it (was `case_body`); `B.physics` is `D.physics`; `Mechanics`, `Thermal`, `Hydraulic`
+> and `Physics.G` are gone: `Physics(; skeleton, water, ice, conditions, fields)`, the material in `Skeleton` (by zone),
+> `Water`, `Ice`, the conditions in `Conditions(; G, groups, sides)` (typed: `Roller()`, `Drained()`, …), the problem's
+> fields in `fields` (was `unknowns`); a `Period` carries `conditions` (was `physics`) and `unknowns` (what evolves).
+> The proposal below is left as written.
+
 **Status:** `refactor-time` is merged into PFEMlasm's `dev` (15b446e, 2026-11-15), so the plan is ready to start on
 approval. Checked against the merged code:
 - **`refactor-evolves`** (after this plan was written, 2026-11-15/16) changed what follows, and the plan below is

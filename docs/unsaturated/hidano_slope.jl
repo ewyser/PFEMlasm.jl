@@ -35,7 +35,7 @@ case = Case(layout, settings)
 Pc   = PFEMlasm.case_continuum(case)                   # the sand's mechanics, by zone; its water described below
 
 # the water, described as data: the inflow face held at the tank's head (its surface rising to 0.62 m over 120 s: a
-# `head` group, scaled by the period's load), the free surface a seepage face (held at zero where saturated); the other
+# `HydrostaticPressure` group, scaled by the period's load), the free surface a seepage face (held at zero where saturated); the other
 # sides impermeable. A later group wins: the inflow over the seepage face.
 # the skeleton: the case's model and grains, its porosity following the volume (the material is fixed for a run since
 # 2026-11-16: the initial state's period kept the porosity fixed until then, `deforming=false`)

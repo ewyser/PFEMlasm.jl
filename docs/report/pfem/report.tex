@@ -2183,41 +2183,17 @@ discretum is a function, \code{discretize}, not an object: how a continuum is di
 the discretum is made; how it is discretised in time (the steps, the mixed formulation) is kept by the discretum. The
 discretum refers to its continuum and its physics in force and copies nothing of them.
 
-\begin{landscape}
-\begin{figure}[p]\centering
-\begin{tikzpicture}[x=1cm, y=1cm, every node/.style={font=\footnotesize},
-  T/.style={dat, align=left, anchor=north west, text width=#1},
-  lab/.style={font=\scriptsize, text=black!70, fill=white, inner sep=1pt}]
-% the continuum
-\node[T=60mm] (space) at (0,0) {\textbf{\code{Space}}\\[1pt] \code{L}: the domain $[0,L_1]\times[0,L_2]$\\ \code{zones}: named shapes (PFEMDraw)\\ \code{groups}: named \code{Group}s (a shape,\\ \quad boundary or not)\\ \code{tol}: of the sides and groups};
-\node[T=60mm] (phys) at (0,-3.0) {\textbf{\code{Physics}}\\[1pt] \code{skeleton}: \code{Skeleton}, values by zone\\ \code{water}, \code{ice}: \code{Water}, \code{Ice}\\ \code{conditions}: \code{Conditions} (at the start)\\ \code{fields}: the problem's, an \code{Unknowns}\\ \quad (\code{:u}, \code{:T}, \code{:pw}), or \code{nothing}};
-\node[T=60mm] (mat) at (0,-6.2) {\textbf{\code{Skeleton}} $\rho_s$, $n$, \code{model}, \code{law}, $c_s$, $\kappa_s$, $\beta$,\\ \quad $k$, \code{retention}, \code{freezing}, cementation, \ldots\\ \textbf{\code{Water}} $\rho_w$, $K_w$, $c_w$, $\kappa_w$, $T_m$\quad \textbf{\code{Ice}} $\rho_c$, $c_c$, $\kappa_c$, $L_f$\\[2pt] \textbf{\code{Conditions}} \code{G}; \code{groups}: \code{GroupCondition}s\\ \quad (a group's name, a typed condition); \code{sides}};
-\node[T=60mm] (time) at (0,-10.6) {\textbf{\code{Time}}\\[1pt] \code{initial}: \code{Initial} ($T$, $p_w$ by zone, or a function)\\ \code{periods}: \code{Period}s: \code{duration} (or \code{nothing}:\\ \quad an equilibrium), \code{inertia}, \code{plastic}, \code{ramp},\\ \quad \code{load}, \code{conditions} (in force from then on),\\ \quad \code{unknowns} (what evolves)};
-\node[T=50mm] (cont) at (7.8,-4.2) {\textbf{\code{Continuum}}\\[1pt] \code{space}, \code{time}, \code{physics}\\ (the physics at the start)};
-% the discretization
-\node[mod, align=left, anchor=north west, text width=55mm, font=\footnotesize] (disc) at (7.8,-7.4) {\textbf{\code{discretize(C; …)}} (a function)\\[1pt] in space: \code{element}, \code{elements} per zone\\ \quad or one size \code{h}, \code{min_angle}; or a\\ \quad given \code{mesh} (and \code{spacing})\\ \code{mixed}: the mechanics' periods' pair\\ \code{steps}: one per period, \code{TimeSteps}\\ \quad ($\Delta t$, bounds, $\theta$) or \code{LoadSteps} ($n$)\\ checked first (\code{discretization_plan}), then meshed};
-% the discretum and the problem
-\node[T=66mm] (body) at (15.0,0) {\textbf{\code{Discretum}} (mutable)\\[1pt] \code{mesh}: the current configuration\\ \code{state}: \code{State} ($\epsilon$, $\tau$, $\bar\epsilon^p$, $J$, $\rho_0$, \code{zone}), q.p.\\ \code{mechanical}: \code{MechanicalUnknowns} ($u$, $v$), nodes\\ \code{thermal}: \code{ThermalUnknowns} ($T$), vertices\\ \code{hydraulic}: \code{HydraulicUnknowns} ($p_w$), vertices\\ \quad (each \code{nothing} for a field the problem has not)\\ \code{particles}: \code{Particles} (\code{spacing}, \code{member})\\ \code{physics}: the physics in force (a reference)\\ \code{continuum}: what it discretises (a reference)\\ \code{steps}, \code{mixed}: its time discretisation\\ \code{progress}: \code{Progress} (\code{solved}, \code{t}, \code{gravity},\\ \quad \code{factor}, \code{interrupted})};
-\node[T=62mm] (prob) at (15.0,-9.2) {\textbf{\code{Problem}}\\[1pt] \code{discretum}\\ \code{start}: \code{progress.solved} when made\\ \code{solvers}: one \code{Solver} per period left\\ \code{after}: called after each step, or \code{nothing}};
-\node[T=62mm] (solver) at (15.0,-12.2) {\textbf{\code{Solver}}\\[1pt] the iterations (\code{tol}, \code{itmax}, \ldots), the mixed\\ penalty, the step control (\code{adaptive}, \code{β}, \ldots),\\ the load-step splitting, the remeshing;\\ \code{nothing}: the kind of step's default};
-\node[T=48mm] (run) at (7.8,-12.4) {\textbf{\code{PeriodRun}} (made by \code{solve!})\\[1pt] \code{unknowns}, \code{solver}, \code{period},\\ \code{steps}, \code{mixed}};
-\draw[flow] (space.east) -- ++(0.5,0) |- (cont.west);
-\draw[flow] (phys.east) -- (cont.west |- phys.east);
-\draw[flow] (mat.north) -- (phys.south);
-\draw[flow] (time.east) -- ++(0.5,0) |- ([yshift=-3mm]cont.west);
-\draw[flow] (cont.south) -- (disc.north);
-\draw[flow] (disc.east) -- ++(0.6,0) |- node[lab, pos=0.25, left]{returns} (body.west);
-\draw[flow] (body.south) -- node[lab, right]{\code{Problem(D, solvers)}} (prob.north);
-\draw[flow] (solver.north) -- (prob.south);
-\draw[flow] (prob.west) -- ++(-0.9,0) |- node[lab, pos=0.75, below]{\code{solve!}, per period} (run.east);
-\end{tikzpicture}
-\caption{The data model. Left, the continuum (what is modelled: the material and the conditions in the physics);
-middle, \code{discretize}, which discretises it in space and in time; right, the discretum (the unknowns and the state), the problem and the
-solver's options. A period's \code{conditions} replace those in force from that period on (the material and the fields
-the problem's, the same throughout); the discretum refers to the physics in force (\code{D.physics}), its continuum the
-whole history.}\label{fig:data}
+\begin{figure}[!htbp]\centering
+\input{fig/datamodel.tex}
+\caption{The data model, read from the code (\code{docs/datamodel/tikz.jl}: each box lists its type's fields, each solid
+arrow is a field holding the type it points to). Light orange: descriptions, made once and checked when made; deeper
+orange: what evolves during a run; blue: the functions between them. Top, the continuum (what is modelled: the
+material and the conditions in the physics, the history in time); \code{discretize} makes the discretum (the state and
+the material at the quadrature points, the unknowns at the nodes), which refers to its continuum (dashed) and copies
+nothing of it; a problem pairs it with one \code{Solver} per period, and \code{solve!} runs them. A period's
+\code{conditions} replace those in force from that period on; the material and the fields are the problem's
+throughout.}\label{fig:data}
 \end{figure}
-\end{landscape}
 
 \subsection{The continuum}
 

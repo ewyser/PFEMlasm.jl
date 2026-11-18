@@ -55,8 +55,9 @@ Load order, a strict stack: `constitutive` → `continuum` → `fem` → `solver
 - `src/case/`: case files (TOML, `test/case/`), `check_case`, `run_case`, `draw_case` (PFEMDraw window). Strings only
   at this edge (`get_condition_kinds()`).
 - Data-model diagrams, by reflection: `PFEMLASM_QUIET=1 julia --project docs/datamodel/make.jl` (`datamodel.md`,
-  `datamodel.html`; `reflect.jl` shared with the `docs` tests). Report diagrams in the style of its Fig. 15
-  (`fig:sol-flow`).
+  `datamodel.html`; `reflect.jl` shared with the `docs` tests); the report's data-model figure by
+  `docs/datamodel/tikz.jl` (`fig/datamodel.tex`: layout placed there, fields read, every arrow checked to be a field;
+  rerun after a data-model change). Report diagrams in the style of its Fig. 15 (`fig:sol-flow`).
 - `src/post/`: fields, `record_frames` (JLD2), Makie extension (`video_window`, `animate_frames`).
 
 The method, every scheme and its source: `docs/report/pfem/report.tex` (`latexmk -lualatex -outdir=build`), with

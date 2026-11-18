@@ -1,0 +1,178 @@
+% The data model before and after the simplification proposed in simplify-data-model.md (P1–P4, P6–P8), in the
+% style of the report's Fig. 15 (fig:sol-flow). "Before" is the report's generated figure (fig/datamodel.tex, by
+% docs/datamodel/tikz.jl) with what goes marked; "after" is a proposal, drawn by hand: no code holds it yet.
+%   cd docs/design && latexmk -lualatex -outdir=build data-model-before-after.tex
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=1.6cm]{geometry}
+\usepackage{fontspec}
+\setmonofont{Menlo}[Scale=MatchLowercase]
+\usepackage{xcolor,caption,tikz}
+\usetikzlibrary{arrows.meta,calc}
+\tikzset{
+  box/.style={draw, align=center, font=\small, inner sep=3pt},
+  call/.style={-{Latex[length=2mm]}, semithick},
+  flow/.style={-{Latex[length=2mm]}, semithick, dashed},
+}
+\captionsetup{font=small,labelfont=bf}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\colorlet{gonec}{red!70!black}
+\colorlet{newc}{green!40!black}
+\newcommand{\gone}[1]{\textcolor{gonec}{#1}}
+\newcommand{\new}[1]{\textcolor{newc}{#1}}
+\pagestyle{empty}
+\begin{document}
+
+% ---------------------------------------------------------------- before
+\begin{figure}[p]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[font=\small,
+  st/.style={box, rounded corners=3pt, fill=blue!7, text width=#1},
+  dt/.style={box, fill=orange!12, text width=#1},
+  dm/.style={box, fill=orange!28, text width=#1},
+  hit/.style={draw=gonec, line width=1.2pt},
+  lab/.style={font=\scriptsize, text=black!70, fill=white, inner sep=1pt}]
+\node[dt=40mm, hit] (skel) at (2.1,0.25) {\textbf{\code{Skeleton}}\\ {\footnotesize \code{ρs}, \code{n}, \code{deforming}, \code{cs}, \code{κs}, \code{β}, \code{model}, \code{law}, \code{k}, \code{kJ}, \code{retention}, \code{freezing}, \code{dc}, \code{dφ}, \code{ηc}, \code{impedance}, \code{χ}}\\[1pt] {\scriptsize\gone{three fields mixed (F); by zone, read again (P2)}}};
+\node[dt=28mm] (wi) at (5.9,0.0) {{\footnotesize \textbf{\code{Water}}\\ \code{ρw}, \code{Kw}, \code{cw}, \code{κw}, \code{Tm}\\[2pt] \textbf{\code{Ice}}\\ \code{ρc}, \code{cc}, \code{κc}, \code{Lf}}};
+\node[dt=24mm, hit] (cond) at (9.0,0.0) {\textbf{\code{Conditions}}\\ {\footnotesize \code{G}, \gone{\code{groups}, \code{sides}}}\\[1pt] {\scriptsize\gone{\code{GroupCondition}s by name (P4)}}};
+\node[dt=40mm] (per) at (13.9,0.0) {\textbf{\code{Period}}\\ {\footnotesize \code{duration}, \code{inertia}, \code{plastic}, \gone{\code{ramp}, \code{load}}, \code{conditions}, \gone{\code{unknowns}}}};
+\node[dt=84mm, hit] (phys) at (5.6,-2.3) {\textbf{\code{Physics}}\\ {\footnotesize \code{skeleton}, \code{water}, \code{ice}, \gone{\code{conditions}}, \gone{\code{fields}}}};
+\node[dt=26mm, hit] (time) at (12.6,-2.3) {\textbf{\code{Time}}\\ {\footnotesize \code{initial}, \code{periods}}};
+\node[dt=16mm, hit] (init) at (15.2,-2.3) {\textbf{\code{Initial}}\\ {\footnotesize \code{T}, \code{pw}}};
+\node[dt=30mm, hit] (space) at (2.0,-4.0) {\textbf{\code{Space}}\\ {\footnotesize \code{L}, \code{zones}, \gone{\code{groups}}, \code{tol}}};
+\node[dt=44mm] (cont) at (7.6,-4.0) {\textbf{\code{Continuum}}\\ {\footnotesize \code{space}, \gone{\code{time}}, \code{physics}}};
+\node[st=92mm] (disc) at (7.6,-5.6) {\code{discretize(C; element, elements | h, min_angle, mixed, steps)}: the zones meshed, the material copied to the quadrature points, the initial state};
+\node[dm=86mm, hit] (D) at (7.6,-7.3) {\textbf{\code{Discretum}}\\ {\footnotesize \code{mesh}, \code{state}, \code{properties}, \gone{\code{mechanical}, \code{thermal}, \code{hydraulic}}, \code{particles}, \gone{\code{physics}}, \code{continuum}, \gone{\code{steps}}, \code{mixed}, \code{progress}}};
+\node[st=40mm, draw=gonec, line width=1.2pt] (wc) at (14.6,-5.6) {\gone{\code{with_conditions}, \code{physics_in_force}}: a whole \code{Physics} copied to change its conditions};
+\node[dm=24mm] (state) at (1.55,-9.9) {\textbf{\code{State}}\\ {\footnotesize \code{ϵ}, \code{τ}, \code{ϵp}, \code{J}}};
+\node[dt=28mm, hit] (props) at (4.6,-9.9) {\textbf{\code{Properties}}\\ {\footnotesize \code{model}, \code{ρs}, \code{n}, \code{cs}, \code{κs}, \code{β}, \code{k}, \code{dc}, \code{dφ}, \code{ηc}}\\[1pt] {\scriptsize\gone{10 of \code{Skeleton}'s names, again by hand}}};
+\node[dm=40mm, hit] (unk) at (8.4,-9.9) {{\footnotesize \textbf{\code{AbstractUnknowns}}\\ \code{MechanicalUnknowns}: \code{u}, \code{v}\\ \code{ThermalUnknowns}: \code{T}\\ \code{HydraulicUnknowns}: \code{pw}}};
+\node[dt=20mm] (part) at (11.75,-9.9) {\textbf{\code{Particles}}\\ {\footnotesize \code{spacing}, \code{member}}};
+\node[dm=26mm, hit] (prog) at (14.6,-9.9) {\textbf{\code{Progress}}\\ {\footnotesize \code{solved}, \code{t}, \gone{\code{gravity}, \code{factor}, \code{conditions}}, \code{interrupted}}};
+\node[dt=40mm, hit] (prob) at (4.6,-12.3) {\textbf{\code{Problem}}\\ {\footnotesize \code{discretum}, \code{start}, \code{solvers}, \code{after}}};
+\node[dt=50mm, hit] (solv) at (11.6,-12.3) {{\footnotesize \textbf{\code{Solver}}\\ 25 options: the iteration (\code{tol}, \code{itmax}, \ldots), the step control, the remeshing; \code{nothing}: the kind of step's default}};
+\node[st=110mm] (solve) at (7.6,-14.2) {\code{solve!(P)}: each period a \textbf{\code{PeriodRun}} (\code{unknowns}, \code{solver}, \code{period}, \code{steps}, \code{mixed}), solved by \code{load!} (an equilibrium) or \code{run!} (in time); the discretum moves, the description does not};
+\draw[call] (phys.north -| skel.south) -- node[lab, right]{skeleton} (skel.south);
+\draw[call] (phys.north -| wi.south) -- node[lab, right]{water, ice} (wi.south);
+\draw[call, gonec, line width=1.2pt] (phys.north -| cond.south) -- node[lab, right, text=gonec]{conditions} (cond.south);
+\draw[call] (per.west) -- node[lab, above]{conditions} (per.west -| cond.east);
+\draw[call] (time.north) -- node[lab, left]{periods} (time.north |- per.south);
+\draw[call] (time.east) -- (init.west);
+\draw[call] (cont.west) -- node[lab, above]{space} (space.east);
+\draw[call] (cont.north) -- node[lab, right]{physics} (cont.north |- phys.south);
+\draw[call] (cont.east) -| node[lab, right, pos=0.75]{time} (time.south);
+\draw[call] ([yshift=-2.5mm]D.west) -| node[lab, left, pos=0.75]{state} (state.north);
+\draw[call] (D.south -| props.north) -- node[lab, left]{properties} (props.north);
+\draw[call] (D.south -| unk.north) -- node[lab, left, align=right]{mechanical,\\ thermal, hydraulic} (unk.north);
+\draw[call] (D.south -| part.north) -- node[lab, right]{particles} (part.north);
+\draw[call] ([yshift=-2.5mm]D.east) -| node[lab, right, pos=0.75]{progress} (prog.north);
+\draw[call] (prob.east) -- node[lab, above]{solvers: one per period} (solv.west);
+\draw[flow] ([yshift=2.5mm]D.east) -- (12.3,-7.05) |- node[lab, above, pos=0.75]{continuum} ([yshift=-2.5mm]cont.east);
+\draw[call, gonec, line width=1.2pt] (D.east) -- (13.6,-7.3) -- node[lab, right, text=gonec]{\code{physics}} ([xshift=-10mm]wc.south);
+\draw[flow, gonec, line width=1.2pt] (prog.east) -- (17.0,-9.9) -- node[lab, right, text=gonec, align=left, text width=20mm]{\code{conditions}: compared by \code{===}} (17.0,-5.6) -- (wc.east);
+\draw[flow] (prob.west) -- (0.0,-12.3) |- node[lab, right, pos=0.08]{discretum} (D.west);
+\draw[call, blue!60!black] (cont.south) -- (disc.north);
+\draw[call, blue!60!black] (disc.south) -- node[lab, right]{returns} (D.north);
+\draw[call, blue!60!black] (prob.south) -- (prob.south |- solve.north);
+\end{tikzpicture}}
+\caption{\textbf{Before} (the code at \code{17a928e}, the report's data-model figure). Orange: data; deeper orange:
+data that evolves; blue, rounded: a computation. \gone{Red}: what the proposal removes. The conditions are in four places:
+\code{Physics.conditions} (at the start), \code{Period.conditions} (a change), the discretum's \code{physics} (a whole
+\code{Physics} rebuilt by \code{with_conditions} to hold those in force, read 33 times) and \code{Progress.conditions}
+(those the load was reached under, compared by identity). The material is in two: the zones' \code{Skeleton}, read
+again by \code{initial_state!}, and the points' \code{Properties}, which repeats ten of its names. A condition on a place is written three times, joined by a string: a \code{Group} in the \code{Space}, a \code{GroupCondition} naming it, the sides in a list of their own. How to solve is in three places: the steps given to \code{discretize} and kept by the discretum, the \code{Solver}'s 25 options (each \code{nothing} until resolved by the kind of step), and the \code{Problem} pairing them, with nothing of its own. ``Unknowns'' is three things kept apart: the fields the body has (\code{Physics.fields}), their initial values (\code{Initial}), those that evolve (\code{Period.unknowns}); their values three slots, each possibly \code{nothing}. The material mixes the three fields in one \code{Skeleton}, where the fields, their values and the conditions are split by field; a period says how its load varies in two exclusive ways (\code{ramp}, \code{load}).}
+\end{figure}
+
+% ---------------------------------------------------------------- after
+\begin{figure}[p]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[font=\small,
+  st/.style={box, rounded corners=3pt, fill=blue!7, text width=#1},
+  dt/.style={box, fill=orange!12, text width=#1},
+  dm/.style={box, fill=orange!28, text width=#1},
+  chg/.style={draw=newc, line width=1.2pt},
+  opt/.style={draw=newc, line width=1.2pt, dash pattern=on 3pt off 2pt},
+  fam/.style={box, fill=gray!15, text width=#1},
+  lab/.style={font=\scriptsize, text=black!70, fill=white, inner sep=1pt}]
+% the state
+\node[dt=46mm, chg] (skel) at (2.3,0.75) {\textbf{\code{Skeleton}}\\ {\footnotesize \new{\code{mechanical}}: \code{model}, \code{law}, \code{ρs}, \code{n}, \code{deforming}\\ \new{\code{thermal}}: \code{cs}, \code{κs}, \code{β}, \code{χ}\\ \new{\code{hydraulic}}: \code{k}, \code{kJ}, \code{retention}\\ \new{\code{freezing}}: \code{curve}, \code{dc}, \code{dφ}, \code{ηc}, \code{impedance}}\\[1pt] {\scriptsize\new{by field (F); by zone, read once (P2)}}};
+\node[dt=24mm] (wi) at (6.1,0.0) {{\footnotesize \textbf{\code{Water}}\\ \code{ρw}, \code{Kw}, \code{cw}, \code{κw}, \code{Tm}\\[2pt] \textbf{\code{Ice}}\\ \code{ρc}, \code{cc}, \code{κc}, \code{Lf}}};
+\node[dt=60mm, chg] (phys) at (3.5,-2.6) {\textbf{\new{\code{Material}}}\\ {\footnotesize \code{skeleton}, \code{water}, \code{ice}}\\[1pt] {\scriptsize\new{what it is made of (\code{Physics} renamed)}}};
+\node[dt=26mm, chg] (flds) at (8.6,-2.6) {\textbf{\new{\code{Fields}}}\\ {\footnotesize \code{u}, \code{T}, \code{pw}}\\[1pt] {\scriptsize\new{its state: each its initial value}}};
+\node[dt=22mm, chg] (space) at (11.9,-2.6) {\textbf{\code{Space}}\\ {\footnotesize \code{L}, \code{zones}, \code{tol}}};
+\node[dt=34mm, chg] (cont) at (4.6,-4.7) {\textbf{\code{Continuum}}\\ {\footnotesize \code{space}, \new{\code{material}, \code{fields}}}\\[1pt] {\scriptsize\new{a body}}};
+% its evolution
+\node[dt=28mm, chg] (cond) at (12.4,0.0) {\textbf{\code{Conditions}}\\ {\footnotesize \code{G}, \new{\code{on}}}\\[1pt] {\scriptsize\new{\code{place => what}: a side, a shape, a test}}};
+\node[dt=36mm, chg] (per) at (16.3,0.0) {\textbf{\code{Period}}\\ {\footnotesize \code{duration}, \code{inertia}, \code{plastic}, \new{\code{loading}}, \code{conditions}, \new{\code{evolves}}}\\[1pt] {\scriptsize\new{\code{evolves}: the fields that do}}};
+\node[dt=30mm, chg] (evo) at (15.4,-4.7) {\textbf{\new{\code{Evolution}}}\\ {\footnotesize \code{periods}}\\[1pt] {\scriptsize\new{what happens to it}}};
+% made numerical
+\node[st=64mm, chg] (disc) at (4.6,-6.7) {\code{discretize(C; element, elements | h, min_angle, mixed)}: \new{how in space}; the zones meshed, the material to the points, the initial state};
+\node[st=64mm, chg] (seqf) at (13.6,-6.7) {\new{\code{sequence(E; steps, relaxation, control, remeshing)}}: \new{how in time}; an option once or one per period, every default resolved};
+\node[dm=80mm, chg] (D) at (4.6,-8.8) {\textbf{\code{Discretum}}\\ {\footnotesize \code{mesh}, \new{\code{strain_stress}}, \code{properties}, \new{\code{unknowns}}, \code{particles}, \code{continuum}, \code{mixed}, \code{progress}}\\[1pt] {\scriptsize\new{the body's state, no settings}}};
+\node[dt=56mm, chg] (seq) at (13.6,-8.8) {\textbf{\new{\code{Sequence}}}\\ {\footnotesize \code{evolution}, \code{solvers}}\\[1pt] {\scriptsize\new{one \code{Solver} per period, concrete}}};
+% the discretum's parts
+\node[dm=21mm, chg] (state) at (0.55,-11.5) {\textbf{\new{\code{StrainStress}}}\\ {\footnotesize \code{ϵ}, \code{τ}, \code{ϵp}, \code{J}}};
+\node[dt=27mm, opt] (props) at (3.3,-11.5) {\textbf{\code{Properties}}\\ {\footnotesize \code{model}, \code{ρs}, \code{n}, \code{cs}, \code{κs}, \code{β}, \code{k}, \code{dc}, \code{dφ}, \code{ηc}}\\[1pt] {\scriptsize\new{by field; one source (F, P2)}}};
+\node[fam=32mm, chg] (unk) at (6.9,-11.5) {{\footnotesize \textbf{Unknown}\\ \code{MechanicalUnknown}: \code{u}, \code{v}\\ \code{ThermalUnknown}: \code{T}\\ \code{HydraulicUnknown}: \code{pw}\\[1pt] {\scriptsize\new{one per field the body has: no \code{nothing}}}}};
+\node[dt=19mm, chg] (part) at (10.0,-11.5) {\textbf{\code{Particles}}\\ {\footnotesize \code{spacing}, \code{member}, \new{\code{places}}}\\[1pt] {\scriptsize\new{\code{places[g]}: the place behind bit \code{g}}}};
+\node[dm=22mm, chg] (prog) at (1.6,-14.0) {\textbf{\code{Progress}}\\ {\footnotesize \code{t}, \new{\code{load}}, \code{interrupted}}\\[1pt] {\scriptsize\new{no \code{solved}: facts about the body}}};
+\node[dm=40mm, chg] (lr) at (5.8,-14.0) {\textbf{\new{\code{LoadReached}}}\\ {\footnotesize \code{gravity}, \code{factor}, \code{conditions}}\\[1pt] {\scriptsize\new{what the state stands under, by value}}};
+% the sequence's part
+\node[dt=46mm, chg] (solv) at (13.6,-11.5) {\textbf{\code{Solver}}\\ {\footnotesize \code{steps}, \code{relaxation}, \code{control}, \code{remeshing}}\\[1pt] {\scriptsize\new{\code{Relaxation}, \code{StepControl}, \code{Remeshing}}}};
+% the families (grey): named by the idea, their members listed
+\node[fam=22mm, chg] (place) at (11.4,3.3) {{\footnotesize \textbf{Place}\\ a side (\code{:bottom}), a shape (\code{Block}, \code{Polygon}, \code{Spot}), a test (kept as \code{Nodes(mask)})}};
+\node[fam=58mm, chg] (cfam) at (16.3,3.3) {{\footnotesize \textbf{Condition}, by field\\ mechanical: \code{Free}, \code{Roller}, \code{Fixed}, \code{Displacement}, \code{Force}, \code{Traction}\\ thermal: \code{HeldTemperature}, \code{Convection}\\ hydraulic: \code{Drained}, \code{HeldPressure}, \code{HydrostaticPressure}, \code{Seepage}}};
+\node[fam=15mm, chg] (load) at (19.8,0.0) {{\footnotesize \textbf{Loading}\\ \code{Ramp}, \code{History}}};
+\node[fam=18mm, chg] (ival) at (9.3,0.5) {{\footnotesize \textbf{Initial value}\\ a number, by zone, \code{Hydrostatic} (its own \code{g}), \code{Linear}, a function}};
+\node[fam=22mm, chg] (steps) at (12.4,-13.9) {{\footnotesize \textbf{Steps}\\ \code{LoadSteps}, \code{TimeSteps}}};
+\draw[call] ([xshift=-8mm]cond.north) -- node[lab, left]{on: place} ([xshift=-8mm]cond.north |- place.south);
+\draw[call] ([xshift=11mm]cond.north) -- node[lab, right]{what} ([xshift=11mm]cond.north |- cfam.south);
+\draw[call] (per.east) -- node[lab, above]{loading} (load.west);
+\draw[call] (flds.north -| ival.south) -- node[lab, right]{each} (ival.south);
+\draw[call] (solv.south -| steps.north) -- node[lab, right]{steps} (steps.north);
+% the run
+\node[st=120mm, chg] (solve) at (8.6,-16.2) {\new{\code{solve!(D, S; after, from)}}: each period with its \code{Solver}, by \code{load!} (an equilibrium) or \code{run!} (in time), from the load the state stands under; the discretum moves, the descriptions and the sequence do not};
+% arrows: the state
+\draw[call] (phys.north -| skel.south) -- node[lab, right]{skeleton} (skel.south);
+\draw[call] (phys.north -| wi.south) -- node[lab, right]{water, ice} (wi.south);
+\draw[call] ([xshift=-5mm]cont.north) -- node[lab, right]{material} ([xshift=-5mm]cont.north |- phys.south);
+\draw[call, newc, line width=1.2pt] ([yshift=2mm]cont.east) -| node[lab, right, pos=0.75, text=newc]{fields} (flds.south);
+\draw[call] ([yshift=-1mm]cont.east) -| node[lab, right, pos=0.75]{space} (space.south);
+% arrows: the evolution
+\draw[call] (per.west) -- node[lab, above]{conditions} (per.west -| cond.east);
+\draw[call] (evo.north -| per.south) -- node[lab, right]{periods} (per.south);
+% made numerical, and the references
+\draw[call, blue!60!black] (cont.south) -- node[lab, right]{\code{C}} (disc.north);
+\draw[call, blue!60!black] (disc.south) -- node[lab, right]{returns} (D.north);
+\draw[call, blue!60!black] (evo.south -| seqf.north) -- node[lab, right]{\code{E}} (seqf.north);
+\draw[call, blue!60!black] (seqf.south) -- node[lab, right]{returns} (seq.north);
+\draw[flow] ([yshift=2mm]D.west) -- (-0.6,-8.6) |- node[lab, above, pos=0.75]{continuum} (cont.west);
+\draw[flow] ([yshift=2mm]seq.east) -- (17.9,-8.6) |- node[lab, above, pos=0.75]{evolution} (evo.east);
+% the parts
+\draw[call] (D.south -| state.north) -- (state.north);
+\draw[call] (D.south -| props.north) -- node[lab, left]{properties} (props.north);
+\draw[call] (D.south -| unk.north) -- node[lab, left]{unknowns} (unk.north);
+\draw[call] ([yshift=-3mm]D.east) -| node[lab, right, pos=0.75]{particles} (part.north);
+\draw[call] ([yshift=-2mm]D.west) -- (-0.3,-9.0) |- node[lab, above, pos=0.75]{progress} (prog.west);
+\draw[call, newc, line width=1.2pt] (prog.east) -- node[lab, above, text=newc]{load} (lr.west);
+\draw[call] (seq.south -| solv.north) -- node[lab, right]{solvers} (solv.north);
+% the run
+\draw[call, blue!60!black] ([yshift=-4mm]D.west) -- (-0.9,-9.2) |- node[lab, above, pos=0.75]{\code{D}} (solve.west);
+\draw[call, blue!60!black] ([yshift=-2mm]seq.east) -- (17.1,-9.0) |- node[lab, above, pos=0.75]{\code{S}} (solve.east);
+\end{tikzpicture}}
+\caption{\textbf{After} (proposed in \code{simplify-data-model.md}). Colours as before; grey: a family, named by the idea, its members listed (in the code an abstract type, \code{AbstractUnknown}, \code{AbstractCondition}, or a named union: \code{Place}, \code{InitialValue}, \code{Steps}, \code{Loading}); \new{green}: what changes,
+dashed where optional. The \code{Continuum} is a body (where it is, \code{Space}; what it is made of, \code{Material}; the
+fields it has, each with its initial value, \code{Fields}), the \code{Evolution} what happens to it (the periods, each its conditions and the fields that
+evolve). Each made numerical by a function named for what it decides: \code{discretize} how in space (it makes the
+unknowns), \code{sequence} how in time (the steps, the relaxation, the step control, the remeshing; one concrete
+\code{Solver} per period, the defaults resolved once); \code{solve!(D, S)} runs one on the other, and going on is
+another call. The conditions are the periods' only, written where they apply (\code{:bottom => Fixed()},
+\code{Block(…) => Drained()}: a side with a support a wall, any other place the material it picks at the start,
+resolved into the particles' \code{member} bits, the discretum keeping which place each bit is, \code{Particles.places}); the conditions in force are read, not copied, and the load the
+state stands under is kept by value (\code{LoadReached}). Gone: \code{Time}, \code{Problem}, \code{extend!},
+\code{Physics.conditions}, \code{Discretum.physics}, \code{Discretum.steps}, \code{with_conditions},
+\code{physics_in_force}, \code{Progress.conditions}, \code{Space.groups}, \code{Group}, \code{GroupCondition},
+\code{Conditions.groups/sides}, \code{Initial}, \code{Unknowns}, \code{Discretum.mechanical/thermal/hydraulic}, \code{Physics} (now \code{Material}, the fields beside it); the discretum's \code{unknowns} holding the body's fields exactly; \code{Period.ramp}, \code{Period.load} (one \code{loading}: \code{Ramp}, \code{History}). The model by the three fields throughout: the skeleton (\code{mechanical}, \code{thermal}, \code{hydraulic}, \code{freezing}) and the points' properties as the fields, their values and the conditions. \code{State} (now \code{StrainStress}: ``state'' is the discretum's only), \code{Progress.solved} (\code{solve!} returns how far it got). A function given as a place or an initial value is never kept in the discretum. Not drawn: the case files, one section per part (G).}
+\end{figure}
+\end{document}

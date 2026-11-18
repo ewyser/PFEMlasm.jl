@@ -1190,7 +1190,7 @@ Several pressures appear, and only one of them is stored.
   $P = p' + JS_wp_w$ for Hencky (the pore part in the Kirchhoff measure, $J$ times its Cauchy value, \code{pore_law})
   and $p' + S_wp_w$ for the hypoelastic law; below, $S_wp_w$ in a total pressure stands for that part in the law's
   measure.
-\item \textbf{The mixed formulation's pressure} $\pi$ exists only during a step (mixed or hydro-mechanical). It starts
+\item \textbf{The mixed formulation's pressure} $\pi$ exists only during a step, mixed or hydro-mechanical. It starts
   from the stored state (\code{relax!}, \code{start_pressure!}), in Hencky's measure $\pi_0 = p + (JS_wp_w)_n$: a total
   pressure when there is pore water. Each residual evaluation computes the trial pressure $p_t$ (the elastic law's, plus the pore part) and
   $p^*$, which replaces the trial pressure before the return map; the effective part $p^* - S_wp_w$ goes into
@@ -2518,7 +2518,7 @@ reads its own defaults (\code{get_solver_defaults()}, Table~\ref{tab:unknownmeth
 and an option a kind does not use is ignored by it. \code{run_options(r, kind)} adds the period's duration and its
 steps' sizes and $\theta$, or its number of load steps.
 
-\begin{table}[!htbp]\centering\small
+\begin{table}[!htbp]\centering\small\setlength{\tabcolsep}{5pt}
 \begin{tabular}{llllll}
 \toprule
 unknowns & kind & step & its solve & tol & step control\\
@@ -2678,13 +2678,13 @@ space = Space(; L=[20.0, 10.0], zones=[Zone("block", Block([0.0, 0.0], [8.0, 8.0
 K, G  = get_elastic_moduli(1.0e6, 0.3)
 vm    = VonMises{Float64,2}(G, K, 0.0, 2.0e4, 2.0e4)                 # c0 = cr = 20 kPa
 P     = Physics(; skeleton=Skeleton(; model=vm, ρs=1000.0),          # what it is made of,
-                unknowns=(:u,),                                      # its fields,
+                fields=(:u,),                                        # its fields,
                 conditions=Conditions(; G=10.0,                      # what holds and loads it
                                       sides=["left" => Roller(), "bottom" => Roller()]))
 T     = Time(; periods=[Period(; plastic=true)])                     # when: one equilibrium
 C     = Continuum(space, T, P)                                       # what is modelled
-D     = discretize(C; element=T7Element(), h=0.5, steps=[LoadSteps(10)])  # the discretum: the mesh,
-                                                                     # its unknowns, its state
+D     = discretize(C; element=T7Element(), h=0.5,                 # the discretum: the mesh,
+                 steps=[LoadSteps(10)])                              # its unknowns, its state
 its   = only(solve!(Problem(D)))                                     # DR iterations per load step
 \end{verbatim}}
 \noindent Its one period is an equilibrium, so the displacement alone evolves; \code{Problem(D)} gives it the default
@@ -2801,7 +2801,7 @@ three times.
 
 \subsection{Mechanics (M)}
 
-\begin{longtable}{p{3.6cm}p{3.4cm}p{4.0cm}p{4.0cm}}
+\begin{longtable}{p{3.6cm}p{3.4cm}p{3.9cm}p{4.0cm}}
 \caption{Mechanics (M): references and coarse results.}\label{tab:cases-m}\\\toprule
 Case & Reference & Theirs & PFEMlasm, coarse\\\midrule\endfirsthead
 \toprule Case & Reference & Theirs & PFEMlasm, coarse\\\midrule\endhead
@@ -2840,7 +2840,7 @@ Plastic slump & --- & --- & max $|u|$ 13.0~m at 5~s, still flowing\\\bottomrule
 \clearpage
 \subsection{Hydraulics (H) and hydro-mechanics (M\,+\,H)}
 
-\begin{longtable}{p{3.6cm}p{3.4cm}p{4.0cm}p{4.0cm}}
+\begin{longtable}{p{3.6cm}p{3.4cm}p{3.9cm}p{4.0cm}}
 \caption{Hydraulics (H) and hydro-mechanics (M\,+\,H): references and coarse results.}\label{tab:cases-h}\\\toprule
 Case & Reference & Theirs & PFEMlasm, coarse\\\midrule\endfirsthead
 \toprule Case & Reference & Theirs & PFEMlasm, coarse\\\midrule\endhead
@@ -2869,7 +2869,7 @@ Self-weight (M\,+\,H) & \citet[Fig.~19]{tang2025}, code & $P_1$ 17.2~kPa, $P_2$ 
 \clearpage
 \subsection{Heat (T)}
 
-\begin{longtable}{p{3.6cm}p{3.4cm}p{4.0cm}p{4.0cm}}
+\begin{longtable}{p{3.6cm}p{3.4cm}p{3.9cm}p{4.0cm}}
 \caption{Heat (T): references and coarse results.}\label{tab:cases-t}\\\toprule
 Case & Reference & Theirs & PFEMlasm, coarse\\\midrule\endfirsthead
 \toprule Case & Reference & Theirs & PFEMlasm, coarse\\\midrule\endhead
@@ -2898,7 +2898,7 @@ TH3, no flow & --- & --- & $T_A$ $-0.81$~°C at $3\times10^5$~s\\\bottomrule
 \clearpage
 \subsection{Heat with groundwater flow (T\,+\,H)}
 
-\begin{longtable}{p{3.6cm}p{3.4cm}p{4.0cm}p{4.0cm}}
+\begin{longtable}{p{3.6cm}p{3.4cm}p{3.9cm}p{4.0cm}}
 \caption{Heat with groundwater flow (T\,+\,H): references and coarse results.}\label{tab:cases-th}\\\toprule
 Case & Reference & Theirs & PFEMlasm, coarse\\\midrule\endfirsthead
 \toprule Case & Reference & Theirs & PFEMlasm, coarse\\\midrule\endhead
@@ -2927,7 +2927,7 @@ TH3, $\nabla h = 9$~\% & \citet[Fig.~11a]{yu2024}, code & $T_A$ 4.75~°C at $3\t
 \clearpage
 \subsection{Thermo-mechanics (M\,+\,T)}
 
-\begin{longtable}{p{3.6cm}p{3.4cm}p{4.0cm}p{4.0cm}}
+\begin{longtable}{p{3.6cm}p{3.4cm}p{3.9cm}p{4.0cm}}
 \caption{Thermo-mechanics (M\,+\,T): references and coarse results.}\label{tab:cases-tm}\\\toprule
 Case & Reference & Theirs & PFEMlasm, coarse\\\midrule\endfirsthead
 \toprule Case & Reference & Theirs & PFEMlasm, coarse\\\midrule\endhead

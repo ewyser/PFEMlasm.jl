@@ -1462,6 +1462,9 @@ permeability, as an MPM material point carries its own); the zones leave the dis
   constructor (`with_parameters`, its checks run; `E`, `ν` converted, the other from the point's model; `c₀` alone sets
   `cᵣ`), every value range-checked; refused once the discretum has moved (fixed for a run). The random-field generator
   is left for later (sources in `reference/library/`: Fenton & Vanmarcke 1990, Green et al. 2015, Remmerswaal 2023).
+- **Cost** (the slump, h = 0.5 m, 3146 T7straight, 18,876 points, 4 threads; against `828ae89`): a residual 0.93 ms
+  (0.96–1.25 before), the static slump's 10 load steps 88.1 s (87.3–87.6 before; a first run gave 96.9, noise); the
+  properties 112 B per point (the model and six arrays).
 - **Reading older notes:** `point_models(D)[q, e]` is `D.properties.model[q, e]`; `D.state.zone` is gone (the properties
   are at the points); `D.state.ρ₀` is `reference_density(D)`.
 

@@ -8,7 +8,7 @@ outer iterations, a step's predictor, the step-size control, the load steps' spl
 a field not given is `nothing`, which is read as the default of the kind of step the period takes
 (`get_solver_defaults`), so one `Solver` serves any period. An option a kind of step does not use is ignored by it. What
 a period is (its duration, inertia, plasticity, load) is the continuum's (`Period`), its time or load steps, the
-θ-scheme and the mixed formulation the discretization's (`TimeSteps`, `LoadSteps`, `discretize`), the fields that
+θ-scheme and the mixed formulation the discretum's (`TimeSteps`, `LoadSteps`, given to `discretize`: `D.steps`, `D.mixed`), the fields that
 evolve the period's (`unknowns`, `period_unknowns`). A `Problem` takes one per period, or one for all (`Problem(D, solver)`), and
 `solve!` runs it: there is no other way to pass these
 options.
@@ -22,13 +22,13 @@ converted; untyped until 2026-11-18). The dynamic relaxation (`dyrel!`, `solve!`
 - `ncheck`: the iterations between two convergence checks (and the temperature's operator refresh).
 - `nλ`, `λmax_safety`: the iterations between two power iterations measuring `λmax`, and its factor.
 - `diverge`: a step refused once its residual exceeds this times its start (`Inf`: never).
-The mixed formulation's iterations (`relax!`; the formulation itself is the discretization's):
+The mixed formulation's iterations (`relax!`; the formulation itself is the discretum's, `D.mixed`):
 - `γ`: its penalty [Pa] (`nothing`: `10 G_max`; in a consolidation, `hydro_penalty`).
 - `tol_c`, `outer_max`: its continuity tolerance and its outer iteration cap.
 A step in time (`step!`, `run!`):
 - `predict ::Bool`: a dynamic step's iteration starts from `vₙΔt`.
 - `adaptive ::Bool`, `limit ::Symbol` (`:displacement` or `:strain`), `β`, `stall`: the step-size control (within the
-  discretization's bounds) and the iteration cap's factor (`run!`, `load!`).
+  time steps' bounds, `TimeSteps`) and the iteration cap's factor (`run!`, `load!`).
 The load steps (`load!`):
 - `split`: how many times a refused step may be halved below its nominal size; `soften`: the secant stiffness, relative
   to the first step's, below which a warning says a limit load nears.
@@ -115,7 +115,7 @@ mechanics converged to 1e-6 and its size adapted, the others to 1e-9 at a fixed 
 consolidation's penalty. `nothing` is the step's own rule (`itmax` in `load!` and the mechanics in time, `β`,
 `progress`). Every kind has every option of the iteration (`relax`'s), so its resolved options (`solver_options`,
 `run_options`) are what its steps take, resolved once per period (`load!`, `run!`, passed down as `relax!`'s and
-`step!`'s `options`). The θ-scheme's parameters are the discretization's (`TimeSteps`, `step_theta`).
+`step!`'s `options`). The θ-scheme's parameters are the time steps' (`TimeSteps`, `step_theta`).
 """
 function get_solver_defaults()
     kernel = (; tol=1.0e-9, itmax=1_000_000, c_cfl=0.98, c_damp=0.9, ncheck=10, nλ=500, λmax_safety=1.2, diverge=Inf)

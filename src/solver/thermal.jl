@@ -91,7 +91,7 @@ end
 
 The temperature [K] whose heat content is the mean of those of the temperatures `Ts` (a point of porosity `n` and
 grains' capacity `Cs`, `enthalpy` from the lowest of them; by bisection, the heat content rising with the temperature):
-the initial temperature of a vertex between zones (`case_temperature`), so that with the lumped heat content
+the initial temperature of a vertex between zones (`initial_state!`), so that with the lumped heat content
 (`heat_residual!`) it holds the mean of the zones' heat, latent heat included. Their mean temperature instead (273.15 K
 for 268.15 and 278.15 K) left the vertices on a frozen inclusion's edge without ice, the inclusion 14% short of its ice at
 h = 0.02 m, 25% at 0.04 m, and its thaw that much early (TH2, `dump/thermal/th2.jl`); at 268.15 K it was one element too

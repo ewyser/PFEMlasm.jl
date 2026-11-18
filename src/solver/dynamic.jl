@@ -154,7 +154,7 @@ for (`time_kind`, `get_solver_defaults`). One time loop for every physics; each 
   rate); thermo-mechanical with the temperature (the temperature's physics evaluated on the discretum at each step,
   `thermal_points`: the porosity follows the volume change, and a remeshed body needs its own), the temperature
   relaxed with the displacement;
-- the displacement and the pore pressure (`consolidate`, `consolidation_step`): a mixed element's three fields;
+- the displacement and the pore pressure (`consolidate`, a `ConsolidationStep`, `hydro.jl`): a mixed element's three fields;
 - the temperature alone (`heat`, `heat_step!`), the pore pressure alone (`darcy`, `darcy_step!`), the two together
   (`thermo_flow`, `thermo_flow_step!`): through the rigid body, its physics evaluated once.
 The load (the mechanics): the gravity `G` of the discretum's physics and the groups' forces (`node_force`), ramped

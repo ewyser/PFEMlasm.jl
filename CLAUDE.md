@@ -36,18 +36,18 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
 ## Discretisation
 
 - **Elements** (`src/fem/triangles.jl`): a `TriMesh{T2,K}` is made of one element, `K<:AbstractTriangleElement`, which
-  `Geometry`, the solver, the remesh and the plots dispatch on (`get_elements()`: by name, `T3`, `T6`, `T7`,
+  `FiniteElements`, the solver, the remesh and the plots dispatch on (`get_elements()`: by name, `T3`, `T6`, `T7`,
   `T7straight`):
   - `T3Element`: linear, FEMTools' 3-point rule; locks as ν → 0.5;
   - `T6Element`: quadratic, 6-point Dunavant rule, isoparametric; displacement only (P2/P1disc is not stable);
   - `T7Element`: quadratic plus a cubic bubble (P2+, FEMTools' `QuadraticElement{2,7}`), 7-point rule, isoparametric
     (the edge and bubble nodes move with `Δu`, so edges curve); displacement or mixed;
   - `T7StraightElement`: Popov, Berlie & Kaus's Crouzeix–Raviart element (2025, §3.7, Fig 4; `../../reference/library/articles/plasticity/return_mapping/
-    popov-etal-2025-dilatant-visco-elasto-viscoplasticity.pdf`): P2+ on straight edges (subparametric: `Geometry` maps from the corners, and `relax!` puts
+    popov-etal-2025-dilatant-visco-elasto-viscoplasticity.pdf`): P2+ on straight edges (subparametric: `FiniteElements` maps from the corners, and `relax!` puts
     the edge and bubble nodes back at the midpoints and the centroid after each step, `straighten!`), 6-point rule;
     displacement or mixed.
 
-  `has_pressure`, `is_straight`, `nodes_per_element` are their traits; `Geometry{T2,NN,NQ,L}` and every loop take
+  `has_pressure`, `is_straight`, `nodes_per_element` are their traits; `FiniteElements{T2,NN,NQ,L}` (`src/fem/finite_elements.jl`) and every loop take
   `NN` (nodes) and `NQ` (quadrature points) from them. Generalising from T7 only reproduced the earlier results to
   round-off (≤5e-13 relative; `dump/elements/baseline.jl`, identical iteration counts): the new code is
   deterministic run to run, so the difference is StaticArrays' `muladd` compiled differently (ElastoPlasm's gotcha).
@@ -59,15 +59,15 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   - the logarithmic elastic strain;
   - the Kirchhoff stress;
   - the equivalent plastic strain;
-  - `J = det F`, `ρ₀`, and the model.
+  - `J = det F`, `ρ₀`, and the zone (the model is the zone's skeleton's, `point_models(D)`; `D.state`, `State`).
 
   Mesh: `TriMesh` (vertices = particles first, then edge nodes, then bubbles, as the element has them; `e2n`
   `nodes_per_element` × elements);
-  `rectangle_triangles` (checkerboard diagonals); `Geometry` (∇N, dΩ, xq per quadrature point).
-- **Updated Lagrangian static solve** (`src/solver/`: `body.jl` the body, `step.jl` the step and `residual!`, `relax.jl` the solve, `load.jl` the load steps). For each load step, on the step-start mesh:
+  `rectangle_triangles` (`src/fem/mesh.jl`, checkerboard diagonals); `FiniteElements` (∇N, dΩ, xq per quadrature point).
+- **Updated Lagrangian static solve** (`src/solver/`: `discretum.jl` the discretum, `step.jl` the step and `residual!`, `relax.jl` the solve, `load.jl` the load steps). For each load step, on the step-start mesh:
   - `ΔF = I + ∇Δu`;
   - the elastic step (`elastic_step`): Hencky's push-forward, or the hypoelastic Jaumann update
-    (`law=HypoelasticSolid()`: the stress updated, `B.ϵ` an `InfinitesimalStrain` left at zero; tested on the column,
+    (`law=HypoelasticSolid()`: the stress updated, `D.state.ϵ` an `InfinitesimalStrain` left at zero; tested on the column,
     displacement and mixed), then the return map (`plastic_step`, VM/DP/DPC);
   - `fⁱⁿᵗ = ∫ σ ∇ₓN dΩ` on the current configuration, `σ = τ/J`, `∇ₓN = ∇N ΔF⁻¹`, `dΩ = det ΔF dΩₙ` from the
     step-start `∇N`, `dΩₙ` (fixed during the DR iterations), as the user asked it to read; until then it was written
@@ -352,9 +352,9 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
   - the cone `τII = sin φ · p + c cos φ` (their Eq 13; τII = √J₂, p positive in compression), Mohr–Coulomb's own
     plane-strain limit for ψ = 0; a circle through `pT` tangent to it (Eqs 14–16); the potential built alike with
     `sin ψ` (Eqs 17, 19). Surface and potential are C¹ everywhere, so there is no apex or corner case;
-  - two readings of the PDF: Eq 15 is `py = (pT + c cos φ/a)/(1 − k/a)` (the text extraction loses the bracket; the
-    tangent circle confirms it), and the cap's yield function is `a(R̂y − Ry)` (Eq 18 prints `a R̂y − Ry`, which is not
-    zero on the circle; Eq A18's derivatives are those of `a(R̂y − Ry)`);
+  - Eqs 15 and 18 as printed, with their brackets: `py = (pT + c cos φ/a)/(1 − k/a)` and the cap's yield function
+    `a(R̂y − Ry)` (a text extraction of the PDF loses both brackets; until 2026-11-18 this note said Eq 18 was misprinted,
+    which the rendered page refutes: the 2026-11-17 audit);
   - the return (`capped_return`): Newton on `(τII, p, Δλ)` (Eqs 42–47), rate-independent (`ηᵛᵖ = 0`), no creep,
     the rows scaled to pascals (a stated choice: the paper mixes rates and stresses; Newton's step is unchanged), the
     paper's back-tracking line search (γ = 0.9, α ≥ 0.1; halving is a stated choice), `τII ≥ 0` kept (a safeguard);
@@ -748,15 +748,14 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     held/seepage pore pressures with a time-varying head (Liakopoulos, Hidano), an interior held temperature or a
     displacement rate (`tm_check` (1), (2), (4)), a structured mesh.
 
-## Plots of a run (`get_quantities`, `plot_steps`, `record_frames`)
+## Plots of a run (`get_quantities`, `record_frames`)
 
 - `get_quantities()` (`src/post/field.jl`), as ElastoPlasm's `quantities()`: per key (`p`, `σxx`, `σzz`, `σxz`, `ϵp`,
   `J`, `u`, `ux`, `uz`) its extractor at the quadrature points, readable name, unit and display scale, colour map and
   whether its range is centred on zero; `quadrature_field`, the plots and `video_window`'s quantities read it.
-- `load!(B; after)` calls `after(B, (; step, g))` on the initial state and after each accepted step, and prints a line
-  per step (`verbose`). The Makie extension's `plot_steps(what; folder, show)` is such an `after`: the quantities on
-  the deformed mesh (`plot_fields`), titled with the step and `g`, displayed and saved as `<folder>/step_<k>.png`.
-  `run_case` no longer uses it (below); it stays for use by hand.
+- `load!` calls `after(D, (; step, g, load))` on the initial state and after each accepted step, and with
+  `verbose` prints a line per step. The Makie extension's `plot_steps`, such an `after` drawing each step, was removed (a stub with
+  no method; the 2026-11-16 audit's Phase 2): `record_frames` (below) is the `after` that records a run.
 - **Recorded runs and videos** (asked for: a video rather than images shown during the run, then "save data that are
   needed, and then create the video"; the user chose JLD2 over HDF5): `record_frames(file; every, until)`
   (`src/post/record.jl`) is an `after` writing one `Frame` (mesh as it is, `u`, `τ`, `J`, `ϵp`, step, `t` or `g`) per
@@ -895,20 +894,21 @@ starts from a geometry that is not the one equilibrium was found on — a candid
 ## Cases and the drawing window (`src/case/case.jl`, `lib/PFEMDraw/`)
 
 - A case is PFEMDraw's `Case` (a `Layout`: domain, grid, zones; and `Settings`: zone values, sides, options, run),
-  re-exported. PFEMlasm gives it meaning: `get_catalog()` (zone `E`, `nu`, `rho0`, `c0`, `phi`; sides `free`/`roller`/
+  re-exported. PFEMlasm gives it meaning: `get_catalog()` (zone `E`, `nu`, `rho_s`, `c0`, `phi`, …; sides `free`/`roller`/
   `fixed`; options `mesh.element`, `mesh.alpha`, `mesh.remesh`, `material.law`, `material.behaviour`,
-  `material.model`, `solver.formulation`, `solver.gamma`, `plot.*`; run `G` and the stages, see "Physics and stages"), `case_option`, `case_mesh`
+  `material.model`, `solver.formulation`, `solver.gamma`, `plot.*`; run `G`; the periods, `sequence`, see "Physics and
+  stages"), `case_option`, `case_mesh`
   (PFEMDraw's `partition` of the zones as constraints of a Delaunay triangulation, refined by DelaunayTriangulation.jl's
-  `refine!` with a per-zone area bound and angles ≥ 25°, seeded; a stated choice), `case_body`, `run_case`,
+  `refine!` with a per-zone area bound and angles ≥ 25°, seeded; a stated choice), `case_discretum`, `run_case`,
   `check_case`, `block_case()` (§4.3).
 - **Each zone's number of elements** (asked by the user: "the user should be able to define the number of element to
   discretize zones"; the layout's cell size was useless for PFEM): the zone property `mesh.elements` (default 200), set
   on the Mesh page. `zone_sizes`: `h = √(2A/N)`; `case_mesh` refines to area ≤ h²/2, counts, and meshes again with the
   bound scaled by count/asked (Ruppert's refinement stops below the bound: 1.5× the count in one pass), so within
   ~3–10% (block: 141/128, 544/512, 2110/2048). `refine!` adds to the points and the segment set it is given: each pass
-  gets copies. Each particle carries its spacing (`Body.spacing`, the smallest `h` of its zones), which `remesh!` uses
+  gets copies. Each particle carries its spacing (`D.particles.spacing`, the smallest `h` of its zones), which `remesh!` uses
   per particle (the mean of those concerned: smoothing, removal, splitting, the alpha shape's `α·h`), so zones keep
-  their sizes; an added particle takes its edge's mean. `load!(B; h)` still sets one value.
+  their sizes; an added particle takes its edge's mean. `remesh!(D; h)` still takes one value for all.
 - **Or one element size** (asked for: "either define number of element per region OR define global h"): the option
   `mesh.sizing` (`elements`, the default, as above; `h`, `mesh.h` [m] for every zone, `N = 2A/h²`), in `zone_sizes`
   only, so everything downstream is unchanged. On the Mesh page (a Size drop-down; with `h`, its field and each
@@ -1269,7 +1269,7 @@ an object and use a function instead", "Discretum it is", "more poetic and inspi
   `src/solver/discretum.jl` (was `body.jl`). In the source the variable is `D` (was `B`); the tests keep their local
   names (`B`, `Bm`, …: several sit beside `D…` names). Physics terms stay: body force, rigid body, dry body, `body_mass`.
 - **Renamed**: `body_law` → `elastic_law`, `body_sides` → `side_fixity(D)` (a method of the existing function),
-  `body_fields` → `continuum_fields`, `body_space(B)` → `D.continuum.space`, `body_displacement` → `nodal_displacement`,
+  `body_fields` → `continuum_fields` (gone since, Phase 3 below), `body_space(B)` → `D.continuum.space`, `body_displacement` → `nodal_displacement`,
   `body_density` → `mixture_density`, `continuum_body` → `make_discretum`, `new_body` → `new_discretum`, `body_groups` →
   `vertex_groups`, `case_body` → `case_discretum`; the step types' and `Problem`'s field `body` → `discretum`
   (`Problem{DT}`); the test helpers `body(…)` → `discretum(…)`, `mesh_body` → `mesh_discretum`.
@@ -1394,11 +1394,48 @@ older formats' keys in `check_case` (numeric `mesh.remesh`, `remesh_angle > 90`,
 `rho0`, kind `head`). The others the review listed are Phase 1's tests (`state.zone` through a remesh, a later period's
 held displacements, a field evolving from a later period).
 
+**Phase 5, the report and the docs** (branch `docs-audit2`):
+- **The report's science**: free heating is the plane-strain stretch; the θ-scheme weights only the stresses, the loads at
+  the step's end (`f/θ₁`); the dynamic mass term `M/(θ₁θ₂Δt²)`; Popov's Eqs 15 and 18 printed with their brackets
+  (also `cap_yield`'s docstring, and the note above); the heavy-ball energy argument and the symmetric analysis limited
+  to symmetric tangents (not the non-associated DP/DPC, nor the coupled operators, Popov §3.4); the power iteration's
+  value an estimate, not a bound (the `M`-weighted Rayleigh quotient would be); Hencky not well behaved in large
+  extension (Bruhns et al. 2001); the DP plane-strain fit the project's own (Huang use the π-plane cone); the step
+  tolerance 1e-6 in time; the residual's norm every iteration; the pressures in the law's measure (`J S_w p_w` for
+  Hencky); the three plastic-strain measures under one `H_p`; the permafrost quote; T3's locking mesh-dependent; the
+  large-strain column's observed order ≈ 0.5; and the S3 list (dissipation per current volume, Stefan 1.1 m, outer
+  iterations 23 → 5, Liu's floor stated, Yu's Eqs B1/B2, Re, Darcy's numbers, the storage term, the run-out, the apex).
+- **Numbers**: Popov 2.5e-9 Pa, TH2's other codes 1.20–1.46e5 s, Liakopoulos's columns, shear heating 1.2e-10, element
+  counts in triangles (20 cells, 40 T7).
+- **Notation**: a table in the introduction; `Q` Biot's modulus, `M` the constrained one; `k_i` the intrinsic
+  permeability, `κ` the conductivity only, `ϰ` the condition number; `H_p`; `T_m` the melting point, `T̄` the mean surface
+  temperature; `w` the freezing curve's width; `χ_B` Bishop's; `ϑ` a slope's angle, `β_h` the inf–sup constant;
+  `ε̄ᵖ` and `p_w` throughout.
+- **Form**: the chain equation over two lines; Fig. 18's arrow; no overfull line (the layers figure scaled, `\sloppy` in
+  Part III); "five lifetimes"; the remesh splits every stretched edge; the date; every float referenced; one Popov figure;
+  the bibliography's † from the library's actual files, sorted, entries completed from the papers' first pages
+  (`bruhns2001`, `duretz2021` added; `ohare2026` cited in the limitations, a new item: no internal length).
+- **Part III and the history**: Phase 3's data model (`Period(; conditions)`, `Physics(; fields)`, `ByZone`, the sides'
+  two meanings, `discretize.jl`), eleven fields, `extend!`, the tests; the history's entries for the 2026-11-16 audit,
+  the Discretum, this audit.
+- **"How the equations are solved"** (`docs/report/pfem/solution.tex`, `\input` at the end of Part II; the user's request
+  after Chen, Zhao & Yu's §4): the semi-discrete residuals operator by operator (Table `tab:sol-operators`), the fully
+  discrete steps, the secondary variables in order (frozen against evaluated at the iterate), seven algorithms (a period,
+  a load step, a step in time, the solve, a DR iteration, the residual, the coupled variants), a flowchart, the step-size
+  and stability conditions with their values and sources. Written from the code by a subagent; checked by rendering.
+- **Other docs** (a subagent): CLAUDE.md's current-state text (`FiniteElements`, `discretum.jl`, `plot_steps` gone,
+  `case_discretum`, `rollers`, the progress bars), `docs/api/case_api.md`'s status block marked superseded,
+  `docs/unsaturated/README.md`, stale comments in `src` (`th_flow_operator`'s "every iterate" is per Gauss–Seidel pass).
+- **Left to the end of the audit, with the final validation rerun** (it must run at the final code, on an idle machine,
+  and the properties plan changes the wet results): the implementation-environment section (software and versions,
+  hardware, the cost and settings of every run, reproducibility), the figures redrawn (K on every axis, legible legends
+  in Figs 10–11).
+
 ## Tests (`test/`)
 
 - `test/runtests.jl` drives `test/testset/<area>.jl`, one file per area (`mesh`, `mechanics`, `dynamics`, `hydro`,
-  `thermal`, `cases`), each an `@testset` of the area's testsets; shared values (`K`, `G`, `vm`, `roll`) in
-  `test/common.jl`. All areas by default; some by name: `julia --project test/runtests.jl hydro thermal` or
+  `thermal`, `cases`), each an `@testset` of the area's testsets; shared values (`K`, `G`, `vm`, `rollers(W)`, `at_z`, `at_x`, `everywhere`)
+  in `test/common.jl`. All areas by default; some by name: `julia --project test/runtests.jl hydro thermal` or
   `Pkg.test(test_args=["hydro"])`. A new testset goes into its area's file; a new area into `AREAS` too.
   Until `feat-test-figures` it was one 870-line file, the shared values locals of an outer testset: a testset reassigning
   `K, G` (field recovery's 1 MPa moduli) changed them for every later testset (thermo-mechanics, pure shear ran with
@@ -1408,10 +1445,10 @@ held displacements, a field evolving from a later period).
   listed with captions in `test/figures/index.html` (`test/figures.jl`: `test_figure(f, name, caption)`, a no-op
   without the variable, so a plain `Pkg.test()` neither slows nor needs a plotting package; CairoMakie comes from the
   validation environment). A failing figure is a warning, not a test failure.
-- **Progress bars** (`src/solver/progress.jl`, ProgressMeter): every solver loop draws one (`load!`, `run!`,
-  `consolidate!`, `heat!`, `darcy!`, `thermo_flow!`; so every `run_case` stage), in thousandths of its load or time, the
-  step's values beneath: `iteration` first (`relax`: its DR iterations; `PH`: `consolidate!`'s Powell–Hestenes
-  iterations of the total pressure), then step, load or t, Δt, wall time (ProgressMeter right-aligns the names, so no
+- **Progress bars** (`src/solver/progress.jl`, ProgressMeter): both solver loops draw one (`load!`, and `run!`
+  for every kind of step in time; so every period), in thousandths of its load or time, the step's values beneath:
+  `iteration` first (`relax`: its DR iterations; `PH`: a consolidation step's Powell–Hestenes iterations of the
+  total pressure), then step, load or t, Δt, wall time (ProgressMeter right-aligns the names, so no
   nested block). Asked for by the user after a dynamic HM run showed
   nothing for minutes. `progress=false` turns one call's off; `PFEMLASM_PROGRESS=0` all of them (`show_progress()`),
   which `runtests.jl` sets. `load!`'s and `run!`'s per-step `@info` lines are off by default since (`verbose=true`).
@@ -1419,9 +1456,9 @@ held displacements, a field evolving from a later period).
   their numbers against `expected.toml` (each script's `record_result`).
 - **No warnings in a passing run:** the full suite printed `darcy!: no convergence after 1000000 iterations`, a sliver
   step: 100 steps of Δt summed fell a few rounding errors short of `t_end`, more than the loops' `eps` margin, so a
-  101st step of ~1e-13 Δt ran, which DR does not converge (6 s for nothing). Every time loop now uses `time_left`
-  (`dynamic.jl`: a step only while more than 1e-6 Δt remains, `consolidate!`'s rule since `75dc6a5`, which the others
-  lacked). The `load!` testset's three intended `solve!` warnings are asserted (`@test_logs`), not printed. `test/case/`: the case files and their
+  101st step of ~1e-13 Δt ran, which DR does not converge (6 s for nothing). The time loop (`run!`, one for every
+  physics since) uses `time_left` (`dynamic.jl`: a step only while more than 1e-6 Δt remains, the consolidation's rule
+  since `75dc6a5`, which the other loops of the time lacked). The `load!` testset's three intended `solve!` warnings are asserted (`@test_logs`), not printed. `test/case/`: the case files and their
   generators.
 
 ## Results

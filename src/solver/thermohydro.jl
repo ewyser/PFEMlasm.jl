@@ -78,7 +78,8 @@ end
 # the water's Jacobi diagonal and Gershgorin bound (as `flow_operator`) with the storage n S_l/K_w and the ice's
 # conductivity, the larger of its values at the temperature `T` and at the step's start `Tn` (a stated choice: a
 # larger Jacobi diagonal is only slower, a smaller one diverges): the conductivity changes 10⁶-fold across the
-# freezing range, so the operator is evaluated again at every iterate (`thermo_flow_step!`)
+# freezing range, so the operator is evaluated again at the current temperature in each Gauss–Seidel pass
+# (`thermo_flow_step!`; fixed within the pass's relaxation, the temperature being fixed there)
 function th_flow_operator(mesh::TriMesh, geo::FiniteElements{T2}, d::HydraulicPoints{T2}, th::ThermalPoints{T2}, Ω::T2,
                           Δt::T2, T; Tn=T) where {T2}
     s  = isinf(d.Kw) ? zero(T2) : one(T2) / d.Kw

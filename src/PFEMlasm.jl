@@ -36,7 +36,7 @@ for f ∈ ["elements.jl", "shape_functions.jl", "integration_points.jl", "triang
 end
 export LinearElement, QuadraticElement, ReferenceElement, ShapeFunctions, IntegrationPoints
 
-# solver: the discretum, the steps, the continuum evaluated on a mesh (evaluate.jl), a discretum and its periods solved (problem.jl)
+# solver: the discretum, the steps, the continuum evaluated on a mesh (evaluate.jl), a continuum discretized (discretize.jl), a discretum and its periods solved (problem.jl)
 for f ∈ ["progress.jl", "solver.jl", "dyrel.jl", "period_run.jl", "sides.jl", "discretum.jl", "step.jl", "relax.jl", "load.jl", "dynamic.jl",
          "hydro.jl", "thermal.jl", "thermohydro.jl", "evaluate.jl", "discretize.jl", "problem.jl"]
     include(joinpath(@__DIR__, "solver", f))

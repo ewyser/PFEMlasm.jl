@@ -258,7 +258,8 @@ end
 # ---- the mechanics' reading of a condition: the components it holds and the displacement it holds them at, and the
 # load it puts on its group (a force, or a traction, flagged)
 
-# the components a group holds (a roller's from its nodes' spread, `vertex_groups`); `nothing` for a roller: decided there
+# the components a group holds; no method for a `Roller`: its component comes from its nodes' spread (`roller_components`,
+# `mechanical_table`)
 function held_components(::Free)
     return SVector(false, false)
 end

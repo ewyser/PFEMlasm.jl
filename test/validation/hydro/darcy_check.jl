@@ -27,11 +27,11 @@ for (nz, el, mk) ∈ ((10, T6Element(), :circle), (20, T6Element(), :rect), (20,
     m  = TriMesh(rectangle_triangles((1.0, H), (1, nz))...; element=el)
     C  = Continuum(Space(; groups=[Group("top", Block([-1e3, H], [1e3, H]))]),
                    Time(; initial=Initial(; pw=p0), periods=[Period(; duration=0.5H^2 / c)]),
-                   Physics(; G=0.0, hydraulic=Hydraulic(; n, k, Kw, groups=[GroupCondition("top", "drained")])))   # rigid, no gravity
-    B  = Body(Discretization(C, m; steps=[TimeSteps(0.002H^2 / c)]))
+                   Physics(; skeleton=Skeleton(; n, k), water=Water(; Kw), fields=(:pw,), conditions=Conditions(; G=0.0, groups=[GroupCondition("top", Drained())])))   # rigid, no gravity
+    B  = discretize(C, m; steps=[TimeSteps(0.002H^2 / c)])
     Ts = [0.05, 0.2, 0.5]
     snaps = Dict{Float64,Vector{Float64}}()
-    its = only(solve!(Problem(B; after=(B, s) -> for T ∈ Ts; abs(s.t - T * H^2 / c) < 1e-6 * H^2 / c && (snaps[T] = copy(B.pw)); end))).iterations
+    its = only(solve!(Problem(B; after=(B, s) -> for T ∈ Ts; abs(s.t - T * H^2 / c) < 1e-6 * H^2 / c && (snaps[T] = copy(B.hydraulic.pw)); end))).iterations
     z = getindex.(m.x[1:m.nv], 2)
     for T ∈ Ts
         e = maximum(abs.(snaps[T] .- series.(H .- z, T))) / p0
@@ -48,10 +48,10 @@ axislegend(ax; position=:lb)
 # (c) hydrostatic: gravity, top drained, incompressible fluid: one step is the steady state
 m  = TriMesh(rectangle_triangles((1.0, H), (1, 10))...; element=T6Element())
 d  = Continuum(Space(; groups=[Group("top", Block([-1e3, H], [1e3, H]))]), Time(; periods=[Period(; duration=1.0)]),
-               Physics(; hydraulic=Hydraulic(; n, k, Kw=Inf, groups=[GroupCondition("top", "drained")])))
-B  = Body(Discretization(d, m; steps=[TimeSteps(1.0)]))           # rigid, under gravity (9.81)
+               Physics(; skeleton=Skeleton(; n, k), water=Water(; Kw=Inf), fields=(:pw,), conditions=Conditions(; groups=[GroupCondition("top", Drained())])))
+B  = discretize(d, m; steps=[TimeSteps(1.0)])           # rigid, under gravity (9.81)
 solve!(Problem(B))
-pw = B.pw
+pw = B.hydraulic.pw
 z  = getindex.(m.x[1:m.nv], 2)
 println("hydrostatic: max |pw − ρw g (H − z)| = ", maximum(abs.(pw .- 1000 * 9.81 .* (H .- z))), " Pa (of ", 1000 * 9.81 * H, ")")
 record_result(@__DIR__, "darcy_check"; hydrostatic=maximum(abs.(pw .- 1000 * 9.81 .* (H .- z))) / (1000 * 9.81 * H))

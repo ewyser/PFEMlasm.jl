@@ -32,19 +32,17 @@ exact(z, t) = qc / q * terzaghi(z, t) + (t > t1 ? periodic_load(z, t - t1; h, c,
 function run_periodic(steps)
     mesh  = TriMesh(rectangle_triangles((1.0, h), (1, nz))...; element=T7Element())
     top   = Block([-1e3, h], [1e3, h])
-    mech  = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=2000.0,
-                      sides=Dict("left" => "roller", "right" => "roller", "bottom" => "roller"),
-                      groups=[GroupCondition("load", "traction"; tz=-q)])
+    conds = Conditions(; G=0.0, sides=["left" => Roller(), "right" => Roller(), "bottom" => Roller()],
+                       groups=[GroupCondition("load", Traction(; tz=-q)), GroupCondition("drain", Drained())])
     space = Space(; L=[1.0, Inf], groups=[Group("load", top), Group("drain", top)])
-    hydro = Hydraulic(; n, k, Kw=Inf, groups=[GroupCondition("drain", "drained")])
     ts    = range(0, periods * t0, 40periods * steps + 1)
     load  = LoadHistory(ts, qc / q .+ sin.(π .* ts ./ t0) .^ 2)   # Eq 2.88, on qc
     first = Period(; duration=t1, load=LoadHistory([0.0], [qc / q]))
     later = Period(; duration=periods * t0, load)
-    C     = Continuum(space, Time(; periods=[first, later]), Physics(; G=0.0, mechanics=mech, hydraulic=hydro))
-    B     = Body(Discretization(C, mesh; steps=[TimeSteps(t1), TimeSteps(t0 / steps)]))
+    C     = Continuum(space, Time(; periods=[first, later]), Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs=2000.0, n, k), water=Water(; Kw=Inf), conditions=conds, fields=(:u, :pw)))
+    B     = discretize(C, mesh; steps=[TimeSteps(t1), TimeSteps(t0 / steps)])
     t, pw = Float64[], Vector{Float64}[]
-    solve!(Problem(B; after=(B, s) -> (push!(t, s.t); push!(pw, copy(B.pw)))))
+    solve!(Problem(B; after=(B, s) -> (push!(t, s.t); push!(pw, copy(B.hydraulic.pw)))))
     return (; t, pw, z=getindex.(B.mesh.x[1:B.mesh.nv], 2))
 end
 

@@ -2,28 +2,28 @@
 # discretization, each period's `Solver`, solved as a `Problem`.
 
 """
-    run_case(case; kwargs...) -> (B, results)
+    run_case(case; kwargs...) -> (D, results)
 
-The case solved, period after period (`case_periods`, each with its steps), on one body (`case_body`),
+The case solved, period after period (`case_periods`, each with its steps), on one discretum (`case_discretum`),
 each from the state the previous one left: what evolves over a period is the problem's physics (`case_unknowns`:
 mechanical, thermal, hydraulic; the displacement alone in an equilibrium, `derived_unknowns`) under its analysis, through
 `get_solvable_periods()`; `results` holds each period's, in order. Time runs on across the periods in time (an equilibrium
 takes none). `kwargs` are `Solver` options set over every period's own (`case_solver`; `run_case(case; verbose=true)`);
 an option a period's driver does not use is ignored by it.
 
-- `static`: an equilibrium, the load in its `load_steps` from the load the body has reached (`load!`: the
+- `static`: an equilibrium, the load in its `load_steps` from the load the discretum has reached (`load!`: the
   self-weight `G` at first), the temperature and pore pressure as they are; the period's result the DR iterations of
   each load step.
 - `quasi-static`, `dynamic` (in time, for the period's `duration` from its step `Δt = dt`, also the largest;
   `run!`): the mechanics (with inertia when dynamic; adaptive, the strain increment limited to `β = 0.05`, `limit =
-  :strain`, the plastic slump's), thermo-mechanical with the temperature (`case_continuum`'s thermal part); heat alone
+  :strain`, the plastic slump's), thermo-mechanical with the temperature (`case_continuum`'s temperature); heat alone
   through the rigid body; heat and water through the rigid body together (thermal and hydraulic, no mechanics: frozen
   soil's flow, `hydraulic.impedance`); with pore water, the consolidation; the load ramped over `ramp` (the first period only); the period's
   result `run!`'s time series.
 
 Plastic as `material.behaviour` says, unless the period is `elastic` (the plastic slump's start: its static state found
 elastic, a stated choice, plastic flow then happening in time); displacement or mixed (`solver.formulation`, `γ =
-solver.gamma · G_max`); remeshed below the smallest angle `mesh.remesh` with the alpha shape's `mesh.alpha` and each
+solver.gamma · G_max`); remeshed with `mesh.remesh` on, below the smallest angle `mesh.remesh_angle`, with the alpha shape's `mesh.alpha` and each
 particle's zone's element size as spacing. The initial temperature is each zone's `T0` (`initial_state!`).
 
 With `plot.status` on, the run is recorded (`record_frames`) into `<folder>/frames.jld2`, `folder` the case's (its
@@ -39,24 +39,24 @@ is shown during the run.
 function run_case(case::Case; kwargs...)
     errors = check_case(case).errors
     isempty(errors) || throw(ArgumentError("run_case: " * join(errors, "; ")))
-    B      = case_body(case)
+    D      = case_discretum(case)
     flow   = case_periods(case)
-    γ      = B.physics.mechanics === nothing ? nothing :          # the mixed penalty; none for a rigid body
-             Float64(case_option(case, "solver.gamma")) * maximum(c -> c.Gc, B.cmp)
+    γ      = !has_field(D.physics, :u) ? nothing :          # the mixed penalty; none for a rigid body
+             Float64(case_option(case, "solver.gamma")) * maximum(c -> c.Gc, PFEMlasm.point_models(D))
     record = case_option(case, "plot.status") == "on"
     folder = isempty(case.layout.folder) ? joinpath(pwd(), "run") : case.layout.folder
     frames = joinpath(folder, "frames.jld2")
     timed  = [Float64(period_option(case, p, "duration")) for p ∈ flow if period_in_time(case, p)]
     after  = record ? record_frames(frames; every=Float64(case_option(case, "plot.every")), until=isempty(timed) ? Inf : sum(timed)) : nothing
     ctx    = (; γ, after,
-               remesh=(; remesh_angle=Float64(case_option(case, "mesh.remesh")), α=Float64(case_option(case, "mesh.alpha"))),
+               remesh=case_remesh(case),
                overrides=Solver(; kwargs...))
-    results = solve!(Problem(B, [case_solver(case, p, ctx) for p ∈ flow]; after))
+    results = solve!(Problem(D, [case_solver(case, p, ctx) for p ∈ flow]; after))
     if record
         @info "run_case: frames recorded in $frames; to look at them, using GLMakie and video_window(\"$frames\") " *
               "(quantities, colour scales, extent, Save video), or animate_frames(\"$frames\"; what, logscale) from code"
     end
-    return B, results
+    return D, results
 end
 
 """
@@ -64,11 +64,11 @@ end
 
 The fields the case's physics solves, in `get_unknown_fields()`'s order: `:u` (mechanical, `mechanical.status`),
 `:T` (thermal, `thermal.status`), `:pw` (hydraulic, `hydraulic.status`); none, an empty tuple. They name the problem
-(`physics_name`): mechanical off, the body is rigid.
+(`physics_name`): mechanical off, the discretum is rigid.
 """
 function case_unknowns(case::Case)
-    on(key) = case_option(case, key) == "on"
-    return Tuple(n for (n, key) ∈ ((:u, "mechanical.status"), (:T, "thermal.status"), (:pw, "hydraulic.status")) if on(key))
+    f = get_unknown_fields()                                 # each field's section, its word (`mechanical.status`, …)
+    return Tuple(n for n ∈ keys(f) if case_option(case, "$(getfield(f, n).word).status") == "on")
 end
 """
     physics_combinations() -> Vector{Vector{String}}
@@ -77,8 +77,8 @@ The physics a problem may have together: those a period can be solved for (`get_
 keys (`"mechanical"`, `"thermal"`, `"hydraulic"`); the drawing window refuses switching to another set.
 """
 function physics_combinations()
-    names = Dict(:u => "mechanical", :T => "thermal", :pw => "hydraulic")
-    return sort(unique([sort([names[n] for n ∈ U]) for (U, _) ∈ get_solvable_periods()]))
+    f = get_unknown_fields()
+    return sort(unique([sort([getfield(f, n).word for n ∈ U]) for (U, _) ∈ get_solvable_periods()]))
 end
 """
     case_periods(case) -> Vector{Dict{String,Any}}
@@ -145,6 +145,12 @@ end
 function case_time_steps(case::Case, p::AbstractDict)
     period_in_time(case, p) || return LoadSteps(Int(period_option(case, p, "steps.load_steps")))
     return TimeSteps(Float64(period_option(case, p, "steps.dt")))
+end
+
+# a case's remeshing, as `Solver` options: on or off (`mesh.remesh`), below which angle, the alpha shape's factor
+function case_remesh(case::Case)
+    return (; remesh=case_option(case, "mesh.remesh") == "on", remesh_angle=Float64(case_option(case, "mesh.remesh_angle")),
+              α=Float64(case_option(case, "mesh.alpha")))
 end
 
 # a case's period's solver: a `Solver` with the penalty and the remeshing from `ctx` and, for the mechanics in time (the

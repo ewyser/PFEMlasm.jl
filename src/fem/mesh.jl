@@ -1,4 +1,4 @@
-export TriMesh, rectangle_triangles
+export TriMesh, rectangle_triangles, boundary_edges
 
 """
     TriMesh{T2,K}
@@ -12,7 +12,8 @@ nodes 4 (on 1–2), 5 (on 2–3), 6 (on 3–1), the bubble node 7 at the centroi
 - `e2n ::Matrix{Int}`: the nodes of each element, local nodes in rows, elements in columns (FEMTools' `el2n`
   convention), `nodes_per_element × elements`.
 - `nv ::Int`: the number of vertices.
-- `element ::K`: the element (`T3Element`, `T6Element`, `T7Element`, `T7StraightElement`).
+- `element ::K`: the element (`get_elements`: `T3Element`, `T6Element`, `T6StraightElement`, `T7Element`,
+  `T7StraightElement`).
 
 # Constructors
 - `TriMesh(xv, tri; element=T7Element())`: from vertex coordinates and triangles (3 × elements, vertex indices, either
@@ -122,4 +123,32 @@ function rectangle_triangles(L::NTuple{2,Real}, nel::NTuple{2,Int})
         e += 2
     end
     return xv, tri
+end
+
+"""
+    boundary_edges(mesh) -> Vector{NTuple{2,Int}}
+
+The edges between corners that belong to one element only (the boundary), as vertex pairs in the element's
+anticlockwise order (`boundary_slots`).
+"""
+function boundary_edges(mesh::TriMesh)
+    return [(a, b) for (_, _, a, b) ∈ boundary_slots(mesh)]
+end
+
+# the boundary edges as `(e, k, a, b)`: the element `e` holding the edge, its edge `k` (1: corners 1–2, 2: 2–3, 3: 3–1;
+# its edge node `3 + k`), its corners `a`, `b` in the element's anticlockwise order; element by element. What
+# `boundary_edges` and the tractions' consistent forces (`traction_forces!`) read (until 2026-11-17 each counted the
+# edges itself)
+function boundary_slots(mesh::TriMesh)
+    cnt = Dict{NTuple{2,Int},Int}()
+    for e ∈ axes(mesh.e2n, 2), (i, j) ∈ ((1, 2), (2, 3), (3, 1))
+        k = minmax(mesh.e2n[i, e], mesh.e2n[j, e])
+        cnt[k] = get(cnt, k, 0) + 1
+    end
+    out = NTuple{4,Int}[]
+    for e ∈ axes(mesh.e2n, 2), (k, (i, j)) ∈ enumerate(((1, 2), (2, 3), (3, 1)))
+        a, b = mesh.e2n[i, e], mesh.e2n[j, e]
+        cnt[minmax(a, b)] == 1 && push!(out, (e, k, a, b))
+    end
+    return out
 end

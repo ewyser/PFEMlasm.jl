@@ -31,11 +31,9 @@ println("Mandel: max |series − Talbot| = $(round(tal, sigdigits=3)) p0")
 
 mesh  = TriMesh(rectangle_triangles((a, h), (nx, nz))...; element=T7Element())
 plate = Block([-1e3, h], [1e3, h])
-mech  = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=2000.0,
-                  sides=Dict("left" => "roller", "bottom" => "roller"),
-                  groups=[GroupCondition("plate", "displacement"; uz=h * εu), GroupCondition("axis", "displacement"; ux=0.0)])
+conds = Conditions(; G=0.0, sides=["left" => Roller(), "bottom" => Roller(), "right" => Drained()],
+                  groups=[GroupCondition("plate", Displacement(; uz=h * εu)), GroupCondition("axis", Displacement(; ux=0.0))])
 space = Space(; L=[a, h], groups=[Group("plate", plate), Group("axis", Spot([0.0, h]))])
-hydro = Hydraulic(; n, k, Kw=Inf, sides=["right"])
 # the history: undrained, then 50 steps a decade; each period's load the plate's settlement over its own time
 schedule = ((1.0e-6, 1.0e-6), (1.0e-2, 2.0e-4), (0.1, 2.0e-3), (1.0, 2.0e-2))   # (end, step) in c t/a²
 starts   = [0.0; [Tend for (Tend, _) ∈ schedule[1:end-1]]]
@@ -46,8 +44,8 @@ for ((Tend, dT), T0) ∈ zip(schedule, starts)
     load = LoadHistory(ts, [T0 == 0 && s == 0 ? 0.0 : εz(T0 * ta + s) / εu for s ∈ ts])   # the plate's settlement
     push!(periods, Period(; duration=span, load))
 end
-C     = Continuum(space, Time(; periods), Physics(; G=0.0, mechanics=mech, hydraulic=hydro))
-B     = Body(Discretization(C, mesh; steps=[TimeSteps(dT * ta) for (_, dT) ∈ schedule]))
+C     = Continuum(space, Time(; periods), Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs=2000.0, n, k), water=Water(; Kw=Inf), conditions=conds, fields=(:u, :pw)))
+B     = discretize(C, mesh; steps=[TimeSteps(dT * ta) for (_, dT) ∈ schedule])
 x     = getindex.(B.mesh.x[1:B.mesh.nv], 1)
 z0    = getindex.(B.mesh.x[1:B.mesh.nv], 2)
 itop  = findall(abs.(z0 .- h) .< 1e-9)
@@ -56,13 +54,13 @@ snaps = Dict{Float64,Tuple{Float64,Vector{Float64}}}()
 plate_err = 0.0
 solve!(Problem(B; after=(B, s) -> begin
            s.step == 0 && return
-           j  = B.solved + 1                                   # the period being solved, from B.t on
+           j  = B.progress.solved + 1                                   # the period being solved, from B.progress.t on
            T0 = starts[j]
            dT = schedule[j][2]
-           T  = T0 + (s.t - B.t) / ta
-           global plate_err = max(plate_err, maximum(abs(B.u[i][2] - h * εz(T * ta)) for i ∈ itop) / abs(h * εu))
+           T  = T0 + (s.t - B.progress.t) / ta
+           global plate_err = max(plate_err, maximum(abs(B.mechanical.u[i][2] - h * εz(T * ta)) for i ∈ itop) / abs(h * εu))
            for Ts ∈ Tsnap
-               (!haskey(snaps, Ts) && abs(T - Ts) < 1e-9 + 0.5dT) && (snaps[Ts] = (T * ta, copy(B.pw)))
+               (!haskey(snaps, Ts) && abs(T - Ts) < 1e-9 + 0.5dT) && (snaps[Ts] = (T * ta, copy(B.hydraulic.pw)))
            end
        end))
 println("the plate's settlement against h ε_zz(t): max error $(round(plate_err, sigdigits=3)) of its undrained value")

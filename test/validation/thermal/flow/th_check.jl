@@ -15,12 +15,13 @@ mk(nx) = TriMesh(rectangle_triangles((L, H), (nx, 1))...; element=T3Element())
 # (a)
 m  = mk(40)
 ends = Space(; groups=[Group("left", Block([0.0, -1e3], [0.0, 1e3])), Group("right", Block([L, -1e3], [L, 1e3]))])
-th = Thermal(; n, Cs, κs, groups=[GroupCondition("left", "temperature"; T=1.0)])
-Ba = mesh_body(m, Continuum(ends, Time(), Physics(; G=0.0, thermal=th)))                     # rigid, a horizontal strip
-Bb = mesh_body(m, Continuum(ends, Time(), Physics(; G=0.0, thermal=th, hydraulic=Hydraulic(; n, k=K, Kw=1e8))))
+th = [GroupCondition("left", HeldTemperature(; T=1.0))]
+sk = Skeleton(; n, ρs=2650.0, cs=835.0, κs, k=K)                                # ρs·cs = Cs
+Ba = mesh_discretum(m, Continuum(ends, Time(), Physics(; skeleton=sk, water=Water(; Kw=1e8), fields=(:T,), conditions=Conditions(; G=0.0, groups=th))))   # rigid, a horizontal strip
+Bb = mesh_discretum(m, Continuum(ends, Time(), Physics(; skeleton=sk, water=Water(; Kw=1e8), fields=(:T, :pw), conditions=Conditions(; G=0.0, groups=th))))
 solve_period!(Ba, (:T,), "quasi-static"; duration=2e4, Δt=1e3)
 solve_period!(Bb, (:T, :pw), "quasi-static"; duration=2e4, Δt=1e3)
-Ta, Tb = Ba.T, Bb.T
+Ta, Tb = Ba.thermal.T, Bb.thermal.T
 println("(a) no flow: max |T(T + H) − T(T)| = ", maximum(abs.(Ta .- Tb)), " K")
 record_result(d, "th_check"; no_flow=maximum(abs.(Ta .- Tb)))
 # (b) the inlet at 2648.7 Pa (9 % over 3 m, Interfrost's Case 3 gradient, here over L): q = K Δp/(ρw g₀ L)
@@ -40,11 +41,11 @@ lines!(ax, xs, ob.(xs, tend); color=:black)
 dts, errs = Float64[], Float64[]
 for (nx, nt) ∈ ((400, 50), (400, 100), (400, 200), (400, 400))
     m  = mk(nx)
-    th = Thermal(; n, Cs, κs, cl=4200.0, groups=[GroupCondition("left", "temperature"; T=1.0)])
-    hy = Hydraulic(; n, k=K, Kw=1e8, groups=[GroupCondition("right", "drained"), GroupCondition("left", "pressure"; p=p1)])
-    B  = mesh_body(m, Continuum(ends, Time(), Physics(; G=0.0, thermal=th, hydraulic=hy)))
+    th = [GroupCondition("left", HeldTemperature(; T=1.0))]
+    hy = [GroupCondition("right", Drained()), GroupCondition("left", HeldPressure(; p=p1))]
+    B  = mesh_discretum(m, Continuum(ends, Time(), Physics(; skeleton=sk, water=Water(; Kw=1e8, cw=4200.0), fields=(:T, :pw), conditions=Conditions(; G=0.0, groups=[th; hy]))))
     its = solve_period!(B, (:T, :pw), "quasi-static"; duration=tend, Δt=tend / nt).iterations
-    T, pw = B.T, B.pw
+    T, pw = B.thermal.T, B.hydraulic.pw
     x = getindex.(m.x[1:m.nv], 1)
     ep = maximum(abs.(pw .- p1 .* (1 .- x ./ L)))
     e  = maximum(abs.(T .- ob.(x, tend)))

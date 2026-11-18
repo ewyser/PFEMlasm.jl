@@ -12,41 +12,40 @@ mode = get(ARGS, 2, "dynamic")
 E, ν, n0, ρs, ρw, k = 1.0e5, 0.3, 0.4, 2650.0, 1000.0, 1.0e-4
 K, G = get_elastic_moduli(E, ν)
 mesh = TriMesh(rectangle_triangles((2.0, 2.0), (16, 16))...; element=T7Element())
-mech = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=(1 - n0) * ρs + n0 * ρw,
-                 sides=Dict("left" => "roller", "bottom" => "roller"))
-hyd  = Hydraulic(; n=n0, deforming=true, k, Kw=2.2e9, ρw,           # drained: the top and the right
-                 groups=[GroupCondition("top", "drained"), GroupCondition("right", "drained")])
+conds = Conditions(; G=9.81, sides=["left" => Roller(), "bottom" => Roller()],
+                   groups=[GroupCondition("top", Drained()), GroupCondition("right", Drained())])   # drained: the top and the right
 space = Space(; groups=[Group("top", Block([-1e3, 2.0], [1e3, 2.0])), Group("right", Block([2.0, -1e3], [2.0, 1e3]))])
 C    = Continuum(space, Time(; periods=[Period(; duration=0.5, inertia=mode == "dynamic", ramp=0.1)]),
-                 Physics(; G=9.81, mechanics=mech, hydraulic=hyd))
-B    = Body(Discretization(C, mesh; steps=[TimeSteps(Δt)]))
+                 Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n=n0, deforming=true, k), water=Water(; Kw=2.2e9, ρw),
+                           conditions=conds, fields=(:u, :pw)))
+B    = discretize(C, mesh; steps=[TimeSteps(Δt)])
 X    = copy(B.mesh.x)
 i1, i2 = nearest_vertex(B.mesh, (1.0, 0.0)), nearest_vertex(B.mesh, (1.0, 1.0))
 out  = [0.0 0.0 0.0]
 snaps = Dict{Float64,Any}()
 # √(3J₂) of the Cauchy stress per element (their "deviatoric stress"; the paper does not define it)
 function qdev(B)
-    q = zeros(size(B.τ, 2))
-    for e ∈ axes(B.τ, 2)
-        for k ∈ axes(B.τ, 1)
-            d = B.τ[k, e].dev ./ B.J[k, e]
-            q[e] += sqrt(1.5 * (d[1]^2 + d[2]^2 + d[3]^2 + 2 * (d[4]^2 + d[5]^2 + d[6]^2))) / size(B.τ, 1)
+    q = zeros(size(B.state.τ, 2))
+    for e ∈ axes(B.state.τ, 2)
+        for k ∈ axes(B.state.τ, 1)
+            d = B.state.τ[k, e].dev ./ B.state.J[k, e]
+            q[e] += sqrt(1.5 * (d[1]^2 + d[2]^2 + d[3]^2 + 2 * (d[4]^2 + d[5]^2 + d[6]^2))) / size(B.state.τ, 1)
         end
     end
     return q
 end
 t0 = time()
 after = (B, s) -> s.step > 0 && begin
-    global out = vcat(out, [s.t B.pw[i1] B.pw[i2]])
+    global out = vcat(out, [s.t B.hydraulic.pw[i1] B.hydraulic.pw[i2]])
     for ts ∈ (0.05, 0.1, 0.3, 0.5)
-        abs(s.t - ts) < Δt / 2 && (snaps[ts] = (x=copy(B.mesh.x), pw=copy(B.pw), u=copy(B.u), q=qdev(B)))
+        abs(s.t - ts) < Δt / 2 && (snaps[ts] = (x=copy(B.mesh.x), pw=copy(B.hydraulic.pw), u=copy(B.mechanical.u), q=qdev(B)))
     end
-    s.step % 10 == 0 && (println("t $(round(s.t, digits=3)) P1 $(round(B.pw[i1] / 1e3, sigdigits=4)) kPa P2 $(round(B.pw[i2] / 1e3, sigdigits=4)) kPa, max|u| $(round(maximum(norm.(B.u)), sigdigits=3)) m, $(round(time() - t0)) s"); flush(stdout))
+    s.step % 10 == 0 && (println("t $(round(s.t, digits=3)) P1 $(round(B.hydraulic.pw[i1] / 1e3, sigdigits=4)) kPa P2 $(round(B.hydraulic.pw[i2] / 1e3, sigdigits=4)) kPa, max|u| $(round(maximum(norm.(B.mechanical.u)), sigdigits=3)) m, $(round(time() - t0)) s"); flush(stdout))
     writedlm(joinpath(@__DIR__, "out", "selfweight_$(mode)_dt$(Δt).csv"), out, ',')
 end
 its = only(solve!(Problem(B; after))).iterations
 println("selfweight $mode Δt = $Δt: $(length(its)) steps, $(round(time() - t0)) s, mean DR its $(round(Int, sum(its) / length(its))); ",
-        "max |u| $(round(maximum(norm.(B.u)), sigdigits=3)) m")
+        "max |u| $(round(maximum(norm.(B.mechanical.u)), sigdigits=3)) m")
 # fields: pore pressure (Fig 17) and deviatoric stress (Fig 18) at 0.1, 0.3, 0.5 s, displacement at 0.5 s (Fig 20)
 nv = B.mesh.nv
 cg = cgrad(:RdYlBu, rev=true)

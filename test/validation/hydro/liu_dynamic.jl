@@ -17,20 +17,19 @@ ts   = 0:1.0e-4:1.0                                            # ramped, then cy
 f1   = LoadHistory(ts, [t ≤ 0.02 ? t / 0.02 : 1 + 0.25 * sin(20π * (t - 0.02)) for t ∈ ts])
 mesh = TriMesh(rectangle_triangles((2.0, 10.0), (2, 10))...; element=T7Element())
 top  = Block([-1e3, 10.0], [1e3, 10.0])
-mech = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=(1 - n) * ρs + n * ρw,
-                 sides=Dict("left" => "roller", "right" => "roller", "bottom" => "fixed"),
-                 groups=[GroupCondition("load", "traction"; tz=-q)])         # q on the top edge, consistent nodal forces
+conds = Conditions(; G=0.0, sides=["left" => Roller(), "right" => Roller(), "bottom" => Fixed()],
+                   groups=[GroupCondition("load", Traction(; tz=-q)), GroupCondition("drain", Drained())])   # q on the top edge, consistent nodal forces
 space = Space(; L=[2.0, Inf], groups=[Group("load", top), Group("drain", top)])
 C  = Continuum(space, Time(; periods=[Period(; duration=1.0, inertia=mode == "dynamic", load=f1)]),
-               Physics(; G=0.0, mechanics=mech, hydraulic=Hydraulic(; n, k, Kw, ρw, groups=[GroupCondition("drain", "drained")])))
-B  = Body(Discretization(C, mesh; steps=[TimeSteps(Δt; θ₁=θ, θ₂=θ)]))
+               Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n, k), water=Water(; Kw, ρw), conditions=conds, fields=(:u, :pw)))
+B  = discretize(C, mesh; steps=[TimeSteps(Δt; θ₁=θ, θ₂=θ)])
 nv = B.mesh.nv
 iA = argmin([norm(x - SVector(1.0, 10.0)) for x ∈ B.mesh.x[1:nv]])
 iB = argmin([norm(x - SVector(1.0, 0.0)) for x ∈ B.mesh.x[1:nv]])
 out = [0.0 0.0 0.0]
 t0 = time()
-t = @elapsed its = only(solve!(Problem(B; after=(B, s) -> s.step > 0 && (global out = vcat(out, [s.t B.u[iA][2] B.pw[iB]]);
-                                    println(s.step, " t ", round(s.t, digits=3), " uA ", round(1e3 * B.u[iA][2], sigdigits=4), " mm pB ", round(B.pw[iB], sigdigits=4), " Pa ", round(time() - t0, digits=1), " s"); flush(stdout);
+t = @elapsed its = only(solve!(Problem(B; after=(B, s) -> s.step > 0 && (global out = vcat(out, [s.t B.mechanical.u[iA][2] B.hydraulic.pw[iB]]);
+                                    println(s.step, " t ", round(s.t, digits=3), " uA ", round(1e3 * B.mechanical.u[iA][2], sigdigits=4), " mm pB ", round(B.hydraulic.pw[iB], sigdigits=4), " Pa ", round(time() - t0, digits=1), " s"); flush(stdout);
                                     writedlm(joinpath(@__DIR__, "out", "liu_$(mode)_Kw$(Kw)_dt$(Δt)_th$(θ).csv"), out, ','))))).iterations
 writedlm(joinpath(@__DIR__, "out", "liu_$(mode)_Kw$(Kw)_dt$(Δt)_th$(θ).csv"), out, ',')
 println("$mode Kw = $Kw Δt = $Δt: $(length(its)) steps, $(round(t)) s, mean DR its $(round(Int, sum(its)/length(its))); ",

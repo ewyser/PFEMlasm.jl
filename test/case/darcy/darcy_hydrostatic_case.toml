@@ -7,7 +7,6 @@ nel = [1, 10]
 ni = 1
 
 [settings.options.hydraulic]
-Kw = 2.2e9
 drained = ["top"]
 status = "on"
 
@@ -21,6 +20,9 @@ sizing = "h"
 
 [settings.options.plot]
 status = "off"
+
+[settings.options.water]
+Kw = 2.2e9
 
 [settings.run]
 G = 9.81

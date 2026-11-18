@@ -1,109 +1,28 @@
-export GroupCondition, Physics, Mechanics, Thermal, ThermoMechanics, ThermoHydraulic, Hydraulic, get_group_kinds
+export Physics, Skeleton, Water, Ice, ByZone
 
 """
-    GroupCondition(group, kind; values...)
+    ByZone{V}
 
-A condition on the group named `group` (the space's `Group`, a material target): what is held or applied there, by
-kind, with its values. Physics only: the points it applies to are the space's.
-
-# Fields
-- `group ::String`: the group's name (`Space`'s `groups`).
-- `kind ::String`: the condition: `"temperature"` (`T` [K], held), `"convection"` (`h` [W/(m² K)], `Ta` [K]); the
-  hydraulic and mechanical kinds as a case's (`get_group_kinds()`).
-- `values ::Dict{String,Float64}`: the condition's values, by key.
-
-# Throws
-- `ArgumentError`: a kind not in `get_group_kinds()`, or a kind's values missing (`get_group_values`: a `temperature`
-  without `T`, a `head` without `hw`, …).
-
-# Examples
-```julia
-GroupCondition("top", "temperature"; T=263.15)               # the group "top" held at −10 °C
-```
+A property given by zone, as written: one value of type `V` for every zone, a `Dict` of them by zone name, or a vector
+of them in the zones' order (`by_zone` builds it, checking the form; `zone_values` resolves it against a space's zones,
+checking the names and the count). `V` is `Float64` for a number, a model's concrete type for a constitutive model.
+Until 2026-11-18 such fields were `::Any`.
 """
-struct GroupCondition
-    group  ::String
-    kind   ::String
-    values ::Dict{String,Float64}
+struct ByZone{V}
+    value ::Union{V,Dict{String,V},Vector{V}}
 end
-function GroupCondition(group::AbstractString, kind::AbstractString; values...)
-    kind ∈ get_group_kinds() || throw(ArgumentError("group \"$group\": kind \"$kind\" is not one of $(get_group_kinds())"))
-    vals = Dict{String,Float64}(String(k) => Float64(v) for (k, v) ∈ values)
-    msg  = missing_group_values(group, kind, vals)
-    isnothing(msg) || throw(ArgumentError(msg))
-    return GroupCondition(String(group), String(kind), vals)
-end
-
-"""
-    get_group_kinds() -> Vector{String}
-
-The kinds a group of picked nodes may be, in the order offered, the sides' kinds: `free` (nothing held), `roller` (one
-component held: which one from how the group's nodes lie, `case_groups`) and `fixed` (both); then `displacement`: the
-components the group's values give (`ux`, `uz` [m], the group's settings, `case.settings.group_values`) held at those
-values at full load, `load!` applying them in proportion to the load (a blank one is free); `force`: a dead load, the
-force `fx`, `fz` [N/m, per unit thickness] (the group's values) on the group at full load, shared equally by its nodes
-(`node_force`), applied likewise; it holds nothing, so its nodes keep what the sides give them; `traction`: a
-distributed dead load `tx`, `tz` [Pa] on the group's boundary edges, as consistent nodal forces (`node_force`), holding
-nothing either; `drained` (saturated cases, `hydraulic.status`): its nodes' pore pressure held at zero (`Hydraulic`); `pressure`
-likewise, held at its value `p` [Pa] (shown in kPa); `head`, an inflow from free water whose surface is at the height
-`hw` [m]: its nodes below it held at the hydrostatic `ρw G (hw − z)` (z their current height), those above it left
-free (no flux); `seepage`, a seepage face: its nodes held at zero where saturated (`pw ≥ 0` at the step's start),
-free (no flux) where not (Hidano et al. 2024, §5.3: their free surface, impermeable while unsaturated); for all four the skeleton's
-conditions left to the sides. A period's `load` (`LoadHistory`) scales the held values `p` and `hw` over its time, as
-the forces. A group replaces what the
-sides give its nodes (`node_fixed`), so a `free` group releases nodes on a held side. Thermal kinds (`Thermal`):
-`temperature`, the group's nodes held at the temperature `T` [K], and `convection`, the boundary edges between the
-group's nodes exchanging heat with the ambient temperature `Ta` [K] through the coefficient `h` [W/(m² K)] (Yu et al.
-2024, Eq 24); they hold no displacement and leave the sides' and other groups' conditions as they are.
-"""
-function get_group_kinds()
-    return ["free", "roller", "fixed", "displacement", "force", "traction", "drained", "pressure", "head", "seepage", "temperature",
-            "convection"]
-end
-
-# the group kinds that hold or load the skeleton (`Mechanics`)
-function mechanical_group_kinds()
-    return ("free", "roller", "fixed", "displacement", "force", "traction")
-end
-# the group kinds that are thermal boundary conditions only (`Thermal`), not mechanical (`Mechanics`)
-function thermal_group_kinds()
-    return ("temperature", "convection")
-end
-# the group kinds that are hydraulic boundary conditions (`Hydraulic`)
-function hydraulic_group_kinds()
-    return ("drained", "pressure", "head", "seepage")
-end
-function load_group_kinds()
-    return ("force", "traction")
-end
-
-# the values each group kind needs: `any` of the keys (a component each, one at least) or `all` of them
-function get_group_values()
-    return (; displacement=(; keys=("ux", "uz"), need=:any), force=(; keys=("fx", "fz"), need=:any),
-            traction=(; keys=("tx", "tz"), need=:any), temperature=(; keys=("T",), need=:all),
-            pressure=(; keys=("p",), need=:all), head=(; keys=("hw",), need=:all), convection=(; keys=("h", "Ta"), need=:all))
-end
-
-# what a group of `kind` with the values `vals` lacks, as a message, or nothing
-function missing_group_values(name, kind, vals)
-    table = get_group_values()
-    haskey(table, Symbol(kind)) || return nothing
-    t   = table[Symbol(kind)]
-    has = [haskey(vals, k) for k ∈ t.keys]
-    (t.need == :any ? any(has) : all(has)) && return nothing
-    what = t.need == :any ? "a value for $(join(t.keys, " or "))$(length(t.keys) > 1 ? " (or both)" : "")" :
-                            join(t.keys, " and ")
-    return "group \"$name\": a $kind group needs $what"
-end
-
-
-
 
 # a value given per zone (a number: every zone; a `Dict`: by zone name; a vector: in the zones' order) as a vector in
-# the zones' order (one value when there are no zones: the whole body is one zone)
-function zone_values(v, zones::AbstractVector{Zone}, what::AbstractString)
+# the zones' order (one value when there are no zones: the whole body is one zone); `V` the value's type, a number
+# (`Real`, as `Float64`) or a constitutive model (`zone_models`): one rule for both (until 2026-11-17 two copies, which
+# had already diverged once)
+function zone_values(v::ByZone, zones::AbstractVector{Zone}, what::AbstractString, ::Type{V}=Real) where {V}
+    return zone_values(v.value, zones, what, V)
+end
+function zone_values(v, zones::AbstractVector{Zone}, what::AbstractString, ::Type{V}=Real) where {V}
     nz = max(length(zones), 1)
-    v isa Real && return fill(Float64(v), nz)
+    one(x) = V === Real ? Float64(x) : x
+    v isa V && return fill(one(v), nz)
     if v isa AbstractDict
         isempty(zones) && throw(ArgumentError("$what: values by zone name, but there are no zones"))
         for k ∈ keys(v)
@@ -111,233 +30,257 @@ function zone_values(v, zones::AbstractVector{Zone}, what::AbstractString)
         end
         missing = [z.name for z ∈ zones if !haskey(v, z.name)]
         isempty(missing) || throw(ArgumentError("$what: no value for the zone(s) $(join(missing, ", "))"))
-        return Float64[v[z.name] for z ∈ zones]
+        return V === Real ? Float64[v[z.name] for z ∈ zones] : [v[z.name] for z ∈ zones]
     end
     length(v) == nz || throw(ArgumentError("$what: $(length(v)) values for $nz zone(s)"))
-    return Float64.(collect(v))
+    return V === Real ? Float64.(collect(v)) : collect(v)
+end
+# the constitutive model of each zone, likewise
+function zone_models(v, zones::AbstractVector{Zone})
+    return zone_values(v, zones, "Skeleton model", AbstractConstitutiveModel)
 end
 
-# a value given by zone, checked when a part is made (its zones are matched later, `zone_values`): a number, a `Dict`
-# of numbers by zone name, or a vector of numbers in the zones' order
-function by_zone(v, what::AbstractString)
-    v isa Real && return v
-    v isa AbstractDict && all(k -> k isa AbstractString, keys(v)) && all(x -> x isa Real, values(v)) && return v
-    v isa AbstractVector && all(x -> x isa Real, v) && return v
-    throw(ArgumentError("$what: a number, a Dict of numbers by zone name or a vector of numbers in the zones' order, not $(repr(v))"))
+# a value given by zone, checked when a part is made (its zones are matched later, `zone_values`): a number (a model,
+# `V`), a `Dict` of them by zone name, or a vector of them in the zones' order
+function by_zone(v, what::AbstractString, ::Type{V}=Real) where {V}
+    v isa ByZone && return v
+    as(x) = V === Real ? Float64(x) : x                       # a number as a Float64, a model as it is
+    if v isa V
+        return ByZone{V === Real ? Float64 : typeof(v)}(as(v))
+    elseif v isa AbstractDict && all(k -> k isa AbstractString, keys(v)) && all(x -> x isa V, values(v))
+        E = V === Real ? Float64 : mapreduce(typeof, typejoin, values(v))
+        return ByZone{E}(Dict{String,E}(String(k) => as(x) for (k, x) ∈ v))
+    elseif v isa AbstractVector && all(x -> x isa V, v)
+        E = V === Real ? Float64 : mapreduce(typeof, typejoin, v)
+        return ByZone{E}(E[as(x) for x ∈ v])
+    end
+    noun = V === Real ? "number" : "model"
+    throw(ArgumentError("$what: a $noun, a Dict of $(noun)s by zone name or a vector of $(noun)s in the zones' order, not $(repr(v))"))
 end
 # a constitutive model given by zone, likewise
 function models_by_zone(v)
-    v isa AbstractConstitutiveModel && return v
-    v isa AbstractDict && all(k -> k isa AbstractString, keys(v)) && all(x -> x isa AbstractConstitutiveModel, values(v)) && return v
-    v isa AbstractVector && all(x -> x isa AbstractConstitutiveModel, v) && return v
-    throw(ArgumentError("Mechanics model: a model, a Dict of models by zone name or a vector of models, not $(repr(v))"))
+    return by_zone(v, "Skeleton model", AbstractConstitutiveModel)
 end
 
-"""
-    Thermal(; Cs, κs, n=0.0, deforming=false, ρl=1000.0, cl=4200.0, κl=0.6, ρc=917.0, cc=2060.0, κc=2.2, Lf=3.34e5,
-            sfcc=NoFreezing(), groups=GroupCondition[])
+# a by-zone value that may be absent (`nothing`: not given; required only by the fields that read it, `Continuum`)
+function maybe_by_zone(v, what::AbstractString)
+    return v === nothing ? nothing : by_zone(v, what)
+end
 
-The temperature's physics, as a description (plain data): the constants of the grains by zone, those of the water and
-the ice, the freezing curve and the thermal boundary conditions. Evaluated on a body's mesh by `thermal_points`.
+const MaybeByZone = Union{ByZone{Float64},Nothing}
+
+"""
+    Skeleton(; ρs=nothing, n=0.0, deforming=false, cs=nothing, κs=nothing, β=0.0, model=nothing, law=HenckySolid(),
+             k=nothing, kJ=0, retention=Saturated(), freezing=NoFreezing(), dc=0.0, dφ=0.0, ηc=0.0, impedance=0.0,
+             χ=0.0)
+
+The solid skeleton: the solid matrix together with its pore space (Coussy 2004, Poromechanics: the skeleton), what
+varies from zone to zone. Every property of it is given here once, whichever field's equation reads it (the
+`Physics`' parts hold only their conditions); what fills the pores is the physics' `Water` and `Ice`, the same
+everywhere. A value by zone is a number, a `Dict` by zone name or a vector in the zones' order. A property the fields
+solved do not read may be left out (`nothing`); one they read is required (`Continuum`: the mechanics `model` and `ρs`,
+the temperature `cs` and `κs`, the pore pressure `k`). A material describes itself whatever is solved, so a property
+given and not read is not refused.
 
 # Fields
-- `n ::Any`: the porosity by zone (a number, a `Dict` by zone name, or a vector in the zones' order); with
-  `deforming`, the initial porosity `n₀`, the porosity then `n = 1 − (1 − n₀)/J` (incompressible grains, clamped to
-  [0, 1)).
-- `deforming ::Bool`: whether the porosity follows the volume change.
-- `Cs ::Any`: the grains' heat capacity per unit volume of grains, `ρ_s c_s` [J/(m³ K)], by zone.
-- `κs ::Any`: the grains' conductivity [W/(m K)], by zone.
-- `ρl`, `cl`, `κl`: the liquid water's density [kg/m³], specific heat [J/(kg K)] and conductivity [W/(m K)].
-- `ρc`, `cc`, `κc`: the ice's.
-- `Lf ::Float64`: the latent heat of fusion [J/kg].
-- `sfcc ::S`: the freezing curve (`AbstractSFCC`).
-- `groups ::Vector{GroupCondition}`: held temperatures (`"temperature"`, `T`) and convective boundaries (`"convection"`, `h`,
-  `Ta`), a later group winning; the other boundaries insulated.
-
-The water and ice defaults are Yu et al.'s (2024) Table 1 (examples 3–6).
-
-See also `ThermalPoints`, `ThermoMechanics`, `Physics`.
-"""
-struct Thermal{S<:AbstractSFCC}
-    n         ::Any
-    deforming ::Bool
-    Cs        ::Any
-    κs        ::Any
-    ρl        ::Float64
-    cl        ::Float64
-    κl        ::Float64
-    ρc        ::Float64
-    cc        ::Float64
-    κc        ::Float64
-    Lf        ::Float64
-    sfcc      ::S
-    groups    ::Vector{GroupCondition}
-end
-function Thermal(; Cs, κs, n=0.0, deforming::Bool=false, ρl::Real=1000.0, cl::Real=4200.0, κl::Real=0.6,
-                 ρc::Real=917.0, cc::Real=2060.0, κc::Real=2.2, Lf::Real=3.34e5, sfcc::AbstractSFCC=NoFreezing(),
-                 groups=GroupCondition[])
-    for g ∈ groups
-        g.kind ∈ thermal_group_kinds() || throw(ArgumentError("Thermal: a group of kind \"$(g.kind)\" is not thermal ($(join(thermal_group_kinds(), ", ")))"))
-    end
-    return Thermal(by_zone(n, "Thermal n"), deforming, by_zone(Cs, "Thermal Cs"), by_zone(κs, "Thermal κs"), Float64(ρl), Float64(cl), Float64(κl), Float64(ρc), Float64(cc), Float64(κc),
-                   Float64(Lf), sfcc, collect(GroupCondition, groups))
-end
-
-"""
-    ThermoMechanics(; β=0.0, dc=0.0, dφ=0.0, ηc=0.0, χ=0.0)
-
-The coupling of the temperature and the mechanics, by zone: the skeleton's linear thermal expansivity `β` [1/K] (Yu et
-al. 2024, Eq 29), the ice cementation's largest added cohesion `dc` [Pa] and friction angle `dφ` [rad] and its shape
-factor `ηc` (Eqs 34, 36), and the share `χ` of the plastic work turned into heat (Taylor–Quinney; Yu et al. 2025).
-Each a number, a `Dict` by zone name or a vector in the zones' order; `χ` one number.
-"""
-struct ThermoMechanics
-    β  ::Any
-    dc ::Any
-    dφ ::Any
-    ηc ::Any
-    χ  ::Float64
-end
-function ThermoMechanics(; β=0.0, dc=0.0, dφ=0.0, ηc=0.0, χ::Real=0.0)
-    return ThermoMechanics(by_zone(β, "ThermoMechanics β"), by_zone(dc, "ThermoMechanics dc"), by_zone(dφ, "ThermoMechanics dφ"),
-                           by_zone(ηc, "ThermoMechanics ηc"), Float64(χ))
-end
-
-"""
-    Hydraulic(; n, k, deforming=false, kJ=0, Kw=2.2e9, ρw=1000.0, retention=Saturated(), sides=String[], groups=GroupCondition[])
-
-The pore water's physics, as a description (plain data): the porosity and the conductivity by zone, the water's
-compressibility and density, the retention, and the drained boundaries. Evaluated on a body's mesh by
-`hydraulic_points`.
-
-# Fields
-- `n ::Any`: the porosity by zone (a number, a `Dict` by zone name, or a vector in the zones' order); with
-  `deforming`, the initial porosity `n₀`, the porosity then `n = 1 − (1 − n₀)/J` (incompressible grains, clamped).
-- `deforming ::Bool`: whether the porosity follows the volume change.
-- `k ::Any`: the hydraulic conductivity [m/s] by zone; times `J^kJ` (`kJ = 2`: Tang et al.'s `k ∝ λ²` in one
-  dimension, large strain).
-- `kJ ::Int`: the conductivity's exponent of `J` (0: constant).
-- `Kw ::Float64`: the water's bulk modulus [Pa] (`Inf`: incompressible).
-- `ρw ::Float64`: the water's density [kg/m³].
-- `retention ::R`: the soil–water retention (`retention.jl`), `Saturated()` by default.
-- `sides ::Vector{String}`: the domain's drained sides (`"left"`, `"right"`, `"bottom"`, `"top"`), the pore pressure
-  held at zero there: spatial targets, every point on them (`Space`'s `L`).
-- `groups ::Vector{GroupCondition}`: drained boundaries (`"drained"`, held at zero), held pressures (`"pressure"`, `p` [Pa]),
-  inflows from free water (`"head"`, its surface `hw` [m]) and seepage faces (`"seepage"`), a later group winning
-  (`get_group_kinds`).
-
-See also `HydraulicPoints`, `Physics`.
-"""
-struct Hydraulic{R<:Retention}
-    n         ::Any
-    deforming ::Bool
-    k         ::Any
-    kJ        ::Int
-    Kw        ::Float64
-    ρw        ::Float64
-    retention ::R
-    sides     ::Vector{String}
-    groups    ::Vector{GroupCondition}
-end
-function Hydraulic(; n, k, deforming::Bool=false, kJ::Integer=0, Kw::Real=2.2e9, ρw::Real=1000.0,
-                   retention::Retention=Saturated(), sides=String[], groups=GroupCondition[])
-    for g ∈ groups
-        g.kind ∈ hydraulic_group_kinds() || throw(ArgumentError("Hydraulic: a group of kind \"$(g.kind)\" is not hydraulic ($(join(hydraulic_group_kinds(), ", ")))"))
-    end
-    for sd ∈ sides
-        sd ∈ get_side_names() || throw(ArgumentError("Hydraulic: no side \"$sd\" ($(join(get_side_names(), ", ")))"))
-    end
-    return Hydraulic(by_zone(n, "Hydraulic n"), deforming, by_zone(k, "Hydraulic k"), Int(kJ), Float64(Kw), Float64(ρw), retention, collect(String, sides), collect(GroupCondition, groups))
-end
-
-"""
-    ThermoHydraulic(; impedance=0.0)
-
-The coupling of the temperature and the pore water: the ice's impedance `Ω` on the conductivity
-(`ice_conductivity`, Yu et al. 2024), 0 by default (none).
-"""
-struct ThermoHydraulic
-    impedance ::Float64
-end
-function ThermoHydraulic(; impedance::Real=0.0)
-    return ThermoHydraulic(Float64(impedance))
-end
-
-"""
-    Mechanics(; model, ρ, law=HenckySolid(), sides=Dict{String,String}(), groups=GroupCondition[])
-
-The skeleton's physics, as a description (plain data): the constitutive model and the density by zone, the elastic
-law, the conditions on the domain's sides and on the groups holding or loading it.
-
-# Fields
-- `model ::Any`: the constitutive model (`VonMises`, `DruckerPrager`, `CappedDruckerPrager`), one for every zone, or
-  by zone (a `Dict` by zone name, or a vector in the zones' order).
-- `ρ ::Any`: the density [kg/m³] by zone (the mixture's when saturated).
+- `ρs`: the grains' density [kg/m³] by zone; the mixture's is derived, `(1 − n₀)ρs + n J S_w ρw` (`reference_density`,
+  Sanavia et al. 2002, Eq 67), the water counted only when the problem has water in its pores.
+- `n`: the porosity by zone (with `deforming`, the initial porosity `n₀`, then `n = 1 − (1 − n₀)/J`).
+- `deforming ::Bool`: whether the porosity follows the volume change (incompressible grains).
+- `cs`, `κs`: the grains' specific heat [J/(kg K)] and conductivity [W/(m K)] by zone (the heat capacity per unit volume
+  of grains is `ρs·cs`).
+- `β`: the skeleton's linear thermal expansivity [1/K] by zone (Yu et al. 2024, Eq 29).
+- `model`: the constitutive model (`VonMises`, `DruckerPrager`, `CappedDruckerPrager`), one or by zone.
 - `law ::AbstractElasticLaw`: `HenckySolid()` (finite strain) or `HypoelasticSolid()`.
-- `sides ::Dict{String,String}`: each side's condition by name (`get_side_names`): `"roller"` (its normal component
-  held), `"fixed"` (both) or `"free"`, the default.
-- `groups ::Vector{GroupCondition}`: the mechanical groups (`mechanical_group_kinds`): `free`, `roller`, `fixed`,
-  `displacement` (`ux`, `uz`), `force` (`fx`, `fz`), `traction` (`tx`, `tz`).
+- `k`: the hydraulic conductivity [m/s] by zone, times `J^kJ`.
+- `kJ ::Int`: the exponent of `J` on the conductivity (0: constant; 2: Tang et al.'s `k ∝ λ²`).
+- `retention ::Retention`: the soil–water retention (`Saturated()` by default).
+- `freezing ::AbstractSFCC`: the freezing curve (`NoFreezing()` by default), bound to the physics' ice and water
+  (`with_ice`, by `Physics`).
+- `dc`, `dφ`, `ηc`: the ice cementation's largest added cohesion [Pa] and friction angle [rad] and its shape factor,
+  by zone (Yu et al. 2024, Eqs 34, 36).
+- `impedance`: the ice's impedance on the conductivity (`ice_conductivity`, Yu et al. 2024, Eq B16; 0: none).
+- `χ`: the share of the plastic work turned into heat (Taylor–Quinney; Yu et al. 2025).
 """
-struct Mechanics
-    model  ::Any
-    ρ      ::Any
-    law    ::AbstractElasticLaw
-    sides  ::Dict{String,String}
-    groups ::Vector{GroupCondition}
+struct Skeleton{EL<:AbstractElasticLaw,R<:Retention,S<:AbstractSFCC,MD<:Union{ByZone,Nothing}}
+    ρs        ::MaybeByZone
+    n         ::ByZone{Float64}
+    deforming ::Bool
+    cs        ::MaybeByZone
+    κs        ::MaybeByZone
+    β         ::ByZone{Float64}
+    model     ::MD
+    law       ::EL
+    k         ::MaybeByZone
+    kJ        ::Int
+    retention ::R
+    freezing  ::S
+    dc        ::ByZone{Float64}
+    dφ        ::ByZone{Float64}
+    ηc        ::ByZone{Float64}
+    impedance ::Float64
+    χ         ::Float64
+    function Skeleton(ρs, n, deforming::Bool, cs, κs, β, model, law::AbstractElasticLaw, k, kJ::Integer,
+                      retention::Retention, freezing::AbstractSFCC, dc, dφ, ηc, impedance::Real, χ::Real)
+        in_range(ρs, "Skeleton ρs", >(0), "positive")      # the physical ranges, however made (until 2026-11-17 none:
+        in_range(n, "Skeleton n", x -> 0 ≤ x < 1, "in [0, 1)")   # ν = 0.6 or n₀ = 1.5 ran, then stopped on a "limit
+        in_range(cs, "Skeleton cs", >(0), "positive")      # load"; until 2026-11-18 in the keyword form only)
+        in_range(κs, "Skeleton κs", >=(0), "not negative")  # 0: adiabatic (the shear-heating check)
+        in_range(k, "Skeleton k", >(0), "positive")
+        0 ≤ χ ≤ 1 || throw(ArgumentError("Skeleton χ: the plastic work's fraction turned to heat is in [0, 1], got $χ"))
+        m = model isa ByZone ? model.value : model
+        m === nothing || foreach(check_model, m isa AbstractDict ? values(m) : m isa AbstractVector ? m : (m,))
+        md = model === nothing ? nothing : models_by_zone(model)
+        return new{typeof(law),typeof(retention),typeof(freezing),typeof(md)}(maybe_by_zone(ρs, "Skeleton ρs"),
+            by_zone(n, "Skeleton n"), deforming, maybe_by_zone(cs, "Skeleton cs"), maybe_by_zone(κs, "Skeleton κs"),
+            by_zone(β, "Skeleton β"), md, law, maybe_by_zone(k, "Skeleton k"), Int(kJ), retention, freezing,
+            by_zone(dc, "Skeleton dc"), by_zone(dφ, "Skeleton dφ"), by_zone(ηc, "Skeleton ηc"), Float64(impedance), Float64(χ))
+    end
 end
-function Mechanics(; model, ρ, law::AbstractElasticLaw=HenckySolid(), sides=Dict{String,String}(), groups=GroupCondition[])
-    for (sd, k) ∈ sides
-        sd ∈ get_side_names() || throw(ArgumentError("Mechanics: no side \"$sd\" ($(join(get_side_names(), ", ")))"))
-        k ∈ ("free", "roller", "fixed") || throw(ArgumentError("Mechanics: a side is free, roller or fixed, not \"$k\""))
-    end
-    for g ∈ groups
-        g.kind ∈ mechanical_group_kinds() || throw(ArgumentError("Mechanics: a group of kind \"$(g.kind)\" is not mechanical ($(join(mechanical_group_kinds(), ", ")))"))
-    end
-    return Mechanics(models_by_zone(model), by_zone(ρ, "Mechanics ρ"), law, Dict{String,String}(String(k) => String(v) for (k, v) ∈ sides),
-                     collect(GroupCondition, groups))
+function Skeleton(; ρs=nothing, n=0.0, deforming::Bool=false, cs=nothing, κs=nothing, β=0.0, model=nothing,
+                  law::AbstractElasticLaw=HenckySolid(), k=nothing, kJ::Integer=0, retention::Retention=Saturated(),
+                  freezing::AbstractSFCC=NoFreezing(), dc=0.0, dφ=0.0, ηc=0.0, impedance::Real=0.0, χ::Real=0.0)
+    return Skeleton(ρs, n, deforming, cs, κs, β, model, law, k, kJ, retention, freezing, dc, dφ, ηc, impedance, χ)
 end
 
-# the models by zone, in the zones' order
-function zone_models(v, zones::AbstractVector{Zone})
-    nz = max(length(zones), 1)
-    v isa AbstractConstitutiveModel && return fill(v, nz)
-    if v isa AbstractDict
-        missing = [z.name for z ∈ zones if !haskey(v, z.name)]
-        isempty(missing) || throw(ArgumentError("Mechanics model: no model for the zone(s) $(join(missing, ", "))"))
-        return [v[z.name] for z ∈ zones]
+# every value of a property given by zone (a number, a `Dict` by zone name or a vector) `ok`, else an `ArgumentError`
+# saying it must be `what`; `nothing` (not given) passes
+function in_range(v, name, ok, what)
+    v === nothing && return nothing
+    v isa ByZone && (v = v.value)
+    vals = v isa AbstractDict ? values(v) : v isa AbstractVector ? v : (v,)
+    for x ∈ vals
+        x isa Real && !ok(x) && throw(ArgumentError("$name must be $what, got $x"))
     end
-    length(v) == nz || throw(ArgumentError("Mechanics model: $(length(v)) models for $nz zone(s)"))
-    return collect(v)
+    return nothing
 end
 
+# a constitutive model's elastic and strength parameters in their physical ranges: `G`, `K` positive and finite (E > 0,
+# −1 < ν < ½), the cohesion not negative, the friction and dilatancy angles in [0°, 90°)
+function check_model(m)
+    m isa AbstractConstitutiveModel || return nothing
+    0 < m.Gc < Inf || throw(ArgumentError("Skeleton model: G = $(m.Gc) must be positive and finite (E > 0, ν > −1)"))
+    0 < m.Kc < Inf || throw(ArgumentError("Skeleton model: K = $(m.Kc) must be positive and finite (E > 0, ν < 0.5)"))
+    for f ∈ (:c₀, :cᵣ)
+        hasproperty(m, f) && getproperty(m, f) < 0 && throw(ArgumentError("Skeleton model: $f = $(getproperty(m, f)) is negative"))
+    end
+    for f ∈ (:ϕ₀, :ψ₀)
+        hasproperty(m, f) && !(0 ≤ getproperty(m, f) < π / 2) &&
+            throw(ArgumentError("Skeleton model: $f = $(getproperty(m, f)) rad is not in [0°, 90°)"))
+    end
+    return nothing
+end
 
 """
-    Physics(; G=9.81, mechanics=nothing, thermal=nothing, hydraulic=nothing, thermomechanics=nothing,
-              thermohydraulic=nothing)
+    Water(; ρw=1000.0, Kw=2.2e9, cw=4200.0, κw=0.6, Tm=273.15)
 
-The laws a continuum obeys, by part (one per field: `mechanics` for the displacement, `thermal` for the temperature,
-`hydraulic` for the pore pressure) and by coupling (`thermomechanics`, `thermohydraulic`), as descriptions (plain data),
-under the gravity `G`. Values by zone and conditions by group or side refer to a `Space` by name; the two make a
-`Continuum`, which checks that they agree.
+The pore water, the same everywhere. Real water by default (Yu et al. 2024, Table 1); how it behaves in the pores
+(flow, retention, freezing) is the skeleton's.
 
 # Fields
-- `G ::Float64`: the gravity [m/s²], downwards along z.
-- `mechanics ::Union{Mechanics,Nothing}`: the displacement's part.
-- `thermal ::Union{Thermal,Nothing}`: the temperature's part.
-- `hydraulic ::Union{Hydraulic,Nothing}`: the pore pressure's part.
-- `thermomechanics ::Union{ThermoMechanics,Nothing}`: the coupling of the temperature and the mechanics.
-- `thermohydraulic ::Union{ThermoHydraulic,Nothing}`: the coupling of the temperature and the pore water.
+- `ρw ::Float64`: its density [kg/m³].
+- `Kw ::Float64`: its bulk modulus [Pa] (`Inf`: incompressible).
+- `cw ::Float64`: its specific heat [J/(kg K)].
+- `κw ::Float64`: its thermal conductivity [W/(m K)].
+- `Tm ::Float64`: its melting temperature [K], the one the freezing curves read.
+"""
+struct Water
+    ρw ::Float64
+    Kw ::Float64
+    cw ::Float64
+    κw ::Float64
+    Tm ::Float64
+end
+function Water(; ρw::Real=1000.0, Kw::Real=2.2e9, cw::Real=4200.0, κw::Real=0.6, Tm::Real=273.15)
+    for (x, s) ∈ ((ρw, "ρw"), (Kw, "Kw"), (cw, "cw"), (κw, "κw"), (Tm, "Tm"))
+        x > 0 || throw(ArgumentError("Water $s must be positive, got $x"))
+    end
+    return Water(Float64(ρw), Float64(Kw), Float64(cw), Float64(κw), Float64(Tm))
+end
+
+"""
+    Ice(; ρc=917.0, cc=2060.0, κc=2.2, Lf=3.34e5)
+
+The pore ice, the same everywhere. Real ice by default (Yu et al. 2024, Table 1); read where water freezes (the
+skeleton's `freezing` curve).
+
+# Fields
+- `ρc ::Float64`: its density [kg/m³].
+- `cc ::Float64`: its specific heat [J/(kg K)].
+- `κc ::Float64`: its thermal conductivity [W/(m K)].
+- `Lf ::Float64`: the latent heat of fusion [J/kg].
+"""
+struct Ice
+    ρc ::Float64
+    cc ::Float64
+    κc ::Float64
+    Lf ::Float64
+end
+function Ice(; ρc::Real=917.0, cc::Real=2060.0, κc::Real=2.2, Lf::Real=3.34e5)
+    for (x, s) ∈ ((ρc, "ρc"), (cc, "cc"), (κc, "κc"), (Lf, "Lf"))
+        x > 0 || throw(ArgumentError("Ice $s must be positive, got $x"))
+    end
+    return Ice(Float64(ρc), Float64(cc), Float64(κc), Float64(Lf))
+end
+
+
+
+"""
+    Physics(; skeleton=nothing, water=Water(), ice=Ice(), conditions=Conditions(), fields=nothing)
+
+What a continuum is made of, what holds and loads it, and which fields it has, as descriptions (plain data): the
+material, the `skeleton` (by zone) and the `water` and `ice` filling its pores (the same everywhere), each property
+given once whichever equation reads it; the `conditions` (`Conditions`: the gravity, the groups' and sides'
+conditions, typed by field: those at the start, a period may give others); and the problem's fields, `fields`
+(`Unknowns`, or their names: `(:u, :T)`; without `:u` the body is rigid), each period evolving them all by default
+(the displacement alone in an equilibrium, `period_unknowns`). The material and the fields are the problem's, given
+once: a period changes only the conditions (`Period(; conditions)`). The couplings follow from the fields present (a thermal strain when the displacement and the
+temperature both are, `β` its size). Values by zone and conditions by group or side refer to a `Space` by name; the two
+make a `Continuum`, which checks that they agree, that the skeleton gives what the fields read, and that each condition
+is for a field the problem has. The skeleton's freezing curve is bound here to the ice and the water (`with_ice`).
+
+# Fields
+- `skeleton ::Union{Skeleton,Nothing}`: the solid matrix and its pore space, by zone (needed by any field).
+- `water ::Water`, `ice ::Ice`: what fills the pores (real water and ice by default).
+- `conditions ::Conditions`: the gravity and the conditions.
+- `fields ::Union{Unknowns,Nothing}`: the problem's fields (`nothing`: none; `unknowns` until 2026-11-18, a word
+  `Period(; unknowns)` keeps for what evolves over a period).
+
+The user's design (2026-11-16): material, conditions, unknowns and state, each value in one place. Until then the
+fields were the parts present (`Mechanics`, `Thermal`, `Hydraulic`), which held the conditions and, before that, the
+material (with `ThermoMechanics`, `ThermoHydraulic`, then `Pores`); the gravity `Physics.G`.
 """
 struct Physics
-    G               ::Float64
-    mechanics       ::Union{Mechanics,Nothing}
-    thermal         ::Union{Thermal,Nothing}
-    hydraulic       ::Union{Hydraulic,Nothing}
-    thermomechanics ::Union{ThermoMechanics,Nothing}
-    thermohydraulic ::Union{ThermoHydraulic,Nothing}
+    skeleton   ::Union{Skeleton,Nothing}
+    water      ::Water
+    ice        ::Ice
+    conditions ::Conditions
+    fields     ::Union{Unknowns,Nothing}
+    function Physics(skeleton, water::Water, ice::Ice, conditions::Conditions, fields)   # the freezing curve bound
+        skeleton === nothing || skeleton isa Skeleton ||                                   # however made (until
+            throw(ArgumentError("Physics: the skeleton is a Skeleton, not $(typeof(skeleton))"))   # 2026-11-18 in the
+        skeleton = skeleton === nothing ? nothing : with_ice(skeleton, ice, water)        # keyword form only)
+        fields isa Tuple && (fields = Unknowns(fields...))
+        return new(skeleton, water, ice, conditions, fields)
+    end
 end
-function Physics(; G::Real=9.81, mechanics=nothing, thermal=nothing, hydraulic=nothing, thermomechanics=nothing,
-                 thermohydraulic=nothing)
-    return Physics(Float64(G), mechanics, thermal, hydraulic, thermomechanics, thermohydraulic)
+function Physics(; skeleton=nothing, water::Water=Water(), ice::Ice=Ice(), conditions::Conditions=Conditions(),
+                 fields=nothing)
+    return Physics(skeleton, water, ice, conditions, fields)
+end
+# the physics with other conditions (a period's): the same material and fields, by construction
+function with_conditions(P::Physics, c::Conditions)
+    return Physics(P.skeleton, P.water, P.ice, c, P.fields)
+end
+
+# the skeleton with its freezing curve bound to the ice and the water (`with_ice`)
+function with_ice(s::Skeleton, ice::Ice, water::Water)
+    return with_fields(s; freezing=with_ice(s.freezing, ice, water))
+end
+
+# a copy of the struct `x` with the fields `changes` replaced, made again through its constructor (so checked), field by
+# name (until 2026-11-18 `with_ice` listed the skeleton's 17 fields in order, broken silently by a field added)
+function with_fields(x; changes...)
+    T = typeof(x).name.wrapper
+    return T((get(changes, f, getfield(x, f)) for f ∈ fieldnames(typeof(x)))...)
 end

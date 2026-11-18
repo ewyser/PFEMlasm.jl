@@ -1,9 +1,9 @@
-export get_quantities, quadrature_field, recover, field_triangles, plot_field, plot_field!, plot_fields, plot_steps
+export get_quantities, quadrature_field, recover, field_triangles, plot_field, plot_field!, plot_fields
 
 """
     get_quantities() -> NamedTuple
 
-What can be shown or plotted of a body, by key, each `(; data, name, unit, scale, colormap, centred)`: `data(B)` its values at
+What can be shown or plotted of a discretum, by key, each `(; data, name, unit, scale, colormap, centred)`: `data(D)` its values at
 the quadrature points (`NQ × elements`, SI), `name` what it is, `unit` and `scale` how it is shown (`data · scale` in
 `unit`), `colormap` Makie's, `centred` whether its colour range is symmetric about zero (a signed quantity). As ElastoPlasm's `quantities()`, the one table of the plots, `quadrature_field` and the
 window's quantities (`video_window`).
@@ -13,49 +13,49 @@ window's quantities (`video_window`).
 - `u`, `ux`, `uz`: the displacement, its magnitude and components (the nodes' interpolated to the points).
 """
 function get_quantities()
-    return (; p   = (; data=B -> [B.τ[i].p / B.J[i] for i ∈ CartesianIndices(B.τ)], name="pressure", unit="kPa", scale=1.0e-3, colormap=:viridis, centred=false),
-              σxx = (; data=B -> stress(B, 1, 1), name="horizontal stress σxx", unit="kPa", scale=1.0e-3, colormap=:viridis, centred=false),
-              σzz = (; data=B -> stress(B, 2, 2), name="vertical stress σzz", unit="kPa", scale=1.0e-3, colormap=:viridis, centred=false),
-              σxz = (; data=B -> stress(B, 1, 2), name="shear stress σxz", unit="kPa", scale=1.0e-3, colormap=:balance, centred=true),
-              ϵp  = (; data=B -> copy(B.ϵp), name="plastic strain ϵp", unit="-", scale=1.0, colormap=:inferno, centred=false),
-              J   = (; data=B -> copy(B.J), name="volume ratio J", unit="-", scale=1.0, colormap=:viridis, centred=false),
-              T   = (; data=B -> p1_at_points(B, B.T), name="temperature", unit="K", scale=1.0, colormap=:thermal, centred=false),
-              pw  = (; data=B -> p1_at_points(B, B.pw), name="pore pressure pw", unit="kPa", scale=1.0e-3, colormap=:Blues, centred=false),
-              u   = (; data=B -> norm.(displacement(B)), name="displacement", unit="m", scale=1.0, colormap=:viridis, centred=false),
-              ux  = (; data=B -> getindex.(displacement(B), 1), name="horizontal displacement", unit="m", scale=1.0, colormap=:balance, centred=true),
-              uz  = (; data=B -> getindex.(displacement(B), 2), name="vertical displacement", unit="m", scale=1.0, colormap=:balance, centred=true))
+    return (; p   = (; data=D -> [D.τ[i].p / D.J[i] for i ∈ CartesianIndices(D.τ)], name="pressure", unit="kPa", scale=1.0e-3, colormap=:viridis, centred=false),
+              σxx = (; data=D -> stress(D, 1, 1), name="horizontal stress σxx", unit="kPa", scale=1.0e-3, colormap=:viridis, centred=false),
+              σzz = (; data=D -> stress(D, 2, 2), name="vertical stress σzz", unit="kPa", scale=1.0e-3, colormap=:viridis, centred=false),
+              σxz = (; data=D -> stress(D, 1, 2), name="shear stress σxz", unit="kPa", scale=1.0e-3, colormap=:balance, centred=true),
+              ϵp  = (; data=D -> copy(D.ϵp), name="plastic strain ϵp", unit="-", scale=1.0, colormap=:inferno, centred=false),
+              J   = (; data=D -> copy(D.J), name="volume ratio J", unit="-", scale=1.0, colormap=:viridis, centred=false),
+              T   = (; data=D -> p1_at_points(D, D.T), name="temperature", unit="K", scale=1.0, colormap=:thermal, centred=false),
+              pw  = (; data=D -> p1_at_points(D, D.pw), name="pore pressure pw", unit="kPa", scale=1.0e-3, colormap=:Blues, centred=false),
+              u   = (; data=D -> norm.(displacement(D)), name="displacement", unit="m", scale=1.0, colormap=:viridis, centred=false),
+              ux  = (; data=D -> getindex.(displacement(D), 1), name="horizontal displacement", unit="m", scale=1.0, colormap=:balance, centred=true),
+              uz  = (; data=D -> getindex.(displacement(D), 2), name="vertical displacement", unit="m", scale=1.0, colormap=:balance, centred=true))
 end
 
 # a component of the Cauchy stress at the quadrature points
-function stress(B, a::Int, b::Int)
-    return [get_tensor(B.τ[i], Val(2))[a, b] / B.J[i] for i ∈ CartesianIndices(B.τ)]
+function stress(D, a::Int, b::Int)
+    return [get_tensor(D.τ[i], Val(2))[a, b] / D.J[i] for i ∈ CartesianIndices(D.τ)]
 end
 # a vertex field (the temperature, the pore pressure) at the quadrature points, linear in each element (`point_value`)
-function p1_at_points(B, x)
-    geo = FiniteElements(B.mesh)
-    return [point_value(x, B.mesh.e2n, geo, e, q) for q ∈ axes(B.J, 1), e ∈ axes(B.J, 2)]
+function p1_at_points(D, x)
+    geo = FiniteElements(D.mesh)
+    return [point_value(x, D.mesh.e2n, geo, e, q) for q ∈ axes(D.J, 1), e ∈ axes(D.J, 2)]
 end
 # the nodes' total displacement interpolated to the quadrature points
-function displacement(B)
-    geo = FiniteElements(B.mesh)
-    e2n = B.mesh.e2n
-    return [sum(geo.N[q][a] * B.u[e2n[a, e]] for a ∈ axes(e2n, 1)) for q ∈ axes(geo.dΩ, 1), e ∈ axes(e2n, 2)]
+function displacement(D)
+    geo = FiniteElements(D.mesh)
+    e2n = D.mesh.e2n
+    return [sum(geo.N[q][a] * D.u[e2n[a, e]] for a ∈ axes(e2n, 1)) for q ∈ axes(geo.dΩ, 1), e ∈ axes(e2n, 2)]
 end
 
 """
-    quadrature_field(B, name) -> Matrix{T2}
+    quadrature_field(D, name) -> Matrix{T2}
 
 A quantity of `get_quantities()` at the quadrature points, `NQ × elements`, in SI: `:p`, `:σxx`, `:σzz`, `:σxz`, `:ϵp`,
 `:J`, `:T`, `:u`, `:ux`, `:uz`.
 """
-function quadrature_field(B::Union{Body,Frame}, name::Symbol)
+function quadrature_field(D::Union{Discretum,Frame}, name::Symbol)
     q = get_quantities()
     haskey(q, name) || throw(ArgumentError("quadrature_field: unknown field $name; use one of $(keys(q))"))
-    return q[name].data(B)
+    return q[name].data(as_frame(D))
 end
 
 """
-    recover(B, v; smooth=true, mean=false) -> Matrix{T2}
+    recover(D, v; smooth=true, mean=false) -> Matrix{T2}
 
 The values of the quadrature-point field `v` (`NQ × elements`) at each element's six quadratic nodes (corners 1–3, edge
 nodes 4–6, the midpoints for a `T3Element`), `6 × elements`: per element, the least-squares fit of the quadratic triangle
@@ -67,27 +67,27 @@ With `mean`, each element's six values are its quadrature values' mean (weighted
 a finite-difference cell's, the usual display of a field localised in bands one element wide (no fit, no overshoot;
 `smooth` is then ignored).
 """
-function recover(B::Union{Body{T2},Frame{T2}}, v::AbstractMatrix; smooth::Bool=true, mean::Bool=false) where {T2}
-    ip = quadrature_rule(B.mesh.element, T2)
+function recover(D::Union{Discretum{T2},Frame{T2}}, v::AbstractMatrix; smooth::Bool=true, mean::Bool=false) where {T2}
+    ip = quadrature_rule(D.mesh.element, T2)
     NQ = length(ip.ω)
     size(v, 1) == NQ || throw(ArgumentError("recover: v must be $NQ × elements, got $(size(v))"))
     if mean                                                  # one value per element: its quadrature values' mean
-        geo = FiniteElements(B.mesh)
+        geo = FiniteElements(D.mesh)
         m   = [sum(geo.dΩ[q, e] * v[q, e] for q ∈ 1:NQ) / sum(view(geo.dΩ, :, e)) for e ∈ axes(v, 2)]
         return repeat(permutedims(m), 6)
     end
     if NQ ≥ 6
-        A = [p2_shape(ip.ξ[q], ip.η[q])[a] for q ∈ 1:NQ, a ∈ 1:6]
+        ref = ReferenceElement(shape_element(T6Element(), Float64))   # FEMTools' P2 functions (the mesh's node order)
+        A = [eval_shape_function(ref, (ip.ξ[q], ip.η[q]))[a] for q ∈ 1:NQ, a ∈ 1:6]
         P = pinv(A)                                          # 6 × NQ: the least-squares fit's node values
     else                                                     # linear: the corners, then the edges' midpoints
         A = [(1 - ip.ξ[q] - ip.η[q], ip.ξ[q], ip.η[q])[a] for q ∈ 1:NQ, a ∈ 1:3]
-        M = [1 0 0; 0 1 0; 0 0 1; 0.5 0.5 0; 0 0.5 0.5; 0.5 0 0.5]
-        P = M * pinv(A)
+        P = p1_weights(Val(6), Float64)' * pinv(A)          # the corners' values, and their means at the edges
     end
     w6 = P * v                                               # 6 × elements
     smooth || return w6
-    geo = FiniteElements(B.mesh)
-    id  = display_nodes(B.mesh)                              # a T3 mesh's midpoints numbered by edge
+    geo = FiniteElements(D.mesh)
+    id  = display_nodes(D.mesh)                              # a T3 mesh's midpoints numbered by edge
     s   = zeros(T2, maximum(id))
     a   = zeros(T2, maximum(id))
     for e ∈ axes(id, 2)
@@ -131,13 +131,6 @@ function display_nodes(mesh::TriMesh)
     return id
 end
 
-# the quadratic triangle's shape functions at (ξ, η): corners 1–3 at (0,0), (1,0), (0,1), edge nodes 4 (1–2), 5 (2–3),
-# 6 (3–1), as FEMTools' QuadraticElement{2,6} (`shape_functions.jl`)
-@inline function p2_shape(ξ, η)
-    L = 1 - ξ - η
-    return SVector(L * (2L - 1), ξ * (2ξ - 1), η * (2η - 1), 4L * ξ, 4ξ * η, 4η * L)
-end
-
 """
     field_triangles(mesh, w6) -> (points, faces, values)
 
@@ -171,10 +164,10 @@ function field_triangles(mesh::TriMesh{T2}, w6::AbstractMatrix) where {T2}
 end
 
 """
-    plot_field(B, v; smooth=true, edges=true, colormap=:viridis, colorrange=automatic, title="", label="") -> Figure
-    plot_field!(ax, B, v; smooth=true, mean=false, edges=true, log=false, kwargs...) -> the mesh plot (for a `Colorbar`)
+    plot_field(D, v; smooth=true, edges=true, colormap=:viridis, colorrange=automatic, title="", label="") -> Figure
+    plot_field!(ax, D, v; smooth=true, mean=false, edges=true, log=false, kwargs...) -> the mesh plot (for a `Colorbar`)
 
-The field `v` over the body's mesh, as FEMTools draws its fields (Makie's `mesh!` with the values at the vertices, no
+The field `v` over the discretum's mesh, as FEMTools draws its fields (Makie's `mesh!` with the values at the vertices, no
 shading): `v` a name (`quadrature_field`: `:p`, `:σzz`, `:ϵp`, …) or a quadrature-point matrix (`NQ × elements`),
 recovered at the elements' nodes (`recover`, continuous with `smooth`) and drawn on their sub-triangles
 (`field_triangles`); with `edges`, the elements' outlines through their edge nodes; with `log`, a log colour scale
@@ -185,23 +178,23 @@ Makie backend loaded (`using CairoMakie` or `GLMakie`: the extension `PFEMlasmMa
 # Examples
 ```julia
 using PFEMlasm, CairoMakie
-save("p.png", plot_field(B, :p; title="p [Pa]"))
+save("p.png", plot_field(D, :p; title="p [Pa]"))
 ```
 """
 function plot_field end
 
 """
-    plot_field!(ax, B, v; kwargs...)
+    plot_field!(ax, D, v; kwargs...)
 
 Draw the field into the Makie axis `ax`; see `plot_field`.
 """
 function plot_field! end
 
 """
-    plot_fields(B, names; title="", size, ranges=Dict(), limits=nothing, logscale=[], raw=[], mean=[], edges=true) -> Figure
+    plot_fields(D, names; title="", size, ranges=Dict(), limits=nothing, logscale=[], raw=[], mean=[], edges=true) -> Figure
 
-Several quantities of `get_quantities()` side by side on the deformed mesh of a body or a recorded `Frame`, each with
-its colour bar in its unit (the figure `plot_steps` shows and saves, a frame of `animate_frames`); `ranges` a colour
+Several quantities of `get_quantities()` side by side on the deformed mesh of a discretum or a recorded `Frame`, each with
+its colour bar in its unit (a frame of `animate_frames`); `ranges` a colour
 range by quantity (in its shown unit), `limits` the axes' `(x0, x1, z0, z1)`, `logscale` the quantities on a log colour
 scale (`plot_field!`'s `log`), `raw` those drawn per element (`plot_field!`'s `smooth = false`: each element's own fit
 of its quadrature values, not averaged at the nodes, so a jump across elements, such as the pressure in a shear band
@@ -213,19 +206,3 @@ Needs a Makie backend loaded.
 """
 function plot_fields end
 
-"""
-    plot_steps(what=[:p, :ϵp]; folder=nothing, show=true) -> Function
-
-What a `Problem`'s `after` is to plot after each accepted load step (`load!`), as ElastoPlasm plots at its
-checkpoints, or after each time step (`run!`): the quantities `what` (`get_quantities`) on the deformed mesh (`plot_fields`), titled with the
-step and the gravity or the time reached, shown (`show`, in the plot pane or window of the Makie backend) and saved as
-`<folder>/step_<k>.png` (a load step) or `<folder>/time_<k>.png` (a time step) (with a `folder`).
-Needs a Makie backend loaded (`using CairoMakie` or `GLMakie`); `run_case` uses it when the case's `plot.status` is on.
-
-# Examples
-```julia
-using PFEMlasm, CairoMakie
-solve!(Problem(B; after=plot_steps([:p, :ϵp]; folder="run")))   # B's one period, an equilibrium
-```
-"""
-function plot_steps end

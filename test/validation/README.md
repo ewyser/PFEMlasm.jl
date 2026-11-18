@@ -11,7 +11,7 @@ julia -t 4 --project=test/validation test/validation/<folder>/<script>.jl [argum
 
 Each area folder holds its scripts, `ref/` (digitized curves and the papers' figures, versioned) and `out/` (what a run
 writes, git-ignored). Where a case file exists the script reads it from `test/case/` (written by `test/case/make_th.jl`
-and `make_cases.jl`). Shared helpers: `common/` (`sample.jl`, point sampling on the mesh).
+and `make_cases.jl`). Shared helpers: `common/` (`sample.jl`, point sampling on the mesh; `results.jl`, `record_result`).
 The digitized curves in `ref/` are named after the figure they were read from: `nag_figN…` Yu et al. (2024, NAG),
 `liu_fig4…` Liu et al. (2024), `tang_figN…` Tang et al. (2025), Fig N.
 
@@ -54,7 +54,7 @@ The results and figures are the report's section "Validation" (`docs/report/pfem
 |---|---|---|---|---|
 | Coombs & Augarde (2020) §5.2, cantilever under a tip load | exact (elastica) | `cantilever/` | `cantilever.jl` | tip u/l = 0.5552, v/l = 0.8276 at fl²/EI = 10 (elastica 0.555 / 0.811), h = 0.25 m, ~100 s |
 | Coombs et al. (2018) §4.1, self-weight column, convergence | exact | `column/` | `coombs_column.jl`, `coombs_column_plot.jl` | T3 at h¹, the quadratic elements at h² |
-| Duretz et al. (2018) Test 1, shear bands in pure shear | code | `duretz/` | `duretz.jl` (with `duretz_setup.jl`), `duretz_plot.jl`; `duretz_case.jl` from the file | σ̄ = 27.25 MPa, ϵ̄p = 3.76e-4 at the end (from the file 27.28 / 3.75e-4) |
+| Duretz et al. (2018) Test 1, shear bands in pure shear | code | `duretz/` | `duretz_case.jl` from the file (the hand-built `duretz.jl`, `duretz_setup.jl`, `duretz_plot.jl`, stale since the sides are tested at every step, were removed 2026-11-17) | σ̄ = 27.28 MPa, ϵ̄p = 3.75e-4 at the end (the hand-built run's 27.25 / 3.76e-4) |
 | Popov et al. (2025) §4.1, the capped cone's 0D test (Fig 5) | code | — | `popov_fig5.jl` | the extension stops at pT = −0.5 MPa at 12 yr; shear meets the cap at p = 0, τII = 0.85 MPa at 20 yr |
 
 ## Hydraulics (`hydro/`)

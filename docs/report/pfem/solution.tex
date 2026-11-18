@@ -1,0 +1,672 @@
+% solution.tex -- how the equations are solved: the semi-discrete residuals, the fully discrete steps, the order of the
+% updates, the algorithms, a flowchart and the step-size conditions, written from the code (src/solver/, src/pfem/).
+% needs: \usepackage{algorithm}
+% needs: \usepackage[noend]{algpseudocode}
+% (both before hyperref; everything else is in report.tex's preamble)
+
+%======================================================================================================================
+\section{How the equations are solved}\label{sec:solution}
+
+The sections before give the theory of each scheme: the Galerkin approximation (Section~\ref{sec:fem}), the remesh
+(Section~\ref{sec:pfem}), the mixed formulation (Section~\ref{sec:mixed}), dynamic relaxation (Section~\ref{sec:dr}),
+the time integration (Section~\ref{sec:time}) and the coupled solvers (Sections~\ref{sec:hydro} and~\ref{sec:thermal}).
+This section says how they are put together in the code, as a paper's implementation section does: the nodal residuals
+with every operator written as the sum over elements and quadrature points the code evaluates
+(§\ref{sec:sol-residuals}), the fully discrete step of each kind and which unknowns are relaxed together
+(§\ref{sec:sol-steps}), the secondary variables in the order they are updated (§\ref{sec:sol-secondary}), the algorithms
+as numbered steps (§\ref{sec:sol-algorithms}), a flowchart of the whole computation (§\ref{sec:sol-flow}) and the
+step-size and stability conditions with their values (§\ref{sec:sol-stability}). Everything here is read from
+\code{src/solver/} and \code{src/pfem/remesh.jl}; the functions are named so that each statement can be checked
+there. Part~III (Section~\ref{sec:pipeline}) describes the same code by its data structures.
+
+%----------------------------------------------------------------------------------------------------------------------
+\subsection{Notation}\label{sec:sol-notation}
+
+\begin{itemize}
+\item \textbf{Indices.} $e$ an element, $q$ one of its $N_Q$ quadrature points (3, 6 or 7, Table~\ref{tab:elements}),
+  $a, b$ its $N_N$ nodes (vertices, edge nodes, bubble), $i, j$ its three vertices (the particles). A sum $\sum_{e,q}$
+  runs over every element and each of its points; a nodal quantity with index $a$ receives the contributions of every
+  element that has node $a$ (assembly, the scatter loops of \code{residual!}).
+\item \textbf{The step's start configuration.} Each load or time step is solved on the mesh as it stands at the step's
+  start, $n$: the shape functions $N_a(\vec\xi_q)$, their gradients $\nabla_nN_a$, the points' volumes
+  $\dd\Omega^n_{q} = w_q\det\vec J_e(\vec\xi_q)$ and positions $\vec x_q$ are computed once per step
+  (\code{FiniteElements(D.mesh)}, the step's \code{geo}) and kept during its iterations. Quantities at the step's
+  start carry the index $n$ ($\vec\tau_n$, $J_n$, $T_n$, $p_{w,n}$); the iterate carries none.
+\item \textbf{Vertex fields.} $p_w$ and $T$ are linear in each element. Their functions are
+  $\hat N_i = \sum_aW_{ia}N_a$, with $W$ the corner functions' values at the element's nodes (\code{p1_weights}: 1 at
+  corner $i$, $\frac12$ at its two edge nodes, $\frac13$ at the bubble); then $\phi_q = \sum_i\hat N_i(\vec\xi_q)\phi_i$
+  and $\nabla\phi_q = \sum_i\phi_i\nabla_n\hat N_i$ for $\phi = p_w, T$.
+\item \textbf{Held values.} $\mathcal H_u$ is the set of held displacement components (\code{node_fixed}, from the
+  groups and the sides in force, the sides tested at the nodes' positions at the step's start), $\mathcal H_T$ and
+  $\mathcal H_p$ the held vertices of the temperature and the pore pressure (\code{ThermalPoints.held},
+  \code{HydraulicPoints.held}), with their values $T^b_i$, $p^b_i$.
+\item \textbf{Signs.} Each residual is the pseudo-transient one (Section~\ref{sec:fem}): positive where its unknown
+  should grow, $\vec r_u = \vec f^{ext} - \vec f^{int} - \ldots$; pressures positive in compression; gravity
+  $\vec g = (0, -g)$.
+\end{itemize}
+
+%----------------------------------------------------------------------------------------------------------------------
+\subsection{The semi-discrete residuals}\label{sec:sol-residuals}
+
+A step's unknowns are the displacement increment $\Delta\vec u_a$ at every node, and, when they evolve, the
+temperature $T_i$ and the pore pressure $p_{w,i}$ at every vertex; the mixed formulation adds the element pressure
+$\pi$, updated in an outer loop (§\ref{sec:sol-steps}). Each residual below is what one call of its function
+returns; none is assembled into a matrix.
+
+\paragraph{Momentum (\code{residual!}).} At each quadrature point the iterate gives the incremental deformation
+gradient and its Jacobian,
+\begin{equation}\label{eq:sol-dF}
+\Delta\vec F_q = \vec I + \sum_a\Delta\vec u_a\otimes\nabla_nN_a(\vec\xi_q),\qquad j_q = \det\Delta\vec F_q,\qquad
+J_q = J_{n,q}\,j_q ,
+\end{equation}
+from which the constitutive update (§\ref{sec:sol-secondary}) gives the Kirchhoff stress $\vec\tau_q$. The residual at
+node $a$ is
+\begin{equation}\label{eq:sol-ru}
+\vec r_{u,a} = \frac{1}{\theta_1}\left(\vec f^{g}_a + \vec f^{F}_a\right) - \vec f^{int}_a
+- \frac{1-\theta_1}{\theta_1}\vec f^{int}_{n,a} + \vec f^{M}_a,
+\end{equation}
+with $\theta_1 = 1$ and $\vec f^M = \vec 0$ in a step without inertia, and the terms
+\begin{align}
+\vec f^{int}_a &= \sum_{e,q}\vec\sigma_q\,\Delta\vec F_q^{-\T}\nabla_nN_a(\vec\xi_q)\;j_q\dd\Omega^n_q,
+&\vec\sigma_q &= \frac{\vec\tau_q}{J_q} - S_w(p_{w,q})\,p_{w,q}\,\vec I,\label{eq:sol-fint}\\
+\vec f^{g}_a &= \sum_{e,q}N_a(\vec\xi_q)\,\frac{\rho_{0,q}}{J_q}\,\vec g\;j_q\dd\Omega^n_q
+= \sum_{e,q}N_a(\vec\xi_q)\,\frac{\rho_{0,q}}{J_{n,q}}\,\vec g\dd\Omega^n_q,\label{eq:sol-fg}\\
+\vec f^{M}_a &= \sum_e\sum_b\frac{M^e_{ab}}{\theta_1\theta_2\Delta t^2}\left(\vec v_{n,b}\Delta t - \Delta\vec u_b\right),
+&M^e_{ab} &= \sum_q\frac{\rho_{0,q}}{J_{n,q}}N_a(\vec\xi_q)N_b(\vec\xi_q)\dd\Omega^n_q .\label{eq:sol-fM}
+\end{align}
+The internal force is the integral on the current configuration of Section~\ref{sec:fem}, $\nabla_xN_a =
+\Delta\vec F^{-\T}\nabla_nN_a$ and $\dd\Omega = j\dd\Omega^n$ \eqref{eq:incremental}; the pore-pressure term is present
+only when $p_w$ is a field of the step (Bishop's $\chi = S_w$, $S_w = 1$ saturated). The body force does not depend on
+the iterate ($\rho\dd\Omega = \rho_0\dd\Omega_0$). The consistent mass is integrated by the element's rule, except on
+T6straight, whose 3-point rule is rank-deficient for it: there $M^e = m^e\hat{\vec M}_{P2}$, the element's mass times
+the exact matrix of a straight quadratic triangle (\code{element_mass}, \code{p2_unit_mass}). $\vec f^{int}_n$ is the
+internal force of the stored state at the step's start (\code{internal_force}, read only if $\theta_1 < 1$). The groups'
+loads $\vec f^F$ (\code{node_force}) are the consistent nodal forces of a traction $\vec t$ on each boundary edge of
+current length $L$ whose two vertices are in a traction group, $\vec tL\,(\frac16, \frac46, \frac16)$ on its corner,
+mid-edge and corner nodes ($\frac12, \frac12$ on T3), and a point load $\vec F_g$ shared equally by the $n_g$ nodes of
+its group, $\vec F_g/n_g$ \stated; both are dead loads, computed at the step's start. In a dynamic step the loads enter
+divided by $\theta_1$ and only the stresses are $\theta$-weighted: \citet[§4.1, Eqs.~6--9]{zhang2013} write the body
+force unweighted, $\nabla^\T[\theta_1\vec\sigma_{n+1} + (1-\theta_1)\vec\sigma_n] + \vec b = \rho(\vec v_{n+1}-\vec v_n)/
+\Delta t$, which is \eqref{eq:sol-ru} divided by $\theta_1$; the code treats the groups' forces as it treats the body
+force. Held components receive $r_{u,a} = 0$ (\code{masked}); without the mask the same function returns the reactions
+there (used for a scale, §\ref{sec:sol-algorithms}).
+
+\paragraph{The mixed pressure (\code{mixed_pressure}, \code{continuity_error}).} With the mixed formulation each
+point's elastic trial pressure is replaced before the return map. With $p_{t,q}$ the law's trial pressure plus the pore
+part (both in the law's measure, Kirchhoff for Hencky, Cauchy for the hypoelastic law; the pore part
+$p_{f,q} = J_qS_wp_{w,q}$ for Hencky, $S_wp_{w,q}$ for the hypoelastic law, \code{pore_law}),
+\begin{equation}\label{eq:sol-pstar}
+s_q = \frac{\pi_q + (\gamma/K_q)\,p_{t,q}}{1 + \gamma/K_q},\qquad
+p^*_q = p_{n,q} + \Pi_e\!\left[s - p_n\right](\vec x_q),\qquad
+e_c = \max_{e}\max_q\left|\Pi_e\!\left[\frac{p_t - \pi}{K}\right](\vec x_q)\right| ,
+\end{equation}
+where $\Pi_e$ is the $\dd\Omega^n$-weighted least-squares fit over the element's points by
+$c_1 + c_2(x - x_c) + c_3(z - z_c)$ about its centroid (\code{p1_fit}, \code{project_p1}): the $L^2$ projection onto
+P1\textsuperscript{disc}. The effective part $p^*_q - p_{f,q}$ becomes the trial stress's pressure. $\pi$ and $p_n$ are
+stored at the quadrature points (\code{Mixed.π}, \code{Mixed.pn}); $p_n$ is the total pressure at the step's start,
+point by point, and after its first update $\pi = p^*$ is $p_n$ plus a linear increment (\citealp[Eq.~59]{popov2025};
+Section~\ref{sec:mixed}). $e_c$ is the outer loop's convergence measure.
+
+\paragraph{Water (\code{darcy_residual!}, \code{hydro_residual!}).} At vertex $i$, backward Euler from $p_{w,n}$,
+\begin{equation}\label{eq:sol-rp}
+r_{p,i} = -\sum_{e,q}\Bigl[\hat N_i\bigl(m_q + S_{w,q}\,\Delta\varepsilon_{v,q}\bigr)
++ \Delta t\,\lambda_q\,\nabla_n\hat N_i\cdot\bigl(\nabla p_{w,q} - \rho_w\vec g\bigr)\Bigr]\dd\Omega^n_q,
+\qquad r_{p,i} = 0\ \text{on}\ \mathcal H_p,
+\end{equation}
+with the storage, the mobility and the skeleton's volume change
+\begin{gather}
+m_q = n_q\frac{p_{w,q} - p_{w,n,q}}{K_w}\ \text{(saturated)},\qquad
+m_q = n_q\Bigl[S_{w,q} - S_{w,n,q} + S_{w,q}\frac{p_{w,q} - p_{w,n,q}}{K_w}\Bigr]\ \text{(unsaturated)},
+\label{eq:sol-storage}\\
+\lambda_q = \frac{k_q\,k_r(S_{w,q})}{\rho_wg_0},\quad k_q = k\,J_{n,q}^{\,k_J},\qquad
+\Delta\varepsilon_{v,q} = -\frac{(p^*_q - p_{n,q}) - (p_{f,q} - p_{f,n,q})}{K_q} .\label{eq:sol-dev}
+\end{gather}
+$S_{w,q} = S_w(p_{w,q})$, $S_{w,n,q} = S_w(p_{w,n,q})$ and $k_r$ are evaluated at the iterate (backward Euler); $g_0 = 9.81$~m/s² whatever the body force. The volume
+change term exists only in a consolidation, where $p^*$ is the augmented total pressure the momentum sees
+\eqref{eq:sol-pstar} and $p_f$ uses the trial $J_q$, $p_{f,n}$ the stored $J_{n,q}$; on a rigid body (Darcy) the
+residual is the storage and the flow alone. It is \eqref{eq:storage} in weak form with the skeleton's dilatation written
+through its volumetric law (Section~\ref{sec:hydro}). The flux is integrated on the step's start configuration, as is
+every vertex-field term.
+
+\paragraph{Energy (\code{heat_residual!}).} At vertex $i$, backward Euler in enthalpy form from $T_n$,
+\begin{equation}\label{eq:sol-rT}
+r_{T,i} = -\sum_{e,q}\Bigl[\hat N_i(\vec\xi_q)\bigl(\Delta H_q(T_i, T_{n,i}) - s_q\bigr)
++ \Delta t\,\kappa_{m,q}\nabla_n\hat N_i\cdot\nabla T_q\Bigr]\dd\Omega^n_q
++ \Delta t\sum_{k\ni i}h_k\frac{L_k}{2}\bigl(T_{a,k} - T_i\bigr),
+\end{equation}
+and $r_{T,i} = 0$ on $\mathcal H_T$, with
+\begin{equation}\label{eq:sol-dH}
+\Delta H_q(T, T_n) = C_m\bigl(n_q, S_l(T_n)\bigr)(T - T_n) + \rho_cL_f\,n_q\bigl(S_l(T) - S_l(T_n)\bigr),
+\end{equation}
+\begin{equation}\label{eq:sol-mix}
+C_m(n, S_l) = (1-n)C_s + n\bigl(S_l\rho_lc_l + (1-S_l)\rho_cc_c\bigr),\qquad
+\kappa_m(n, S_l) = (1-n)\kappa_s + n\bigl(S_l\kappa_l + (1-S_l)\kappa_c\bigr)
+\end{equation}
+(\code{enthalpy}, \code{mixture_capacity}, \code{mixture_conductivity}; \citealp[§2.4, Eqs.~15--17, 24]{yu2024}).
+The heat taken up is \emph{lumped}: $\Delta H_q$ in \eqref{eq:sol-rT} is evaluated at the vertex's own temperatures,
+with the point's porosity and grains, and weighted by $\hat N_i(\vec\xi_q)\dd\Omega^n_q$, so each vertex holds its own
+latent heat \stated\ (Section~\ref{sec:thermal}); $\kappa_{m,q}$ takes $S_l$ at the interpolated $T_q$. The convective
+edges $k$ (length $L_k$, coefficient $h_k$, ambient $T_{a,k}$) give half their exchange to each end, also lumped. The
+source $s_q$, heat released per unit volume over the step, is $\chi w_{p,q}$ in thermo-mechanics (the plastic work of
+the momentum's return map, §\ref{sec:sol-secondary}) and $-\Delta t\,\rho_lc_l\,\vec q_q\cdot\nabla T_q$, the heat
+carried by the water, in thermo-hydraulics; zero otherwise.
+
+\paragraph{Water with ice (\code{th_residual!}).} On a rigid body with the temperature, the water's balance is
+\begin{equation}\label{eq:sol-rpth}
+r_{p,i} = -\sum_{e,q}\Bigl[\hat N_i\,n_qS_l(T_q)\frac{p_{w,q} - p_{w,n,q}}{K_w}
++ \hat N_i(\vec\xi_q)\,\zeta n_q\bigl(S_l(T_i) - S_l(T_{n,i})\bigr) - \Delta t\,\nabla_n\hat N_i\cdot\vec q_q\Bigr]\dd\Omega^n_q,
+\end{equation}
+\begin{equation}\label{eq:sol-qice}
+\vec q_q = -\frac{k_q\,k_r^{ice}}{\rho_wg_0}\bigl(\nabla p_{w,q} - \rho_w\vec g\bigr),\qquad
+k_r^{ice} = \max\bigl(10^{-n_q\Omega(1 - S_l(T_q))},\,10^{-6}\bigr),\qquad \zeta = 1 - \rho_c/\rho_l,
+\end{equation}
+the ice term lumped as the latent heat (\citealp[Eqs.~7, 17, B16]{yu2024}; the thermal-expansion terms of their Eq.~7
+dropped \stated). The source of \eqref{eq:sol-rT} is then $s_q = -\Delta t\rho_lc_l\vec q_q\cdot\nabla T_q$.
+
+\paragraph{Held values and couplings.} A held vertex value is set on the iterate before the relaxation
+(\code{hold!}) and its residual is zero (\code{release!}), so it never moves. A held displacement component has a zero
+residual and a unit Jacobi mass, so its momentum stays zero and the component keeps the value it starts with: zero,
+or the held displacement's increment given as the starting iterate (\code{held_increment}, §\ref{sec:sol-steps}). One
+residual reads another field as listed below; every coupling term is evaluated at the other field's iterate, so a
+residual evaluation of several fields is one consistent pass, the momentum first (it writes the trial state the
+others read):
+\begin{itemize}
+\item $\vec r_u$ reads $p_w$ (the total stress \eqref{eq:sol-fint}; the pore part of $p_t$) and $T$ (the thermal strain
+  $3\beta(T_q - T_{n,q})$ and, through $S_l(T_q)$, the ice's cementation of the strength);
+\item $r_p$ of a consolidation reads the momentum's trial $p^*$ and $J$ \eqref{eq:sol-dev};
+\item $r_T$ of thermo-mechanics reads the momentum's plastic work $w_p$;
+\item in thermo-hydraulics $r_p$ reads $T$ ($S_l$ in the storage, the ice term and $k_r^{ice}$) and $r_T$ reads $p_w$
+  (the advected heat).
+\end{itemize}
+Table~\ref{tab:sol-operators} collects the operators.
+
+\begin{table}[!htbp]\centering\small
+\caption{The discrete operators: each term of the residuals and of the relaxation's preconditioner, how it is
+integrated, and the function that evaluates it. q.p.: the element's own rule (3, 6 or 7 points), on the step's start
+configuration.}\label{tab:sol-operators}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{28mm}>{\raggedright\arraybackslash}p{58mm}>{\raggedright\arraybackslash}p{28mm}>{\raggedright\arraybackslash}p{36mm}@{}}
+\toprule
+Term & Definition & Quadrature & Code\\\midrule
+\multicolumn{4}{@{}l}{\emph{Momentum, at the nodes}}\\
+incremental gradient & $\Delta\vec F_q$, $j_q$, $J_q$ \eqref{eq:sol-dF} & q.p.\ & \code{residual!}\\
+internal force & $\sum\vec\sigma_q\Delta\vec F_q^{-\T}\nabla_nN_a\,j_q\dd\Omega^n_q$ \eqref{eq:sol-fint} & q.p., current configuration & \code{residual!}, \code{internal_force}\\
+body force & $\sum N_a\rho_{0,q}J_{n,q}^{-1}\vec g\dd\Omega^n_q$ \eqref{eq:sol-fg} & q.p.\ & \code{residual!}, \code{external_norm}\\
+traction & $\vec tL(\frac16,\frac46,\frac16)$ per boundary edge & exact for a uniform $\vec t$ & \code{traction_forces!}\\
+point load & $\vec F_g/n_g$ on each node of the group & --- & \code{node_force}\\
+consistent mass & $M^e_{ab}$ \eqref{eq:sol-fM}; T6straight $m^e\hat{\vec M}_{P2}$ & q.p.; exact & \code{element_mass}\\
+inertia & $\vec f^M$ \eqref{eq:sol-fM} & --- & \code{residual!}\\
+\multicolumn{4}{@{}l}{\emph{Mixed pressure, per element}}\\
+projection $\Pi_e$ & weighted LSQ fit by $1, x - x_c, z - z_c$ & q.p.\ & \code{p1_fit}, \code{project_p1}\\
+trial pressure $p^*$ & \eqref{eq:sol-pstar} & q.p.\ & \code{mixed_pressure}\\
+continuity error & $e_c$ \eqref{eq:sol-pstar} & q.p.\ & \code{continuity_error}\\
+\multicolumn{4}{@{}l}{\emph{Water, at the vertices}}\\
+storage & $\hat N_im_q$ \eqref{eq:sol-storage} & q.p.\ & \code{storage}, \code{darcy_residual!}\\
+skeleton's volume change & $\hat N_iS_w\Delta\varepsilon_v$ \eqref{eq:sol-dev} & q.p.\ & \code{hydro_residual!}\\
+Darcy flux & $\Delta t\lambda\nabla\hat N_i\cdot(\nabla p_w - \rho_w\vec g)$ & q.p.\ & \code{darcy_residual!}\\
+ice storage, flux & \eqref{eq:sol-rpth}, \eqref{eq:sol-qice} & q.p.; ice lumped & \code{th_residual!}, \code{th_flux}\\
+\multicolumn{4}{@{}l}{\emph{Energy, at the vertices}}\\
+heat taken up & $\hat N_i\Delta H(T_i, T_{n,i})$ \eqref{eq:sol-dH} & q.p., lumped & \code{heat_residual!}, \code{enthalpy}\\
+conduction & $\Delta t\kappa_m\nabla\hat N_i\cdot\nabla T$ & q.p.\ & \code{heat_residual!}\\
+convection & $\Delta th\frac L2(T_a - T_i)$ & per edge, lumped & \code{heat_residual!}\\
+plastic work & $w_p = \vec\tau:\mathbb C^{-1}(\vec\tau^{tr} - \vec\tau)/J_n$ & q.p.\ & \code{plastic_work}\\
+advected heat & $-\Delta t\rho_lc_l\vec q\cdot\nabla T$ & q.p.\ & \code{th_residual!}\\
+\multicolumn{4}{@{}l}{\emph{Preconditioners: Jacobi diagonal and Gershgorin bound}}\\
+displacement & elastic $\sum\vec B^\T\vec C\vec B\dd\Omega^n$ at rest, $K\gamma/(K+\gamma)$ mixed, $+\vec M/(\theta_1\theta_2\Delta t^2)$ & q.p., per element, row sums bound & \code{stiffness_estimate}\\
+water & $\int(S\hat N\hat N^\T + \Delta t\lambda k_r\nabla\hat N\nabla\hat N^\T)$, $S = n(S_w/K_w + \dd S_w/\dd p) + S_w^2/K$ & q.p.\ & \code{flow_operator}, \code{flow_rows}\\
+energy & lumped $C_m + \rho_cL_fn\max S_l'$, conduction, convection & q.p.\ & \code{heat_operator}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%----------------------------------------------------------------------------------------------------------------------
+\subsection{The fully discrete steps}\label{sec:sol-steps}
+
+Every step is a nonlinear system $\vec r(\vec x_{n+1}) = \vec 0$ in its primary unknowns, solved by the dynamic
+relaxation of Section~\ref{sec:dr} (\code{dyrel!}). What changes from one kind to the next is which residuals are
+zeroed, which unknowns are relaxed together in one DR loop (the \code{Relaxing} fields of one \code{dyrel!} call),
+and what is held fixed meanwhile (Table~\ref{tab:sol-steps}).
+
+\paragraph{Load step (an equilibrium, \code{load!} $\to$ \code{relax!}).} Find $\Delta\vec u$ with
+$\vec r_u(\Delta\vec u) = \vec 0$, \eqref{eq:sol-ru} with $\theta_1 = 1$ and no inertia, under the load at the step's
+fraction $s_k$ of the way from the load reached, $g_k = g_0 + (G - g_0)s_k$ for the gravity and
+$f_k = f_0 + (1 - f_0)s_k$ for the groups' forces and held displacements (\code{step_load}); the held displacements'
+increment $(f_k - f_{reached})\vec U$ is the starting iterate on $\mathcal H_u$ (\code{held_increment}). $T$ and $p_w$
+are neither solved nor read. The velocity is set to zero on acceptance.
+
+\paragraph{Quasi-static step in time (\code{MechanicsStep} without inertia).} The same equation, the load at the step's
+end time $t_{n+1}$ (gravity times the period's ramp, forces and held displacements times its load history, else the ramp), and the velocity set to
+$\Delta\vec u/\Delta t$ on acceptance.
+
+\paragraph{Dynamic step (\code{step!}).} \eqref{eq:sol-ru} with the inertia, the $\theta$-scheme of
+\citet[Eqs.~6--9]{zhang2013} (Section~\ref{sec:time}); on acceptance
+$\vec v_{n+1} = \bigl(\Delta\vec u/\Delta t - (1-\theta_2)\vec v_n\bigr)/\theta_2$ \eqref{eq:theta2}, zero on held
+components. The relaxation starts from the predictor $\Delta\vec u^0 = \vec v_n\Delta t$ (zero on $\mathcal H_u$),
+unless it inverts an element; a step that fails from it is solved once more from zero with the iterations left
+(\code{predict}). A held displacement cannot change in a dynamic period (\code{no_held_change}).
+
+\paragraph{Mixed formulation (any mechanical step, \code{relax!}).} The momentum is relaxed at fixed $\pi$, then
+$\pi\leftarrow p^*$, until $e_c < \mathrm{tol}_c$ \eqref{eq:sol-pstar}: Powell--Hestenes iterations around DR
+(Section~\ref{sec:dr-ph}). $\pi$ starts at the stored pressure plus the pore part,
+$\pi^0_q = p(\vec\tau_{n,q}) + p_{f,n,q}$ (\code{start_pressure!}); the displacement iterate is kept from one outer
+iteration to the next.
+
+\paragraph{Heat (\code{heat_step!}) and Darcy (\code{darcy_step!}) on a rigid body.} Backward Euler,
+$r_T(T_{n+1}) = 0$ \eqref{eq:sol-rT} or $r_p(p_{w,n+1}) = 0$ \eqref{eq:sol-rp} without the skeleton's term, one field
+in one DR loop. The material's properties at the points (porosity, conductivity, capacities) are evaluated once per
+period (the body does not deform); a Darcy period's held values again at each step when they change in time
+(\code{water_varies}).
+
+\paragraph{Consolidation (\code{ConsolidationStep} $\to$ \code{relax!} with \code{fluid}).} Three unknowns:
+$\Delta\vec u$ and $p_w$ relaxed together in one DR loop, $\vec r_u = \vec 0$ with the total stress and
+$r_p = 0$ with the skeleton's volume change; the total pressure $\pi$ in the Powell--Hestenes loop around it. Always
+mixed (a P2+ element), whatever the discretum's \code{mixed}. Quasi-static, or dynamic with the mixture's inertia
+($\theta$-scheme for the momentum, $\theta = 0.6$ by default, backward Euler for the water; $\vec f^{int}_n$ the total
+internal force with $p_{w,n}$). The hydraulic properties at the points are evaluated at each step from the discretum
+(\code{hydraulic_points}: the porosity follows $J_n$).
+
+\paragraph{Thermo-mechanics (\code{MechanicsStep} with \code{thermal}).} $\Delta\vec u$ and $T$ relaxed together in one
+DR loop (monolithic): $\vec r_u$ with the thermal strain and the cemented strength, $r_T$ with $\chi w_p$. The
+temperature starts from a heat-only predictor (the mechanics frozen, no source), relaxed once per step. Quasi-static or
+dynamic as the mechanics; with the mixed formulation the Powell--Hestenes loop is around both.
+
+\paragraph{Thermo-hydraulics (\code{thermo_flow_step!}).} Block Gauss--Seidel passes: the water
+\eqref{eq:sol-rpth} relaxed with $T$ fixed, then the energy \eqref{eq:sol-rT} with $p_w$ fixed, until both residuals are
+below the tolerance at the end of a pass; converged, it is the monolithic backward-Euler solution
+(Section~\ref{sec:dr-fields} for why the two are not relaxed together).
+
+\begin{table}[!htbp]\centering\small
+\caption{The kinds of step: their primary unknowns, what one DR loop relaxes together, the loop around it and what is
+held fixed during the step. Every kind evaluates its residuals on the step's start configuration.}\label{tab:sol-steps}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{22mm}>{\raggedright\arraybackslash}p{20mm}>{\raggedright\arraybackslash}p{25mm}>{\raggedright\arraybackslash}p{27mm}>{\raggedright\arraybackslash}p{52mm}@{}}
+\toprule
+Kind & Unknowns & One DR loop & Around it & Fixed during the step\\\midrule
+load step & $\Delta\vec u$ ($\pi$) & $\Delta\vec u$ & PH on $\pi$ if mixed & load $(g_k, f_k)$; $T$, $p_w$; geometry; $\mathcal H_u$\\
+quasi-static & $\Delta\vec u$ ($\pi$) & $\Delta\vec u$ & PH if mixed & load at $t_{n+1}$; geometry; $\mathcal H_u$\\
+dynamic & $\Delta\vec u$ ($\pi$) & $\Delta\vec u$ & PH if mixed; a retry from 0 & as above, $\vec v_n$, $\vec f^{int}_n$\\
+heat & $T$ & $T$ & --- & mesh (rigid); properties; $\mathcal H_T$\\
+Darcy & $p_w$ & $p_w$ & --- & mesh (rigid); properties; $\mathcal H_p$\\
+consolidation & $\Delta\vec u$, $p_w$, $\pi$ & $(\Delta\vec u, p_w)$ & PH on $\pi$ (always) & load at $t_{n+1}$; $n$, $k$ at $J_n$; $\mathcal H_u$, $\mathcal H_p$; $p_n$\\
+M\,+\,T & $\Delta\vec u$, $T$ ($\pi$) & $(\Delta\vec u, T)$ & a heat predictor; PH if mixed & load; properties at $J_n$; $\mathcal H_u$, $\mathcal H_T$\\
+T\,+\,H & $T$, $p_w$ & $p_w$, then $T$ & Gauss--Seidel passes & mesh; properties; the other field within a pass\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%----------------------------------------------------------------------------------------------------------------------
+\subsection{The secondary variables, in order}\label{sec:sol-secondary}
+
+\paragraph{Within a residual evaluation.} \code{residual!} visits the elements in parallel; in each it does, at every
+quadrature point $q$:
+\begin{enumerate}
+\item $\Delta\vec F_q$ from the iterate \eqref{eq:sol-dF}; if $\det\Delta\vec F_q\le0$ the element is flagged and the
+  whole residual becomes NaN (\code{S.inverted}: the increment is too large for the step's start mesh);
+\item the elastic trial state from the stored one (\code{elastic_step}): Hencky,
+  $\vec b^{tr} = \Delta\vec F\exp(2\vec\varepsilon^e_n)\Delta\vec F^\T$, $\vec\varepsilon^{tr} = \frac12\ln\vec b^{tr}$
+  by an eigen-decomposition, $\vec\tau^{tr}$ by \eqref{eq:hencky} \eqref{eq:expmap}; hypoelastic,
+  $\Delta\vec\varepsilon = \sym\Delta\vec F - \vec I$, $\Delta\vec\omega = \skw\Delta\vec F$,
+  $\vec\sigma^{tr} = \vec\sigma_n + \Delta\vec\omega\vec\sigma_n - \vec\sigma_n\Delta\vec\omega + K\tr\Delta\vec\varepsilon\,\vec I
+  + 2G\dev\Delta\vec\varepsilon$ (the Jaumann update), $\vec\tau^{tr} = J\vec\sigma^{tr}$, the strain left as it was;
+\item $J_q = J_{n,q}\det\Delta\vec F_q$;
+\item with the temperature, the thermal strain $\theta_v = 3\beta(T_q - T_{n,q})$ (\code{thermal_step}): Hencky, the
+  logarithmic strain's volume reduced by $\theta_v$ and the stress recomputed; hypoelastic, the Kirchhoff pressure
+  raised by $JK\theta_v$;
+\item mixed: $p_{f,q}$, $p_{t,q}$ and $p^*_q$ \eqref{eq:sol-pstar} (the element's points together), and the trial
+  pressure replaced by $p^*_q - p_{f,q}$;
+\end{enumerate}
+then, at every point again,
+\begin{enumerate}\setcounter{enumi}{5}
+\item if the period is plastic, the return map from the step's start plastic strain $\bar\epsilon^p_n$
+  (\code{plastic_step}; von~Mises, Drucker--Prager or the capped cone; on $\vec\tau$ and the logarithmic strain for
+  Hencky, on $\vec\sigma = \vec\tau/J$ for the hypoelastic law), with the model's cohesion and friction raised by the
+  ice at $T_q$ (\code{cemented}, \citealp[Eqs.~34, 36]{yu2024}); it gives $\vec\varepsilon^e_q$, $\vec\tau_q$,
+  $\bar\epsilon^p_q$, and with the temperature $w_{p,q} = \vec\tau:\mathbb C^{-1}(\vec\tau^{tr} - \vec\tau)/J_{n,q}$;
+  no plastic state carries from one DR iteration to the next;
+\item the total stress $\vec\sigma_q$ and the point's share of $\vec f^{int}$, $\vec f^g$ \eqref{eq:sol-fint}--\eqref{eq:sol-fg};
+\end{enumerate}
+and per element the inertia \eqref{eq:sol-fM}. The trial state ($\vec\varepsilon^e$, $\vec\tau$, $\bar\epsilon^p$, $J$;
+$p_t$, $p^*$; $w_p$) is written into the step's arrays (\code{S.ϵ}, \code{S.τ}, \code{S.ϵp}, \code{S.J},
+\code{Mixed.pt}, \code{Mixed.ps}, \code{Temperature.wp}), never into the discretum; the vertex-field residuals that follow
+read it. Within \code{heat_residual!} and \code{th_residual!} the liquid fraction $S_l$ and with it $\kappa_m$, the latent
+part of $\Delta H$ and $k_r^{ice}$ are evaluated at the iterate; within \code{darcy_residual!}, $S_w$ and $k_r$.
+
+\paragraph{At a step's start.} Before the first iteration the step builds what it keeps fixed: the geometry
+(\code{FiniteElements}), the held components $\mathcal H_u$ and the nodal forces from the conditions in force
+(\code{node_fixed}, \code{node_force}), the model and elastic law at each point (\code{point_models},
+\code{elastic_law}, from the point's zone), the gravity and load factors, with inertia $\vec v_n$ and $\vec f^{int}_n$,
+mixed $\pi^0$ and $p_n$; and the material at the points (\code{thermal_points}, \code{hydraulic_points}): the porosity
+$n_q = \operatorname{clamp}\bigl(1 - (1 - n_0)/J_{n,q}, 0, 1 - 10^{-12}\bigr)$ for a deforming skeleton, the
+conductivity $kJ_{n,q}^{k_J}$, the capacities and conductivities of the grains, the held vertices and their values at the
+step's end time, a seepage face from the pore pressure at the step's start. Those are evaluated at each step of a
+mechanical or consolidation period, once per period on a rigid body. A held field value then goes onto the iterate
+(\code{hold!}); the period's first step's held values were set on the discretum before it (\code{hold_period_start!}),
+so a value held from $t = 0^+$ is the state there.
+
+\paragraph{On acceptance.} In this order (\code{relax!}: the other fields' \code{accept!}, then \code{accept_step!}):
+\begin{enumerate}
+\item $p_w\leftarrow$ its iterate, $T\leftarrow$ its iterate;
+\item the state at the points $\leftarrow$ the trial state ($\vec\varepsilon^e$, $\vec\tau$, $\bar\epsilon^p$, $J$);
+  $\pi$ and $p^*$ are dropped;
+\item the velocity: the $\theta$-scheme's \eqref{eq:theta2} with inertia, $\Delta\vec u/\Delta t$ in time without it,
+  zero for a load step; zero on held components;
+\item the nodes moved, $\vec x\leftarrow\vec x + \Delta\vec u$, the straight elements' edge and bubble nodes put back
+  at their edges' midpoints and centroid (\code{straighten!}), and $\vec u\leftarrow\vec u + \Delta\vec u$;
+\item the load reached (\code{reached!}: the gravity, the groups' factor and the conditions in force);
+\item the driver's \code{after(D, …)}, e.g.\ a recorded frame.
+\end{enumerate}
+A refused step changes nothing: the trial state lives on the step, the vertex fields of the rigid-body steps are
+relaxed on copies, and the discretum is written only here.
+
+\paragraph{Through a remesh} (\code{remesh!}, before a step, §\ref{sec:sol-stability} for when). The particles carry
+their positions, displacements, spacing, groups, temperature and pore pressure (an added particle at an edge's midpoint:
+the mean of the two ends, the groups both are in); the quadrature-point state ($\vec\varepsilon^e$, $\vec\tau$,
+$\bar\epsilon^p$, $J$) is copied where an element survives and otherwise fitted linearly over the old
+element containing the new point (\code{map_state}, $\bar\epsilon^p\ge0$ kept, deviators made trace-free); the points'
+properties (\code{Properties}) are copied, from the nearest old point of that element (no fit); the
+displacement of a kept edge or bubble node is its own, of a new one the old field interpolated; the velocities likewise,
+then zeroed on held components. Nothing else is stored, so nothing else needs a transfer: the next step evaluates the
+material and the conditions afresh.
+
+\paragraph{Frozen or at the iterate.} Table~\ref{tab:sol-frozen} summarises what a step freezes at its start and what
+it evaluates at each iterate.
+
+\begin{table}[!htbp]\centering\small
+\caption{What a step holds fixed at its start and what it evaluates at every DR iterate.}\label{tab:sol-frozen}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{78mm}>{\raggedright\arraybackslash}p{78mm}@{}}
+\toprule
+Frozen at the step's start & At the iterate\\\midrule
+geometry: $\nabla_nN_a$, $\dd\Omega^n_q$, $\vec x_q$, the edges' lengths & $\Delta\vec F_q$, $\nabla_xN_a$, $\dd\Omega_q$, $J_q$\\
+stored state $\vec\varepsilon^e_n$, $\vec\tau_n$, $\bar\epsilon^p_n$, $J_n$; $\rho_0$ from them (\code{reference_density}) & trial $\vec\varepsilon^e$, $\vec\tau$, $\bar\epsilon^p$; $w_p$\\
+load: $\vec g$, $\vec f^F$, $\mathcal H_u$ and its values; $\vec v_n$, $\vec f^{int}_n$ & inertia $\vec f^M(\Delta\vec u)$\\
+mixed: $\pi$ (within one inner solve), $p_n$, $\gamma$ & $p_t$, $p^*$\\
+porosity $n_q$, conductivity $k_q$, grains' properties & $S_w$, $k_r$, storage $m_q$; $S_l$, $\kappa_m$, $k_r^{ice}$\\
+sensible capacity $C_m(T_n)$; $T_n$, $p_{w,n}$ & latent heat $\rho_cL_fn\Delta S_l$; ice storage\\
+Jacobi diagonal of $\Delta\vec u$ (elastic, at rest); of saturated water & $\lambda_{max}$ of $\Delta\vec u$ (every 500); energy diagonal (every 10); unsaturated water diagonal (every iteration)\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%----------------------------------------------------------------------------------------------------------------------
+\subsection{Algorithms}\label{sec:sol-algorithms}
+
+Algorithms~\ref{alg:period}--\ref{alg:coupled} follow the code's call order, from a problem down to one residual. Each
+line names the equation it evaluates and the function that does it; the options (in typewriter) are the
+\code{Solver}'s, with their defaults in Table~\ref{tab:sol-stability}.
+
+\begin{algorithm}[!htbp]\small
+\caption{A problem: its periods in order (\code{solve!(Problem(D, solvers))}, \code{problem.jl}).}\label{alg:period}
+\begin{algorithmic}[1]
+\Require a discretum $D$ (\code{discretize}), one solver per period left, \code{after}
+\State refuse $D$ if it was left part way by an error, or has gone through periods since the problem was made
+\For{each $(j, \text{period } p, \text{physics } P_j, \text{unknowns } U)$ of \code{period_plan(D)}, with its solver}
+  \State $D$.\code{physics} $\gets P_j$ \Comment{the conditions in force from now on}
+  \State $r\gets$ \code{PeriodRun}$(U, \text{solver}, p, \text{its steps}, \text{mixed})$
+  \If{$p$ has no duration} \State \code{load!}$(D, r)$ \Comment{Algorithm~\ref{alg:load}}
+  \Else \State \code{run!}$(D, r;\ t_0 = D.\text{progress}.t)$; \quad progress.$t\gets t_0 + $ duration \Comment{Algorithm~\ref{alg:time}}
+  \EndIf
+  \State on an error: progress.\code{interrupted} $\gets$ true, rethrow \Comment{accepted steps kept}
+  \State progress.\code{solved} $\gets j$
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[!htbp]\small
+\caption{An equilibrium in load steps (\code{load!}, \code{load.jl}).}\label{alg:load}
+\begin{algorithmic}[1]
+\Require $D$, the period's $n$ load steps; the load reached $g_0$, $f_0$ (\code{progress.gravity}, \code{.factor}); the full gravity $G$
+\State targets $s = 1/n, 2/n, \dots, 1$; nominal increment $\Delta\gets1/n$; tried increment $\delta\gets\Delta$; done $s_0\gets0$
+\State \code{after}$(D)$ at step 0
+\While{targets remain}
+  \State $s\gets$ the next target if $s_0 + \delta$ reaches it, else $s_0 + \delta$
+  \State \code{remesh!} if \code{remesh} and the smallest angle $<$ \code{remesh_angle} \Comment{§\ref{sec:sol-secondary}}
+  \State cap $\gets$ \code{itmax}, else \code{stall}$\,\times$ the most iterations an accepted step took ($10^6$ before the first)
+  \State $g\gets g_0 + (G - g_0)s$, $f\gets f_0 + (1 - f_0)s$; forces $f\vec F$; held increment $(f - f_{reached})\vec U$ \Comment{\code{step_load}}
+  \State (it, status) $\gets$ \code{relax!}$(D, \vec g;$ forces, start $=$ held increment, plastic, mixed, cap$)$ \Comment{Algorithm~\ref{alg:relax}, \code{diverge} $= 10$}
+  \If{status $=$ converged}
+    \State \code{reached!}$(D, g, f)$; drop the target if reached; warn once if $\Delta s/\Delta\max|\vec u| <$ \code{soften} $\times$ the first step's
+    \State $s_0\gets s$; $\delta\gets\min(\Delta, 2\delta)$; \code{after}$(D)$
+  \Else
+    \State $\delta\gets\delta/2$; \textbf{if} $\delta < \Delta/2^{\code{split}}$ \textbf{then} error: a limit load, $D$ at $s_0$
+  \EndIf
+\EndWhile
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[!htbp]\small
+\caption{A period in time (\code{run!}, \code{advance!}, \code{dynamic.jl}).}\label{alg:time}
+\begin{algorithmic}[1]
+\Require $D$, the period (duration, ramp, load history, inertia, plastic), its \code{TimeSteps} ($\Delta t_0$, $\Delta t_{min}$, $\Delta t_{max}$, $\theta_1$, $\theta_2$)
+\State kind $\gets$ \code{time_kind}$(U)$: \code{run}, \code{consolidate}, \code{heat}, \code{darcy} or \code{thermo_flow}; adaptive only if $\vec u$ evolves
+\State held values of the evolving fields set on $D$ (\code{hold_period_start!}); $t\gets0$, $\Delta t\gets\Delta t_0$; power vector $\vec v_\lambda\gets$ a fixed start
+\While{duration $- t > 10^{-6}\Delta t_0$} \Comment{\code{time_left}}
+  \State \code{remesh!} if \code{remesh} (kind \code{run} only) and the smallest angle $<$ \code{remesh_angle}; then $\vec v_\lambda$ anew
+  \State $\Delta t\gets\min(\Delta t, \text{duration} - t)$; $h\gets\sqrt{2\,\overline{|\Omega^e|}}$; cap $\gets\max(20\,000, \code{stall}\times\max\text{it})$
+  \State $g\gets G\cdot$ ramp$(t+\Delta t)$, $f\gets$ load$(t+\Delta t)$ \Comment{the step's end}
+  \If{kind $=$ \code{run}}
+    \State inertia: \code{step!} ($\theta$-scheme, predictor $\vec v_n\Delta t$, retry from 0); else \code{relax!} over $\Delta t$ \Comment{Alg.~\ref{alg:relax}}
+  \ElsIf{kind $=$ \code{consolidate}}
+    \State \code{hydraulic_points} at $t + \Delta t$; $\gamma\gets$ \code{hydro_penalty}; \code{relax!} mixed, with $p_w$ \Comment{Alg.~\ref{alg:coupled}}
+  \Else
+    \State \code{heat_step!}, \code{darcy_step!} or \code{thermo_flow_step!} on copies of $T$, $p_w$; capped $\Rightarrow$ refused
+  \EndIf
+  \State admissible if size $\le\beta$: size $=\max_a|\Delta\vec u_a|/h$ (\code{limit} $=$ displacement) or $\max_q\|\nabla_n\Delta\vec u\|$ (strain)
+  \If{refused} \State \textbf{if} not adaptive \textbf{then} error; $\Delta t\gets\Delta t/2$; \textbf{if} $\Delta t < \Delta t_{min}$ \textbf{then} error; \textbf{continue}
+  \EndIf
+  \State $t\gets t + \Delta t$; record $t$, $\Delta t$, iterations, kinetic energy; \code{after}$(D)$
+  \State \textbf{if} adaptive and size $<\beta/2$ \textbf{then} $\Delta t\gets\min(1.25\,\Delta t, \Delta t_{max})$
+\EndWhile
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[!htbp]\small
+\caption{One mechanical step (\code{relax!}, with the displacement's \code{solve!} and \code{displacement_setup},
+\code{relax.jl}).}\label{alg:relax}
+\begin{algorithmic}[1]
+\Require $D$, $\vec g$, forces, a starting $\Delta\vec u$ (zero, a held increment or the predictor), inertia ($\Delta t$, $\theta_1$, $\theta_2$, $\vec v_n$), the other fields ($T$ or $p_w$)
+\State others: \code{Temperature} or \code{PorePressure} from the physics in force (\code{step_unknowns}); held values on their iterates
+\If{mixed} \State $\gamma\gets$ \code{γ}, else $10\,G_{max}$; $\pi_q\gets p(\vec\tau_{n,q}) + p_{f,n,q}$; $p_{n}\gets\pi$ \EndIf
+\State $S\gets$ \code{Step}: $\mathcal H_u$, models, law, geometry, a copy of the state for the trial
+\State it $\gets0$, outer $\gets0$
+\Loop \Comment{Powell--Hestenes (Section~\ref{sec:dr-ph})}
+  \State \textit{setup:} $(\vec d_u, \vec\rho_u)\gets$ \code{stiffness_estimate} (diagonal, absolute row sums; 1 and 0 on $\mathcal H_u$); $\lambda_g\gets\max\rho_u/d_u$ \eqref{eq:dr-gershgorin}
+  \State \textit{scale:} $n_u\gets\|\vec f^g + \vec f^F\|$ on free components; inertia: $\max(n_u, \|\vec r_u(\vec 0)\|)$; if 0: the force of the held values alone, at least the reactions $\|\vec r_u(\vec0)\|$ unmasked; if still 0: 1
+  \State $\lambda_{max}\gets$ \code{λmax_estimate}$(\lambda_g, \lambda_p)$, $\lambda_p$ by \code{power_λmax} from $\vec v_\lambda$; stop if inverted or $\|\vec r_u\| >$ \code{diverge}$\,\|\vec r_u(\Delta\vec u^0)\|$
+  \State $k\gets$ \code{solve!}: \code{dyrel!} on $\Delta\vec u$ (\code{Remeasure} every \code{nλ}) and the others (Alg.~\ref{alg:dyrel}, \ref{alg:coupled}), cap \code{itmax} $-$ it
+  \State it $\gets$ it $+ k$; status $\gets$ \code{:inverted}, \code{:diverged}, \code{:capped} or \code{:converged}; \textbf{if} not converged \textbf{return}
+  \State evaluate the residuals at $\Delta\vec u$ (the trial state of the solution); outer $\gets$ outer $+1$
+  \State \textbf{if} not mixed \textbf{break}
+  \State $e_c\gets$ \code{continuity_error} \eqref{eq:sol-pstar}; $\pi\gets p^*$; \textbf{if} $e_c <$ \code{tol_c} \textbf{break}
+  \State \textbf{if} outer $\ge$ \code{outer_max} \textbf{return} \code{:outer}
+\EndLoop
+\State \textbf{if} \code{admissible}$(\Delta\vec u)$ is false \textbf{return} \code{:inadmissible} \Comment{the step-size test}
+\State accept: the others (\code{accept!}), then state, $\vec v$, $\vec x$, $\vec u$ (\code{accept_step!}) \Comment{§\ref{sec:sol-secondary}}
+\State \Return (it, \code{:converged}, outer)
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[!htbp]\small
+\caption{The dynamic relaxation of one or several fields (\code{dyrel!(fields, res!)}, \code{dyrel.jl};
+\citealp[Eqs.~14--21]{duretz2026}).}\label{alg:dyrel}
+\begin{algorithmic}[1]
+\Require fields $f$, each a \code{Relaxing}: iterate $\vec x_f$, residual $\vec r_f$, Jacobi diagonal $\vec d_f$, scale $n_f$, bound $\lambda_f$, refresh rule
+\State per field: $\Delta\tilde t_f\gets c_{cfl}\,2/\sqrt{\lambda_f}$; $\vec p_f\gets\vec0$; $\alpha_f\gets\Delta\tilde t_f^2$, $\beta_f\gets1$ (undamped until the first check)
+\State $k\gets0$; best $\gets\infty$
+\Loop
+  \State \code{res!}: every $\vec r_f$ from every iterate \Comment{Algorithm~\ref{alg:residual}, then the vertex fields}
+  \State $e_f\gets\|\vec r_f\|/n_f$; \textbf{if} every $e_f <$ \code{tol} \textbf{return} $k$ \Comment{converged}
+  \State $e\gets\max_fe_f$; $e^0\gets$ the first finite $e$
+  \If{$e$ not finite or $e > 10^6e^0$} \State the caller's \code{stop} ends it if it says so (an inverted element); else \code{panic!}
+  \EndIf
+  \State \textbf{if} $e$ has not fallen by 10\,\% over $20\,000$ iterations and $e < 10\,$\code{tol} \textbf{return} $k$ \Comment{round-off floor}
+  \State \textbf{if} $k\ge$ \code{itmax} \textbf{return} $k$ \Comment{capped: the caller refuses}
+  \If{$k > 0$ and $k \bmod$ \code{ncheck} $= 0$} \Comment{a check}
+    \State \textbf{if} \code{stop} \textbf{return} $k$
+    \State per field: $c_f\gets c_{damp}\,2\sqrt{|\Delta\vec x^\T\Delta\vec r|/\Delta\vec x^\T\vec D_f\Delta\vec x}$, $\Delta\vec x = \alpha_f\vec p_f$, $\Delta\vec r = \vec r_f - \vec r_{f,0}$ \Comment{Eq.~21}
+  \EndIf
+  \State refresh: \code{Remeasure} ($k\bmod$ \code{nλ} $=0$): $\lambda\gets$ \code{power_λmax}, $\Delta\tilde t_f$ anew, residuals again;
+  \Statex \hskip\algorithmicindent\quad \code{Rebound} ($k\bmod$ \code{ncheck} $=0$): $\vec d_f$, $\lambda_f$ at the iterate, $\Delta\tilde t_f$ anew;
+  \Statex \hskip\algorithmicindent\quad \code{Rebuild} (every $k$): $\vec d_f$, $\lambda_f$ at the iterate, $\vec p_f\gets\vec p_f\vec d^{old}_f/\vec d_f$, $\alpha_f\gets\alpha_f(\Delta\tilde t^{new}_f/\Delta\tilde t_f)^2$
+  \State \textbf{if} a check: $\alpha_f\gets2\Delta\tilde t_f^2/(2 + c_f\Delta\tilde t_f)$, $\beta_f\gets(2 - c_f\Delta\tilde t_f)/(2 + c_f\Delta\tilde t_f)$ \Comment{\eqref{eq:dr-update}}
+  \State per field: $\vec r_{f,0}\gets\vec r_f$; $\vec p_f\gets\beta_f\vec p_f + \vec r_f/\vec d_f$; $\vec x_f\gets\vec x_f + \alpha_f\vec p_f$ \Comment{\code{update!}}
+  \State $k\gets k + 1$
+\EndLoop
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[!htbp]\small
+\caption{One momentum residual (\code{residual!}, \code{step.jl}).}\label{alg:residual}
+\begin{algorithmic}[1]
+\Require the iterate $\Delta\vec u$; the step $S$ (geometry, $\vec g$, forces, inertia, mixed, plastic, $\mathcal H_u$); $p_w$, $T$ iterates if coupled
+\For{each element $e$ (in parallel)}
+  \For{each point $q$}
+    \State $\Delta\vec F_q$ \eqref{eq:sol-dF}; \textbf{if} $\det\Delta\vec F_q\le0$: flag $e$ inverted, next element
+    \State $(\vec\varepsilon^{tr}, \vec\tau^{tr})\gets$ \code{elastic_step} (Hencky or hypoelastic) from $(\vec\varepsilon^e_n, \vec\tau_n)$; $J_q\gets J_{n,q}\det\Delta\vec F_q$
+    \State with $T$: thermal strain $3\beta(T_q - T_{n,q})$ (\code{thermal_step})
+  \EndFor
+  \State mixed: $p_{t,q}$, $p^*_q$ \eqref{eq:sol-pstar} over the element; trial pressure $\gets p^*_q - p_{f,q}$
+  \For{each point $q$}
+    \State plastic: return map from $\bar\epsilon^p_n$ with the cemented model; $w_{p,q}$ \Comment{\code{plastic_step}}
+    \State $\vec\sigma_q\gets\vec\tau_q/J_q - S_wp_{w,q}\vec I$; $\vec f^e_a\mathrel{+}=\bigl(N_a\rho_{0,q}\vec g/(J_q\theta_1) - \vec\sigma_q\Delta\vec F_q^{-\T}\nabla_nN_a\bigr)j_q\dd\Omega^n_q$
+  \EndFor
+  \State inertia: $\vec f^e\mathrel{+}= \vec M^e(\vec V_n\Delta t - \Delta\vec U)/(\theta_1\theta_2\Delta t^2)$ \eqref{eq:sol-fM}
+\EndFor
+\State \textbf{if} an element is flagged \textbf{return} NaN everywhere
+\State assemble $\vec r_u\gets\sum_e\vec f^e$; $\vec r_u\mathrel{-}=\frac{1-\theta_1}{\theta_1}\vec f^{int}_n$; $\vec r_u\mathrel{+}=\vec f^F/\theta_1$; $\vec r_u\gets0$ on $\mathcal H_u$
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[!htbp]\small
+\caption{The coupled solves: consolidation (\code{solve!(…, ::PorePressure)}, \code{hydro.jl}), thermo-mechanics
+(\code{solve!(…, ::Temperature)}, \code{thermal.jl}), thermo-hydraulics (\code{thermo_flow_step!},
+\code{thermohydro.jl}).}\label{alg:coupled}
+\begin{algorithmic}[1]
+\Statex \textbf{(a) Consolidation}, inside each Powell--Hestenes iteration of Algorithm~\ref{alg:relax}
+\State $n_u\gets\max(\|\vec f^g + \vec f^F\|, \|\vec r_u(\vec0, p_w) - \vec r_u(\vec0, 0)\|)$ \Comment{the pore pressure's force}
+\State displacement setup as Algorithm~\ref{alg:relax}; $r_p$ by \eqref{eq:sol-rp}; $n_p\gets\max(\|r_p\|, n_uh/\bar M)$, $\bar M$ the mean $K + \frac43G$
+\State $p_w$'s diagonal and bound: \code{flow_operator} at $p_{w,n}$ with the skeleton's storage $S_w^2/K$; unsaturated: \code{Rebuild} every iteration, never below its value at this solve's start
+\State \code{dyrel!}$\bigl((\Delta\vec u, p_w)\bigr)$, one residual pass $=$ \code{residual!} with $p_w$, then \code{hydro_residual!} reading $p^*$, $J$
+\Statex \textbf{(b) Thermo-mechanics}, inside each Powell--Hestenes iteration
+\State once per step: \code{dyrel!}$(T)$ on $r_T$ without source, mechanics frozen (\code{Rebound}) \Comment{the predictor}
+\State $n_T\gets\max(\|r_T\|, \|\vec c\|)$ at the solve's start, $c_i$ the lumped capacity's diagonal (1 K over the free vertices); $n_u\gets\max(\|\vec f^g + \vec f^F\|, \|\int3K\beta\Delta T\nabla N\|_{\text{unassembled}})$
+\State \code{dyrel!}$\bigl((\Delta\vec u, T)\bigr)$: \code{residual!} with $T$ (writes $w_p$), then $r_T$ with $s = \chi w_p$; $T$'s operator \code{Rebound} every \code{ncheck}
+\Statex \textbf{(c) Thermo-hydraulics}, one time step on a rigid body
+\State $T$, $p_w$ held values set; $n_p\gets\max(\|r_p\|, \|\Delta t\int\nabla\hat N\cdot\vec q\|_{\text{unassembled}})$, $n_T$ as in (b)
+\For{pass $= 1,\dots,$ \code{outer_max}}
+  \State water: diagonal and bound at the current $T$ (\code{th_flow_operator}, $S_l$ the larger of its values at $T$, $T_n$); \code{dyrel!}$(p_w)$, $T$ fixed
+  \State energy: \code{dyrel!}$(T)$ with the advected heat, $p_w$ fixed, operator \code{Rebound} every \code{ncheck}
+  \State \textbf{if} $\|r_p\|/n_p <$ \code{tol} and $\|r_T\|/n_T <$ \code{tol} \textbf{return} converged
+\EndFor
+\State \Return refused \Comment{also when the iterations of all passes reach \code{itmax}}
+\end{algorithmic}
+\end{algorithm}
+
+%----------------------------------------------------------------------------------------------------------------------
+\subsection{The computation at a glance}\label{sec:sol-flow}
+
+Figure~\ref{fig:sol-flow} strings the algorithms together, from the continuum to the recorded frames.
+
+\begin{figure}[!htbp]\centering
+\begin{tikzpicture}[font=\small,
+  st/.style={box, rounded corners=3pt, fill=blue!7, text width=#1},
+  dt/.style={box, fill=orange!12, text width=#1},
+  q/.style={box, rounded corners=8pt, fill=green!10, text width=#1},
+  lab/.style={font=\scriptsize, text=black!70, fill=white, inner sep=1pt}]
+% the description, to the problem
+\node[dt=28mm] (C) at (1.5,0) {\textbf{Continuum}\\ space, time, physics};
+\node[st=30mm] (disc) at (5.5,0) {\code{discretize}: mesh, \code{State}, particles, initial $T$, $p_w$};
+\node[dt=24mm] (D) at (9.4,0) {\textbf{Discretum} $D$};
+\node[st=28mm] (P) at (13.3,0) {\code{Problem}$(D,$ solvers$)$, \code{solve!}};
+% the periods
+\node[st=72mm] (per) at (7.6,-1.6) {\textbf{each period} (\code{period_plan}): $D$.physics $\gets$ the physics in force; a \code{PeriodRun}};
+\node[st=44mm] (load) at (4.2,-3.1) {\code{load!}: load step $k$ of $n$ (Alg.~\ref{alg:load})};
+\node[st=44mm] (run) at (11.0,-3.1) {\code{run!}: step $t\to t + \Delta t$ (Alg.~\ref{alg:time})};
+% a step
+\node[q=30mm] (rem) at (7.6,-4.7) {smallest angle $<$ \code{remesh_angle}?};
+\node[st=34mm] (remesh) at (12.6,-4.7) {\code{remesh!}: particles, alpha shape, state mapped};
+\node[st=72mm] (setup) at (7.6,-6.2) {\textbf{step setup} (\code{Step}): geometry, $\mathcal H_u$, loads at the step's end; held $T$, $p_w$; material at the points; Jacobi diagonal, $\lambda_{max}$, scales};
+\node[st=72mm] (dr) at (7.6,-7.75) {\textbf{DR iteration} (\code{dyrel!}, Alg.~\ref{alg:dyrel}): \code{residual!} $\to$ trial state $\to$ vertex residuals; $\vec p\gets\beta\vec p + \vec r/\vec d$, $\vec x\gets\vec x + \alpha\vec p$};
+\node[q=36mm] (conv) at (7.6,-9.3) {every $\|\vec r_f\|/n_f <$ \code{tol}?};
+\node[st=34mm] (ph) at (12.6,-9.3) {mixed: $e_c <$ \code{tol_c}? else $\pi\gets p^*$};
+\node[st=72mm] (acc) at (7.6,-10.8) {\textbf{accept} (if admissible): state, $T$, $p_w$; $\vec v$; $\vec x$, $\vec u\mathrel{+}=\Delta\vec u$; load reached};
+\node[dt=72mm] (fr) at (7.6,-12.1) {\code{after}$(D)$: a frame (\code{record_frames})};
+\node[st=26mm] (ref) at (1.5,-7.75) {\textbf{refused}: $D$ unchanged; increment or $\Delta t$ halved};
+% arrows
+\draw[call] (C) -- (disc); \draw[call] (disc) -- (D); \draw[call] (D) -- (P);
+\draw[call] (P.south) |- (per.east);
+\draw[call] (per.south -| load.north) -- node[lab, left]{no duration} (load.north);
+\draw[call] (per.south -| run.north) -- node[lab, right]{a duration} (run.north);
+\draw[call] (load.south) |- (7.6,-3.85) -- (rem.north);
+\draw[call] (run.south) |- (7.6,-3.85);
+\draw[call] (rem) -- node[lab, above]{yes} (remesh);
+\draw[call] (remesh.south) |- (setup.east);
+\draw[call] (rem) -- node[lab, right]{no} (setup);
+\draw[call] (setup) -- (dr);
+\draw[call] (dr) -- (conv);
+\draw[call] (conv.west) -| node[lab, pos=0.75, left]{no: next iteration} ([xshift=-26mm]dr.south);
+\draw[call] (conv) -- node[lab, above]{yes} (ph);
+\draw[call] (ph.north) -- node[lab, right]{no: outer} (ph.north |- dr.east) -- (dr.east);
+\draw[call] (ph.south) |- node[lab, pos=0.3, right]{yes} (acc.east);
+\draw[call] (dr.west) -- node[lab, above]{stop} (ref.east);
+\draw[call] (acc.west) -| node[lab, pos=0.7, left]{too large} (ref.south);
+\draw[call] (ref.north) |- (rem.west);
+\draw[call] (acc) -- (fr);
+\draw[flow] (fr.east) -- (15.6,-12.1) -- node[lab, rotate=90]{next step, then the next period} (15.6,-3.1) -- (run.east);
+\end{tikzpicture}
+\caption{The whole computation. Blue: computation; orange: data; green: tests. A step that is refused leaves the
+discretum as it was and is tried again smaller (a halved load increment or time step). The DR loop iterates until every
+field's relative residual is below its tolerance (or it stops: an inverted element, a residual grown \code{diverge}
+times, the iteration cap); with the mixed formulation the Powell--Hestenes loop repeats it at the updated pressure.}
+\label{fig:sol-flow}
+\end{figure}
+
+%----------------------------------------------------------------------------------------------------------------------
+\subsection{Step sizes and stability}\label{sec:sol-stability}
+
+Table~\ref{tab:sol-stability} lists every condition that bounds a step, pseudo or physical, with its value in the code
+(\code{get_solver_defaults}, \code{get_theta_defaults}, \code{TimeSteps}, \code{remesh!}) and its source.
+
+\begin{table}[!htbp]\centering\footnotesize\setlength{\tabcolsep}{4pt}
+\caption{Step sizes, stability and stopping conditions, with the values used. ``Stated'': a choice of this code, made
+without a source or departing from one.}\label{tab:sol-stability}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{27mm}>{\raggedright\arraybackslash}p{62mm}>{\raggedright\arraybackslash}p{34mm}>{\raggedright\arraybackslash}p{34mm}@{}}
+\toprule
+Condition & Rule & Value & Source\\\midrule
+\multicolumn{4}{@{}l}{\emph{Dynamic relaxation (\code{dyrel!}, \code{solve!})}}\\
+pseudo-time step & $\Delta\tilde t = c_{cfl}\,2/\sqrt{\lambda_{max}(\vec M^{-1}\vec K)}$, stable for $\lambda_{max}\Delta\tilde t^2 < 4$ & $c_{cfl} = 0.98$ & \citet[Eqs.~18, 20]{duretz2026}; value \stated\\
+damping & $c = c_{damp}\,2\sqrt{\lambda_{min}}$, Rayleigh quotient of the last update, every \code{ncheck}; none before & $c_{damp} = 0.9$, \code{ncheck} $= 10$ & \citet[Eqs.~19, 21]{duretz2026}\\
+$\lambda_{max}$ & $1.2\times$ power iteration ($\le30$ residuals, rel.\ $10^{-3}$), capped by Gershgorin at rest unless above it; again every \code{nλ} & \code{λmax_safety} $= 1.2$, \code{nλ} $= 500$ & after FEMTools.jl \stated; Duretz §7.3: every 100\\
+convergence & every $\|\vec r_f\|/n_f <$ \code{tol} & $10^{-9}$; $10^{-6}$ for the mechanics in time & \stated\\
+round-off floor & accepted if no 10\,\% gain in 20,000 iterations and below $10\,$\code{tol} & --- & \stated\\
+panic & residual not finite, or $10^6$ times its first & \code{panic_growth} $= 10^6$ & \stated\\
+iteration cap & \code{itmax}; in \code{load!}, \code{run!} \code{stall} $\times$ the most an accepted step took & $10^6$; \code{stall} $= 5$, $\ge20{,}000$ in time & \stated\\
+divergence & a step refused once $\|\vec r\| >$ \code{diverge} $\times$ its start & 10 in \code{load!}, else $\infty$ & \stated\\
+\multicolumn{4}{@{}l}{\emph{Mixed formulation and penalties}}\\
+penalty $\gamma$ & mechanics & $10\,G_{max}$ & \stated\ (Duretz: $15\langle\eta\rangle$)\\
+ & consolidation, quasi-static / dynamic (\code{hydro_penalty}) & $2M_{max}$ / $10\max(G, K + K_w/n)$ & measured, \stated\\
+outer loop & $e_c <$ \code{tol_c} \eqref{eq:sol-pstar}, at most \code{outer_max} & $10^{-9}$, 200 & \citet[Alg.~1]{duretz2026}\\
+\multicolumn{4}{@{}l}{\emph{Time integration}}\\
+$\theta$-scheme & unconditionally stable for $\theta_1, \theta_2\ge\frac12$ (linear); $\frac12$ no numerical damping, $>\frac12$ damps & $\frac12$ mechanics, $0.6$ consolidation & \citet{zhang2013}, \citet{hughes2000}; 0.6 \stated\\
+backward Euler & unconditionally stable, first order & heat, water & ---\\
+adaptive $\Delta t$ & refused if $\max|\Delta\vec u|/h > \beta$, $h = \sqrt{2\,\overline{|\Omega^e|}}$, or $\max\|\nabla\Delta\vec u\| > \beta$ (strain); halved; $\times1.25$ after a step below $\beta/2$ & $\beta = 0.1$ (displ.), $0.02$ (strain); $\Delta t_{min} = \Delta t_0/1024$, $\Delta t_{max} = \Delta t_0$ & \citet{wang2023} (below the element size); values \stated\\
+fixed $\Delta t$ & consolidation, heat, Darcy, T\,+\,H: a refused step is an error & \code{adaptive} off & ---\\
+end of a period & a step only while more than $10^{-6}\Delta t_0$ remains & --- & \stated\\
+cell Péclet number & $\rho_lc_l|\vec q|h/(2\kappa_m)\lesssim1$ for plain Galerkin advection; not checked by the code & 0.45 in TH2 at 9\,\% & \citet{yu2024}\\
+\multicolumn{4}{@{}l}{\emph{Load steps (\code{load!})}}\\
+splitting & a refused increment halved, doubled after an accepted one up to $1/n$; error below $2^{-\code{split}}/n$ & \code{split} $= 8$ & \stated\\
+limit load warning & secant stiffness below \code{soften} $\times$ the first step's & 0.3 & after Bergan, \stated\\
+\multicolumn{4}{@{}l}{\emph{Remeshing (\code{remesh!}, before a step)}}\\
+criterion & smallest element angle below \code{remesh_angle} & $20°$ & \citet{zhangW2024}\\
+alpha shape & triangles with circumradius $\le\alpha h$ kept & $\alpha = 1.2$ & \citet[Fig.~3]{zhang2013}, \stated\\
+smoothing & Laplacian, vertices closer than \code{smooth}$\,h$ & 0.2 & \citet{zhangW2024}\\
+removal, insertion & a vertex of an edge $< 0.5h$ removed; one added on edges $> 1.5h$ & $r_{min} = 0.5$, $l_{max} = 1.5$ & \stated\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Three remarks on the table. The stability of DR does not depend on the physical step: the pseudo-time step follows the
+spectrum of the preconditioned operator of the step's own system, which for a dynamic step includes the mass term
+$\vec M/(\theta_1\theta_2\Delta t^2)$ in its diagonal (a smaller $\Delta t$ makes the system better conditioned and
+the relaxation faster, Section~\ref{sec:dr-precond}). The physical step is bounded for accuracy, not stability: the
+implicit schemes are unconditionally stable, and the adaptive control limits the increment against the element size.
+With the defaults $\Delta t_{max} = \Delta t_0$, so the time step can shrink and recover but never grow beyond the one
+given. Finally, no condition bounds the cell Péclet number: plain Galerkin advection is stable only while it stays
+below about one, which the user must ensure by the mesh (Section~\ref{sec:thermal}).

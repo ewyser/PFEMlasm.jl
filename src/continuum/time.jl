@@ -38,10 +38,10 @@ function (h::LoadHistory)(t::Real)
 end
 
 """
-    Period(; duration=nothing, inertia=false, plastic=false, ramp=0.0, load=nothing, physics=nothing, unknowns=nothing)
+    Period(; duration=nothing, inertia=false, plastic=false, ramp=0.0, load=nothing, conditions=nothing, unknowns=nothing)
 
-One period of the continuum's history: how long it lasts, which fields evolve over it, what of the physics holds during
-it and what changes when it starts. Without a `duration` it is an **equilibrium**: no time passes, the body is brought to equilibrium under its
+One period of the continuum's history: how long it lasts, which fields evolve over it, and the conditions that hold
+during it. Without a `duration` it is an **equilibrium**: no time passes, the body is brought to equilibrium under its
 load (gravity and the groups' forces and displacements, in full at its end), as a static analysis; with one, the
 continuum evolves over that time, with or without its `inertia` (dynamic, quasi-static). How finely it is followed (the
 time steps, the load steps) is the discretization's.
@@ -54,17 +54,16 @@ time steps, the load steps) is the discretization's.
 - `ramp ::Float64`: the time over which the gravity and the groups' forces rise from zero to their value [s] (0: at
   once); only on the first period, the load being in full once one has been gone through.
 - `load ::Union{LoadHistory,Nothing}`: the groups' forces' factor over the period's time (`nothing`: as the gravity).
-- `physics ::Union{Physics,Nothing}`: the physics in force from this period on (a drained boundary opened, the
-  thermal or hydraulic values changed, the gravity), or `nothing` (unchanged). Its mechanics holds the same values as
-  before (the same `Mechanics`, or one made again from them): the body's model, density, sides and groups are built
-  from it once.
+- `conditions ::Union{Conditions,Nothing}`: the conditions in force from this period on (a drained boundary opened, a
+  held temperature or displacement changed, a load, the gravity), or `nothing` (unchanged). Only the conditions: the
+  material and the fields are the problem's (`Physics`), the same for every period (until 2026-11-18 a period gave a
+  whole `Physics`, its material checked equal to the first, and could add a field).
 - `unknowns ::Union{Unknowns,Nothing}`: the fields that evolve over it, the others held (a modelling assumption: the
-  skeleton held still while heat diffuses), each needing its part in the physics in force; `nothing`: derived
-  (`period_unknowns`).
+  skeleton held still while heat diffuses), each a field of the problem; `nothing`: derived (`period_unknowns`).
 
 # Throws
 - `ArgumentError`: a duration that is not positive; inertia, a ramp or a load history in an equilibrium; a field
-  that is not one (`Unknowns`). What depends on the history (the ramp, the physics, the unknowns) is checked by
+  that is not one (`Unknowns`). What depends on the history (the ramp, the conditions, the unknowns) is checked by
   `Continuum`.
 
 # Examples
@@ -79,50 +78,56 @@ struct Period
     inertia  ::Bool
     plastic  ::Bool
     ramp     ::Float64
-    load     ::Union{LoadHistory,Nothing}
-    physics  ::Union{Physics,Nothing}
-    unknowns ::Union{Unknowns,Nothing}
-end
-function Period(; duration=nothing, inertia::Bool=false, plastic::Bool=false, ramp::Real=0.0, load=nothing, physics=nothing,
-                unknowns=nothing)
-    if duration === nothing
-        inertia && throw(ArgumentError("Period: inertia in an equilibrium (no duration)"))
-        (ramp > 0 || load !== nothing) && throw(ArgumentError("Period: a ramp or a load history in an equilibrium (no duration)"))
-    else
-        duration > 0 || throw(ArgumentError("Period: a duration of $duration s"))
+    load       ::Union{LoadHistory,Nothing}
+    conditions ::Union{Conditions,Nothing}
+    unknowns   ::Union{Unknowns,Nothing}
+    function Period(duration, inertia::Bool, plastic::Bool, ramp::Real, load, conditions, unknowns)   # checked however
+        if duration === nothing                                                                  # made (until
+            inertia && throw(ArgumentError("Period: inertia in an equilibrium (no duration)"))   # 2026-11-18 the keyword form only)
+            (ramp > 0 || load !== nothing) && throw(ArgumentError("Period: a ramp or a load history in an equilibrium (no duration)"))
+        else
+            duration > 0 || throw(ArgumentError("Period: a duration of $duration s"))
+        end
+        ramp ≥ 0 || throw(ArgumentError("Period: a ramp of $ramp s"))
+        load === nothing || load isa LoadHistory || throw(ArgumentError("Period: the load is a LoadHistory, not $(typeof(load))"))
+        conditions === nothing || conditions isa Conditions ||
+            throw(ArgumentError("Period: the conditions are a Conditions, not $(typeof(conditions))"))
+        fields = unknowns === nothing || unknowns isa Unknowns ? unknowns : convert(Unknowns, Tuple(unknowns))
+        return new(duration === nothing ? nothing : Float64(duration), inertia, plastic, Float64(ramp), load, conditions, fields)
     end
-    load === nothing || load isa LoadHistory || throw(ArgumentError("Period: the load is a LoadHistory, not $(typeof(load))"))
-    physics === nothing || physics isa Physics || throw(ArgumentError("Period: the physics is a Physics, not $(typeof(physics))"))
-    fields = unknowns === nothing || unknowns isa Unknowns ? unknowns : convert(Unknowns, Tuple(unknowns))
-    return Period(duration === nothing ? nothing : Float64(duration), inertia, plastic, Float64(ramp), load, physics, fields)
+end
+function Period(; duration=nothing, inertia::Bool=false, plastic::Bool=false, ramp::Real=0.0, load=nothing,
+                conditions=nothing, unknowns=nothing)
+    return Period(duration, inertia, plastic, ramp, load, conditions, unknowns)
 end
 
 """
     period_unknowns(p, P) -> Unknowns
 
 The fields that evolve over period `p` under the physics in force `P`: its `unknowns` if given, else derived from the
-fields `P` has a part for (`physics_fields`, `derived_unknowns`).
+fields `P` has (its `unknowns`, `physics_fields`, `derived_unknowns`).
 
 # Throws
-- `ArgumentError`: a physics with no part.
+- `ArgumentError`: a physics with no field.
 """
 function period_unknowns(p::Period, P::Physics)
     p.unknowns === nothing || return p.unknowns
     names = derived_unknowns(physics_fields(P), p.duration !== nothing)
-    isempty(names) && throw(ArgumentError("a period with nothing to evolve: the physics has no part"))
+    isempty(names) && throw(ArgumentError("a period with nothing to evolve: the physics has no field"))
     return Unknowns(names...)
 end
 
 """
     physics_in_force(periods, P) -> Vector{Physics}
 
-The physics in force over each of `periods`, `P` the one before the first: a period's own `physics` from it on, else
-the one before. What the continuum's checks, the problem and its run read (`check_time`, `period_plan`).
+The physics in force over each of `periods`, `P` the one before the first: `P` with a period's own `conditions` from it
+on, else those before (`with_conditions`: the material and the fields `P`'s). What the continuum's checks, the problem
+and its run read (`check_time`, `period_plan`).
 """
 function physics_in_force(periods::AbstractVector{Period}, P::Physics)
     in_force = Physics[]
     for p ∈ periods
-        p.physics === nothing || (P = p.physics)
+        p.conditions === nothing || (P = with_conditions(P, p.conditions))
         push!(in_force, P)
     end
     return in_force
@@ -168,10 +173,11 @@ value` (a hydrostatic pressure), or `nothing` (0). The initial stress is not giv
 - `ArgumentError`: a value that is neither by zone nor a function.
 """
 struct Initial
-    T  ::Any
-    pw ::Any
+    T  ::Union{ByZone{Float64},Function,Nothing}
+    pw ::Union{ByZone{Float64},Function,Nothing}
 end
 function Initial(; T=nothing, pw=nothing)
+    T isa Function || in_range(T, "Initial T", >(0), "positive (in K)")
     return Initial(initial_value(T, "Initial T"), initial_value(pw, "Initial pw"))
 end
 function initial_value(v, what)

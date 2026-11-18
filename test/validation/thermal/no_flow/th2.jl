@@ -13,11 +13,11 @@ h  = length(ARGS) ≥ 1 ? parse(Float64, ARGS[1]) : 0.04
 Δt = length(ARGS) ≥ 2 ? parse(Float64, ARGS[2]) : 200.0
 case = load_case(joinpath(@__DIR__, "..", "..", "..", "case", "th2", "th2_case1_case.toml"))   # the case file (audit: run from it)
 case.settings.options["mesh"]["h"] = h
-only(case_periods(case))["duration"] = 2.0e5; only(case_steps(case))["dt"] = Δt   # the run: 2e5 s in steps Δt
-B   = case_body(case)                                         # its mesh, its thermal properties, its initial temperature:
+only(case_periods(case))["duration"] = 2.0e5; get!(only(case_periods(case)), "steps", Dict{String,Any}())["dt"] = Δt   # the run: 2e5 s in steps Δt
+B   = case_discretum(case)                                         # its mesh, its thermal properties, its initial temperature:
 m   = B.mesh                                                  # 268.15 K in the inclusion, 278.15 K outside, the edge at the mean
-th  = thermal_points(case_continuum(case), B)                                   # heat content (`case_temperature`, a stated choice: with its
-T   = copy(B.T)                                               # edge at 268.15 K the elements around it froze too, delaying
+th  = thermal_points(B)                                   # heat content (`case_temperature`, a stated choice: with its
+T   = copy(B.thermal.T)                                               # edge at 268.15 K the elements around it froze too, delaying
                                                               # the thaw by 15–30 %; at 273.15 K it came 14–25 % early)
 geo = FiniteElements(m)
 W   = p1_weights(Val(3), Float64)
@@ -31,17 +31,17 @@ marks = 100 .* [20, 200, 400, 600, 800, 1000, 1200, 1320, 1500, 1700, 1900]     
 prof  = [xs sample(m, T, loc)]
 hist  = [0.0 minimum(T) water(T) 0]
 t0    = time()
-B.T .= T
+B.thermal.T .= T
 its   = only(solve!(Problem(B;
                          after=function (B, s)
     s.step > 0 || return
-    T = B.T
+    T = B.thermal.T
     global hist = vcat(hist, [s.t minimum(T) water(T) 0])
     any(abs.(s.t .- marks) .< Δt / 2) && (global prof = hcat(prof, sample(m, T, loc)))
     s.step % 100 == 0 && println("t = $(s.t) s: Tmin = $(round(minimum(T), digits=3)) K, water $(round(hist[end, 3], digits=4)) m³, ",
                                  "$(round(time() - t0, digits=1)) s")
 end))).iterations
-T = B.T
+T = B.thermal.T
 hist[2:end, 4] .= its
 println("$(m.nv) vertices, $(size(m.e2n, 2)) elements; DR iterations per step: mean $(round(Int, sum(its) / length(its))), max $(maximum(its)); ",
         "$(round(time() - t0, digits=1)) s")

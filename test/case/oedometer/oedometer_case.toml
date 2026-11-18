@@ -44,7 +44,7 @@ right = "roller"
 [settings.zones.soil]
 E = 1.0e7
 nu = 0.0
-rho0 = 2000.0
+rho_s = 2000.0
 
 [[zone]]
 hi = [1.0, 10.0]

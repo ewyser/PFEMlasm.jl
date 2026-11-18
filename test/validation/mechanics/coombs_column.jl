@@ -11,20 +11,20 @@ const P = PFEMlasm
 W, l0, E, ν, ρ0, g = 2.0, 50.0, 1.0e6, 0.0, 80.0, 10.0
 K, G = get_elastic_moduli(E, ν)
 model = VonMises{Float64,2}(G, K, 0.0, 1.0e12, 1.0e12)            # elastic: never reached (the period elastic anyway)
-roll = Dict("left" => "roller", "right" => "roller", "bottom" => "roller")
+roll = Dict("left" => Roller(), "right" => Roller(), "bottom" => Roller())
 nzs = [1, 2, 4, 8, 16, 32, 64]
 res = Dict{String,Any}("nz" => nzs, "h" => l0 ./ nzs)
 for (name, el) ∈ pairs(get_elements())
     err, sxx, its, wall = Float64[], Float64[], Int[], Float64[]
     for nz ∈ nzs
         xv, tri = rectangle_triangles((W, l0), (1, nz))
-        C   = Continuum(Space(; L=[W, Inf]), Time(; periods=[Period()]), Physics(; G=g, mechanics=Mechanics(; model, ρ=ρ0, sides=roll)))
-        B   = Body(Discretization(C, TriMesh(xv, tri; element=el); steps=[LoadSteps(50)]))   # one equilibrium, 50 load steps
+        C   = Continuum(Space(; L=[W, Inf]), Time(; periods=[Period()]), Physics(; skeleton=Skeleton(; model, ρs=ρ0), fields=(:u,), conditions=Conditions(; G=g, sides=roll)))
+        B   = discretize(C, TriMesh(xv, tri; element=el); steps=[LoadSteps(50)])   # one equilibrium, 50 load steps
         geo = P.FiniteElements(B.mesh)
         Z   = getindex.(geo.xq, 2)                                 # the points' initial height
         V   = copy(geo.dΩ)                                         # and initial volume
         t   = @elapsed it = only(solve!(Problem(B)))
-        σ   = [get_tensor(B.τ[i], Val(2)) / B.J[i] for i ∈ CartesianIndices(B.τ)]
+        σ   = [get_tensor(B.state.τ[i], Val(2)) / B.state.J[i] for i ∈ CartesianIndices(B.state.τ)]
         e   = sum(abs(σ[i][2, 2] + ρ0 * g * (l0 - Z[i])) * V[i] for i ∈ eachindex(σ)) / (ρ0 * g * l0 * W * l0)
         push!(err, e); push!(sxx, maximum(s -> abs(s[1, 1]), σ) / (ρ0 * g * l0)); push!(its, sum(it)); push!(wall, t)
         println("$name nz = $nz: error $(round(e, sigdigits=3)), max |σxx|/(ρ₀gl₀) $(round(sxx[end], sigdigits=2)), ",

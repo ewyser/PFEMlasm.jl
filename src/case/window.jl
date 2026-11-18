@@ -28,7 +28,7 @@ function dofs_line(case::Case, m::TriMesh, xv, tri)
     n    = 2length(m.x)
     free = try
         g = case_groups(case, xv, tri)
-        n - sum(h -> count(h), node_fixed(m, case_fixity(case), g.member, g.held; force=g.force))
+        n - sum(h -> count(h), node_fixed(m, side_fixity(case_space(case), case_sides(case)), g.member, g.held; force=g.force))
     catch
         nothing                                              # groups the case cannot hold: the checks say why
     end
@@ -69,8 +69,8 @@ end
     boundary_preview(case, mesh) -> Vector{NTuple{2,Bool}}
 
 What the drawing window's Boundaries page draws on each vertex of its mesh (`mesh_preview`'s `vertices` and
-`triangles`, PFEMDraw's `boundary` hook): the components held, `(x, z)`, by the rule `case_body` builds the body with
-(`node_fixed`): a vertex in a group of nodes takes its groups' (`case_groups`), else its sides' (`case_fixity`).
+`triangles`, PFEMDraw's `boundary` hook): the components held, `(x, z)`, by the rule `case_discretum` builds the discretum with
+(`node_fixed`): a vertex in a group of nodes takes its groups' (`case_groups`), else its sides' (`side_fixity`).
 
 # Throws
 - `ArgumentError`: as `case_groups` (a roller group of one node, an unknown kind).
@@ -79,14 +79,8 @@ function boundary_preview(case::Case, mesh)
     xv  = [SVector{2,Float64}(v[1], v[2]) for v ∈ mesh.vertices]
     tri = reduce(hcat, [collect(Int, t) for t ∈ mesh.triangles])
     g   = case_groups(case, xv, tri)
-    fix = case_fixity(case)
-    hm  = holding(g.held, g.force)                           # a load's group holds nothing of its own
-    held = map(eachindex(xv)) do k
-        m = g.member[k] & hm
-        h = m == 0 ? fix(xv[k]) : group_pin(m, g.held)
-        (h[1], h[2])
-    end
-    return (; held, kinds=node_kinds(case, xv, tri))
+    held = held_by(g.member, xv, g.held, g.force, side_fixity(case_space(case), case_sides(case)))
+    return (; held=[(h[1], h[2]) for h ∈ held], kinds=node_kinds(case, xv, tri))
 end
 # each vertex's conditions other than a held displacement, by the group kind's name (`get_group_kinds`): a load
 # (`force`, `traction`), a held temperature or convection (with the thermal physics), a drained node (with the
@@ -96,7 +90,8 @@ function node_kinds(case::Case, xv, tri)
     bnd   = PFEMDraw.boundary_vertices(tri, length(xv))
     tol   = case_tol(case)
     hot, wet = case_option(case, "thermal.status") == "on", case_option(case, "hydraulic.status") == "on"
-    shown(kind) = kind ∈ load_group_kinds() || (hot && kind ∈ thermal_group_kinds()) || (wet && kind ∈ hydraulic_group_kinds())
+    shown(kind) = kind ∈ condition_kinds(LoadCondition) || (hot && kind ∈ condition_kinds(ThermalCondition)) ||
+                  (wet && kind ∈ condition_kinds(HydraulicCondition))
     for g ∈ case.layout.groups
         kind = group_kind(case, g)
         shown(kind) || continue
@@ -120,7 +115,7 @@ boundary conditions on the mesh (`boundary_preview`): the pages Layout, Physics,
 # Examples
 ```julia
 case = draw_case()            # the §4.3 block to start from
-B, its = run_case(case)
+D, its = run_case(case)
 ```
 
 With GLMakie loaded (`separate`, by default then), the window opens in another Julia process: GLMakie and Qt share

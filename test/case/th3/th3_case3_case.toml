@@ -49,11 +49,15 @@ left_p = "pressure"
 top = "temperature"
 
 [settings.options.hydraulic]
-Kw = 1.0e8
 drained = ["right"]
 impedance = 50.0
-rho_w = 1000.0
 status = "on"
+
+[settings.options.ice]
+Lf = 334000.0
+c = 2060.0
+kappa = 2.14
+rho = 920.0
 
 [settings.options.mechanical]
 status = "off"
@@ -67,18 +71,16 @@ sizing = "h"
 status = "off"
 
 [settings.options.thermal]
-Lf = 334000.0
 M = 0.5
 Sres = 0.05
-Tf = 273.15
-cc = 2060.0
-cl = 4182.0
-kappa_c = 2.14
-kappa_l = 0.6
-rho_c = 920.0
-rho_l = 1000.0
 sfcc = "exponential"
 status = "on"
+
+[settings.options.water]
+Kw = 1.0e8
+c = 4182.0
+kappa = 0.6
+rho = 1000.0
 
 [settings.run]
 G = 0.0

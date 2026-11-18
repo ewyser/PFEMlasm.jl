@@ -24,25 +24,23 @@ function run_layers(k1, k2)
     mesh   = TriMesh(rectangle_triangles((1.0, H), (1, nz))...; element=T7Element())
     top    = Block([-1e3, H], [1e3, H])
     zones  = [Zone("lower", Block([-1e3, -1e3], [1e3, h2])), Zone("upper", Block([-1e3, h2], [1e3, 1e3]))]
-    mech   = Mechanics(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρ=2000.0,
-                       sides=Dict("left" => "roller", "right" => "roller", "bottom" => "roller"),
-                       groups=[GroupCondition("load", "traction"; tz=-q)])
-    hydro  = Hydraulic(; n, k=Dict("upper" => k1, "lower" => k2), Kw=Inf, groups=[GroupCondition("drain", "drained")])
+    conds  = Conditions(; G=0.0, sides=["left" => Roller(), "right" => Roller(), "bottom" => Roller()],
+                        groups=[GroupCondition("load", Traction(; tz=-q)), GroupCondition("drain", Drained())])
     space  = Space(; L=[1.0, Inf], zones, groups=[Group("load", top), Group("drain", top)])
     # the steps: one undrained step of 1e-6 tslow, then 50 steps per decade from 1e-3 tslow to the last snapshot
     periods = [(1.0e-6, 1.0e-6), (1.0e-3, 2.0e-5), (1.0e-2, 2.0e-4), (0.1, 2.0e-3), (0.3, 4.0e-3)]
     starts = [0.0; [Tend for (Tend, _) ∈ periods[1:end-1]]]
     history = Time(; periods=[Period(; duration=(Tend - T0) * tslow) for ((Tend, _), T0) ∈ zip(periods, starts)])
-    C      = Continuum(space, history, Physics(; G=0.0, mechanics=mech, hydraulic=hydro))
-    B      = Body(Discretization(C, mesh; steps=[TimeSteps(dT * tslow) for (_, dT) ∈ periods]))
+    C      = Continuum(space, history, Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs=2000.0, n, k=Dict("upper" => k1, "lower" => k2)), water=Water(; Kw=Inf), conditions=conds, fields=(:u, :pw)))
+    B      = discretize(C, mesh; steps=[TimeSteps(dT * tslow) for (_, dT) ∈ periods])
     snaps  = Dict{Float64,Tuple{Float64,Vector{Float64}}}()
     solve!(Problem(B; after=(B, s) -> begin
                s.step == 0 && return
-               j  = B.solved + 1                               # the period being solved, from B.t on
+               j  = B.progress.solved + 1                               # the period being solved, from B.progress.t on
                dT = periods[j][2]
-               T  = starts[j] + (s.t - B.t) / tslow
+               T  = starts[j] + (s.t - B.progress.t) / tslow
                for f ∈ fractions
-                   (!haskey(snaps, f) && abs(T - f) < 1e-9 + 0.5dT) && (snaps[f] = (T * tslow, copy(B.pw)))
+                   (!haskey(snaps, f) && abs(T - f) < 1e-9 + 0.5dT) && (snaps[f] = (T * tslow, copy(B.hydraulic.pw)))
                end
            end))
     z = getindex.(B.mesh.x[1:B.mesh.nv], 2)

@@ -2,17 +2,17 @@ module PFEMlasmMakieExt
 
 using PFEMlasm, Makie
 
-function PFEMlasm.plot_field!(ax, B::Union{PFEMlasm.Body,PFEMlasm.Frame}, v; smooth::Bool=true, mean::Bool=false, edges::Bool=true,
+function PFEMlasm.plot_field!(ax, D::Union{PFEMlasm.Discretum,PFEMlasm.Frame}, v; smooth::Bool=true, mean::Bool=false, edges::Bool=true,
                              log::Bool=false, kwargs...)
     if v isa Symbol                                          # a quantity: shown in its unit, with its colour map
         Q = get_quantities()[v]
-        q = Q.data(B) .* Q.scale
+        q = Q.data(PFEMlasm.as_frame(D)) .* Q.scale
         m = max(maximum(abs, q), eps())
         kwargs = Q.centred && !log ? (; colormap=Q.colormap, colorrange=(-m, m), kwargs...) : (; colormap=Q.colormap, kwargs...)
     else
         q = v
     end
-    pts, faces, c  = field_triangles(B.mesh, recover(B, q; smooth, mean))
+    pts, faces, c  = field_triangles(D.mesh, recover(D, q; smooth, mean))
     if log                                                   # a log scale: the values below its range's lower bound
         lo = haskey(kwargs, :colorrange) ? kwargs.colorrange[1] : log_range(maximum(c))[1]   # (zero, negative) get
         kwargs = (; colorrange=(lo, max(maximum(c), 10lo)), kwargs..., colorscale=log10)    # its lowest colour
@@ -21,8 +21,8 @@ function PFEMlasm.plot_field!(ax, B::Union{PFEMlasm.Body,PFEMlasm.Frame}, v; smo
     m              = mesh!(ax, Point2f.(pts), faces; color=c, shading=NoShading, kwargs...)
     if edges                                                 # each element's outline through its edge nodes
         seg  = Point2f[]
-        for e ∈ axes(B.mesh.e2n, 2)
-            x6 = PFEMlasm.element_points(B.mesh, e)
+        for e ∈ axes(D.mesh.e2n, 2)
+            x6 = PFEMlasm.element_points(D.mesh, e)
             for (a, b) ∈ ((1, 4), (4, 2), (2, 5), (5, 3), (3, 6), (6, 1))
                 push!(seg, Point2f(x6[a]), Point2f(x6[b]))
             end
@@ -43,31 +43,31 @@ function bar_label(v::Symbol)
     return "$(Q.name) [$(Q.unit)]"
 end
 
-function PFEMlasm.plot_field(B::Union{PFEMlasm.Body,PFEMlasm.Frame}, v; title=v isa Symbol ? get_quantities()[v].name : "",
+function PFEMlasm.plot_field(D::Union{PFEMlasm.Discretum,PFEMlasm.Frame}, v; title=v isa Symbol ? get_quantities()[v].name : "",
                              label=v isa Symbol ? bar_label(v) : "", size=(700, 600), kwargs...)
     fig = Figure(; size)
     ax  = Axis(fig[1, 1]; aspect=DataAspect(), xlabel="x [m]", ylabel="z [m]", title)
-    m   = plot_field!(ax, B, v; kwargs...)
+    m   = plot_field!(ax, D, v; kwargs...)
     Colorbar(fig[1, 2], m; label)
     return fig
 end
 
-function PFEMlasm.plot_fields(B::Union{PFEMlasm.Body,PFEMlasm.Frame}, names; title::AbstractString="", size=nothing,
+function PFEMlasm.plot_fields(D::Union{PFEMlasm.Discretum,PFEMlasm.Frame}, names; title::AbstractString="", size=nothing,
                               ranges=Dict{Symbol,Any}(), limits=nothing, logscale=Symbol[], raw=Symbol[],
                               mean=Symbol[], edges::Bool=true)
-    x0, x1, z0, z1 = something(limits, extent(B))
+    x0, x1, z0, z1 = something(limits, extent(D))
     W, H = x1 - x0, z1 - z0
     nc  = length(names) ≤ 3 ? length(names) : 2              # panels per row
     nr  = cld(length(names), nc)
     pw  = 620
     ph  = round(Int, clamp(pw * H / max(W, eps()), 200, 700)) + 90
     fig = Figure(; size=something(size, (nc * (pw + 90), nr * ph + 40)))
-    return draw_fields!(fig, B, names; title, ranges, limits, logscale, raw, mean, edges)
+    return draw_fields!(fig, D, names; title, ranges, limits, logscale, raw, mean, edges)
 end
 
-# the extent of a body's or a frame's vertices: (x0, x1, z0, z1)
-function extent(B)
-    x = B.mesh.x[1:B.mesh.nv]
+# the extent of a discretum's or a frame's vertices: (x0, x1, z0, z1)
+function extent(D)
+    x = D.mesh.x[1:D.mesh.nv]
     return (minimum(first, x), maximum(first, x), minimum(last, x), maximum(last, x))
 end
 # a frame's title: its load step and gravity, or its time
@@ -120,7 +120,7 @@ function frames_extent(frames)
 end
 
 # plot_fields' panels drawn into a figure
-function draw_fields!(fig, B, names; title="", ranges=Dict{Symbol,Any}(), limits=nothing, logscale=Symbol[], raw=Symbol[],
+function draw_fields!(fig, D, names; title="", ranges=Dict{Symbol,Any}(), limits=nothing, logscale=Symbol[], raw=Symbol[],
                       mean=Symbol[], edges::Bool=true)
     nc = length(names) ≤ 3 ? length(names) : 2              # panels per row
     isempty(title) || Label(fig[0, 1:2nc], title; fontsize=18, font=:bold)
@@ -128,8 +128,8 @@ function draw_fields!(fig, B, names; title="", ranges=Dict{Symbol,Any}(), limits
         i, j = fldmod1(k, nc)
         ax = Axis(fig[i, 2j - 1]; aspect=DataAspect(), xlabel="x [m]", ylabel="z [m]", title=get_quantities()[v].name)
         log, smooth, avg = v ∈ logscale, v ∉ raw, v ∈ mean
-        m  = haskey(ranges, v) ? plot_field!(ax, B, v; colorrange=ranges[v], log, smooth, mean=avg, edges) :
-                                plot_field!(ax, B, v; log, smooth, mean=avg, edges)
+        m  = haskey(ranges, v) ? plot_field!(ax, D, v; colorrange=ranges[v], log, smooth, mean=avg, edges) :
+                                plot_field!(ax, D, v; log, smooth, mean=avg, edges)
         isnothing(limits) || limits!(ax, limits...)
         Colorbar(fig[i, 2j], m; label=bar_label(v))
     end
@@ -159,7 +159,7 @@ function PFEMlasm.video_window(file::AbstractString; what=[:p, :ϵp], framerate:
     title  = Label(fig[1, 1], frame_title(frames[1]); fontsize=18, font=:bold, tellwidth=false)
     plots  = fig[2, 1] = GridLayout()
     ctrl   = fig[1:2, 2] = GridLayout(; valign=:top, tellheight=false)
-    colsize!(fig.layout, 2, Fixed(420))
+    colsize!(fig.layout, 2, Makie.Fixed(420))
     axs    = Dict{Symbol,Axis}()
     bars   = Dict{Symbol,Colorbar}()
     k      = Observable(1)

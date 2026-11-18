@@ -25,6 +25,9 @@ T = 283.15
 base = "fixed"
 surface = "temperature"
 
+[settings.options.ice]
+kappa = 190080.00000000003
+
 [settings.options.material]
 behaviour = "plastic"
 model = "DP"
@@ -32,18 +35,19 @@ model = "DP"
 [settings.options.mesh]
 element = "T6straight"
 h = 0.1
-remesh = 20.0
+remesh = "on"
 sizing = "h"
 
 [settings.options.plot]
 status = "off"
 
 [settings.options.thermal]
-kappa_c = 190080.00000000003
-kappa_l = 51840.0
 lambda = 0.4
 sfcc = "vanGenuchten"
 status = "on"
+
+[settings.options.water]
+kappa = 51840.0
 
 [settings.run]
 G = 98.1
@@ -77,7 +81,6 @@ kappa_s = 86400.0
 n0 = 0.4
 nu = 0.3
 phi = 0.3490658503988659
-rho0 = 1990.0
 rho_s = 2650.0
 
 [[zone]]

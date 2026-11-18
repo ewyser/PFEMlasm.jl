@@ -22,18 +22,20 @@ tz = -20000.0
 strip = "traction"
 
 [settings.options.hydraulic]
-Kw = 2.2e9
 drained = ["top"]
 status = "on"
 
 [settings.options.mesh]
 element = "T7"
 h = 0.5
-remesh = 0.0
+remesh = "off"
 sizing = "h"
 
 [settings.options.plot]
 status = "off"
+
+[settings.options.water]
+Kw = 2.2e9
 
 [settings.run]
 G = 0.0
@@ -55,7 +57,7 @@ E = 1.0e7
 kw = 0.0001
 n0 = 0.3
 nu = 0.3
-rho0 = 2700.0
+rho_s = 2700.0
 
 [[zone]]
 hi = [10.0, 10.0]

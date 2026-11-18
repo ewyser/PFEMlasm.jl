@@ -3,34 +3,29 @@ export Unknowns, get_unknown_fields
 """
     get_unknown_fields() -> NamedTuple
 
-The continuum's fields that can evolve, in the order they are solved, each with the part of the physics it evolves
-under and how a problem of it is named (`physics_name`): `u` the displacement (the body's `B.u`, the mesh moving with
-it; `Mechanics`), `T` the temperature (`B.T`; `Thermal`), `pw` the pore pressure (`B.pw`; `Hydraulic`). The one table
-of the fields: the checks, the derived unknowns and the names read it.
+The continuum's fields that can evolve, in the order they are solved, each with the type of the conditions it reads
+(`Conditions`) and how a problem of it is named (`physics_name`): `u` the displacement (the discretum's `D.mechanical.u`, the mesh
+moving with it; `MechanicalCondition`), `T` the temperature (`D.thermal.T`; `ThermalCondition`), `pw` the pore pressure (`D.hydraulic.pw`;
+`HydraulicCondition`). The one table of the fields: the checks, the derived unknowns and the names read it.
 """
 function get_unknown_fields()
-    return (; u =(; part=:mechanics, letter="M", word="mechanical"),
-              T =(; part=:thermal,   letter="T", word="thermal"),
-              pw=(; part=:hydraulic, letter="H", word="hydraulic"))
-end
-
-"""
-    field_part(P, name) -> part or nothing
-
-The part of the physics `P` the field `name` evolves under (`get_unknown_fields`): its `Mechanics`, `Thermal` or
-`Hydraulic`, or `nothing` when `P` has none.
-"""
-function field_part(P, name::Symbol)
-    return getfield(P, getfield(get_unknown_fields(), name).part)
+    return (; u =(; condition=MechanicalCondition, letter="M", word="mechanical"),
+              T =(; condition=ThermalCondition,    letter="T", word="thermal"),
+              pw=(; condition=HydraulicCondition,  letter="H", word="hydraulic"))
 end
 
 """
     physics_fields(P) -> Tuple{Vararg{Symbol}}
 
-The fields the physics `P` has a part for, in `get_unknown_fields()`'s order.
+The fields the physics `P` has (its `fields`), in `get_unknown_fields()`'s order; none, an empty tuple.
 """
 function physics_fields(P)
-    return Tuple(n for n ∈ keys(get_unknown_fields()) if field_part(P, n) !== nothing)
+    return P.fields === nothing ? () : P.fields.names
+end
+
+# whether the physics `P` has the field `name` (`:u`, `:T`, `:pw`)
+function has_field(P, name::Symbol)
+    return name ∈ physics_fields(P)
 end
 
 """

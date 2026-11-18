@@ -1,5 +1,5 @@
 # PFEM: new in PFEMlasm. The soil freezing characteristic curves of Yu, Zhao, Zhao & Liang (2024, NAG): the liquid
-# water's share of the pores as a function of the temperature, a law of the material (`Thermal`'s `sfcc`), moved
+# water's share of the pores as a function of the temperature, a law of the material (the `Skeleton`'s `freezing`), moved
 # from `solver/thermal.jl`, where the heat transfer that uses them stays.
 
 export AbstractSFCC, NoFreezing, ExponentialSFCC, VanGenuchtenSFCC, liquid_saturation, saturation_slope
@@ -31,11 +31,12 @@ the piecewise reading is a stated one).
 
 # Fields
 - `Sres ::T2`: the residual liquid saturation.
-- `Tf ::T2`: the freezing point [K].
+- `Tf ::T2`: the freezing point [K]: the water's melting temperature (`Water.Tm`), bound by `with_ice` (the
+  default water's until then); given once, by the water (until 2026-11-18 also here, `Tf`).
 - `M ::T2`: the curve's width [K].
 
 # Constructors
-    ExponentialSFCC(; Sres=0.05, Tf=273.15, M=0.5)
+    ExponentialSFCC(; Sres=0.05, M=0.5)
 
 The defaults are the paper's (Appendix B.1): the water freezes between 273.15 and about 272.15 K.
 """
@@ -44,39 +45,75 @@ struct ExponentialSFCC{T2} <: AbstractSFCC
     Tf   ::T2
     M    ::T2
 end
-function ExponentialSFCC(; Sres::Real=0.05, Tf::Real=273.15, M::Real=0.5)
-    return ExponentialSFCC{Float64}(Sres, Tf, M)
+function ExponentialSFCC(; Sres::Real=0.05, M::Real=0.5)
+    0 ≤ Sres < 1 || throw(ArgumentError("ExponentialSFCC: Sres must lie in [0, 1), got $Sres"))
+    M > 0 || throw(ArgumentError("ExponentialSFCC: M must be positive, got $M"))
+    return ExponentialSFCC{Float64}(Sres, Water().Tm, M)
 end
 
 """
     VanGenuchtenSFCC{T2}
 
 The van Genuchten-type freezing curve of Yu et al. (2024, Eq 25) with no liquid pressure (`p_l = 0`, no fluid here):
-`S_l = [1 + X^{1/(1−λ)}]^{−λ}`, `X = −(ρ_c L_f/P₀) ln(T/273.15)`, below 273.15 K, and 1 above.
+`S_l = [1 + X^{1/(1−λ)}]^{−λ}`, `X = −(ρ_c L_f/P₀) ln(T/T_m)`, below the water's melting temperature `T_m`, and 1
+above. The ice's density `ρ_c` and latent heat `L_f` are the physics' `Ice`, `T_m` its `Water`'s: `Physics` binds
+the skeleton's curve to them (`with_ice`), so they are given once (until 2026-11-16 the curve took them a second time).
 
 # Fields
 - `λ ::T2`: the curve's shape (larger: steeper).
 - `P0 ::T2`: the reference pressure [Pa].
-- `a ::T2`: `ρ_c L_f/P₀`, the ice's density times the latent heat over `P₀`.
-- `Tp ::T2`: where the curve is steepest [K] (`peak_slope`).
+- `Tm ::T2`: the water's melting temperature [K] (`Water.Tm`), `NaN` until bound.
+- `a ::T2`: `ρ_c L_f/P₀`, the ice's density times the latent heat over `P₀`; `NaN` until bound to the ice (`with_ice`).
+- `Tp ::T2`: where the curve is steepest [K] (`peak_slope`), found when bound.
 
 # Constructors
-    VanGenuchtenSFCC(; λ=0.5, P0=1.0e5, ρc=917.0, Lf=3.34e5)
+    VanGenuchtenSFCC(; λ=0.5, P0=1.0e5)
+
+The curve without the ice and the water: evaluated only once bound, `with_ice(c, ice, water)` (what `Physics` does).
 """
 struct VanGenuchtenSFCC{T2} <: AbstractSFCC
     λ  ::T2
     P0 ::T2
+    Tm ::T2
     a  ::T2
     Tp ::T2
 end
-function VanGenuchtenSFCC(; λ::Real=0.5, P0::Real=1.0e5, ρc::Real=917.0, Lf::Real=3.34e5)
-    c = VanGenuchtenSFCC{Float64}(λ, P0, ρc * Lf / P0, 0.0)
-    lo, hi = 173.15, 273.15                                  # the slope's peak (unimodal below 273.15 K): golden section
+function VanGenuchtenSFCC(; λ::Real=0.5, P0::Real=1.0e5)
+    0 < λ < 1 || throw(ArgumentError("VanGenuchtenSFCC: λ must lie in (0, 1), got $λ"))
+    P0 > 0 || throw(ArgumentError("VanGenuchtenSFCC: P0 must be positive, got $P0"))
+    return VanGenuchtenSFCC{Float64}(λ, P0, NaN, NaN, NaN)
+end
+
+"""
+    with_ice(sfcc, ice, water) -> AbstractSFCC
+
+The freezing curve bound to the ice (`Ice`: its density `ρc` [kg/m³] and latent heat `Lf` [J/kg]) and the water
+(`Water`: its melting temperature `Tm` [K]): a `VanGenuchtenSFCC` gets `a = ρc Lf/P₀`, `Tm`, and its steepest point
+`Tp` (a golden-section search below `Tm`, where its slope is unimodal); the other curves do not read them and are
+returned as they are.
+"""
+function with_ice(c::AbstractSFCC, ice, water)
+    return c
+end
+function with_ice(c::ExponentialSFCC, ice, water)           # its freezing point the water's melting temperature
+    return ExponentialSFCC{Float64}(c.Sres, water.Tm, c.M)
+end
+function with_ice(c::VanGenuchtenSFCC, ice, water)
+    Tm = water.Tm
+    a  = ice.ρc * ice.Lf / c.P0
+    b  = VanGenuchtenSFCC{Float64}(c.λ, c.P0, Tm, a, 0.0)
+    lo, hi = Tm - 100.0, Tm                                  # the slope's peak (unimodal below T_m): golden section
     for _ ∈ 1:200
         m1, m2 = hi - 0.618 * (hi - lo), lo + 0.618 * (hi - lo)
-        saturation_slope(c, m1) < saturation_slope(c, m2) ? (lo = m1) : (hi = m2)
+        saturation_slope(b, m1) < saturation_slope(b, m2) ? (lo = m1) : (hi = m2)
     end
-    return VanGenuchtenSFCC{Float64}(λ, P0, ρc * Lf / P0, (lo + hi) / 2)
+    return VanGenuchtenSFCC{Float64}(c.λ, c.P0, Tm, a, (lo + hi) / 2)
+end
+
+# a van Genuchten curve not yet bound to the ice (`with_ice`) cannot be evaluated
+@inline function bound(c::VanGenuchtenSFCC)
+    isnan(c.a) && throw(ArgumentError("VanGenuchtenSFCC: not bound to the ice and the water (with_ice; Physics does it)"))
+    return c
 end
 
 """
@@ -92,8 +129,9 @@ function liquid_saturation(c::ExponentialSFCC, T::T2) where {T2}
     return T2(c.Sres) + (one(T2) - T2(c.Sres)) * exp(-((T - T2(c.Tf)) / T2(c.M))^2)
 end
 function liquid_saturation(c::VanGenuchtenSFCC, T::T2) where {T2}
-    T ≥ T2(273.15) && return one(T2)
-    X = -T2(c.a) * log(T / T2(273.15))
+    bound(c)
+    T ≥ T2(c.Tm) && return one(T2)
+    X = -T2(c.a) * log(T / T2(c.Tm))
     return (one(T2) + X^(one(T2) / (one(T2) - T2(c.λ))))^(-T2(c.λ))
 end
 
@@ -111,10 +149,11 @@ function saturation_slope(c::ExponentialSFCC, T::T2) where {T2}
     return -(one(T2) - T2(c.Sres)) * exp(-u^2) * T2(2) * u / T2(c.M)
 end
 function saturation_slope(c::VanGenuchtenSFCC, T::T2) where {T2}
-    T ≥ T2(273.15) && return zero(T2)
+    bound(c)
+    T ≥ T2(c.Tm) && return zero(T2)
     λ  = T2(c.λ)
     m  = one(T2) / (one(T2) - λ)
-    X  = -T2(c.a) * log(T / T2(273.15))
+    X  = -T2(c.a) * log(T / T2(c.Tm))
     dX = -T2(c.a) / T
     return -λ * (one(T2) + X^m)^(-λ - one(T2)) * m * X^(m - one(T2)) * dX
 end

@@ -35,7 +35,7 @@ law = "hencky"
 
 [settings.options.mesh]
 element = "T6"
-remesh = 0.0
+remesh = "off"
 sizing = "elements"
 
 [settings.run]
@@ -57,7 +57,7 @@ top = "free"
 E = 1.2e7
 "mesh.elements" = 320.0
 nu = 0.2
-rho0 = 1.0
+rho_s = 1.0
 
 [[zone]]
 name = "beam"

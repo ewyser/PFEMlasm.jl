@@ -11,34 +11,37 @@ mkpath(joinpath(@__DIR__, "out"))
 #     C ΔT equals the plastic work, |τzz| Δln λz/Jₙ once the flow is steady (τ constant).
 using PFEMlasm, StaticArrays, LinearAlgebra, CairoMakie
 include(joinpath(@__DIR__, "..", "..", "common", "results.jl"))
+include(joinpath(@__DIR__, "..", "..", "..", "period.jl"))
+# a body with a temperature among its fields (`discretum`, `test/period.jl`): C = ρs cs = 1000 · 2000 = 2e6 J/(m³ K); its
+# material its own (until 2026-11-17 a second continuum given to `relax!` held ρs = 1, cs = 2e6, the same capacity)
 say(xs...) = (println(xs...); flush(stdout))
 const P = PFEMlasm
 E, ν, β = 1.0e7, 0.3, 1.0e-4
+withT = (; fields=(:u, :T), skeleton=(; cs=2000.0, κs=2.0, β))
 K, G = get_elastic_moduli(E, ν)
 model = VonMises{Float64,2}(G, K, 0.0, 1.0e12, 1.0e12)
 g0 = SVector(0.0, 0.0)
-roll = Sides(; left="roller", bottom="roller")                     # left: x held, base: z held
+roll = domain(; left=Roller(), bottom=Roller())                     # left: x held, base: z held
 # (1)
 m  = TriMesh(rectangle_triangles((1.0, 1.0), (4, 4))...; element=T6Element())
-B  = Body(m, model, 1000.0; fixed=roll)
 ΔT = 50.0
-th = Continuum(Space(; groups=[Group("all", Block([-1e3, -1e3], [1e3, 1e3]); boundary=false)]), Time(),
-               Physics(; thermal=Thermal(; Cs=2.0e6, κs=2.0, groups=[GroupCondition("all", "temperature"; T=ΔT)]),
-                       thermomechanics=ThermoMechanics(; β)))
-it, ok, _ = P.relax!(B, g0; thermal=th, Δt=1.0)
+all_ = target("all", Block([-1e3, -1e3], [1e3, 1e3]), HeldTemperature(; T=ΔT); boundary=false)   # held everywhere
+B  = discretum(m, model, 1000.0; withT..., roll..., groups=[all_])
+it, ok, _ = P.relax!(B, g0; thermal=true, Δt=1.0)
 b  = β * ΔT
-ux = maximum(getindex.(B.u, 1))
-τ1 = maximum(t -> maximum(abs, get_tensor(t)[[1, 2], [1, 2]]), B.τ)
-τy = sum(t -> get_tensor(t)[3, 3], B.τ) / length(B.τ)
+ux = maximum(getindex.(B.mechanical.u, 1))
+τ1 = maximum(t -> maximum(abs, get_tensor(t)[[1, 2], [1, 2]]), B.state.τ)
+τy = sum(t -> get_tensor(t)[3, 3], B.state.τ) / length(B.state.τ)
 say("(1) free heating: accepted $ok in $it iterations; u_right ", ux, " exact ", exp((1 + ν) * b) - 1,
         " (rel. ", abs(ux / (exp((1 + ν) * b) - 1) - 1), "); max |τ in plane| ", τ1, " Pa; τyy ", τy, " exact ", -E * b,
-        " (rel. ", abs(τy / (-E * b) - 1), "); T ", extrema(B.T))
+        " (rel. ", abs(τy / (-E * b) - 1), "); T ", extrema(B.thermal.T))
 record_result(@__DIR__, "tm_check"; free_heating=abs(ux / (exp((1 + ν) * b) - 1) - 1), plane_strain_tyy=abs(τy / (-E * b) - 1))
 # (2)
-B2 = Body(m, model, 1000.0; fixed=Sides((1, 1); left="roller", right="roller", bottom="roller", top="roller"))
-it, ok, _ = P.relax!(B2, g0; thermal=th, Δt=1.0)
-p2 = extrema(t -> t.p, B2.τ)
-say("(2) all rollers: max |u| ", maximum(norm, B2.u), " m; p in ", p2, " exact 3KβΔT = ", 3K * b, " (rel. ", maximum(abs.(p2 ./ (3K * b) .- 1)), ")")
+B2 = discretum(m, model, 1000.0; withT..., domain((1, 1); left=Roller(), right=Roller(), bottom=Roller(), top=Roller())...,
+               groups=[all_])
+it, ok, _ = P.relax!(B2, g0; thermal=true, Δt=1.0)
+p2 = extrema(t -> t.p, B2.state.τ)
+say("(2) all rollers: max |u| ", maximum(norm, B2.mechanical.u), " m; p in ", p2, " exact 3KβΔT = ", 3K * b, " (rel. ", maximum(abs.(p2 ./ (3K * b) .- 1)), ")")
 record_result(@__DIR__, "tm_check"; rollers=maximum(abs.(p2 ./ (3K * b) .- 1)))
 # (3)
 H, κ, C = 1.0, 2.0, 2.0e6
@@ -53,17 +56,16 @@ ax3 = Axis(fig[1, 1]; xlabel="Dt/H²", ylabel="top displacement [mm]", title="(3
 lines!(ax3, τs, 1e3 .* utop.(τs); color=:black)
 for (el, mixed, mk) ∈ ((T6Element(), false, :circle), (T7Element(), true, :utriangle))
     mc = TriMesh(rectangle_triangles((0.1, H), (1, 20))...; element=el)
-    Bc = Body(mc, VonMises{Float64,2}(G, K, 0.0, 1.0e12, 1.0e12), 1000.0; fixed=Sides((0.1, Inf); left="roller", right="roller", bottom="roller"))
-    thc = Continuum(Space(; groups=[Group("top", Block([-1e3, H], [1e3, H]))]), Time(),
-                    Physics(; thermal=Thermal(; Cs=C, κs=κ, groups=[GroupCondition("top", "temperature"; T=100.0)]),
-                            thermomechanics=ThermoMechanics(; β)))
+    Bc = discretum(mc, VonMises{Float64,2}(G, K, 0.0, 1.0e12, 1.0e12), 1000.0; fields=(:u, :T),
+                   skeleton=(; cs=C / 1000, κs=κ, β), domain((0.1, Inf); left=Roller(), right=Roller(), bottom=Roller())...,
+                   groups=[target("top", Block([-1e3, H], [1e3, H]), HeldTemperature(; T=100.0))])
     top = findfirst(i -> mc.x[i][2] > H - 1e-9, 1:mc.nv)
     ts, us, its = [0.0], [0.0], Int[]
     Δt = 0.005H^2 / D
     for k ∈ 1:60
-        it, ok, _ = P.relax!(Bc, g0; thermal=thc, Δt, mixed)
-        ok || error("(3) step $k not accepted")
-        push!(ts, k * Δt * D / H^2); push!(us, Bc.u[top][2]); push!(its, it)
+        it, ok, _ = P.relax!(Bc, g0; thermal=true, Δt, mixed)
+        ok === :converged || error("(3) step $k not accepted ($ok)")
+        push!(ts, k * Δt * D / H^2); push!(us, Bc.mechanical.u[top][2]); push!(its, it)
     end
     err = maximum(abs.(us .- utop.(ts))) / utop(0.3)
     say("(3) $(typeof(el)) mixed=$mixed: max |u_top − exact| / u_top(0.3) = ", round(err, sigdigits=3),
@@ -75,22 +77,23 @@ axislegend(ax3; position=:rb)
 c0 = 2.0e4
 mv = VonMises{Float64,2}(G, K, 0.0, c0, c0)
 m4 = TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...; element=T6Element())
-B4 = Body(m4, mv, 1000.0; fixed=Sides((Inf, 1); left="roller", bottom="roller", top="roller"))
-th4 = Continuum(Space(), Time(), Physics(; thermal=Thermal(; Cs=2.0e6, κs=0.0), thermomechanics=ThermoMechanics(; χ=1.0)))
+B4 = discretum(m4, mv, 1000.0; fields=(:u, :T), skeleton=(; cs=2000.0, κs=0.0, χ=1.0),   # adiabatic, χ = 1
+          domain((Inf, 1); left=Roller(), bottom=Roller())...,   # pressed by its top's particles (a group:
+          groups=[target("top", Block([-1.0e3, 1.0], [1.0e3, 1.0]), Roller())])   # a side is a wall where the nodes are)
 H4, rows = 1.0, []
 for k ∈ 1:30
     Hn = 1 - (k - 1) * 0.002
     guess = [SVector(0.0, x[2] > Hn - 1e-9 ? -0.002 : 0.0) for x ∈ B4.mesh.x]
-    Tn, Jn = copy(B4.T), sum(B4.J) / length(B4.J)
-    it, ok, _ = P.relax!(B4, g0; thermal=th4, Δt=1.0, plastic=true, guess)
-    ok || error("(4) step $k not accepted")
-    ΔT = sum(B4.T .- Tn) / length(Tn)
-    τz = sum(t -> get_tensor(t)[2, 2], B4.τ) / length(B4.τ)
-    push!(rows, (; k, ΔT, ΔTex=abs(τz) * log(Hn / (Hn - 0.002)) / Jn / 2.0e6, spread=maximum(B4.T) - minimum(B4.T), it))
+    Tn, Jn = copy(B4.thermal.T), sum(B4.state.J) / length(B4.state.J)
+    it, ok, _ = P.relax!(B4, g0; thermal=true, Δt=1.0, plastic=true, guess)
+    ok === :converged || error("(4) step $k not accepted ($ok)")
+    ΔT = sum(B4.thermal.T .- Tn) / length(Tn)
+    τz = sum(t -> get_tensor(t)[2, 2], B4.state.τ) / length(B4.state.τ)
+    push!(rows, (; k, ΔT, ΔTex=abs(τz) * log(Hn / (Hn - 0.002)) / Jn / 2.0e6, spread=maximum(B4.thermal.T) - minimum(B4.thermal.T), it))
 end
 r = rows[end]
 say("(4) adiabatic compression, last step: ΔT = ", r.ΔT, " K, |τzz| Δln λ/(Jₙ C) = ", r.ΔTex, " (rel. ", abs(r.ΔT / r.ΔTex - 1),
-        "); temperature spread ", r.spread, " K; ", r.it, " iterations; T now ", round(maximum(B4.T), sigdigits=4), " K")
+        "); temperature spread ", r.spread, " K; ", r.it, " iterations; T now ", round(maximum(B4.thermal.T), sigdigits=4), " K")
 record_result(@__DIR__, "tm_check"; shear_heating=abs(r.ΔT / r.ΔTex - 1))
 ax4 = Axis(fig[1, 2]; xlabel="step", ylabel="ΔT per step [mK]", title="(4) adiabatic shear heating: steady-flow value (line)")
 scatter!(ax4, [x.k for x ∈ rows], 1e3 .* [x.ΔT for x ∈ rows]); lines!(ax4, [x.k for x ∈ rows], 1e3 .* [x.ΔTex for x ∈ rows]; color=:black)

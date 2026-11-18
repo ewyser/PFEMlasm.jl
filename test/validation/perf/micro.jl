@@ -5,7 +5,7 @@ const PF = PFEMlasm
 tmin(f, n=20) = (f(); minimum(@elapsed(f()) for _ in 1:n))
 function warn_lines(f, types)
     s = sprint(io -> code_warntype(io, f, types))
-    bad = [l for l in split(s, '\n') if occursin(r"::(Any|Union|Core\.Box)|Body\{|Variables", l) == false && false]
+    bad = [l for l in split(s, '\n') if occursin(r"::(Any|Union|Core\.Box)|Discretum\{|Variables", l) == false && false]
     nonconc = [strip(l) for l in split(s, '\n') if occursin(r"::(Any\b|Union\{)", l)]
     return nonconc
 end
@@ -20,7 +20,8 @@ geo = FiniteElements(B.mesh)
 a_geo = @allocated FiniteElements(B.mesh); println("FiniteElements alloc               : $a_geo bytes")
 t_step = tmin(() -> PF.Step(B; g, plastic=true, geo)); println("Step(B)                      : $(round(1e6t_step,digits=1)) us")
 S  = PF.Step(B; g, plastic=true, geo)
-Δu = [SVector(1e-4*sin(i), -1e-4*cos(i)) .* SVector(!B.fixed[i][1], !B.fixed[i][2]) for i in 1:length(B.mesh.x)]
+fixed_B = PFEMlasm.node_fixed(B)
+Δu = [SVector(1e-4*sin(i), -1e-4*cos(i)) .* SVector(!fixed_B[i][1], !fixed_B[i][2]) for i in 1:length(B.mesh.x)]
 r  = similar(Δu)
 for pl in (true, false)
     Sx = PF.Step(B; g, plastic=pl, geo)
@@ -30,6 +31,7 @@ for pl in (true, false)
 end
 # trial-state share: time elastic_step alone vs residual
 Sx = PF.Step(B; g, plastic=true, geo)
+law, cm = Sx.law, Sx.models
 let e2n=B.mesh.e2n
   NQ = size(geo.dΩ,1); NN=size(e2n,1)
   function trial_only()
@@ -38,7 +40,7 @@ let e2n=B.mesh.e2n
         U = SMatrix{NN,2,Float64,2NN}(ntuple(k -> Δu[e2n[(k-1)%NN+1,e]][(k-1)÷NN+1], Val(2NN)))
         for q in 1:NQ
             ΔF = SMatrix{2,2}(I) + U' * geo.∇N[q,e]
-            ϵ, τ = PF.elastic_step(B.law, ΔF, B.ϵ[q,e], B.τ[q,e], B.cmp[q,e], B.J[q,e])
+            ϵ, τ = PF.elastic_step(law, ΔF, B.state.ϵ[q,e], B.state.τ[q,e], cm[q,e], B.state.J[q,e])
             s += ϵ.vol
         end
     end
@@ -77,8 +79,8 @@ for (nm, f, ty) in [("residual!", PF.residual!, (typeof(r), typeof(B), typeof(S)
                     ("power_λmax", PF.power_λmax, (typeof(Δu), typeof(res!), typeof(dg), Float64)),
                     ("update!", PF.update!, (PF.Relaxing{typeof(Δu),typeof(dg),Float64,PF.Remeasure{typeof(identity)}},)),
                     ("stiffness_estimate", PF.stiffness_estimate, (typeof(B), typeof(geo))),
-                    ("elastic_step", PF.elastic_step, (typeof(B.law), SMatrix{2,2,Float64,4}, eltype(B.ϵ), eltype(B.τ), eltype(B.cmp), Float64)),
-                    ("plastic_step", PF.plastic_step, (typeof(B.law), eltype(B.ϵ), eltype(B.τ), Float64, eltype(B.cmp), Float64))]
+                    ("elastic_step", PF.elastic_step, (typeof(law), SMatrix{2,2,Float64,4}, eltype(B.state.ϵ), eltype(B.state.τ), eltype(cm), Float64)),
+                    ("plastic_step", PF.plastic_step, (typeof(law), eltype(B.state.ϵ), eltype(B.state.τ), Float64, eltype(cm), Float64))]
     try
         ls = warn_lines(f, ty)
         println("-- $nm: $(length(ls)) lines with Any/Union"); foreach(l -> println("     ", first(l, 160)), first(ls, 12))
@@ -90,11 +92,11 @@ end
 ty_solve = (typeof(Δu), typeof(B), typeof(S))
 ls = warn_lines(PF.solve!, ty_solve); println("-- solve!: $(length(ls)) lines with Any/Union"); foreach(l -> println("     ", first(l, 160)), first(ls, 12))
 ls = warn_lines(PF.relax!, (typeof(B), typeof(g))); println("-- relax! (kw-less sig): $(length(ls)) lines with Any/Union")
-println("   (relax!'s keyword body: see Body type; Solver fields are untyped `Any`: struct Solver has no field types)")
+println("   (relax!'s keyword body: see Discretum type; Solver fields are untyped `Any`: struct Solver has no field types)")
 println("Solver fieldtypes all Any: ", all(==(Any), fieldtypes(PF.Solver)))
-println("Body type fully concrete: ", isconcretetype(typeof(B)))
+println("Discretum type fully concrete: ", isconcretetype(typeof(B)))
 for f in fieldnames(typeof(B))
-    ft = fieldtype(typeof(B), f); isconcretetype(ft) || println("   Body field not concrete: $f :: $ft")
+    ft = fieldtype(typeof(B), f); isconcretetype(ft) || println("   Discretum field not concrete: $f :: $ft")
 end
 
 println("\n### remesh!")
@@ -106,13 +108,13 @@ t_ma = tmin(() -> PF.min_angle(B.mesh), 50); println("min_angle: $(round(1e6t_ma
 for nm in ("th2_case2", "thaw_slump", "tang_selfweight")
     println("\n### $nm: point evaluation")
     try
-        c = perf_case(nm); Bt = case_body(c); C = Bt.discretization.continuum; P = C.physics
+        c = perf_case(nm); Bt = case_discretum(c); C = Bt.continuum; P = C.physics
         ne_t = size(Bt.mesh.e2n, 2); println("ne=$ne_t")
-        if P.thermal !== nothing
-            tp = tmin(() -> PF.thermal_points(C, Bt), 10); println("thermal_points(P,B): $(round(1e3tp,digits=3)) ms ($(round(1e6tp/ne_t,digits=2)) us/element)")
+        if PF.has_field(P, :T)
+            tp = tmin(() -> PF.thermal_points(Bt), 10); println("thermal_points(P,B): $(round(1e3tp,digits=3)) ms ($(round(1e6tp/ne_t,digits=2)) us/element)")
         end
-        if P.hydraulic !== nothing
-            hp = tmin(() -> PF.hydraulic_points(C, Bt), 10); println("hydraulic_points(P,B): $(round(1e3hp,digits=3)) ms ($(round(1e6hp/ne_t,digits=2)) us/element)")
+        if PF.has_field(P, :pw)
+            hp = tmin(() -> PF.hydraulic_points(Bt), 10); println("hydraulic_points(P,B): $(round(1e3hp,digits=3)) ms ($(round(1e6hp/ne_t,digits=2)) us/element)")
         end
         tg = tmin(() -> FiniteElements(Bt.mesh), 10); println("FiniteElements: $(round(1e3tg,digits=3)) ms")
     catch e

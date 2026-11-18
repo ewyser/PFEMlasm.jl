@@ -39,8 +39,9 @@ end
 
 The yield function (Eq 18) and its derivatives (Eq A18) for `cap_geometry` `g`: the cone, `τII − k p − cd`, beyond the
 line from the cap's centre through the delimiter point (`τII (py − pd) ≥ τd (py − p)`), else the scaled cap
-`a (R̂y − Ry)`, `R̂y = √(τII² + (p − py)²)` (Eq 20). Eq 18 prints `a R̂y − Ry`; it is `a(R̂y − Ry)`, the form zero on
-the circle, equal to the cone's value along that line, and whose derivatives are Eq A18's.
+`a (R̂y − Ry)`, `R̂y = √(τII² + (p − py)²)` (Eq 20), as Eq 18 prints it (with its bracket: a text extraction of the
+PDF loses it, which an earlier note here took for a misprint): zero on the circle, equal to the cone's value along that
+line, its derivatives Eq A18's.
 """
 function cap_yield(g, τII::T2, p::T2) where {T2}
     if τII * (g.py - g.pd) ≥ g.τd * (g.py - p)
@@ -133,7 +134,7 @@ end
 `capped_return` on a stored stress: the cohesion softened from the step's plastic strain `ϵpII[2]` (Eq 24, cohesion
 only: there is no friction softening), the deviator scaled along its own direction (Eqs 48–49), and `ϵpII[1]`
 increased by `Δκ = Δλ Aτ` at the returned state (Eq 50), the accumulated deviatoric plastic strain (as √J₂ of the
-strain). The volumetric one (`χ`, Eqs 25, 51) is not kept: the body stores one plastic strain.
+strain). The volumetric one (`χ`, Eqs 25, 51) is not kept: the state stores one plastic strain.
 """
 @inline function _capped_return_map(σ::AbstractStress{T2}, ϵpII::MVector{2,T2}, cmp::CappedDruckerPrager{T2}) where {T2}
     c   = max(cmp.cᵣ, cmp.c₀ + cmp.Hp * ϵpII[2])

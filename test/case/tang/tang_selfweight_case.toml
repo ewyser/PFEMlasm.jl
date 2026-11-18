@@ -11,18 +11,20 @@ nel = [16, 16]
 ni = 1
 
 [settings.options.hydraulic]
-Kw = 2.2e9
 drained = ["top", "right"]
 status = "on"
 
 [settings.options.mesh]
 element = "T7"
 h = 0.125
-remesh = 0.0
+remesh = "off"
 sizing = "h"
 
 [settings.options.plot]
 status = "off"
+
+[settings.options.water]
+Kw = 2.2e9
 
 [settings.run]
 G = 9.81
@@ -44,7 +46,7 @@ E = 100000.0
 kw = 0.0001
 n0 = 0.4
 nu = 0.3
-rho0 = 2650.0
+rho_s = 2650.0
 
 [[zone]]
 hi = [2.0, 2.0]

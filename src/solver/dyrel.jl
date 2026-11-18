@@ -1,4 +1,6 @@
-# Copied from SPHlasm.jl @ 3b154d9 : src/solver/relaxation.jl lines 391-478 (dyrel!, power_λmax); verbatim but for the `panic!` on a residual that is not finite
+# PFEM: new in PFEMlasm, after SPHlasm.jl @ 3b154d9 : src/solver/relaxation.jl lines 391-478 (dyrel!, power_λmax): no
+# longer a verbatim copy (several fields together, `Relaxing` and its refresh rules, the stop and the round-off floor,
+# `panic!`, the scalar fields' scales), so not re-synced by a diff.
 
 export PanicError, panic!
 
@@ -6,7 +8,7 @@ export PanicError, panic!
     PanicError(msg) <: Exception
 
 What `panic!` throws: a calculation stopped because its iterations became numerically unstable (a residual not finite,
-or grown far beyond its start). The body is left at its last accepted step.
+or grown far beyond its start). The discretum is left at its last accepted step.
 
 # Fields
 - `msg ::String`: where and why it stopped
@@ -24,8 +26,8 @@ end
 
 Stops the calculation: throws a `PanicError(msg)`. Called by the relaxations (`dyrel!`) when a residual is
 not finite (NaN or Inf: an element inverted, a law evaluated outside its domain) and nothing upstream recovers from it,
-or when it grew `diverge` times beyond its start; without it they iterated on NaN until `itmax` (a million iterations,
-tens of minutes per step). The drivers update the body only after a step converged, so it stays at the last accepted
+or when it grew `panic_growth` times beyond its start; without it they iterated on NaN until `itmax` (a million iterations,
+tens of minutes per step). The drivers update the discretum only after a step converged, so it stays at the last accepted
 step (`load!`, `run!`), ready to be saved and inspected.
 
 # Throws
@@ -47,6 +49,33 @@ end
 # a typical element size: the square root of the mean element area
 function element_size(geo)
     return sqrt(sum(geo.dΩ) / size(geo.dΩ, 2))
+end
+# the mesher's element size, `h` with an element's area `h²/2` (`zone_sizes`): `√2 element_size`, written as `run!`'s
+# step limit has always computed it (`β h`)
+function mesher_size(geo)
+    return sqrt(2 * sum(geo.dΩ) / size(geo.dΩ, 2))
+end
+
+"""
+    scalar_scale(r, floor) -> T2
+
+The residual's scale of a scalar field (the temperature, the pore pressure), one rule for all of them: the norm of its
+residual `r` at the step's start, at least `floor`, the size of the residual of a physical change of the field (one unit
+of it over the free vertices, `unit_floor`, or the field's unassembled flux); 1 when both vanish (an absolute tolerance).
+The start residual alone is round-off for a step that changes little, against which the tolerance may not be reachable
+(one daily step of the footing's heat stalled at 2e-9 and ran to the cap; a steady flow's assembled residual). The
+floors are stated choices, each where it is computed (`heat_scale`, `darcy_step!`, `th_flow_scale`, the consolidation's
+`solve!`).
+"""
+function scalar_scale(r::AbstractVector{T2}, floor::Real) where {T2}
+    n = max(field_norm(r), T2(floor))
+    return iszero(n) ? one(T2) : n
+end
+
+# one unit of a scalar field's change over the free vertices, through its operator's Jacobi diagonal `dg`: the residual
+# that changing every free vertex by 1 K (1 Pa) causes through the diagonal alone, a floor of `scalar_scale`
+function unit_floor(dg::AbstractVector{T2}, held) where {T2}
+    return sqrt(sum(abs2, dg[i] for i ∈ eachindex(dg) if !held[i]; init=zero(T2)))
 end
 
 # a scalar field's Jacobi diagonal `dg` made usable (1 at held vertices and where it is not positive) and the Gershgorin
@@ -131,26 +160,26 @@ its own pseudo-time step and damping (Duretz et al. 2026, §7.2: each field move
 - `r ::V`: its residual, written by the caller's `res!`.
 - `r₀ ::V`: the residual before the last update (the damping's Rayleigh quotient).
 - `p ::V`: the momentum.
-- `dg ::D`: the Jacobi diagonal (the preconditioner).
+- `dg ::DG`: the Jacobi diagonal (the preconditioner).
 - `nf ::T2`: the residual's scale: converged when `‖r‖/nf < tol`.
 - `Δτ ::T2`: the pseudo-time step, `c_cfl·2/√λmax`.
 - `a ::T2`, `b ::T2`: the update's coefficients, `p ← b p + r/dg`, `x ← x + a p`.
 - `refresh ::R`: how the spectrum is measured again during the iterations: `nothing`, `Remeasure`, `Rebound` or
   `Rebuild`.
 """
-mutable struct Relaxing{V,D,T2,R}
+mutable struct Relaxing{V,DG,T2,R}
     x       ::V
     r       ::V
     r₀      ::V
     p       ::V
-    dg      ::D
+    dg      ::DG
     nf      ::T2
     Δτ      ::T2
     a       ::T2
     b       ::T2
     refresh ::R
 end
-function Relaxing(x, r, dg, λ::T2, nf::T2; c_cfl::T2=T2(0.98), refresh=nothing) where {T2}
+function Relaxing(x, r, dg, λ::T2, nf::T2; c_cfl::T2, refresh=nothing) where {T2}
     Δτ = c_cfl * T2(2) / sqrt(λ)
     return Relaxing(x, r, similar(r), zero(x), dg, nf, Δτ, Δτ^2, one(T2), refresh)
 end
@@ -178,17 +207,17 @@ end
 function refresh!(w::Relaxing, ::Nothing, it, c_cfl)
     return false
 end
-function refresh!(w::Relaxing{V,D,T2}, rule::Remeasure, it, c_cfl) where {V,D,T2}
+function refresh!(w::Relaxing{V,DG,T2}, rule::Remeasure, it, c_cfl) where {V,DG,T2}
     (it > 0 && it % rule.every == 0) || return false
     w.Δτ = c_cfl * T2(2) / sqrt(rule.λ(w.x))
     return true
 end
-function refresh!(w::Relaxing{V,D,T2}, rule::Rebound, it, c_cfl) where {V,D,T2}
+function refresh!(w::Relaxing{V,DG,T2}, rule::Rebound, it, c_cfl) where {V,DG,T2}
     (it > 0 && it % rule.every == 0) || return false
     w.Δτ = c_cfl * T2(2) / sqrt(rule.λ(w.x))
     return false
 end
-function refresh!(w::Relaxing{V,D,T2}, rule::Rebuild, it, c_cfl) where {V,D,T2}
+function refresh!(w::Relaxing{V,DG,T2}, rule::Rebuild, it, c_cfl) where {V,DG,T2}
     (it > 0 && it % rule.every == 0) || return false
     dgn, λ = rule.op(w.x)
     for i ∈ eachindex(w.p)
@@ -211,8 +240,8 @@ function update!(w::Relaxing)
 end
 
 """
-    dyrel!(fields, res!; tol, itmax, c_cfl=0.98, c_damp=0.9, ncheck=10, stop=nothing, nfloor=20000, floor=10,
-           diverge=1e6, name="dyrel!") -> iterations
+    dyrel!(fields, res!; tol, itmax, c_cfl, c_damp, ncheck, stop=nothing, nfloor=20000, floor=10,
+           panic_growth=1e6, name="dyrel!") -> iterations
 
 The pseudo-transient iteration of Duretz et al. (2026, GMD 19:5343, Eqs 16-22) on one field or several together
 (`fields`, a tuple of `Relaxing`; their §7.2: the fluid pressure inside the DR iterations, each field with its own
@@ -226,16 +255,18 @@ iterations; at a check, in FEMTools.jl's order (`stokes/solvers/DR.jl`): the dam
 single-field relaxation kept the old damping with the new `Δτ`, the several-field one restarted it, and both took
 `λmin` with the new `a`, not the update's). Returns the number of residual evaluations after the first. `stop(fields)`, checked every `ncheck` iterations, ends the
 iteration when true (an iterate that inverted an element, a diverging residual). A residual that is not finite, or
-grown `diverge` times beyond its first (1e6, a stated choice), is a `panic!`, unless `stop` ends the iteration first.
+grown `panic_growth` times beyond its first (1e6, a stated choice; not the `Solver`'s `diverge`, which refuses a step), is a
+`panic!`, unless `stop` ends the iteration first. At `itmax` it stops, logged at `@debug` only: the callers refuse such a
+step (`relax!`'s `:capped`, the rigid-body steps), so it is not an error of its own.
 Also accepted at a round-off floor (a stated choice): when the largest relative residual has not improved by 10% over
 `nfloor` iterations and is below `floor·tol`. Tang et al.'s cyclic box (2025, §4.3: E = 600 MPa, real water, 0.05 m
 cells) sat at `‖ru‖/nu` ≈ 1.75e-9 for 140k iterations in its first step, where the gravity just ramped on is a small
 external force against internal forces made of large cancelling terms (effective stress, pore pressure, γ).
 """
-function dyrel!(fields::Tuple, res!; tol::Real, itmax::Int, c_cfl::Real=0.98, c_damp::Real=0.9, ncheck::Int=10,
-                stop=nothing, nfloor::Int=20000, floor::Real=10, diverge::Real=1.0e6, name::String="dyrel!")
+function dyrel!(fields::Tuple, res!; tol::Real, itmax::Int, c_cfl::Real, c_damp::Real, ncheck::Int,
+                stop=nothing, nfloor::Int=20000, floor::Real=10, panic_growth::Real=1.0e6, name::String="dyrel!")
     T2 = typeof(first(fields).nf)
-    tol, c_cfl, c_damp, floor, diverge = T2(tol), T2(c_cfl), T2(c_damp), T2(floor), T2(diverge)
+    tol, c_cfl, c_damp, floor, growth = T2(tol), T2(c_cfl), T2(c_damp), T2(floor), T2(panic_growth)
     it = 0
     best, since = T2(Inf), 0                             # the round-off floor's watch
     e₀ = T2(NaN)                                         # the first residual, the divergence's scale
@@ -245,12 +276,12 @@ function dyrel!(fields::Tuple, res!; tol::Real, itmax::Int, c_cfl::Real=0.98, c_
         all(<(tol), es) && break
         e = maximum(es)
         isnan(e₀) && isfinite(e) && (e₀ = e)
-        if !isfinite(e) || e > diverge * e₀              # the caller's stop first (a refused, retried step)
+        if !isfinite(e) || e > growth * e₀              # the caller's stop first (a refused, retried step)
             stop !== nothing && stop(fields) && break
         end
         isfinite(e) || panic!("$name: the residual is not finite after $it iterations ($(join(es, ", "))): an " *
                               "element inverted or the iterations diverged")
-        e > diverge * e₀ && panic!("$name: the residual grew $(round(e / e₀, sigdigits=3)) times its start after " *
+        e > growth * e₀ && panic!("$name: the residual grew $(round(e / e₀, sigdigits=3)) times its start after " *
                                    "$it iterations ($(join(es, ", "))): the iterations diverge")
         if e < T2(0.9) * best
             best, since = e, it
@@ -258,7 +289,7 @@ function dyrel!(fields::Tuple, res!; tol::Real, itmax::Int, c_cfl::Real=0.98, c_
             @debug "$name: accepted at a round-off floor after $it iterations ($(join(es, ", ")))"
             break
         end
-        it ≥ itmax && (@warn "$name: no convergence after $itmax iterations ($(join(es, ", ")))"; break)
+        it ≥ itmax && (@debug "$name: no convergence after $itmax iterations ($(join(es, ", ")))"; break)
         check = it > 0 && it % ncheck == 0
         check && stop !== nothing && stop(fields) && break
         cs    = check ? map(w -> damping_rate(w.a, w.p, w.r, w.r₀, w.dg, c_damp), fields) : nothing   # of the update made

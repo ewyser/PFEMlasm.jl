@@ -23,5 +23,5 @@ case.settings.sequence[2]["duration"] = duration              # static (elastic)
 case.settings.sequence[2]["steps"]["dt"] = dt
 println(check_case(case))
 t = @elapsed B, res = run_case(case)
-println("done in $(round(t, digits=1)) s: max |u| ", round(maximum(norm, B.u), sigdigits=3), " m, max ϵp ", round(maximum(B.ϵp), sigdigits=3),
-        ", T in ", extrema(B.T))
+println("done in $(round(t, digits=1)) s: max |u| ", round(maximum(norm, B.mechanical.u), sigdigits=3), " m, max ϵp ", round(maximum(B.state.ϵp), sigdigits=3),
+        ", T in ", extrema(B.thermal.T))

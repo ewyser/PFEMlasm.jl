@@ -5,6 +5,18 @@
 > The method-neutral note beside it, `problem_api.md`, stays a separate proposal, set aside.
 
 
+> **Superseded (2026-11-18):** the status block below was checked against the code of 2026-11-15/16; the restructures
+> since (`refactor-material`, `refactor-conditions-part`, `refactor-state`, `refactor-discretum`, the 2026-11-17 audit)
+> renamed what it and the proposal name. Read: `Discretization(C; …)` / `Discretization(C, mesh; …)` and `Body(…)` are
+> one call, `discretize(C; element, elements | h, min_angle, mixed, steps)` / `discretize(C, mesh; spacing, mixed,
+> steps)`, returning a `Discretum` (`D`, was `B`; it holds `continuum`, `steps`, `mixed` itself); the plan's checks are
+> `discretization_plan` (internal, `(; meshing, mixed, steps)`), the case's `case_discretization_plan`, and
+> `case_discretum(case)` builds it (was `case_body`); `B.physics` is `D.physics`; `Mechanics`, `Thermal`, `Hydraulic`
+> and `Physics.G` are gone: `Physics(; skeleton, water, ice, conditions, fields)`, the material in `Skeleton` (by zone),
+> `Water`, `Ice`, the conditions in `Conditions(; G, groups, sides)` (typed: `Roller()`, `Drained()`, …), the problem's
+> fields in `fields` (was `unknowns`); a `Period` carries `conditions` (was `physics`) and `unknowns` (what evolves).
+> The proposal below is left as written.
+
 **Status:** `refactor-time` is merged into PFEMlasm's `dev` (15b446e, 2026-11-15), so the plan is ready to start on
 approval. Checked against the merged code:
 - **`refactor-evolves`** (after this plan was written, 2026-11-15/16) changed what follows, and the plan below is
@@ -24,7 +36,7 @@ approval. Checked against the merged code:
   - `mixed::Bool`, the P2+/P1disc formulation;
   - `steps`, a `Vector{Union{TimeSteps,LoadSteps}}`, where `TimeSteps(Δt; Δt_min, Δt_max, θ₁, θ₂)` (bounds resolved,
     `Δt/1024` and `Δt`; θ by the kind of step, `step_theta`) and `LoadSteps(n)`.
-- The drawing layer's readers are `case_continuum`/`case_discretization` (`src/case/read.jl`) and
+- The drawing layer's readers are `case_continuum`/`case_discretization_plan` (`src/case/read.jl`) and
   `case_periods`/`period_option`/`case_period`/`case_time_steps`/`case_solver` (`src/case/run.jl`).
 
 ## Context
@@ -64,7 +76,7 @@ BEFORE                                                   AFTER
 │ layout   ::Layout   geometry     │                     │ continuum      ::Continuum     space, time, physics │
 │ settings ::Settings flat keys    │                     │ discretization ::Discretization element, steps      │
 └────────────────┬─────────────────┘                     │ solvers        ::Vector{Solver} one per period      │
-                 │ case_continuum, case_discretization   │ output         ::Output         recording           │
+                 │ case_continuum, case_discretization_plan   │ output         ::Output         recording           │
                  │ (by hand, a subset)                   └──────┬────────────────────────────▲─────────────────┘
                  ▼                                   case_dict  │  field tables      Case(d) │
 ┌─ Continuum ─┐ ┌─ Discretization ─┐ ┌─ Solver[] ┐              ▼                            │
@@ -214,7 +226,7 @@ gets no new constructors.
    │── Case(drawing) ──────────────────────────────▶│                          │
    │                     │                          │── layout, settings ─────▶│ catalog keys → types
    │                     │                          │◀── Continuum, steps, ────│ (case_continuum,
-   │                     │                          │    solvers, output       │  case_discretization,
+   │                     │                          │    solvers, output       │  case_discretization_plan,
    │◀── Case ───────────────────────────────────────│                          │  case_solver)
    │── save_case("case.json", c) ──▶ …diagram 2…
 ```
@@ -304,5 +316,5 @@ Lens laws, tested on every example:
   - the keyword constructors and checks of `Space`, `Group`, `Physics` and its parts, `Period`, `Initial`, `Time`,
     `Continuum`, `Discretization`, `Solver`;
   - `zone_values`/`by_zone` (`physics.jl`);
-  - `case_continuum`, `case_discretization` (with `case_time_steps`), `case_solver` for `Case(drawing)`;
+  - `case_continuum`, `case_discretization_plan` (with `case_time_steps`), `case_solver` for `Case(drawing)`;
   - `record_frames` (`src/post/record.jl`).

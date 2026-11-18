@@ -18,6 +18,8 @@
   flow/.style={-{Latex[length=2mm]}, semithick, dashed},
 }
 \usepackage[round,authoryear]{natbib}
+\usepackage{algorithm}
+\usepackage[noend]{algpseudocode}
 \usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
 \graphicspath{{fig/}}
 \captionsetup{font=small,labelfont=bf}
@@ -37,7 +39,7 @@
 \title{PFEMlasm.jl: numerical implementation\\
 \large A particle finite element method with dynamic relaxation for\\ mechanical, hydraulic and thermal problems in geomaterials}
 \author{PFEMlasm.jl technical report}
-\date{14 November 2026 \quad (branch \code{dev})}
+\date{18 November 2026 \quad (branch \code{audit-2026-11-16})}
 
 \begin{document}
 \maketitle
@@ -79,12 +81,26 @@ problem combines are mechanical (M), thermal (T) and hydraulic (H), solved alone
 M\,+\,H and T\,+\,H (THM is not yet supported). A problem goes through periods, each an equilibrium (load steps),
 quasi-static (in time, without inertia) or dynamic (with inertia), from the state the previous period left.
 
-\paragraph{Notation and conventions.} SI units; temperatures in~K (the freezing point $T_f = 273.15$~K). Bold symbols are vectors and second-order tensors;
+\paragraph{Notation and conventions.} SI units; temperatures in~K (the water's melting point $T_m = 273.15$~K). Bold symbols are vectors and second-order tensors;
 $\vec A:\vec B = A_{ij}B_{ij}$; $\dev\vec A = \vec A - \frac13(\tr\vec A)\vec I$. Pressure $p$ is positive in
 compression, $p = -\frac13\tr\vec\sigma$; the deviator norm is $\|\vec s\| = \sqrt{\vec s:\vec s} = \sqrt{2J_2}$ and
 $\tau_{II} = \sqrt{J_2}$. Strains are stored with engineering shears. $\Delta t$ is a physical time step,
 $\Delta\tilde t$ a pseudo-time step of DR. A ``stated choice'' is a value or a reading taken without a source, recorded
 as such in the code and here.
+
+A symbol has one meaning throughout; those easily confused, and the few kept in two senses that their section fixes:
+\begin{center}\small
+\begin{tabular}{@{}lp{0.37\textwidth}@{\quad}lp{0.37\textwidth}@{}}\toprule
+$M$ & constrained modulus $K + \frac43G$; $\vec M$ (bold) a mass & $Q$ & Biot modulus \\
+$\kappa$ & thermal conductivity [W/(m~K)] & $k_i$, $k$ & intrinsic permeability [m²], hydraulic conductivity [m/s] \\
+$\varkappa$ & condition number of $\vec M^{-1}\vec K$ (DR) & $\bar\epsilon^p$ & equivalent plastic strain (the hardening variable) \\
+$H_p$ & softening modulus & $H$ & enthalpy (§\ref{sec:heat}); a layer's height (§\ref{sec:porous}) \\
+$T_m$ & the water's melting point & $\bar T$ & mean surface temperature \\
+$w$ & freezing curve's width & $p_w$ & pore pressure (never $p_f$) \\
+$\chi$ & Taylor--Quinney fraction & $\chi_B$ & Bishop's parameter ($= S_w$) \\
+$\beta$ & thermal expansion; the DR coefficient $\beta$ (§\ref{sec:dr}) & $\vartheta$, $\beta_h$ & a slope's angle; the inf--sup constant \\\bottomrule
+\end{tabular}
+\end{center}
 
 \paragraph{Code.} Part~\ref{part:impl} describes the package's organisation, its data flow and the drawing window. Julia; \code{src/fem/} (elements, geometry), \code{src/pfem/} (remeshing), \code{src/constitutive/}
 (laws, return maps), \code{src/solver/} (DR; static, dynamic, hydraulic, thermal and thermo-hydraulic solvers),
@@ -106,7 +122,7 @@ invariants and sign conventions, plane strain, and the balance laws with their w
 \subsection{Configurations and the deformation gradient}
 
 A body occupies the reference configuration $\Omega_0$ and, at time $t$, the current configuration
-$\Omega = \vec\varphi(\Omega_0, t)$; a material point at $\vec X$ is at $\vec x = \vec\varphi(\vec X, t)$, its
+$\Omega = \vec\varphi(\Omega_0, t)$ (Fig.~\ref{fig:configurations}); a material point at $\vec X$ is at $\vec x = \vec\varphi(\vec X, t)$, its
 displacement $\vec u = \vec x - \vec X$ and velocity $\vec v = \partial_t\vec\varphi(\vec X, t)$. Quantities are
 \emph{material} (functions of $\vec X$, gradient $\nabla_0$) or \emph{spatial} (functions of $\vec x$, gradient
 $\nabla$). The deformation gradient
@@ -173,8 +189,10 @@ The code uses the spatial logarithmic strain $\vec\varepsilon$ (\citealp[§4.2.3
 the natural measure for soils at large strain. (i) $\tr\vec\varepsilon = \ln J$ exactly, so its volumetric and
 deviatoric parts measure volume change and distortion separately, at any strain: an isochoric motion has a trace-free
 $\vec\varepsilon$, which no polynomial measure gives. (ii) It is symmetric in extension and compression
-($\ln\lambda$ against $\ln(1/\lambda)$), so a law linear in it stays well behaved in both, where Green--Lagrange
-stiffens without bound in extension and softens in compression. (iii) Coaxial loadings compose additively:
+($\ln\lambda$ against $\ln(1/\lambda)$), where Green--Lagrange stiffens without bound in extension and softens in
+compression; a law linear in it is well behaved in large compression, not in large extension (the Cauchy pressure
+$-K\ln J/J$ peaks at $J = e$, and the quadratic logarithmic energy loses rank-one convexity at moderate stretches,
+\citealp{bruhns2001}). (iii) Coaxial loadings compose additively:
 $\ln(\lambda\lambda') = \ln\lambda + \ln\lambda'$, the property that turns the multiplicative plastic update into an
 additive one (Eq.~\ref{eq:expmap}).
 
@@ -353,7 +371,7 @@ p = -K\tr\vec\varepsilon^e,\qquad \dev\vec\tau = 2G\dev\vec\varepsilon^e,
 \end{equation}
 with the bulk and shear moduli $K = E/3(1-2\nu)$, $G = E/2(1+\nu)$ \citep{bonet2008,desouza2008}. The law is
 path-independent; its pressure grows linearly with $\ln J$ rather than with $J - 1$, which keeps it well behaved in
-large compression and large extension. Under uniaxial strain it gives the oedometric settlement
+large compression (not in large extension: §\ref{sec:kinematics}). Under uniaxial strain it gives the oedometric settlement
 $\varepsilon(1 - \frac32\varepsilon)$, which the exact checks use.
 
 \paragraph{The hypoelastic alternative} integrates an objective rate, here the Jaumann rate
@@ -366,7 +384,8 @@ the increment; it is offered because the large-strain consolidation solution of 
 Plastic deformation is introduced by the multiplicative split $\vec F = \vec F^e\vec F^p$
 \citep{simo1992,simo1998,desouza2008}: $\vec F^p$ maps to a stress-free intermediate configuration, the elastic part
 carries the stress, $\vec b^e = \vec F^e\vec F^{e\T}$, $\vec\varepsilon^e = \frac12\ln\vec b^e$. With a yield function
-$f(\vec\tau,\kappa)$, a plastic potential $g(\vec\tau)$ and a hardening variable $\kappa$, the flow rule and loading
+$f(\vec\tau,\bar\epsilon^p)$, a plastic potential $g(\vec\tau)$ and a hardening variable, the equivalent plastic strain
+$\bar\epsilon^p$ (below), the flow rule and loading
 conditions are
 \begin{equation}
 -\tfrac12\mathcal L_v\vec b^e\,\vec b^{e\,-1} = \dot\gamma\,\frac{\partial g}{\partial\vec\tau},\qquad
@@ -393,7 +412,11 @@ elastic strain from the returned stress, $\vec\varepsilon^e = -\frac{p}{3K}\vec 
 \subsection{Yield criteria and return maps}
 
 The cohesion softens or hardens linearly with the equivalent plastic strain $\bar\epsilon^p$,
-$c = \max(c_0 + H\bar\epsilon^p, c_r)$. The discrete Kuhn--Tucker conditions,
+$c = \max(c_0 + H_p\bar\epsilon^p, c_r)$. One symbol, one stored variable (\code{ϵp}) and one $H_p$, but three measures,
+each its model's: von Mises accumulates $\|\Delta\vec\varepsilon^p\| = \Delta\gamma$, Drucker--Prager
+$\sqrt{\tfrac23\Delta\vec\varepsilon^p:\Delta\vec\varepsilon^p}$ \citep[Eq.~48]{huang2015}, the capped cone Popov et~al.'s
+$\Delta\kappa = \Delta\lambda A_\tau$ (their Eq.~50, their $\kappa$); so one $H_p$ softens the three at different rates, and their
+$\bar\epsilon^p$ fields are not comparable between models. The discrete Kuhn--Tucker conditions,
 $\Delta\gamma\ge0$, $f_{n+1}\le0$, $\Delta\gamma f_{n+1} = 0$, select an elastic step ($f^{tr}\le0$, $\Delta\gamma = 0$) or
 a plastic one ($f_{n+1} = 0$).
 
@@ -406,9 +429,11 @@ radially,
 \end{equation}
 solved by the fixed point $\Delta\gamma\mathrel{+}= f/2G$ (exact in one iteration without hardening). The cohesion is
 the radius of the cylinder, $\sqrt{2J_2} = c$ (the Lode-radius reading of \citet[§4.3]{sutcliffe2026}'s $\rho_y$, which
-reproduces their run-out).
+comes closest to their run-out: 5.95~m against their $\approx$5.6--5.8~m, Table~\ref{tab:comparisons}).
 
-\paragraph{Drucker--Prager} after \citet{huang2015}. With $p$ positive in compression,
+\paragraph{Drucker--Prager} after \citet{huang2015}, whose return (their Eqs.~45--48) is followed; the plane-strain
+constants below are the project's \stated\ (Huang et~al.\ use the $\pi$-plane inner cone, their Eqs.~25--27, which the
+code keeps for three dimensions). With $p$ positive in compression,
 \begin{equation}
 f = \tau_{II} - \eta\,p - \xi,\qquad g = \tau_{II} - \bar\eta\,p,
 \end{equation}
@@ -420,8 +445,9 @@ return onto the cone is closed-form:
 \tau_{II,n+1} = \xi + \eta\,p_{n+1},
 \end{equation}
 the deviator scaled radially; $\Delta\bar\epsilon^p = \Delta\gamma\sqrt{\frac13 + \frac29\bar\eta^2}$. A trial pressure
-below the apex, $p^{tr}\le-\xi/\eta$, returns to the apex itself, $p = -\xi/\eta$, $\vec s = \vec 0$. The code runs this
-model non-associated with $\psi = 0$, so a cone return keeps the pressure.
+below the apex returns to the apex itself, $p = -\xi/\eta$, $\vec s = \vec 0$; with $\psi = 0$, the code's case, the cone
+return keeps the pressure, so the apex is reached exactly when $p^{tr}\le-\xi/\eta$ (with $\bar\eta > 0$ the test is
+$\tau_{II}^{tr} - G\Delta\gamma < 0$, the deviator's radius gone). The code runs this model non-associated with $\psi = 0$.
 
 \paragraph{Drucker--Prager with a tensile cap} \citep[§2.4, §3.6]{popov2025}. With $k = \sin\phi$,
 $c_d = c\cos\phi$, $a = \sqrt{1+k^2}$, the cone $\tau_{II} = kp + c_d$ (their Eq.~13) is closed in tension by a circle
@@ -437,9 +463,9 @@ F = \begin{cases}
 a\left(\sqrt{\tau_{II}^2 + (p - p_y)^2} - R_y\right) & \text{on the cap's side,}
 \end{cases}
 \end{equation}
-continuous with its gradient, so there is no apex or corner case. Eq.~15 is read with its bracket (the text extraction
-loses it; tangency confirms it) and Eq.~18 as $a(\hat R_y - R_y)$ (printed $a\hat R_y - R_y$, which is not zero on the
-circle; Eq.~A18's derivatives are those of the bracketed form). The potential is built alike from $\sin\psi$ (Eqs.~17,
+continuous with its gradient, so there is no apex or corner case. Eqs.~15 and 18 are printed with their brackets,
+$p_y = (p_T + c\cos\phi/a)(1 - k/a)^{-1}$ and $a(\hat R_y - R_y)$ (a text extraction of the PDF loses them; the
+tangent circle and Eq.~A18's derivatives confirm them). The potential is built alike from $\sin\psi$ (Eqs.~17,
 19), giving the flow constants $A_\tau = \frac12$, $A_p = \sin\psi$ on the cone and
 $A_\tau = b\tau_{II}/2\hat R_q$, $A_p = -b(p - p_q)/\hat R_q$ on its cap ($b = \sqrt{1+\sin^2\psi}$). The return
 solves for $(\tau_{II}, p, \Delta\lambda)$ by Newton's method (Eqs.~42--47),
@@ -449,15 +475,8 @@ F(\tau_{II}, p) = 0,
 \end{equation}
 rate-independent ($\eta^{vp} = 0$), with the paper's back-tracking line search; $\bar\epsilon^p\mathrel{+}=
 \Delta\lambda A_\tau$ (Eq.~50). Applied at finite strain to the Kirchhoff stress through \eqref{eq:expmap} \stated: the
-paper is small-strain.
+paper is small-strain. The return reproduces their 0D tests (Fig.~\ref{fig:popov5}).
 
-\begin{figure}[!htbp]\centering
-\includegraphics[width=0.7\textwidth]{capped_drucker_prager}
-\caption{The capped Drucker--Prager return on Popov et al.'s 0D tests (their Table~1, Fig.~5): (a) volumetric
-extension, the pressure stopping at $p_T = -0.5$~MPa at 12~yr; (b) shear, elastic to the corner
-($\tau_{II} = 0.85$~MPa at 20~yr), then up the cone; (c) both, onto the cap at 10~yr then along it; (d) the three
-stress paths in the meridional plane. From \code{test/testset/mechanics.jl}, which checks these values.}\label{fig:popov}
-\end{figure}
 
 %======================================================================================================================
 \section{Porous media}\label{sec:porous}
@@ -481,21 +500,21 @@ infiltrates the unsaturated zone, recharges the saturated one and flows towards 
 of metres per day in gravel and of millimetres per year in clay.
 
 \paragraph{Permeability.} How easily water flows through a soil is its permeability. The intrinsic permeability
-$\kappa$ [m²] is a property of the pore network alone, the square of a length that scales the pores
+$k_i$ [m²] is a property of the pore network alone, the square of a length that scales the pores
 \citep[§3.3.1]{coussy2004}; with the water's density $\rho_w$ and viscosity $\mu$ it gives the hydraulic conductivity
-$k = \kappa\rho_wg_0/\mu$ [m/s] of Darcy's law (§\ref{sec:porous}), about $10^7\kappa$ for water at 20~°C
+$k = k_i\rho_wg_0/\mu$ [m/s] of Darcy's law (§\ref{sec:mixture}), about $10^7k_i$ for water at 20~°C
 ($\mu = 10^{-3}$~Pa~s). It spans more orders of magnitude than any other property of a soil
 \citep[Table~3.1]{coussy2004}:
 \begin{center}\small
 \begin{tabular}{lll}\toprule
-soil & $\kappa$ [m²] & $k$ [m/s], water at 20~°C\\\midrule
+soil & $k_i$ [m²] & $k$ [m/s], water at 20~°C\\\midrule
 gravels and sands & $10^{-9}$--$10^{-12}$ & $10^{-2}$--$10^{-5}$\\
 fine sands, silts, loess & $10^{-12}$--$10^{-16}$ & $10^{-5}$--$10^{-9}$\\
 clays & $10^{-16}$--$10^{-20}$ & $10^{-9}$--$10^{-13}$\\\bottomrule
 \end{tabular}
 \end{center}
 It grows with the porosity and the grain size; for a packing of spheres the Kozeny--Carman formula gives
-$\kappa\propto\ell^2n^3/(1-n)^2$, $\ell$ a grain size \citep[Eq.~3.48]{coussy2004}, and it falls as the soil is
+$k_i\propto\ell^2n^3/(1-n)^2$, $\ell$ a grain size \citep[Eq.~3.48]{coussy2004}, and it falls as the soil is
 compacted (the \code{kJ} option, a conductivity following the volume change $J$). It depends on the temperature
 through the viscosity (water's halves between 0 and 30~°C), and on the direction: a soil deposited in layers conducts
 better along them than across. For layers of thicknesses $d_i$ and conductivities $k_i$, the flow along them sees the
@@ -505,21 +524,21 @@ then a tensor, which the code does not model (isotropic $k$ by zone).
 
 \paragraph{Flux and pore velocity.} Darcy's flux $\vec q$ is a volume of water per unit area of soil per unit time;
 the water moves through the pores only, faster by $1/n$: $\vec v_w - \vec v_s = \vec q/n$. Darcy's law is linear
-because the flow is laminar: the Reynolds number built on the pore size, $\mathrm{Re} = \rho_w|\vec q|\sqrt\kappa/\mu$
+because the flow is laminar: the Reynolds number built on the pore size, $\mathrm{Re} = \rho_w|\vec q|\sqrt{k_i}/\mu$
 \citep[Eq.~3.50]{coussy2004}, is small in every soil but the coarsest gravels at high gradients, where inertia makes
 the resistance grow faster than the flux.
 
 \paragraph{Water and the skeleton's strength.} The water carries part of the load: below a water table the pore
-pressure is hydrostatic, and the effective stress (§\ref{sec:porous}), the stress the grain contacts carry and on
+pressure is hydrostatic, and the effective stress (§\ref{sec:mixture}), the stress the grain contacts carry and on
 which the friction acts, is the total stress less it. A rising water table thus weakens a slope without changing its
-weight. On an infinite slope of angle $\beta$, a slip plane at depth $D$ and a water table parallel to the surface at
+weight. On an infinite slope of angle $\vartheta$, a slip plane at depth $D$ and a water table parallel to the surface at
 depth $D_W < D$, the factor of safety is \citep[Eq.~2.24]{deblasio2011}
 \begin{equation}
-F = \frac{\tan\phi}{\tan\beta}\left(\frac{\rho - \rho_w}{\rho} + \frac{\rho_w D_W}{\rho D}\right)
-+ \frac{c}{\rho gD\sin\beta\cos\beta},
+F = \frac{\tan\phi}{\tan\vartheta}\left(\frac{\rho - \rho_w}{\rho} + \frac{\rho_w D_W}{\rho D}\right)
++ \frac{c}{\rho gD\sin\vartheta\cos\vartheta},
 \end{equation}
 $\rho$ the soil's density, $\phi$ and $c$ its friction angle and cohesion: dry to the slip plane ($D_W = D$) the
-frictional part is $\tan\phi/\tan\beta$, saturated to the surface ($D_W = 0$) it falls by $(\rho - \rho_w)/\rho$,
+frictional part is $\tan\phi/\tan\vartheta$, saturated to the surface ($D_W = 0$) it falls by $(\rho - \rho_w)/\rho$,
 about half. This is why rain triggers landslides: infiltration raises the pore pressure, from the surface down or by
 lifting the water table, until the effective stress no longer holds the slope
 (\citealp{bandara2016}, with a material point method).
@@ -546,11 +565,12 @@ Laplace's equation for a uniform $k$: steady seepage, under a dam or towards a w
 potential and the flow lines orthogonal to its contours (the flow nets of soil mechanics; the report's derivation).
 Hydrogeology writes the transient balance with the \emph{specific storage} $S_s$ [1/m], the water volume released per
 unit volume of soil per unit fall of head, $S_s\,\partial h/\partial t = \Div(k\nabla h)$ \citep{freezecherry1979}; in
-the one-dimensional consolidation of the next subsection $S_s = \rho_wg_0(n/K_w + 1/M)$, the water's compressibility and
+the one-dimensional consolidation of the next subsection $S_s = \rho_wg_0(n/K_w + 1/M)$ ($M = K + \frac43G$ the constrained
+modulus, §\ref{sec:mixture}), the water's compressibility and
 the skeleton's together, and the consolidation coefficient is $c_v = k/S_s$ (the report's identification). A soft clay
 stores much (large $1/M$) and conducts little: its pore pressures change over years; a sand over seconds.
 
-\subsection{Mixture, effective stress and Darcy's law}
+\subsection{Mixture, effective stress and Darcy's law}\label{sec:mixture}
 
 A saturated soil is a mixture of a solid skeleton and pore water, each a continuum over the whole volume, with volume
 fractions $1 - n$ and $n$ (porosity), intrinsic densities $\rho_s$, $\rho_w$ and velocities $\vec v_s$, $\vec v_w$
@@ -565,7 +585,7 @@ the skeleton, $\vec q = n(\vec v_w - \vec v_s)$, follows Darcy's law,
 \begin{equation}
 \vec q = -\frac{k}{\rho_w g_0}\left(\nabla p_w - \rho_w\vec g\right),
 \end{equation}
-with the hydraulic conductivity $k$ [m/s] ($k = \kappa\rho_wg_0/\mu$ for an intrinsic permeability $\kappa$ [m²] and a
+with the hydraulic conductivity $k$ [m/s] ($k = k_i\rho_wg_0/\mu$ for an intrinsic permeability $k_i$ [m²] and a
 viscosity $\mu$) and $g_0 = 9.81$~m/s² whatever the body force.
 
 \subsection{Mass balance: the storage equation}
@@ -594,16 +614,16 @@ the two dilatations add up to the skeleton's:
 \end{equation}
 Each term is a rate of water volume per unit volume: stored by compressing the water, expelled by the skeleton's
 compaction ($\Div\vec v_s < 0$), and flowing out. With compressible grains of bulk modulus $K_s$ the same steps give
-Biot's form, $\frac1M\frac{D^sp_w}{Dt} + \alpha\Div\vec v_s + \Div\vec q = 0$ with Biot's coefficient
-$\alpha = 1 - K/K_s$ ($K$ the drained skeleton's) and the Biot modulus $1/M = n/K_w + (\alpha - n)/K_s$, the effective
+Biot's form, $\frac1Q\frac{D^sp_w}{Dt} + \alpha\Div\vec v_s + \Div\vec q = 0$ with Biot's coefficient
+$\alpha = 1 - K/K_s$ ($K$ the drained skeleton's) and the Biot modulus $1/Q = n/K_w + (\alpha - n)/K_s$, the effective
 stress then $\vec\sigma' - \alpha p_w\vec I$ \citep{biot1941,coussy2004}; the code takes $K_s \to \infty$, so
-$\alpha = 1$ and $1/M = n/K_w$, a stated choice for soils, whose grains are much stiffer than their skeleton.
+$\alpha = 1$ and $1/Q = n/K_w$, a stated choice for soils, whose grains are much stiffer than their skeleton.
 The skeleton's volume change $\Div\vec v_s = \dot\varepsilon_v$ couples it to the mechanics. Neglecting the water's
 acceleration relative to the skeleton (the $u$--$p$ or low-frequency approximation of \citet{zienkiewicz1980}), the
 mixture's momentum is \eqref{eq:momentum} with $\rho$ the mixture's density: displacement and pore pressure are the
 unknowns.
 
-\paragraph{Consolidation.} For one-dimensional loading with an incompressible fluid and a constrained modulus
+\paragraph{Consolidation.} For one-dimensional loading with a constrained modulus
 $M = K + \frac43G$, \eqref{eq:storage} becomes the diffusion equation of \citet{terzaghi1943},
 $\partial_tp_w = c_v\partial_z^2p_w$, with the consolidation coefficient
 $c_v = k/\bigl(\rho_wg_0(n/K_w + 1/M)\bigr)$. A load $q$ applied at once is first carried by the water, $p_{w,0} =
@@ -640,7 +660,7 @@ both \citep[Eqs.~19, 22]{yu2024}:
 \item \emph{held pressure}, $p_w = \hat p$: a drained face ($\hat p = 0$, open to the air), or a prescribed pressure
   (an inflow at a known pressure; the \code{drained} and \code{pressure} groups);
 \item \emph{free water}, a face in contact with a reservoir whose surface is at $h_w$: hydrostatic below it,
-  $p_w = \rho_wg(h_w - z)$, and nothing held above it (the \code{head} group; the reservoir's level may change in
+  $p_w = \rho_wg(h_w - z)$, and nothing held above it (the \code{hydrostatic} group, \code{HydrostaticPressure}; the reservoir's level may change in
   time, Hidano's rising tank);
 \item \emph{impermeable}, $\vec q\cdot\vec n = 0$: the natural condition, so every face not held (walls, symmetry
   planes, a base on rock);
@@ -656,8 +676,8 @@ water, the water's pressure is a traction too.
 \subsection{Unsaturated soils}\label{sec:unsat}
 
 With air at zero pressure (pseudo-triphasic), the water fills a fraction $S_w$ of the pores, a function of the suction
-$s = -p_w$ (the retention curve), and the skeleton feels Bishop's effective stress with $\chi = S_w$,
-$\vec\sigma = \vec\sigma' - S_wp_w\vec I$ (other choices of $\chi$ exist; with air at zero pressure Bishop's is
+$s = -p_w$ (the retention curve), and the skeleton feels Bishop's effective stress with $\chi_B = S_w$,
+$\vec\sigma = \vec\sigma' - S_wp_w\vec I$ (other choices of $\chi_B$ exist; with air at zero pressure Bishop's is
 then also the average pore pressure, $S_wp_w$). Unsaturated, the pore water is held by capillarity: its pressure is
 below the air's by the suction, and the finer the pores the higher the suction that drains them, so $S_w$ falls as $s$
 grows; drying and wetting follow different curves (hysteresis), which the code does not model. The storage equation
@@ -676,7 +696,8 @@ S_w = S_{min} + (S_{max} - S_{min})\left[1 + (s/p_{ref})^{1/(1-\lambda)}\right]^
 k_r = \sqrt{S_e}\left[1 - \left(1 - S_e^{1/\lambda}\right)^\lambda\right]^2,
 \end{equation}
 $S_e$ the effective saturation \citep{vangenuchten1980,mualem1976}; and Liakopoulos's fit,
-$S_w = 1 - 1.9722\times10^{-11}s^{2.4279}$, $k_r = \max(1 - 2.207(1 - S_w)^{1.0121}, 10^{-4})$ \citep[Eq.~60]{liu2024}.
+$S_w = 1 - 1.9722\times10^{-11}s^{2.4279}$, $k_r = 1 - 2.207(1 - S_w)^{1.0121}$ \citep[Eq.~60]{liu2024}, kept above
+$10^{-4}$ \stated\ (their equation has no floor; the fit goes negative below $S_w \approx 0.54$).
 
 %======================================================================================================================
 \section{Heat transport with freezing and thawing}\label{sec:heat}
@@ -705,9 +726,9 @@ $D = \kappa/C$ \citep[Eq.~9.12]{gerya2010}, is about $10^{-6}$~m²/s for most so
 over 2.5~MJ/(m³~K), from the values above).
 
 \paragraph{The ground's thermal regime.} The surface temperature follows the air's, with a daily and a yearly cycle
-around a mean. Conducted downwards, a periodic surface temperature $T_m + A\cos\omega t$ gives in a uniform half-space
+around a mean. Conducted downwards, a periodic surface temperature $\bar T + A\cos\omega t$ gives in a uniform half-space
 \begin{equation}
-T(z,t) = T_m + A\,e^{-z/d}\cos(\omega t - z/d),\qquad d = \sqrt{2D/\omega}
+T(z,t) = \bar T + A\,e^{-z/d}\cos(\omega t - z/d),\qquad d = \sqrt{2D/\omega}
 \end{equation}
 \citep{carslaw1959}: the oscillation decays by $e$ every depth $d$ and lags by $z/d$ radians. With $D = 10^{-6}$~m²/s,
 $d = 0.17$~m for the daily cycle and $3.2$~m for the yearly one (the report's numbers): a day's warming is felt over
@@ -717,7 +738,8 @@ below a few percent) the temperature is constant, the mean annual surface temper
 
 \paragraph{Frozen ground and permafrost.} Where the mean annual ground temperature is below 0~°C, the ground below the
 reach of the seasons stays frozen: \emph{permafrost}, ground at or below 0~°C for at least two consecutive years,
-which underlies about half of the land surface of the Northern Hemisphere \citep[§1]{yu2024}. Above it the \emph{active
+which with seasonally frozen ground underlies about half of the land surface of the Northern Hemisphere
+\citep[§1]{yu2024}. Above it the \emph{active
 layer} thaws each summer and refreezes each winter; an unfrozen body within or below permafrost is a \emph{talik}
 (under a lake or a river, kept warm by the water; the Interfrost TH3 benchmark, Section~\ref{sec:validation}). The pore
 ice cements the grains and keeps an ice-rich soil standing; as the climate warms, the active layer deepens and the
@@ -734,7 +756,7 @@ spends it melting the ice, $\rho_cL_fn\,\dot X$, so that
 X(t) = \sqrt{\frac{2\kappa\Delta T\,t}{\rho_cL_fn}}
 \end{equation}
 (Stefan's solution for a small Stefan number, the thawed layer's temperature linear; \citealp{carslaw1959}, the
-report's derivation). With $\kappa = 1.5$~W/(m~K), $\Delta T = 5$~K and $n = 0.37$, the front thaws 1.2~m in a 100-day
+report's derivation). With $\kappa = 1.5$~W/(m~K), $\Delta T = 5$~K, $n = 0.37$ and the ice's $\rho_c = 917$~kg/m$^3$, the front thaws 1.1~m in a 100-day
 summer. In a soil the water freezes over a range of temperatures rather than at one, which the enthalpy formulation
 below handles.
 
@@ -762,7 +784,8 @@ water, below), the same balance reads \citep[Eq.~17]{yu2024}
 \label{eq:energy}
 \end{equation}
 with the enthalpy per unit volume $H$, Fourier's conduction with the mixture's conductivity $\kappa_m$, heat convected by
-the water's flux $\vec q$, and a fraction $\chi$ of the plastic dissipation $\mathcal D^p = \vec\tau:\vec d^p\ge0$
+the water's flux $\vec q$, and a fraction $\chi$ of the plastic dissipation per unit current volume
+$\mathcal D^p = \vec\tau:\vec d^p/J\ge0$ ($\vec\tau:\vec d^p$ is per unit reference volume, \eqref{eq:power}; the code divides by $J$)
 turned into heat (Taylor--Quinney; \citet[Eq.~27]{yu2025}). The volumetric capacity and conductivity are the algebraic
 averages of the constituents \citep[§2.4]{yu2024},
 \begin{equation}
@@ -801,17 +824,19 @@ H(T) = \int^TC_m\dd T + \rho_cL_f\,nS_l(T),\qquad
 \end{equation}
 the \emph{apparent heat capacity} $C_{app}$, which for a steep curve is a narrow, tall peak near 273.15~K. Integrating $H$
 rather than $C_{app}$ over a step (the enthalpy method; \citealp{voller1990}) captures the latent heat exactly whatever
-the step, which is what the code does. Two SFCCs: exponential \citep[Eq.~B15]{yu2024}, read as 1 above the freezing
-point $T_f$,
+the step, which is what the code does. Two SFCCs: exponential \citep[Eq.~B1]{yu2024}, read as 1 above the freezing
+point $T_m$,
 \begin{equation}
-S_l = S_{res} + (1 - S_{res})\exp\!\left(-\left(\frac{T - T_f}{M}\right)^2\right)\ (T < T_f),
+S_l = S_{res} + (1 - S_{res})\exp\!\left(-\left(\frac{T - T_m}{w}\right)^2\right)\ (T < T_m),
 \end{equation}
+$w$ the curve's width [K] (their $M$; \code{ExponentialSFCC.M}), $T_m$ the water's melting temperature (their $T_f$;
+\code{Water.Tm}, the one melting point of the problem),
 and van~Genuchten (their Eq.~25 with $p_l = 0$),
-$X = -a\ln\frac{T}{273.15}$, $S_l = (1 + X^{1/(1-\lambda)})^{-\lambda}$.
+$X = -a\ln\frac{T}{T_m}$, $S_l = (1 + X^{1/(1-\lambda)})^{-\lambda}$.
 
 The second has a physical basis \citep[§3.1]{yu2024}: ice in a pore is in equilibrium with the water around it when
 their pressures differ by what the Clausius--Clapeyron equation gives, which with the water at zero pressure is the
-cryogenic suction $-\rho_cL_f\ln(T/T_0)$, positive below the melting point $T_0 = 273.15$~K. It plays the part of the
+cryogenic suction $-\rho_cL_f\ln(T/T_m)$, positive below the melting point $T_m = 273.15$~K. It plays the part of the
 capillary suction of a drying soil: the larger
 pores freeze first, as they drain first, and the water left in the finest pores freezes only at lower temperatures.
 The freezing curve is then the soil's retention curve (van~Genuchten's) written in this cryogenic suction, $X$ above
@@ -834,12 +859,14 @@ one dimension the exact solution is that of \citet{ogata1961},
 
 \subsection{Thermo-mechanical and thermo-hydraulic coupling}
 
-\paragraph{Thermal strain.} Heating stretches the skeleton isotropically; multiplicatively, after their Eq.~29,
+\paragraph{Thermal strain.} Heating stretches the skeleton isotropically; multiplicatively, after \citet[Eq.~29]{yu2024},
 $\vec F = \vec F^e\vec F^\theta$, $\vec F^\theta = \exp(\beta\Delta T)\vec I$ with the linear expansion coefficient
 $\beta$, so the elastic logarithmic strain loses $3\beta\Delta T$ of volume. A body free to expand stretches by
-$\exp((1+\nu)\beta\Delta T)$ in uniaxial strain; a confined one builds the pressure $3K\beta\Delta T$.
+$\exp((1+\nu)\beta\Delta T)$ in its plane under plane strain (free in-plane, held out of plane: $\tau_{yy} =
+-E\beta\Delta T$; free in every direction it would be $\exp(\beta\Delta T)$, and laterally confined, uniaxial strain,
+$\exp(\frac{1+\nu}{1-\nu}\beta\Delta T)$); a confined one builds the pressure $3K\beta\Delta T$.
 
-\paragraph{Ice cementation.} Ice strengthens the soil (their Eqs.~34, 36, 37): $c = c_0 + \Delta c\,(1 - e^{-\eta s_c})$,
+\paragraph{Ice cementation.} Ice strengthens the soil \citep[Eqs.~34, 36, 37]{yu2024}: $c = c_0 + \Delta c\,(1 - e^{-\eta s_c})$,
 and likewise the friction angle, with $s_c$ the ice measure of their Eq.~25 (the van~Genuchten curve only).
 
 \paragraph{Freezing water flow.} Ice expands as it forms and blocks the pores. The water's mass balance with ice
@@ -850,7 +877,7 @@ here, \stated), is
 \zeta = 1 - \frac{\rho_c}{\rho_l},
 \end{equation}
 the second term the water displaced by ice expansion, and the conductivity is reduced by the ice's impedance (their
-Eq.~B16), $k_r = \max(10^{-n\Omega(1-S_l)}, 10^{-6})$ with $\Omega = 50$.
+Eq.~B2), $k_r = \max(10^{-n\Omega(1-S_l)}, 10^{-6})$ with $\Omega = 50$.
 
 %======================================================================================================================
 \part{Discretisation and solution}
@@ -903,7 +930,7 @@ stiffness of a straight element exactly; T3 is first order in $h$, the quadratic
 \caption{Elements. Quadrature rules after \citet{dunavant1985} as tabulated in FEMTools.jl.}\label{tab:elements}
 \begin{tabular}{llllp{6.2cm}}\toprule
 Name & Displacement & Points & Geometry & Use\\\midrule
-T3 & P1 & 3 & straight & linear; locks as $\nu\to\frac12$, first order\\
+T3 & P1 & 3 & straight & linear, first order; locking mesh-dependent ($\nu\to\frac12$: none on the union-jack mesh, its pressure checkerboarding instead)\\
 T6 & P2 & 6 & isoparametric & quadratic, displacement form only (P2/P1\textsuperscript{disc} is not inf--sup stable)\\
 T6straight & P2 & 3 & straight & exact stiffness and mass on a straight element; the cheapest second-order element\\
 T7 & P2+ & 7 & isoparametric & displacement or mixed\\
@@ -1009,8 +1036,9 @@ The discretisation has four kinds of locations (Fig.~\ref{fig:locations}).
   element and discontinuous between elements (each element has its own three coefficients). In the code it is held by
   its values at the element's quadrature points.
 \item \textbf{The quadrature points} (7 for T7, Dunavant's rule): the material state, elastic strain, Kirchhoff stress,
-  equivalent plastic strain, $J$, reference density and constitutive model, and the properties of the physics
-  (porosity, conductivities, capacities). Nothing interpolates them: they exist only at the points.
+  equivalent plastic strain, $J$, reference density and the zone of the material (its constitutive model is the
+  zone's), and the material's properties evaluated there (porosity, conductivities, capacities). Nothing interpolates
+  them: they exist only at the points.
 \end{itemize}
 
 \begin{figure}[!htbp]\centering
@@ -1037,7 +1065,7 @@ The discretisation has four kinds of locations (Fig.~\ref{fig:locations}).
   $\vec u$, $\Delta\vec u$, $\vec v$};
 \draw[red!75!black, semithick] (0,-3.8) ++(-2.6pt,-2.6pt) -- ++(5.2pt,5.2pt) (0,-3.8) ++(-2.6pt,2.6pt) -- ++(5.2pt,-5.2pt);
 \node[right, text width=62mm, align=left] at (0.25,-3.8) {\textbf{quadrature point} (7): $\vec\varepsilon^e$, $\vec\tau$,
-  $\bar\epsilon^p$, $J$, $\rho_0$, model; $\pi$, $p_t$, $p^*$, $p_n$; $n$, $k$, $C$, $\kappa$, $\beta$; $w_p$};
+  $\bar\epsilon^p$, $J$ (and the properties); $\pi$, $p_t$, $p^*$, $p_n$; $n$, $k$, $C$, $\kappa$, $\beta$; $w_p$};
 \end{scope}
 \end{tikzpicture}
 
@@ -1069,73 +1097,78 @@ has no bubble (6 points), T3 neither edge nodes nor bubble (3 points); the strai
 
 \subsection{The variables, one by one}
 
-Table~\ref{tab:variables} lists every variable. Four lifetimes:
+Table~\ref{tab:variables} lists every variable. Five lifetimes:
 \begin{itemize}
-\item \textbf{kept}: on the \code{Body}, from one step to the next, carried through a remesh, and in each recorded frame
-  when marked \emph{(frame)};
+\item \textbf{kept}: on the \code{Discretum} (its \code{State}, its unknowns, its \code{Particles} or \code{Progress}), from one
+  step to the next, carried through a remesh, and in each recorded frame when marked \emph{(frame)};
+\item \textbf{problem}: the material, given once in the physics and fixed for a run;
 \item \textbf{step}: built at the start of a load or time step, discarded at its end (the \code{Step}, the \code{Mixed}
-  pressure, the \code{Temperature} and \code{PorePressure} unknowns, the physics rebuilt from the body);
+  pressure, the \code{Temperature} and \code{PorePressure} unknowns, the physics rebuilt from the discretum);
 \item \textbf{evaluation}: rewritten at every evaluation of the residuals, i.e.\ at every DR iteration (the trial state);
 \item \textbf{solve}: one relaxation's workspace (the \code{Relaxing} of each field).
 \end{itemize}
 Four roles: \textbf{solved}, an unknown of the step (the fields that evolve over the period, \code{period_unknowns}: $\Delta\vec u$, $T$, $p_w$; and the
 Powell--Hestenes pressure $\pi$ in the outer loop); \textbf{state}, stored and updated when a step is accepted;
 \textbf{derived}, computed from other variables where it is needed, not stored; \textbf{given}, data of the problem
-(properties, conditions, loads). Pressures are positive in compression throughout.
+(material, conditions, loads), read where it is needed and never copied onto the discretum. Pressures are positive in
+compression throughout.
 
 \clearpage
 {\footnotesize\setlength{\tabcolsep}{3pt}
-\begin{longtable}{>{\raggedright\arraybackslash}p{13mm}>{\raggedright\arraybackslash}p{46mm}>{\raggedright\arraybackslash}p{25mm}>{\raggedright\arraybackslash}p{19mm}>{\raggedright\arraybackslash}p{17mm}>{\raggedright\arraybackslash}p{32mm}}
+\begin{longtable}{>{\raggedright\arraybackslash}p{13mm}>{\raggedright\arraybackslash}p{40mm}>{\raggedright\arraybackslash}p{35mm}>{\raggedright\arraybackslash}p{16mm}>{\raggedright\arraybackslash}p{15mm}>{\raggedright\arraybackslash}p{31mm}}
 \caption{Every variable of the method. Location: nodes = all nodes of the element (P2/P2+), vertices = P1, element =
 P1\textsuperscript{disc}, q.p.\ = quadrature points.}\label{tab:variables}\\\toprule
 Symbol & Meaning [unit] & Code & Location & Lifetime & Role\\\midrule\endfirsthead
 \toprule Symbol & Meaning [unit] & Code & Location & Lifetime & Role\\\midrule\endhead
 \midrule\multicolumn{6}{r}{\emph{continued}}\\\endfoot\bottomrule\endlastfoot
 \multicolumn{6}{l}{\emph{Kinematics}}\\
-$\vec x_a$ & node coordinates, current configuration [m] & \code{B.mesh.x} & nodes, vertices first & kept (frame) & state: $\vec x\leftarrow\vec x + \Delta\vec u$ on acceptance; rebuilt by a remesh\\
-$\vec u$ & total displacement since the start [m] & \code{B.u} & nodes & kept (frame) & state: $\vec u\leftarrow\vec u + \Delta\vec u$; after a remesh only the particles keep theirs (new edge and bubble nodes start at 0)\\
+$\vec x_a$ & node coordinates, current configuration [m] & \code{D.mesh.x} & nodes, vertices first & kept (frame) & state: $\vec x\leftarrow\vec x + \Delta\vec u$ on acceptance; rebuilt by a remesh\\
+$\vec u$ & total displacement since the start [m] & \code{D.mechanical.u} & nodes & kept (frame) & state: $\vec u\leftarrow\vec u + \Delta\vec u$; after a remesh the particles keep theirs, new edge and bubble nodes take the old field interpolated\\
 $\Delta\vec u$ & displacement increment of the step [m] & \code{Δu} (\code{relax!}) & nodes & step & \textbf{solved} (\code{:u})\\
-$\vec v$ & velocity [m/s] & \code{B.v} & nodes & kept & state: $\theta$-scheme (Eq.~\ref{eq:theta2}) with inertia, $\Delta\vec u/\Delta t$ in time without, 0 for a load step\\
-$\vec v_n$, $\vec f^{int}_n$ & velocity and internal force at the step's start & \code{Dynamic.v}, \code{.f}$_n$ & nodes & step & given (copied from the body)\\
+$\vec v$ & velocity [m/s] & \code{D.mechanical.v} & nodes & kept & state: $\theta$-scheme (Eq.~\ref{eq:theta2}) with inertia, $\Delta\vec u/\Delta t$ in time without, 0 for a load step\\
+$\vec v_n$, $\vec f^{int}_n$ & velocity and internal force at the step's start & \code{Dynamic.v}, \code{.f}$_n$ & nodes & step & given (copied from the discretum)\\
 $\Delta\vec F$ & incremental deformation gradient, $\vec I + \nabla_n\Delta\vec u$ & local & q.p. & evaluation & derived\\
-$J$ & $\det\vec F$ from the initial configuration & \code{B.J}; trial \code{S.J} & q.p. & kept (frame) & state: $J = J_n\det\Delta\vec F$\\
+$J$ & $\det\vec F$ from the initial configuration & \code{D.state.J}; trial \code{S.J} & q.p. & kept (frame) & state: $J = J_n\det\Delta\vec F$\\
 \multicolumn{6}{l}{\emph{Strain, stress, plasticity}}\\
-$\vec\varepsilon^e$ & elastic logarithmic strain, volume and deviator (Hencky) & \code{B.ϵ}; trial \code{S.ϵ} & q.p. & kept & state (zero for the hypoelastic law)\\
-$\vec\tau$ & Kirchhoff stress, pressure $p_\tau = -\tr\vec\tau/3$ and deviator; the \emph{effective} stress when there is pore water & \code{B.τ}; trial \code{S.τ} & q.p. & kept (frame) & state\\
-$\bar\epsilon^p$ & equivalent plastic strain & \code{B.ϵp}; trial \code{S.ϵp} & q.p. & kept (frame) & state\\
+$\vec\varepsilon^e$ & elastic logarithmic strain, volume and deviator (Hencky) & \code{D.state.ϵ}; trial \code{S.ϵ} & q.p. & kept & state (zero for the hypoelastic law)\\
+$\vec\tau$ & Kirchhoff stress, pressure $p_\tau = -\tr\vec\tau/3$ and deviator; the \emph{effective} stress when there is pore water & \code{D.state.τ}; trial \code{S.τ} & q.p. & kept (frame) & state\\
+$\bar\epsilon^p$ & equivalent plastic strain & \code{D.state.ϵp}; trial \code{S.ϵp} & q.p. & kept (frame) & state\\
 $\vec\sigma'$ & Cauchy (effective) stress, $\vec\tau/J$ & local & q.p. & evaluation & derived\\
 $\vec\sigma$ & total stress, $\vec\sigma' - S_wp_w\vec I$ & local & q.p. & evaluation & derived (the momentum integrates it)\\
 $w_p$ & plastic work of the step per unit volume [J/m³] & \code{Temperature.wp} & q.p. & evaluation & derived (heat source $\chi w_p$)\\
 \multicolumn{6}{l}{\emph{Pressures} (Section~\ref{sec:pressures})}\\
-$p$ & the stress's pressure in the law's measure: $p_\tau$ (Hencky), $p_\tau/J$ (hypoelastic) & \code{law_pressure(B.τ)} & q.p. & kept, inside $\vec\tau$ & state\\
+$p$ & the stress's pressure in the law's measure: $p_\tau$ (Hencky), $p_\tau/J$ (hypoelastic) & \code{law_pressure(D.state.τ)} & q.p. & kept, inside $\vec\tau$ & state\\
 $p_t$ & trial pressure of the elastic law; with pore water, plus the pore part $S_wp_w$ (a total pressure) & \code{Mixed.pt} & q.p. & evaluation & derived\\
 $\pi$ & mixed formulation's pressure (total with pore water) & \code{Mixed.π} & element & step & \textbf{solved} (outer, Powell--Hestenes)\\
 $p^*$ & pressure the return map starts from, $p_n + \Pi[(\pi + (\gamma/K)p_t)/(1+\gamma/K) - p_n]$ & \code{Mixed.ps} & q.p. & evaluation & derived\\
 $p_n$ & total pressure at the step's start, point by point & \code{Mixed.pn} & q.p. & step & given (from $\vec\tau$, $p_w$)\\
 $\gamma$ & Powell--Hestenes penalty [Pa] & \code{Mixed.γ} & --- & step & given (\stated)\\
-$p_w$ & pore pressure [Pa] & \code{B.pw}; iterate \code{PorePressure.x}; start \code{.pwn} & vertices & kept (frame) & \textbf{solved} (\code{:pw})\\
+$p_w$ & pore pressure [Pa] & \code{D.hydraulic.pw}; iterate \code{PorePressure.x}; start \code{.pwn} & vertices & kept (frame) & \textbf{solved} (\code{:pw})\\
 $S_wp_w$ & the pore pressure the skeleton feels (Bishop, $\chi = S_w$) & \code{pore_law} & q.p. & evaluation & derived\\
 \multicolumn{6}{l}{\emph{Heat}}\\
-$T$ & temperature [K] & \code{B.T}; iterate \code{Temperature.T}; start \code{.Tn} & vertices & kept (frame) & \textbf{solved} (\code{:T})\\
+$T$ & temperature [K] & \code{D.thermal.T}; iterate \code{Temperature.T}; start \code{.Tn} & vertices & kept (frame) & \textbf{solved} (\code{:T})\\
 $S_l$ & liquid fraction of the pore water, $S_l(T)$ & local & q.p., vertices & evaluation & derived (SFCC)\\
 $\Delta H$ & heat taken up over the step [J/m³] & local & vertices (lumped) & evaluation & derived\\
-\multicolumn{6}{l}{\emph{Material and physics}}\\
-$\rho_0$ & reference density of the mixture [kg/m³]; $\rho = \rho_0/J$ & \code{B.ρ₀} & q.p. & kept & given; grows with the water an unsaturated step gains\\
-$G$, $K$, $H_p$, $c_0$, $c_r$, $\phi$, $\psi$, $p_T$ & constitutive model & \code{B.cmp} & q.p. & kept & given (per zone)\\
-$n$ & porosity, $1 - (1 - n_0)/J$ & \code{HydraulicPoints.n}, \code{ThermalPoints.n} & q.p. & step & derived (rebuilt from the body)\\
-$k$, $K_w$, $\rho_w$, $S_w(p_w)$, $k_r$ & conductivity [m/s], water's bulk modulus and density, retention & \code{Hydraulic} & q.p.; constants & step & given\\
-$C_s$, $\kappa_s$, $\beta$, $\Delta c$, $\Delta\phi$, $\eta$ & grains' capacity and conductivity, expansivity, ice cementation & \code{Thermal}, \code{ThermoMechanics} & q.p. & step & given\\
-$\rho_l c_l\ldots$, $L_f$, $\chi$ & water's and ice's constants, latent heat, Taylor--Quinney & \code{Thermal}, \code{ThermoMechanics} & constants & step & given\\
+\multicolumn{6}{l}{\emph{Material}}\\
+$\rho_0$ & reference density of the mixture [kg/m³]; $\rho = \rho_0/J$ & \code{reference_density(D)}, \code{S.ρ₀} & q.p. & step & derived: $(1-n_0)\rho_s + nJS_w\rho_w$ \citep[Eq.~67]{sanavia2002}, the grains' and the water actually in the pores\\
+$G$, $K$, $H_p$, $c_0$, $c_r$, $\phi$, $\psi$, $p_T$; $\rho_s$, $n_0$, $c_s$, $\kappa_s$, $\beta$, $k$, cementation & the material at the point (\code{Properties}), the elastic law & \code{D.properties} (\code{.model}: \code{point_models(D)}, \code{S.models}), \code{Skeleton.law} & q.p. & kept & given by zone, copied to the points by \code{discretize}; a script may set them point by point (\code{set_properties!})\\
+$\rho_s$, $n_0$ & grains' density, initial porosity & \code{Skeleton.ρs}, \code{.n} & by zone & problem & given\\
+$\rho_w$, $K_w$ & water's density and bulk modulus & \code{Water.ρw}, \code{.Kw} & constants & problem & given\\
+$n$ & porosity, $1 - (1 - n_0)/J$ & \code{HydraulicPoints.n}, \code{ThermalPoints.n} & q.p. & step & derived (rebuilt from the discretum)\\
+$k$, $S_w(p_w)$, $k_r$ & conductivity [m/s], retention & \code{Skeleton.k}, \code{.retention}; at the points \code{HydraulicPoints} & by zone; q.p. & problem; step & given\\
+$C_s$, $\kappa_s$, $\beta$, $\Delta c$, $\Delta\phi$, $\eta$ & grains' capacity and conductivity, expansivity, ice cementation & \code{Skeleton}; at the points \code{ThermalPoints} & by zone; q.p. & problem; step & given\\
+$c_l\ldots$, $L_f$, $\chi$ & water's heat and ice's constants (the ice's also the freezing curve's), latent heat, Taylor--Quinney & \code{Water}, \code{Ice}, \code{Skeleton.χ} & constants & problem & given\\
 \multicolumn{6}{l}{\emph{Conditions and loads}}\\
-fixed & held displacement components of each node & \code{B.fixed} & nodes & kept & given; rebuilt after a remesh\\
-groups & each particle's groups (bits), each group's held components, shift, force, traction & \code{B.member}, \code{.held}, \code{.shift}, \code{.force}, \code{.traction} & vertices; per group & kept & given\\
-drained, $p_w^b$ & drained vertices and the value they are held at & \code{HydraulicPoints.drained}, \code{.held} & vertices & step & given\\
-held, $T^b$; $h$, $T_a$ & held temperatures; convective edges & \code{ThermalPoints.held}, \code{.Tb}; \code{.edges}, \code{.h}, \code{.Ta} & vertices; edges & step & given\\
+groups & each particle's membership of the space's groups (bits) & \code{D.particles.member} & vertices & kept & given (picked once, then following the particles)\\
+--- & the conditions on the groups and the sides & \code{Conditions} (\code{D.physics}); on the particles \code{mechanical_table(D)}, \code{side_fixity(D)} & per group; sides & problem; a period may change them & given\\
+fixed & held displacement components of each node & \code{S.fixed} (\code{node_fixed(D)}) & nodes & step & derived from the conditions in force\\
+drained, $p_w^b$ & drained vertices and the value they are held at & \code{HydraulicPoints.held}, \code{.value} & vertices & step & given\\
+held, $T^b$; $h$, $T_a$ & held temperatures; convective edges & \code{ThermalPoints.held}, \code{.value}; \code{.edges}, \code{.h}, \code{.Ta} & vertices; edges & step & given\\
 $\vec g$, $\vec f$ & gravity [m/s²], nodal forces [N/m] & \code{S.g}, \code{S.force} & ---; nodes & step & given (ramped by the driver)\\
-$g$, $f$ & the load reached: gravity [m/s²], the groups' factor & \code{B.gravity}, \code{B.factor} & --- & kept & derived (each accepted step)\\
+$g$, $f$ & the load reached: gravity [m/s²], the groups' factor & \code{D.progress.gravity}, \code{.factor} & --- & kept & derived (each accepted step)\\
 \multicolumn{6}{l}{\emph{Discretisation and solver}}\\
 $N_a$, $\nabla N_a$, $\dd\Omega$, $\vec x_q$ & shape functions, gradients, weights, point positions at the step's start & \code{FiniteElements} (\code{S.geo}) & q.p. & step & derived\\
-$h$ & each particle's target spacing [m] & \code{B.spacing} & vertices & kept & given (per zone)\\
+$h$ & each particle's target spacing [m] & \code{D.particles.spacing} & vertices & kept & given (per zone)\\
 --- & the fields that evolve, solved for & \code{Period}'s \code{unknowns} (\code{period_unknowns}) & --- & per period & given (or derived)\\
 $\Delta t$, $n$ & a period's first time step, or an equilibrium's load steps & \code{TimeSteps}, \code{LoadSteps} (\code{D.steps}) & --- & per period & given\\
 $\vec r$, $\vec r_0$, $\vec p$ & residual, its last value, DR momentum & \code{Relaxing} & as the field & solve & derived\\
@@ -1151,11 +1184,15 @@ Several pressures appear, and only one of them is stored.
   this is the effective pressure $p'$.
 \item \textbf{The pore pressure} $p_w$, stored at the vertices. The skeleton feels $S_wp_w$ (Bishop; $S_w = 1$
   saturated), interpolated linearly to each quadrature point.
-\item \textbf{The total pressure} $P = p' + S_wp_w$ is not stored. The momentum integrates the total stress
-  $\vec\sigma = \vec\sigma' - S_wp_w\vec I$, built at each point from the two.
-\item \textbf{The mixed formulation's pressure} $\pi$ exists only during a step (mixed or hydro-mechanical). It starts
-  from the stored state, $\pi_0 = p + S_wp_{w,n}$ (\code{relax!}, \code{start_pressure!}): a total pressure when there is
-  pore water. Each residual evaluation computes the trial pressure $p_t$ (the elastic law's, plus the pore part) and
+\item \textbf{The total pressure} is not stored. The momentum integrates the total Cauchy stress
+  $\vec\sigma = \vec\sigma' - S_wp_w\vec I$, built at each point from the two. In the law's measure, the one $p$ is
+  stored in (\code{law_pressure}: Kirchhoff for Hencky, Cauchy for the hypoelastic law), the total pressure is
+  $P = p' + JS_wp_w$ for Hencky (the pore part in the Kirchhoff measure, $J$ times its Cauchy value, \code{pore_law})
+  and $p' + S_wp_w$ for the hypoelastic law; below, $S_wp_w$ in a total pressure stands for that part in the law's
+  measure.
+\item \textbf{The mixed formulation's pressure} $\pi$ exists only during a step, mixed or hydro-mechanical. It starts
+  from the stored state (\code{relax!}, \code{start_pressure!}), in Hencky's measure $\pi_0 = p + (JS_wp_w)_n$: a total
+  pressure when there is pore water. Each residual evaluation computes the trial pressure $p_t$ (the elastic law's, plus the pore part) and
   $p^*$, which replaces the trial pressure before the return map; the effective part $p^* - S_wp_w$ goes into
   $\vec\tau$. The outer loop sets $\pi\leftarrow p^*$ until the continuity error $\max|\Pi(p_t - \pi)/K|$ is below
   $10^{-9}$. When the step is accepted, $\pi$ is dropped: what remains is $\vec\tau$, whose pressure the return map made
@@ -1165,11 +1202,11 @@ The plots read the stored pressure (from $\vec\tau$) and $p_w$; a total pressure
 
 \subsection{What each kind of step reads and writes}
 
-Every step has the same three parts (Fig.~\ref{fig:dataflow}): the state at the step's start (the body), the residuals
-evaluated at the iterates, and the acceptance, which writes the converged trial state back to the body. The kind of step
+Every step has the same three parts (Fig.~\ref{fig:dataflow}): the state at the step's start (the discretum), the residuals
+evaluated at the iterates, and the acceptance, which writes the converged trial state back to the discretum. The kind of step
 (the fields that evolve over the period) only adds fields to it.
 \begin{itemize}
-\item \textbf{M} (\code{(:u,)}): the momentum residual reads $\Delta\vec u$, the body's state at the points and the
+\item \textbf{M} (\code{(:u,)}): the momentum residual reads $\Delta\vec u$, the discretum's state at the points and the
   step's loads; it writes the trial state ($\vec\varepsilon^e$, $\vec\tau$, $\bar\epsilon^p$, $J$) and, mixed, $p_t$ and
   $p^*$.
 \item \textbf{M\,+\,T} (\code{(:u, :T)}): the momentum also reads $T$ and $T_n$ (thermal strain $3\beta(T - T_n)$, and the ice
@@ -1182,9 +1219,9 @@ evaluated at the iterates, and the acceptance, which writes the converged trial 
 \begin{figure}[!htbp]\centering
 \resizebox{\textwidth}{!}{\begin{tikzpicture}[every node/.style={font=\small}]
 % the step's start state and loads
-\node[dat, align=left, text width=40mm] (bq) at (0,0) {\textbf{Body, q.p.}\\ $\vec\varepsilon^e_n$, $\vec\tau_n$, $\bar\epsilon^p_n$, $J_n$, $\rho_0$, model};
-\node[dat, align=left, text width=40mm] (bn) at (0,-1.5) {\textbf{Body, nodes}\\ $\vec x_n$ (\code{FiniteElements}), $\vec v_n$, fixed};
-\node[dat, align=left, text width=40mm] (st) at (0,-3.0) {\textbf{Step}\\ $\vec g$, $\vec f$, $\Delta t$, $\theta$; $\pi$, $\gamma$, $p_n$};
+\node[dat, align=left, text width=40mm] (bq) at (0,0) {\textbf{Discretum, q.p.} (\code{State}, \code{Properties})\\ $\vec\varepsilon^e_n$, $\vec\tau_n$, $\bar\epsilon^p_n$, $J_n$; the material};
+\node[dat, align=left, text width=40mm] (bn) at (0,-1.5) {\textbf{Discretum, nodes}\\ $\vec x_n$ (\code{FiniteElements}), $\vec v_n$};
+\node[dat, align=left, text width=40mm] (st) at (0,-3.0) {\textbf{Step} (from the physics in force)\\ $\vec g$, $\vec f$, $\Delta t$, $\theta$; law, models, fixed;\\ $\pi$, $\gamma$, $p_n$};
 % iterates
 \node[dat, fill=blue!12, align=left, text width=28mm] (du) at (5.0,0.9) {iterate $\Delta\vec u$\\ (nodes)};
 \node[dat, fill=green!12, align=left, text width=28mm] (T) at (5.0,-5.4) {iterate $T$, start $T_n$\\ (vertices)};
@@ -1194,10 +1231,10 @@ evaluated at the iterates, and the acceptance, which writes the converged trial 
 % residuals
 \node[mod, text width=42mm] (mom) at (10.4,-1.5) {\textbf{momentum residual} (\code{residual!})\\ $\Delta\vec F$, elastic step, $p^*$ (mixed),\\ return map; $\vec r_u = \vec f^{ext} - \vec f^{int} -$ inertia};
 \node[mod, text width=42mm] (en) at (10.4,-5.4) {\textbf{energy residual}\\ $\Delta H$, conduction, convection,\\ source $\chi w_p$};
-\node[mod, text width=42mm] (wa) at (10.4,-7.8) {\textbf{water residual}\\ storage, Darcy flux, the skeleton's\\ volume change $-[(p^*-p_n)-(p_f-p_{f,n})]/K$};
+\node[mod, text width=42mm] (wa) at (10.4,-7.8) {\textbf{water residual}\\ storage, Darcy flux, the skeleton's\\ volume change $-[(p^*-p_n)-(p_w-p_{w,n})]/K$};
 % trial state and acceptance
 \node[dat, align=left, text width=34mm] (tr) at (15.6,-1.5) {\textbf{trial state} (\code{Step}, \code{Mixed})\\ $\vec\varepsilon^e$, $\vec\tau$, $\bar\epsilon^p$, $J$; $p_t$, $p^*$};
-\node[mod, align=left, text width=34mm] (acc) at (20.6,-1.5) {\textbf{accept} (\code{accept_step!})\\ body $\leftarrow$ trial state\\ $\vec x$, $\vec u$ $\mathrel{+}=\Delta\vec u$; $\vec v$};
+\node[mod, align=left, text width=34mm] (acc) at (20.6,-1.5) {\textbf{accept} (\code{accept_step!})\\ discretum $\leftarrow$ trial state\\ $\vec x$, $\vec u$ $\mathrel{+}=\Delta\vec u$; $\vec v$};
 % M: reads and writes
 \draw[flow] (bq.east) -- ([yshift=3mm]mom.west);
 \draw[flow] (bn.east) -- (mom.west);
@@ -1208,12 +1245,12 @@ evaluated at the iterates, and the acceptance, which writes the converged trial 
 \draw[flow, green!50!black] (th) -- (T); \draw[flow, green!50!black] (T) -- (en);
 \draw[flow, green!50!black] (T.north) ++(0.6,0) -- node[pos=0.45, left, font=\scriptsize, align=right]{$3\beta(T-T_n)$,\\ ice} ([xshift=-14mm]mom.south);
 \draw[flow, green!50!black] ([xshift=6mm]mom.south) -- node[right, font=\scriptsize]{$w_p$} ([xshift=6mm]en.north);
-\draw[call, green!50!black] (en.east) -- node[above, font=\scriptsize]{\code{B.T} $\leftarrow T$} (en.east -| acc.south) -- (acc.south);
+\draw[call, green!50!black] (en.east) -- node[above, font=\scriptsize]{\code{D.thermal.T} $\leftarrow T$} (en.east -| acc.south) -- (acc.south);
 % HM
 \draw[flow, orange!80!black] (da) -- (pw); \draw[flow, orange!80!black] (pw) -- (wa);
 \draw[flow, orange!80!black] (pw.north) ++(1.1,0) -- node[pos=0.2, right, font=\scriptsize]{$S_wp_w$} ([xshift=-6mm]mom.south);
 \draw[flow, orange!80!black] (tr.south) -- node[pos=0.9, left, font=\scriptsize]{$p^*$, $J$} (tr.south |- wa.east) -- (wa.east);
-\draw[call, orange!80!black] ([yshift=-3mm]wa.south east) -- ++(0,-0.5) -| node[pos=0.25, below, font=\scriptsize]{\code{B.pw} $\leftarrow p_w$; water gained (unsaturated)} ([xshift=4mm]acc.south);
+\draw[call, orange!80!black] ([yshift=-3mm]wa.south east) -- ++(0,-0.5) -| node[pos=0.25, below, font=\scriptsize]{\code{D.hydraulic.pw} $\leftarrow p_w$; water gained (unsaturated)} ([xshift=4mm]acc.south);
 \end{tikzpicture}}
 \caption{What a step reads and writes. Black: every step (M); green: added with the temperature (T); orange: added
 with the pore pressure (H). Dashed: data read; solid: written on acceptance. The residuals are evaluated together at
@@ -1221,10 +1258,11 @@ each DR iteration (Fig.~\ref{fig:dyrel}); the momentum first, since the others r
 \end{figure}
 
 \paragraph{Through a remesh.} The particles carry their vertex fields ($\vec u$, $p_w$, $T$, groups, spacing; an added
-particle takes the mean of its edge's ends), the quadrature-point state ($\vec\varepsilon^e$, $\vec\tau$,
-$\bar\epsilon^p$, $J$, $\rho_0$, model) is mapped from the old element containing each new point
-(Section~\ref{sec:pfem}), and the velocity is interpolated at every new node. The physics of $T$ and $p_w$ (porosity and
-properties at the points) is rebuilt from the body at the next step.
+particle takes the mean of its edge's ends, and the groups both are in), the quadrature-point state ($\vec\varepsilon^e$,
+$\vec\tau$, $\bar\epsilon^p$, $J$; the properties copied from the nearest old point, not fitted) is mapped from the old element containing each new point
+(Section~\ref{sec:pfem}), and the displacement and velocity of the new edge and bubble nodes are interpolated. The
+material and the conditions need no transfer: the next step reads them again from the physics in force (the model at a
+point from its zone, the held components from the groups and sides, the porosity and properties at the points).
 
 %======================================================================================================================
 \section{The particle finite element method}\label{sec:pfem}
@@ -1245,14 +1283,14 @@ Before a load or time step, when the smallest angle of the mesh falls below $20�
 \begin{enumerate}
 \item Laplacian-smooths vertices closer than $0.2h$ \citep{zhangW2024};
 \item removes one of two vertices closer than $0.5h$;
-\item splits the old mesh's stretched boundary edges, then triangulates (Delaunay, seeded insertion order so that a
+\item splits the old mesh's stretched edges, then triangulates (Delaunay, seeded insertion order so that a
   tie between diagonals is resolved the same way every run) and applies the alpha shape;
 \item inserts vertices at the midpoints of edges longer than $1.5h$ and triangulates again;
 \item transfers the state: an element whose vertices all existed keeps its state, matched point by point, and its edge
   and bubble nodes; an edge that existed keeps its node; the quadrature points of a new element take a
   $\dd\Omega$-weighted linear least-squares fit over the old element containing them.
 \end{enumerate}
-Step~5 is the ``unique element method'' of \citet[§5]{zhang2017} † after \citet{hu1998}. It is exact where nothing
+Step~5 is the ``unique element method'' of \citet[§5]{zhang2017} after \citet{hu1998}. It is exact where nothing
 changed: projecting every field to the vertices and interpolating back instead left an out-of-balance force of
 $0.56\|\vec f^{ext}\|$ after a remesh that changed nothing. Step~3's edge split was added after the alpha shape dropped a
 flat triangle inside a body, a notch under a shear band (Fig.~\ref{fig:remesh}). Velocities follow the same rule at the
@@ -1279,7 +1317,7 @@ as an independent field turns the problem into a saddle point: find $(\vec u, p)
 \end{equation}
 which is stable, uniformly as $K\to\infty$, only if the discrete spaces satisfy the inf--sup (LBB) condition
 \begin{equation}
-\inf_{q_h}\sup_{\vec v_h}\frac{\int q_h\Div\vec v_h\dd\Omega}{\|\vec v_h\|_1\|q_h\|_0}\ge\beta > 0
+\inf_{q_h}\sup_{\vec v_h}\frac{\int q_h\Div\vec v_h\dd\Omega}{\|\vec v_h\|_1\|q_h\|_0}\ge\beta_h > 0
 \end{equation}
 independently of $h$ \citep{brezzi1991}. The pair P2/P1\textsuperscript{disc} fails it; enriching the displacement with
 the cubic bubble, P2+/P1\textsuperscript{disc}, satisfies it \citep{crouzeix1973}. This is the code's mixed element
@@ -1290,7 +1328,7 @@ the cubic bubble, P2+/P1\textsuperscript{disc}, satisfies it \citep{crouzeix1973
 The pressure is not solved together with the displacement. An augmented Lagrangian \citep{fortin1983} adds a penalty
 $\gamma$ to the constraint, and the multiplier is updated after each relaxation of the displacement
 (Powell--Hestenes; \citealp[Algorithm~1]{duretz2026}). The code uses the \emph{trial-pressure} form of
-\citet[§3.3--3.4, after Duretz et al.\ 2021]{popov2025}: before the return map, the elastic trial pressure $p_t$ of each
+\citet[§3.3--3.4, after \citealp{duretz2021}]{popov2025}: before the return map, the elastic trial pressure $p_t$ of each
 quadrature point is replaced by
 \begin{equation}
 p^* = p_n + \Pi\!\left[\frac{\pi + (\gamma/K)\,p_t}{1 + \gamma/K} - p_n\right]
@@ -1300,8 +1338,9 @@ so that the return map gives the true pressure; the continuity residual is $\Pi(
 plastic volume change cancels, so a dilatant Drucker--Prager works as well as von~Mises. The outer update is
 $\pi\leftarrow p^*$, a local $3\times3$ solve per element, until $\max|\Pi(p_t - \pi)/K| < 10^{-9}$. Popov et al.\ solve
 the coupled system by Newton's method instead. $\gamma = 10\,G_{max}$ \stated\ (Duretz et al.\ use 15 times the mean
-viscosity); the outer iterations are then 7--23 for $\gamma$ between $3G$ and $100G$. The relaxation's cost becomes
-independent of $\nu$: at $\nu = 0.4999$ the displacement form takes 66,820 DR iterations and its pressure oscillates,
+viscosity); the outer iterations are then 23 to 5 for $\gamma$ between $3G$ and $100G$ (23, 11, 7, 5 at $3G$, $10G$, $30G$,
+$100G$). The relaxation's cost becomes nearly independent of $\nu$ above $\nu\approx0.49$ (2,671, 5,277, 5,874 DR
+iterations at $\nu = 0.3$, 0.49, 0.4999): at $\nu = 0.4999$ the displacement form takes 66,820 DR iterations and its pressure oscillates,
 the mixed form 5,874 (Fig.~\ref{fig:mixed}).
 
 \begin{figure}[!htbp]\centering
@@ -1418,7 +1457,7 @@ constant parameters of the second-order scheme \eqref{eq:dr-richardson}, for $\v
 \Delta\tilde t^2 = \frac{4}{\lambda_{max} + \lambda_{min}},\qquad
 c\,\Delta\tilde t = \frac{4\sqrt{\lambda_{max}\lambda_{min}}}{\lambda_{max} + \lambda_{min}}.
 \end{equation}
-For $\kappa = \lambda_{max}/\lambda_{min}\gg1$ they are $\Delta\tilde t\approx2/\sqrt{\lambda_{max}}$ and
+For $\varkappa = \lambda_{max}/\lambda_{min}\gg1$ they are $\Delta\tilde t\approx2/\sqrt{\lambda_{max}}$ and
 $c\approx2\sqrt{\lambda_{min}}$: \eqref{eq:dr-params} with $c_{cfl} = c_{damp} = 1$. This reading explains why two
 eigenvalue estimates are all the method needs, and that DR is a linear-algebra iteration of known optimal rate, the one
 analysed in §\ref{sec:dr-linear}.
@@ -1437,8 +1476,13 @@ the step and momentum of the heavy-ball method tuned to the extreme curvatures. 
 iterate through flat regions of $\Pi$, and with damping the total energy $\Pi + \frac12\vec v^\T\vec M\vec v$ of the
 continuous system \eqref{eq:dr-ode} can only decrease) and why it needs a positive tangent: where $\Pi$ is not convex
 (softening, a buckling or sliding mechanism) the motion does not stop, which the linear analysis below shows as an
-eigenvalue $\lambda < 0$. The energy argument is the report's too (Polyak's paper is not in \code{reference/library/}); plasticity makes
-$\vec r$ path-dependent, but within one step, from fixed start values, the return map gives an incremental potential.
+eigenvalue $\lambda < 0$. The energy argument is the report's too (Polyak's paper is not in \code{reference/library/}). It needs
+a residual that is a gradient, which holds for the hyperelastic step and, within one step from fixed start values, for
+an associated return map, but not for the non-associated Drucker--Prager ($\psi = 0$, §\ref{sec:constitutive}) and
+capped cone ($\psi \ne \phi$), whose consistent tangents are non-symmetric \citep[§3.4]{popov2025}, nor for the coupled
+displacement--temperature and displacement--pore-pressure operators. There the energy argument and the symmetric
+analysis below do not hold: they explain the method, and convergence is observed, not proved (the relaxations of
+Part~III's validation converge; a sliding mechanism is caught by the divergence test, §\ref{sec:dr-cost}).
 
 \paragraph{Pseudo-transient: the damped wave equation.} \citet[§2.1]{rass2022} start from the physics: the steady
 diffusion $\nabla\cdot(D\nabla H) = 0$ is the limit of a transient process; replacing the time by a pseudo-time and
@@ -1451,7 +1495,7 @@ Eq.~6), gives the damped wave equation
 write the elastic wave equation with a damping term. Information then travels at a finite speed
 $V_p = \sqrt{D/\tilde\rho/\theta_r}$, and the explicit scheme's pseudo-time step is bounded by
 $\Delta\tau\le C\Delta x/V_p$ (their Eq.~8). Their dispersion analysis (Appendix~A) makes one non-dimensional number,
-$\mathrm{Re} = L V_p/\nu$, control the decay; it is optimal when the longest wave is critically damped,
+$\mathrm{Re} = \tilde\rho V_pL/D$ (their §2.1; written with $\nu = D/\tilde\rho$), control the decay; it is optimal when the longest wave is critically damped,
 $\mathrm{Re}_{opt} = 2\pi$ (their Eqs.~A8--A10; $\mathrm{St}_{opt} = 2\pi$ for elasticity, \citealp[Eq.~16]{alkhimenkov2025}), and
 the number of iterations is
 \begin{equation}\label{eq:dr-rass}
@@ -1472,7 +1516,7 @@ whose damping term is centred; the characteristic equation, the damping-independ
 and the convergence factor below are the report's derivation.
 
 \paragraph{Modes.} Near the solution $\vec x^*$, $\vec r(\vec x^* + \vec e)\approx-\vec K\vec e$ with $\vec K$ symmetric
-(a hyperelastic tangent; §\ref{sec:dr-views}). $\vec M^{-1}\vec K$ is similar to the symmetric
+(a hyperelastic tangent, or an associated return map's; §\ref{sec:dr-views}: not the non-associated or coupled ones). $\vec M^{-1}\vec K$ is similar to the symmetric
 $\vec M^{-\frac12}\vec K\vec M^{-\frac12}$, so its eigenvalues $\lambda_j$ are real, and its eigenvectors $\vec y_j$ are
 $\vec M$-orthogonal; writing $\vec e = \sum_j a_j\vec y_j$ and premultiplying by $\vec y_i^\T$ decouples the error into
 modes \citep[Eqs.~6.6.5--6.6.9; damped, Eqs.~6.6.31--6.6.34]{belytschko2014}, each with $\omega_j^2 = \lambda_j$. The scheme \eqref{eq:dr-v} applied
@@ -1501,7 +1545,7 @@ hence $c_{cfl} < 1$. The second condition requires $c\ge0$; the third requires $
 tangent: a negative eigenvalue (softening) gives a root $\mu > 1$, a growing mode, whatever the damping. No condition
 bounds $c$ from above: $c\Delta\tilde t > 2$ only makes $\beta < 0$, a momentum alternating in sign. \citet[§3.2.2]{sutcliffe2026}
 cap their damping factor at 1.9, the midpoint scheme being, they write, ``unstable for damping factors greater than 2'';
-this analysis does not find that instability, and at the defaults $c\Delta\tilde t = 4c_{cfl}c_{damp}/\sqrt\kappa\ll2$
+this analysis does not find that instability, and at the defaults $c\Delta\tilde t = 4c_{cfl}c_{damp}/\sqrt\varkappa\ll2$
 in any case.
 
 \paragraph{The two regimes.} The product of the roots of \eqref{eq:dr-char} is $(1 - g)/(1 + g) = \beta$, and the roots are
@@ -1522,10 +1566,10 @@ underdamped, $\rho = \sqrt\beta$, which decreases as $c$ grows; once $c$ exceeds
 $\lambda_{min}$, that mode becomes overdamped and its root climbs back towards 1. The minimum of $\rho$ is therefore at
 critical damping of the slowest mode, $c = 2\sqrt{\lambda_{min}}$ --- the mode the damping must kill is the one that
 decays least; the fast modes are underdamped and decay at $\sqrt\beta$ anyway. With \eqref{eq:dr-params}, writing
-$s = c_{damp}$ and $\omega_{min}\Delta\tilde t = 2c_{cfl}/\sqrt\kappa$, $\kappa = \lambda_{max}/\lambda_{min}$ (the bound
+$s = c_{damp}$ and $\omega_{min}\Delta\tilde t = 2c_{cfl}/\sqrt\varkappa$, $\varkappa = \lambda_{max}/\lambda_{min}$ (the bound
 used for $\lambda_{max}$),
 \begin{equation}\label{eq:dr-rho}
-\rho\approx1 - \frac{2c_{cfl}}{\sqrt\kappa}\,q(s),\qquad
+\rho\approx1 - \frac{2c_{cfl}}{\sqrt\varkappa}\,q(s),\qquad
 q(s) = \begin{cases} s, & s\le1\ \text{(underdamped: } \rho = \sqrt\beta\approx1 - g),\\
 s - \sqrt{s^2 - 1}, & s\ge1\ \text{(overdamped slowest mode)}.\end{cases}
 \end{equation}
@@ -1537,38 +1581,38 @@ slightly below 1 can converge faster (Fig.~\ref{fig:dr}, left).
 
 \paragraph{Iterations.} To reduce the error by a factor $\epsilon_{tol}$, $\rho^{n}\le\epsilon_{tol}$:
 \begin{equation}\label{eq:dr-nit}
-n_{it}\approx\frac{\ln(1/\epsilon_{tol})}{-\ln\rho}\approx\frac{\sqrt\kappa}{2c_{cfl}\,q(c_{damp})}\ln\frac1{\epsilon_{tol}},
+n_{it}\approx\frac{\ln(1/\epsilon_{tol})}{-\ln\rho}\approx\frac{\sqrt\varkappa}{2c_{cfl}\,q(c_{damp})}\ln\frac1{\epsilon_{tol}},
 \end{equation}
-$\frac12\sqrt\kappa\ln(1/\epsilon_{tol})$ at the optimum: the square root of the condition number, the rate of the
-conjugate gradient method, against $\kappa$ for the first-order iteration ($|1 - \omega\lambda|$ with
-$\omega = 2/(\lambda_{max} + \lambda_{min})$ gives $1 - 2/\kappa$).
+$\frac12\sqrt\varkappa\ln(1/\epsilon_{tol})$ at the optimum: the square root of the condition number, the rate of the
+conjugate gradient method, against $\varkappa$ for the first-order iteration ($|1 - \omega\lambda|$ with
+$\omega = 2/(\lambda_{max} + \lambda_{min})$ gives $1 - 2/\varkappa$).
 
 \paragraph{Mesh refinement.} With the Jacobi mass, $\lambda_{max}$ is bounded by a number of order one, independent of the
 element size (Gershgorin, §\ref{sec:dr-precond}: 2 for linear elements in 1D), while $\lambda_{min}$ is the Rayleigh
 quotient of the smoothest mode, a displacement varying over the body's size $L$: in its quotient
 $\vec u^\T\vec K\vec u/\vec u^\T\vec M\vec u$ the numerator involves strains of order $|u|/L$, the Jacobi mass weighs
-the same displacements by element stiffnesses, as strains of order $|u|/h$ would, so $\lambda_{min}\propto(h/L)^2$. Hence $\kappa\propto(L/h)^2$ and
+the same displacements by element stiffnesses, as strains of order $|u|/h$ would, so $\lambda_{min}\propto(h/L)^2$. Hence $\varkappa\propto(L/h)^2$ and
 $n_{it}\propto L/h = n_x$: refining the mesh by two doubles the iterations and the total work grows as $n_x^{d+1}$ in
 $d$ dimensions. The scaling is that of \eqref{eq:dr-rass} and the linear scaling \citet[Fig.~2d, Fig.~4b]{duretz2026} measure. The
 prefactor depends on the boundary conditions: for a bar fixed at both ends, Jacobi-preconditioned, $\lambda_{max}\approx2$
-and $\sqrt\kappa\approx2n/\pi$, so \eqref{eq:dr-nit} gives $(n/\pi)\ln(1/\epsilon_{tol})$, exactly \eqref{eq:dr-rass};
+and $\sqrt\varkappa\approx2n/\pi$, so \eqref{eq:dr-nit} gives $(n/\pi)\ln(1/\epsilon_{tol})$, exactly \eqref{eq:dr-rass};
 the bar of §\ref{sec:dr-example}, fixed at one end and free at the other, has a slowest mode of twice the wavelength,
-$\sqrt\kappa\approx4n/\pi$, and twice the count.
+$\sqrt\varkappa\approx4n/\pi$, and twice the count.
 
 \paragraph{Near-incompressibility.} In the displacement form the Jacobi diagonal scales with the P-wave modulus
 $K + \frac43G$, while the slowest modes are isochoric (shear), whose stiffness scales with $G$:
-$\lambda_{min}\propto\frac{G}{K + 4G/3}(h/L)^2$, so $\sqrt\kappa$ grows as $\sqrt{K/G}$, unbounded as $\nu\to\frac12$
+$\lambda_{min}\propto\frac{G}{K + 4G/3}(h/L)^2$, so $\sqrt\varkappa$ grows as $\sqrt{K/G}$, unbounded as $\nu\to\frac12$
 (66,820 iterations at $\nu = 0.4999$, §\ref{sec:mixed}). The mixed formulation removes it: the inner problem's
-volumetric stiffness is $K\gamma/(K + \gamma)\le\gamma = 10G$ (§\ref{sec:dr-ph}), so $\kappa$ grows at most by
+volumetric stiffness is $K\gamma/(K + \gamma)\le\gamma = 10G$ (§\ref{sec:dr-ph}), so $\varkappa$ grows at most by
 $(\gamma + \frac43G)/G\approx11$, whatever $K$ (5,874 iterations). The scaling argument is the report's and
 qualitative: on that elastic block (Fig.~\ref{fig:mixed}, left) the observed ratio of iterations, $66{,}820/5{,}874 = 11.4$,
 is about half the estimate $\sqrt{(K + \frac43G)/(K_\gamma + \frac43G)}\approx\sqrt{5000/11.3}\approx21$.
 
 \paragraph{Round-off.} The residual $\vec f^{ext} - \vec K\vec x$ is a difference of large terms: in 1D the internal
 forces are made of terms $\sim|x|/h$ against loads $\sim h$, so its relative round-off grows as $\varepsilon_{mach}(L/h)^2
-\sim\varepsilon_{mach}\kappa$: the residual stagnates at a floor $\approx C\varepsilon_{mach}\kappa$, with $C$ measured
+\sim\varepsilon_{mach}\varkappa$: the residual stagnates at a floor $\approx C\varepsilon_{mach}\varkappa$, with $C$ measured
 between 1.2 and 2.7 for $n$ = 200 to 1,600 in the example below (the median of the last quarter of a long run; 0.3 at
-$n = 100$). A tolerance near that floor is met slowly, one below it not at all: at $n = 800$ ($\kappa = 10^6$) the floor
+$n = 100$). A tolerance near that floor is met slowly, one below it not at all: at $n = 800$ ($\varkappa = 10^6$) the floor
 is $5.5\times10^{-10}$, half of $\epsilon_{tol} = 10^{-9}$ (§\ref{sec:dr-example}). The code accepts such a floor
 (\code{nfloor}, \code{floor}; §\ref{sec:dr-cost}) \stated.
 
@@ -1577,7 +1621,7 @@ is $5.5\times10^{-10}$, half of $\epsilon_{tol} = 10^{-9}$ (§\ref{sec:dr-exampl
 \paragraph{What the mass does.} The parameters \eqref{eq:dr-params} depend only on the spectrum of $\vec M^{-1}\vec K$,
 and a uniform scaling of $\vec M$ is undone by $\Delta\tilde t$: only the relative masses matter; \citet[§3.2.1]{sutcliffe2026}
 note that with Underwood's mass the time step ``has no impact on the convergence behaviour''. $\vec M$ is a
-preconditioner, chosen to make $\kappa(\vec M^{-1}\vec K)$ small while staying diagonal. Its natural choice is the Jacobi
+preconditioner, chosen to make $\varkappa(\vec M^{-1}\vec K)$ small while staying diagonal. Its natural choice is the Jacobi
 preconditioner, the diagonal of the tangent, $\vec M = \operatorname{diag}(\vec K) = -\operatorname{diag}(\partial\vec r/
 \partial\vec x)$ (\citealp[Eq.~22]{duretz2026}, $\operatorname{diag}(\partial\vec r/\partial\vec u)$ with their residual of the
 opposite sign); structural DR uses the Gershgorin row sum instead,
@@ -1597,13 +1641,13 @@ is bounded by the largest element eigenvalue (the element eigenvalue inequality,
 \paragraph{Why the diagonal of the element stiffness.} The Jacobi mass equalises the local stiffness: a node in a
 stiff zone, a small element or a node with many neighbours gets a large mass, so that no part of the mesh dictates a
 small global step --- the local choice of \citet[§2.1.2]{rass2022} in matrix form. \code{stiffness_estimate}
-(\code{static.jl}) computes, element by element and in parallel, the small-strain plane-strain elastic stiffness
+(\code{relax.jl}) computes, element by element and in parallel, the small-strain plane-strain elastic stiffness
 $\vec K^e = \sum_q\vec B_q^\T\vec C\vec B_q\dd\Omega_q$ at the step's start configuration and assembles its diagonal and
 its absolute row sums. Assembling the row sums element by element gives an upper bound of the assembled row sums
 ($\sum_e\sum_j|K^e_{ij}|\ge\sum_j|\sum_eK^e_{ij}|$), so \eqref{eq:dr-gershgorin} stays a bound. With the mixed
 formulation the bulk modulus is $K\gamma/(K + \gamma)$ pointwise, the inner problem's (§\ref{sec:dr-ph}); in an implicit
-dynamic step the mass term $\tilde{\vec M}/(\theta_1\theta_2\Delta t^2)$ is added, which raises the diagonal and lowers
-$\kappa$. Held components get $M = 1$ and are not updated. This is a stated choice against Duretz et~al.'s diagonal of
+dynamic step the mass term $\tilde{\vec M}/\Delta t^2 = \vec M/(\theta_1\theta_2\Delta t^2)$ is added, which raises the diagonal and lowers
+$\varkappa$. Held components get $M = 1$ and are not updated. This is a stated choice against Duretz et~al.'s diagonal of
 the current Jacobian (by automatic differentiation): the elastic tangent at rest is exact for an elastic step, costs one
 element loop per solve, and is not updated as the tangent changes; only $\lambda_{max}$ is (§\ref{sec:dr-nonlinear}).
 For heat and water flow the operators' diagonals and row sums are assembled likewise (\code{heat_operator},
@@ -1645,9 +1689,13 @@ FEMTools.jl's \code{measure_λmax}),
 with $\vec K$ applied without a matrix, by a difference of residuals (a directional derivative),
 $\vec K\vec v\approx(\vec r(\vec x) - \vec r(\vec x + \epsilon\vec v))/\epsilon$, $\epsilon = 10^{-7}h/\max|\vec v|$:
 one residual evaluation per power step, at most 30, until $|\lambda_1 - \lambda| < 10^{-3}\lambda_1$ (a relative change); the last vector is
-kept as the next measure's start. A power iteration converges to $\lambda_{max}$ from below, so its value is multiplied by
-$1.2$ and capped by the Gershgorin bound at rest, unless the measure exceeds the bound (Hencky's tangent stiffer than
-at rest under strong compression): then the bound is wrong and $1.2\lambda$ is used \stated\ (\code{λmax_estimate};
+kept as the next measure's start. For a symmetric $\vec K$ the estimate $\|\vec M^{-1}\vec K\vec v\|/\|\vec v\|$ approaches
+$\lambda_{max}$ from below as the iteration converges; $\vec M^{-1}\vec K$ is not symmetric in the Euclidean product, so
+after at most 30 steps it is an estimate, not a guaranteed lower bound (the $\vec M$-weighted Rayleigh quotient
+$\vec v^\T\vec K\vec v/\vec v^\T\vec M\vec v$ would be one). Its value is multiplied by $1.2$ and capped by the Gershgorin
+bound at rest, unless the measure exceeds the bound: then $1.2\lambda$ is used \stated, the tangent being taken as
+stiffer than at rest (Hencky's under strong compression, where it was measured 1.5--2.2 times the bound and the capped
+relaxation diverged) rather than the estimate as wrong (\code{λmax_estimate};
 Duretz et~al.\ re-evaluate the Gershgorin bound every 100 iterations, §7.3).
 
 \paragraph{Three refresh rules.} Each relaxed field carries its rule (\code{Relaxing.refresh}):
@@ -1670,7 +1718,7 @@ capacity change by orders of magnitude within a solve, so its diagonal is rebuil
 at the start (a smaller Jacobi diagonal diverges, a larger one is only slower). When \code{Rebuild} changes the mass, the
 momentum is rescaled so that $M_ip_i$, the accumulated force, is kept, and $\alpha$ is scaled by $(\Delta\tilde t_{new}/
 \Delta\tilde t)^2$ \stated: this ignores the change of $2/(2 + c\Delta\tilde t)$ with the step, consistent only to first
-order in $c\Delta\tilde t$, which is small ($4c_{cfl}c_{damp}/\sqrt\kappa$), and the next check sets $\alpha$, $\beta$
+order in $c\Delta\tilde t$, which is small ($4c_{cfl}c_{damp}/\sqrt\varkappa$), and the next check sets $\alpha$, $\beta$
 afresh. At a check the order is FEMTools.jl's: the damping from the update just made, then the
 spectrum, then $\alpha$, $\beta$ from the new step and that damping \stated.
 
@@ -1714,8 +1762,8 @@ updated, $P^{new} = P^{old} + \gamma r_{cont}(\vec v^{new})$ \citep[Eq.~27]{dure
 al.'s trial pressure, is in §\ref{sec:mixed}: \code{relax!} calls \code{solve!} at the pressure $\pi$, then sets
 $\pi\leftarrow p^*$, until $\max|\Pi(p_t - \pi)/K| < 10^{-9}$ (\code{continuity_error}), at most 200 outer iterations. The
 displacement increment is kept from one outer iteration to the next, so each inner solve starts from the last. The penalty
-bounds the inner volumetric stiffness by $\gamma$ (§\ref{sec:dr-precond}), so the inner $\kappa$ no longer grows with $K$;
-a larger $\gamma$ needs fewer outer iterations but raises $\kappa$ of each inner solve, the trade-off \citet[Fig.~5]{duretz2026}
+bounds the inner volumetric stiffness by $\gamma$ (§\ref{sec:dr-precond}), so the inner $\varkappa$ no longer grows with $K$;
+a larger $\gamma$ needs fewer outer iterations but raises $\varkappa$ of each inner solve, the trade-off \citet[Fig.~5]{duretz2026}
 measure. The inner tolerance is the outer one, $10^{-9}$; \citet[§6.1.4, Fig.~7]{duretz2026} find the total work smallest
 for an inexact inner solve ($10^{-3}$--$10^{-2}$), not tried here.
 
@@ -1731,22 +1779,27 @@ routine an explicit dynamic code has \citep[§3.3]{sutcliffe2026} --- and a few 
 no tangent is assembled or derived, so a constitutive law needs no consistent tangent. The total work is the
 iterations, $\propto n_x$, times the cost of a residual, $\propto n$.
 
-\paragraph{Parallelism.} Every update is local to a component; global reductions (norms, the Rayleigh quotient) are
-needed only at the checks every \code{ncheck} iterations \citep[§4.1]{duretz2026}, against several per iteration for a
-Krylov method. This locality is what makes the method suited to GPUs and distributed memory \citep{rass2022,duretz2026},
+\paragraph{Parallelism.} Every update is local to a component; the global reductions are few: the Rayleigh quotient at
+the checks every \code{ncheck} iterations \citep[§4.1]{duretz2026}, and here the residual's norm at every iteration
+(the convergence test, which Duretz et~al.\ make only at the checks), against several per iteration for a Krylov
+method. This locality is what makes the method suited to GPUs and distributed memory \citep{rass2022,duretz2026},
 \citep[§3.2]{sutcliffe2026}. The code runs on CPU threads; its element loops are where a GPU version would parallelise.
 
-\paragraph{Termination and robustness.} The iteration stops when $\|\vec r\|/s < 10^{-9}$, $s$ the step's scale: the
+\paragraph{Termination and robustness.} The iteration stops when $\|\vec r\|/s < 10^{-9}$ ($10^{-6}$ for a mechanics step
+in time, \code{run}'s default), $s$ the step's scale: the
 external force, or, for a body loaded by held displacements only, the residual of the held values, at least the force the
 body's stresses exert, reactions included (a later equilibrium at the load already reached, whose residual is otherwise
 round-off) \stated; in a consolidation step
-the largest of the external force, the residual at the starting iterate and the pore pressure's force on the skeleton,
-the last of which does not vanish with the load (a periodic load at its zeros, a step driven by held displacements)
-\stated. It is also accepted at
+the larger of the external force and the pore pressure's force on the skeleton, which does not vanish with the load
+(a periodic load at its zeros, a step driven by held displacements), with the mechanics' rules besides: the
+displacement relaxes alike in every step, whatever is relaxed with it \stated. The scalar fields (the temperature, the
+pore pressure) follow one rule: the residual at the step's start, at least that of a physical change of the field (1\,K
+or 1\,Pa over the free vertices through the operator's diagonal, or its unassembled flux) \stated. It is also accepted at
 a round-off floor, when the largest relative residual has not improved by 10\,\% over 20,000 iterations and is below
 10 times the tolerance \stated. An iterate that inverts a quadrature point ($\det\Delta\vec F\le0$) is refused; a load step
 that inverts an element, does not converge within a cap (5 times the most iterations an accepted step took), or whose
-residual grows 10 times beyond its start, is split, up to 8 times \stated. A residual that is not finite, or grown $10^6$
+residual grows 10 times beyond its start, is split, up to 8 times \stated; a step says which of these ended it (its
+status: converged, inverted, diverged, capped, or refused by the step-size test), and the drivers' messages name it. A residual that is not finite, or grown $10^6$
 times beyond its start, stops the calculation with an error (\code{panic!}), the body left at its last accepted step.
 
 \subsection{A worked example: the bar under its own weight}\label{sec:dr-example}
@@ -1763,13 +1816,13 @@ over the exact spectrum of $\vec M^{-1}\vec K$; the ``asymptotic'' curve is the 
 \includegraphics[width=\textwidth]{dr_convergence}
 \caption{Dynamic relaxation of a 1D bar under its own weight (\code{dyrel!}, dots or solid lines) against the linear
 analysis (lines). Left: iterations to $\|\vec r\|/\|\vec f\| < 10^{-9}$ against $c_{damp}$, $n = 200$
-($\kappa = 6.5\times10^4$); the exact and asymptotic predictions coincide. Middle: iterations against the number of
+($\varkappa = 6.5\times10^4$); the exact and asymptotic predictions coincide. Middle: iterations against the number of
 elements at the default $c_{damp} = 0.9$, tolerance $10^{-7}$ (below the round-off floor otherwise); the slope is 1.
 Right: residual histories at $n = 200$ for $c_{damp} = 0.5$, $0.9$, $1.5$, with the predicted decay $\rho^k$ dashed.}
 \label{fig:dr}
 \end{figure}
 
-\paragraph{Damping (Fig.~\ref{fig:dr}, left).} At $n = 200$, $\kappa = 64{,}840$ ($\sqrt\kappa = 255$). Overdamped,
+\paragraph{Damping (Fig.~\ref{fig:dr}, left).} At $n = 200$, $\varkappa = 64{,}840$ ($\sqrt\varkappa = 255$). Overdamped,
 $c_{damp}\ge1.05$, the measured iterations are 0.7--4\,\% above the prediction (3,835 against 3,689 at 1.05; 7,095
 against 7,049 at 1.5). The prediction assumes an envelope $\rho^k$ with a unit prefactor; the first 10 iterations are
 undamped and the damping is estimated from early updates, which leave a larger one: measured as the largest
@@ -1785,9 +1838,9 @@ $c_{damp}\,2\sqrt{\lambda_{min}}$ within 1.3\,\%.
 
 \paragraph{Elements (Fig.~\ref{fig:dr}, middle).} With $\epsilon_{tol} = 10^{-7}$ the iterations grow linearly with
 $n$: 12.1 iterations per element from $n = 50$ to 3,200 (610 to 39,407), 4--6\,\% above the prediction
-($\approx11.6\,n$, from $\sqrt\kappa\approx4n/\pi$); at $n = 25$, 251 against 291. With $\epsilon_{tol} = 10^{-9}$ the
+($\approx11.6\,n$, from $\sqrt\varkappa\approx4n/\pi$); at $n = 25$, 251 against 291. With $\epsilon_{tol} = 10^{-9}$ the
 count follows the prediction to $n = 400$ (5,458 against 5,983), then leaves it: 16,458 against 11,966 at $n = 800$,
-99,502 against 23,933 at 1,600, accepted at the round-off floor, as expected once the floor $\approx C\varepsilon_{mach}\kappa$ nears or passes the
+99,502 against 23,933 at 1,600, accepted at the round-off floor, as expected once the floor $\approx C\varepsilon_{mach}\varkappa$ nears or passes the
 tolerance: measured $5.5\times10^{-10}$ at $n = 800$, $2.5\times10^{-9}$ at 1,600 (§\ref{sec:dr-linear}).
 
 %======================================================================================================================
@@ -1807,9 +1860,12 @@ nodal forces.
 Dynamic periods integrate \eqref{eq:discrete} with the $\theta$-scheme of \citet[§4.1, Eqs.~6--9]{zhang2013}:
 \begin{equation}
 \Delta\vec u = \Delta t\left[(1 - \theta_2)\vec v_n + \theta_2\vec v_{n+1}\right],\qquad
-\vec M(\vec v_{n+1} - \vec v_n) = \Delta t\left[(1 - \theta_1)(\vec f^{ext}_n - \vec f^{int}_n)
-+ \theta_1(\vec f^{ext}_{n+1} - \vec f^{int}_{n+1})\right].
+\vec M(\vec v_{n+1} - \vec v_n) = \Delta t\left[\vec f^{ext}_{n+1} - \theta_1\vec f^{int}_{n+1}
+- (1 - \theta_1)\vec f^{int}_n\right]:
 \end{equation}
+only the stresses are weighted by $\theta_1$, the loads taken at the step's end (their Eq.~6,
+$\nabla\cdot[\theta_1\vec\sigma_{n+1} + (1-\theta_1)\vec\sigma_n] + \vec b = \rho(\vec v_{n+1} - \vec v_n)/\Delta t$, the body force
+and the traction entering as $\vec b/\theta_1$, $\bar{\vec t}/\theta_1$ once divided by $\theta_1$, their Eqs.~8, 12).
 Eliminating $\vec v_{n+1}$ leaves a static-like problem for $\Delta\vec u$,
 \begin{equation}
 \vec r = \frac{\vec f^{ext}}{\theta_1} - \vec f^{int}(\Delta\vec u) - \frac{1-\theta_1}{\theta_1}\vec f^{int}_n
@@ -1857,7 +1913,7 @@ The weak form of \eqref{eq:storage} with $\Div\vec v_s = 0$, by backward Euler, 
 \lambda = \frac{k}{\rho_wg_0},
 \end{equation}
 drained vertices held at their pressure (zero, or an inlet's head). The operator is linear within a step, so its Jacobi
-diagonal and Gershgorin bound are exact. Checked against \eqref{eq:terzaghi} (0.1--0.5~\%, first order in $\Delta t$)
+diagonal and Gershgorin bound are exact. Checked against \eqref{eq:terzaghi} (0.075--0.42~\% of $p_0$, first order in $\Delta t$)
 and the hydrostatic state (Fig.~\ref{fig:darcy}).
 
 \subsection{Consolidation: three fields}
@@ -1868,9 +1924,11 @@ the pore pressure. The momentum balance uses the total stress; the mixed trial p
 pressure, and the return map acts on the effective part. The water's balance \eqref{eq:storage} writes the skeleton's
 volume change through its volumetric law,
 \begin{equation}
-\int_\Omega\hat N_i\left[\frac{n}{K_w}(p_w - p_{w,n}) + \Delta\varepsilon_v\right]\dd\Omega
-+ \Delta t\int_\Omega\lambda\nabla\hat N_i\cdot(\nabla p_w - \rho_w\vec g)\dd\Omega = 0,\qquad
-\Delta\varepsilon_v = -\frac{(P - P_n) - (p_w - p_{w,n})}{K},
+\begin{split}
+&\int_\Omega\hat N_i\left[\frac{n}{K_w}(p_w - p_{w,n}) + \Delta\varepsilon_v\right]\dd\Omega
++ \Delta t\int_\Omega\lambda\nabla\hat N_i\cdot(\nabla p_w - \rho_w\vec g)\dd\Omega = 0,\\
+&\Delta\varepsilon_v = -\frac{(P - P_n) - (p_w - p_{w,n})}{K},
+\end{split}
 \end{equation}
 with $P$ the augmented total pressure $p^*$ (what the momentum sees). The pore pressure's block then has the storage
 $n/K_w + 1/(K + \gamma)$ and stays conditioned for an incompressible fluid ($K_w = \infty$), whose pressure would
@@ -1889,7 +1947,7 @@ settlement (Fig.~\ref{fig:darcy}); the undrained first step carries the load in 
 \includegraphics[width=0.49\textwidth]{darcy_check}\hfill
 \includegraphics[width=0.49\textwidth]{terzaghi_nz20}
 \caption{Left: Darcy diffusion against Terzaghi's series and the hydrostatic state. Right: Terzaghi's consolidation,
-20 T7, isochrones and settlement against the series.}\label{fig:darcy}
+20 cells (40 T7), isochrones and settlement against the series.}\label{fig:darcy}
 \end{figure}
 
 \subsection{Dynamic consolidation}
@@ -1910,8 +1968,9 @@ consolidation, pore pressures at P1 and P2.}\label{fig:hydrodyn}
 
 \subsection{Unsaturated consolidation}
 
-The storage is written as a difference, $n(S_w - S_{w,n}) + nS_w\Delta p_w/K_w$, which conserves mass exactly however
-steep the retention curve (the mixed form of \citealp{celia1990}); the skeleton's volume change is weighted by $S_w$,
+The storage is written as a difference, $n(S_w - S_{w,n}) + nS_w\Delta p_w/K_w$, so the storage term conserves mass
+however steep the retention curve (the mixed form of \citealp{celia1990}; the skeleton term, $S_w$ times the volume change
+at the step's porosity, is not the exact product rule); the skeleton's volume change is weighted by $S_w$,
 the conductivity by $k_r(S_w)$, and Bishop's stress enters the momentum. The relaxation's diagonal adds the moisture
 capacity $n\,\dd S_w/\dd p_w$ and is never allowed below its step-start value \stated: as a soil dries, capacity and
 conductivity vanish and so did the diagonal, and the pressure ran away. Liakopoulos's drainage agrees with a
@@ -1950,11 +2009,11 @@ under a convective face; the energy balance of a thawing block with latent heat.
 
 The displacement and the temperature are relaxed together in one DR (monolithic; both of Yu et al.'s papers stagger, the
 temperature first): the momentum with the thermal strain, the cemented strength and the plastic work
-$\vec\tau:\mathbb C^{-1}(\vec\tau^{tr} - \vec\tau)$ per point (exact for the Hencky return maps); the energy with
+$\vec\tau:\mathbb C^{-1}(\vec\tau^{tr} - \vec\tau)/J_n$ per point and unit current volume (exact for the Hencky return maps); the energy with
 $\chi$ times that work. The mechanics is scaled by the external force or the unassembled thermal force (a body held on all
 sides has a round-off assembled thermal load). Exact: free heating $\exp((1+\nu)\beta\Delta T)$ to $7\times10^{-9}$, a
 confined block $p = 3K\beta\Delta T$ to $4\times10^{-16}$, adiabatic shear heating
-$C\Delta T = |\tau_{zz}|\Delta\ln\lambda/J_n$ to $3\times10^{-10}$ (Fig.~\ref{fig:tm}).
+$C\Delta T = |\tau_{zz}|\Delta\ln\lambda/J_n$ to $1.2\times10^{-10}$ (Fig.~\ref{fig:tm}).
 
 \begin{figure}[!htbp]\centering
 \includegraphics[width=0.85\textwidth]{tm_check}
@@ -2012,21 +2071,38 @@ T\,+\,H & --- & block Gauss--Seidel (\code{thermo_flow_step!}) & ---\\\bottomrul
 \end{table}
 
 %======================================================================================================================
+\input{solution}
+
 \part{Implementation}\label{part:impl}
+\sloppy                                                     % the code's long names: no line into the margin
 
 This part describes the code: what each object holds, which function makes it, and what calls what, from a case
-drawn or written to a solved body. It follows one chain,
-\[
+drawn or written to a solved discretum. It follows one chain,
+\begin{gather*}
 \underbrace{\text{Space} + \text{Time} + \text{Physics}}_{\text{what is modelled}} \;\to\; \text{Continuum}
-\;\xrightarrow{\ \text{in space and time}\ }\; \text{Discretization} \;\to\; \text{Body}
-\;\xrightarrow{\ +\ \text{Solvers}\ }\; \text{Problem} \;\xrightarrow{\ \code{solve!}\ }\; \text{the solved body},
-\]
-and one rule: each object knows only those to its left. The continuum, what is modelled, knows no mesh, no time step
-and no solver; the discretisation knows no solver; the solver's options know no physics. Section~\ref{sec:arch} places
-the code in its packages and layers, Section~\ref{sec:data} describes the four objects of the chain,
-Section~\ref{sec:pipeline} how a problem is solved, Section~\ref{sec:caseimpl} how a case file becomes these objects,
-Section~\ref{sec:draw} the drawing window, and the last section the tests. The diagrams share one notation
-(Fig.~\ref{fig:legend}); the names in \code{typewriter} are the code's.
+\;\xrightarrow{\ \code{discretize}\text{, in space and time}\ }\; \text{Discretum}\\
+\;\xrightarrow{\ +\ \text{Solvers}\ }\; \text{Problem} \;\xrightarrow{\ \code{solve!}\ }\; \text{the solved discretum},
+\end{gather*}
+the \emph{continuum} and the \emph{discretum} being the classical pair of continuous and discrete quantity (in continuum
+mechanics the \emph{body} is the material continuum itself, so the code's object, its discretisation, is not called
+so). The chain follows one rule: each object knows only those to its left. The continuum, what is modelled, knows no mesh, no time step
+and no solver; the discretum knows no solver; the solver's options know no physics. Across the chain, every
+variable belongs to one of four concepts, each given or stored in one place only:
+\begin{description}
+\item[Material] what the discretum is made of: the \code{Skeleton} (the solid matrix with its pore space, by zone), the
+  \code{Water} and the \code{Ice} (the same everywhere). Given in the physics, fixed for a run.
+\item[Conditions] what holds and loads it: the gravity, the conditions on the groups and on the sides. Given in the
+  physics; a period may change them.
+\item[Unknowns] the fields solved: the displacement and velocity, the temperature, the pore pressure. Carried by the discretum, one type per field.
+\item[State] the material's history at the quadrature points: strain, stress, plastic strain, $J$, density, zone.
+  Carried by the discretum.
+\end{description}
+Everything else is derived when a step needs it (the model at a point from its zone, the held components of a node
+from the conditions in force, the porosity from $J$) and never stored a second time. Section~\ref{sec:arch} places the
+code in its packages and layers, Section~\ref{sec:data} describes the objects of the chain, Section~\ref{sec:pipeline}
+how a problem is solved, Section~\ref{sec:caseimpl} how a case file becomes these objects, Section~\ref{sec:draw} the
+drawing window, and the last section the tests. The diagrams share one notation (Fig.~\ref{fig:legend}); the names in
+\code{typewriter} are the code's.
 
 \begin{figure}[!htbp]\centering
 \begin{tikzpicture}[node distance=4mm]
@@ -2051,12 +2127,13 @@ the values their meaning and solves. Its source is in layers, each using only th
 \begin{description}
 \item[\code{src/constitutive/}] stresses, strains, the elastic laws and the return maps (von Mises, Drucker--Prager,
   capped Drucker--Prager), copied from SPHlasm.jl, itself from ElastoPlasm.jl;
-\item[\code{src/continuum/}] what is modelled, as plain data: the \code{Space}, the \code{Physics}, the \code{Time},
-  together a \code{Continuum}; the materials' laws (freezing, retention); the table of the fields that can evolve;
+\item[\code{src/continuum/}] what is modelled, as plain data: the \code{Space}, the \code{Time}, the \code{Physics}
+  (material, conditions, fields), together a \code{Continuum}; the typed conditions; the materials' laws (freezing,
+  retention); the table of the fields;
 \item[\code{src/fem/}] reference elements, shape functions and quadrature (copied from FEMTools.jl), the triangle mesh
-  (\code{TriMesh}) and its elements' quadrature data (\code{FiniteElements}), and the \code{Discretization} of a
-  continuum, in space and in time;
-\item[\code{src/solver/}] the \code{Body} and its construction from a discretisation; the continuum evaluated on a
+  (\code{TriMesh}) and its elements' quadrature data (\code{FiniteElements}), and the checks and meshing of a
+  continuum's discretisation in space and in time (\code{TimeSteps}, \code{LoadSteps}, \code{discretization_plan});
+\item[\code{src/solver/}] the \code{Discretum} and its construction, \code{discretize}; the continuum evaluated on a
   mesh; the \code{Solver}, the \code{Problem}, \code{solve!}; the period loops \code{load!} and \code{run!}; the kinds of
   step; dynamic relaxation (\code{dyrel!}); with \code{src/pfem/} (the remesh) and \code{src/post/} (fields, recorded
   frames; the plots and videos in the Makie extension);
@@ -2070,11 +2147,12 @@ disjoint regions (\code{partition}), the solvers its picking of a group's nodes 
 its case and its window.
 
 \begin{figure}[!htbp]\centering
+\resizebox{\textwidth}{!}{%
 \begin{tikzpicture}[node distance=3mm, lab/.style={font=\scriptsize, text=black!70, fill=white, inner sep=1pt}]
 \node[usr, text width=40mm] (user) at (3.5,0) {the user: \code{draw_case}, \code{run_case}, scripts};
 \node[mod, text width=54mm] (case) at (9,-1.6) {\textbf{case} \code{src/case/}: read, check, run};
-\node[mod, text width=54mm] (sol) at (9,-2.9) {\textbf{solver} \code{src/solver/}: \code{Body}, \code{Problem}, \code{solve!}};
-\node[mod, text width=54mm] (fem) at (9,-4.2) {\textbf{fem} \code{src/fem/}: elements, mesh, \code{Discretization}};
+\node[mod, text width=54mm] (sol) at (9,-2.9) {\textbf{solver} \code{src/solver/}: \code{discretize}, \code{Problem}, \code{solve!}};
+\node[mod, text width=54mm] (fem) at (9,-4.2) {\textbf{fem} \code{src/fem/}: elements, mesh, time steps};
 \node[mod, text width=54mm] (con) at (9,-5.5) {\textbf{continuum} \code{src/continuum/}: \code{Continuum}};
 \node[mod, text width=54mm] (cst) at (9,-6.8) {\textbf{constitutive} \code{src/constitutive/}};
 \node[mod, text width=24mm] (pfem) at (14.2,-2.3) {\textbf{pfem} \code{remesh!}};
@@ -2090,7 +2168,7 @@ its case and its window.
 \draw[call] (sol.east) -- ++(0.35,0) |- (post.west);
 \draw[call] (pl.west |- pd.east) -- node[lab, above, align=center]{used by four\\ layers} (pd.east);
 \draw[flow] (pd) -- (qml); \draw[flow] (qml) -- (toml);
-\end{tikzpicture}
+\end{tikzpicture}}
 \caption{The two packages. PFEMlasm's layers each use only those below them (the solver layer also reads the
 continuum and calls the constitutive laws directly); PFEMDraw knows nothing of PFEMlasm.}\label{fig:layers}
 \end{figure}
@@ -2098,43 +2176,24 @@ continuum and calls the constitutive laws directly); PFEMDraw knows nothing of P
 %----------------------------------------------------------------------------------------------------------------------
 \section{The data model}\label{sec:data}
 
-Fig.~\ref{fig:data} shows the types of the chain with their fields. Three of them are descriptions, plain data made once
-and checked when made (\code{Continuum}, \code{Discretization}, \code{Solver}); two evolve (\code{Body}, which holds the
-state, and the history it has gone through, and \code{Problem}, which records where it starts).
+Fig.~\ref{fig:data} shows the types of the chain with their fields. Two of them are descriptions, plain data made once
+and checked when made (\code{Continuum}, \code{Solver}); two evolve (\code{Discretum}, which holds the unknowns, the
+state and how far it has gone, and \code{Problem}, which records where it starts). Between the continuum and the
+discretum is a function, \code{discretize}, not an object: how a continuum is discretised in space is read once, when
+the discretum is made; how it is discretised in time (the steps, the mixed formulation) is kept by the discretum. The
+discretum refers to its continuum and its physics in force and copies nothing of them.
 
-\begin{landscape}
-\begin{figure}[p]\centering
-\begin{tikzpicture}[x=1cm, y=1cm, every node/.style={font=\footnotesize},
-  T/.style={dat, align=left, anchor=north west, text width=#1},
-  lab/.style={font=\scriptsize, text=black!70, fill=white, inner sep=1pt}]
-% the continuum
-\node[T=64mm] (space) at (0,0) {\textbf{\code{Space}}\\[1pt] \code{L}: the domain $[0,L_1]\times[0,L_2]$\\ \code{zones}: named shapes (PFEMDraw)\\ \code{groups}: named \code{Group}s (a shape,\\ \quad boundary or not)\\ \code{tol}: of the sides and groups};
-\node[T=64mm] (phys) at (0,-3.0) {\textbf{\code{Physics}}\\[1pt] \code{G}: the gravity\\ \code{mechanics}: model, $\rho$, sides, groups\\ \code{thermal}, \code{hydraulic}: values by zone, conditions\\ \quad by group or side\\ \code{thermomechanics}, \code{thermohydraulic}\\ (each part \code{nothing} when absent)};
-\node[T=64mm] (time) at (0,-7.0) {\textbf{\code{Time}}\\[1pt] \code{initial}: \code{Initial} ($T$, $p_w$ by zone,\\ \quad or a function of the point)\\ \code{periods}: \code{Vector{Period}}};
-\node[T=64mm] (period) at (0,-9.4) {\textbf{\code{Period}}\\[1pt] \code{duration}: seconds, or \code{nothing}: an equilibrium\\ \code{inertia}, \code{plastic}: \code{Bool}\\ \code{ramp}: seconds (the first period only)\\ \code{load}: a \code{LoadHistory}, or \code{nothing}\\ \code{physics}: in force from then on, or \code{nothing}\\ \code{unknowns}: \code{Unknowns}, or \code{nothing}: derived};
-\node[T=50mm] (cont) at (8.3,-4.2) {\textbf{\code{Continuum}}\\[1pt] \code{space}, \code{time}, \code{physics}\\ (the physics at the start)};
-% the discretization
-\node[T=55mm] (disc) at (8.3,-7.4) {\textbf{\code{Discretization{S}}}\\[1pt] \code{continuum}\\ \code{meshing ::S}: a \code{Meshing} (element,\\ \quad elements per zone, \code{min_angle}) or\\ \quad a \code{GivenMesh} (mesh, spacing)\\ \code{mixed}: the mechanics' periods' pair\\ \code{steps}: one per period, \code{TimeSteps}\\ \quad ($\Delta t$, bounds, $\theta$) or \code{LoadSteps} ($n$)};
-% the body and the problem
-\node[T=62mm] (body) at (15.6,0) {\textbf{\code{Body}} (mutable)\\[1pt] \code{mesh}: the current configuration\\ at the nodes: \code{u}, \code{v}, \code{T}, \code{pw}\\ at the quadrature points: \code{ϵ}, \code{τ}, \code{ϵp}, \code{J}, \code{ρ₀}, \code{cmp}\\ the conditions: \code{fixed}, \code{fixity} (sides),\\ \quad \code{member}, \code{held}, \code{shift}, \code{force}, \code{traction}\\ \code{spacing}: what the remesh keeps\\ \code{physics}: the physics in force\\ \code{discretization}: what it was built from\\ \code{solved}, \code{t}: the periods gone through, the time\\ \code{gravity}, \code{factor}: the load reached};
-\node[T=62mm] (prob) at (15.6,-6.2) {\textbf{\code{Problem}}\\[1pt] \code{body}\\ \code{start}: \code{body.solved} when made\\ \code{solvers}: one \code{Solver} per period left\\ \code{after}: called after each step, or \code{nothing}};
-\node[T=62mm] (solver) at (15.6,-9.2) {\textbf{\code{Solver}}\\[1pt] the iterations (\code{tol}, \code{itmax}, \ldots), the mixed\\ penalty, the step control (\code{adaptive}, \code{β}, \ldots),\\ the load-step splitting, the remeshing;\\ \code{nothing}: the kind of step's default};
-\node[T=48mm] (run) at (8.3,-11.8) {\textbf{\code{PeriodRun}} (made by \code{solve!})\\[1pt] \code{unknowns}, \code{solver}, \code{period},\\ \code{steps}, \code{mixed}};
-\draw[flow] (space.east) -- ++(0.5,0) |- (cont.west);
-\draw[flow] (phys.east) -- (cont.west |- phys.east);
-\draw[flow] (time.east) -- ++(0.5,0) |- ([yshift=-3mm]cont.west);
-\draw[flow] (period.north) -- (time.south);
-\draw[flow] (cont.south) -- (disc.north);
-\draw[flow] (disc.east) -- ++(0.6,0) |- node[lab, pos=0.25, left]{\code{Body(D)}} (body.west);
-\draw[flow] ([yshift=-3mm]body.south) -- node[lab, right]{\code{Problem(B, solvers)}} (prob.north);
-\draw[flow] (solver.north) -- (prob.south);
-\draw[flow] (prob.west) -- ++(-0.9,0) |- node[lab, pos=0.75, below]{\code{solve!}, per period} (run.east);
-\end{tikzpicture}
-\caption{The data model. Left, the continuum (what is modelled); middle, its discretisation in space and in time; right,
-the body, the problem and the solver's options. A period's \code{physics} replaces the physics in force from that
-period on; the body holds the one in force (\code{B.physics}), its discretisation the whole history.}\label{fig:data}
+\begin{figure}[!htbp]\centering
+\input{fig/datamodel.tex}
+\caption{The data model, read from the code (\code{docs/datamodel/tikz.jl}: each box lists its type's fields, each solid
+arrow is a field holding the type it points to). Light orange: descriptions, made once and checked when made; deeper
+orange: what evolves during a run; blue: the functions between them. Top, the continuum (what is modelled: the
+material and the conditions in the physics, the history in time); \code{discretize} makes the discretum (the state and
+the material at the quadrature points, the unknowns at the nodes), which refers to its continuum (dashed) and copies
+nothing of it; a problem pairs it with one \code{Solver} per period, and \code{solve!} runs them. A period's
+\code{conditions} replace those in force from that period on; the material and the fields are the problem's
+throughout.}\label{fig:data}
 \end{figure}
-\end{landscape}
 
 \subsection{The continuum}
 
@@ -2142,125 +2201,270 @@ period on; the body holds the one in force (\code{B.physics}), its discretisatio
 \begin{itemize}
 \item The \code{Space} is the geometry in the reference configuration: the domain $[0,L_1]\times[0,L_2]$ (an infinite
   size has no side there), its named zones (a point belongs to the last zone containing it) and its named groups, the
-  material targets of conditions (a group's shape picks particles, which it then follows). The domain's sides
-  (\code{left}, \code{right}, \code{bottom}, \code{top}) are the spatial targets.
-\item The \code{Physics} is one part per field that can evolve and the couplings between them, each part's values by
-  zone (a number, a \code{Dict} by zone name, or a vector in the zones' order) and its conditions by group or side name;
-  a part absent is \code{nothing}. One table relates a field to its part (\code{get_unknown_fields()},
-  Table~\ref{tab:fields}); every check, every derived set of unknowns and every name reads it.
+  material targets of conditions (a group's shape picks particles once, which it then follows). The domain's sides
+  (\code{left}, \code{right}, \code{bottom}, \code{top}) are read by each field as its physics needs: for the
+  mechanics, walls where they stand, which hold a node while it is on them (tested at the current positions, every
+  step); for the pore water, faces of the material, a drained side draining the vertices that started on it (tested at
+  the initial positions, so a settling top keeps draining).
+\item The \code{Physics} holds the material, the conditions and the problem's fields, each value once.
+  \begin{itemize}\sloppy
+  \item The \emph{material}: the \code{Skeleton}, by zone (a number, a \code{Dict} by zone name, or a vector in the
+    zones' order): the grains' density $\rho_s$, the porosity $n$ (following the volume change when \code{deforming}),
+    the constitutive model and the elastic law, the grains' heat capacity and conductivity, the thermal expansivity,
+    the hydraulic conductivity and the retention curve, the freezing curve, the ice's cementation and impedance, the
+    Taylor--Quinney fraction; the \code{Water} and the \code{Ice}, their intrinsic constants, the same everywhere (the
+    freezing curve is bound to them when the physics is made, \code{with_ice}). A material describes itself: a value
+    nothing reads is allowed, a value a field present reads is required (\code{get_skeleton_needs}: the mechanics
+    \code{model} and $\rho_s$, the temperature $\rho_s$, $c_s$, $\kappa_s$, the pore pressure $k$). A value by zone is a
+    \code{ByZone} (a number, a \code{Dict} by zone name or a vector, numbers as \code{Float64}, models of their
+    concrete type), checked in its physical range however the skeleton is made (inner constructors). The
+    discretum's density is derived, $(1-n_0)\rho_s + n_0\rho_w$ when the problem has water in its pores (the
+    temperature or the pore pressure), $(1-n_0)\rho_s$ otherwise, never given.
+  \item The \emph{conditions}: \code{Conditions(; G, groups, sides)}, the gravity, the conditions on groups and those
+    on the sides. A condition is a type of its own, under its field's abstract type (\code{MechanicalCondition}:
+    \code{Free}, \code{Roller}, \code{Fixed}, \code{Displacement}, \code{Force}, \code{Traction};
+    \code{ThermalCondition}: \code{HeldTemperature}, \code{Convection}; \code{HydraulicCondition}: \code{Drained},
+    \code{HeldPressure}, \code{HydrostaticPressure}, \code{Seepage}), checking its values when made. A
+    \code{GroupCondition} puts one on a group; a side takes a \code{SideCondition} once, or \code{Drained}. Each field
+    reads the conditions of its type (\code{mechanical_groups}, \code{thermal_groups}, \code{hydraulic_groups},
+    \code{mechanical_sides}, \code{drained_sides}), and the evaluation on a mesh dispatches on them. The case layer's
+    kind names (\code{free}, \code{hydrostatic}, \ldots) map to the types through one table
+    (\code{get_condition_kinds()}).
+  \item The \emph{fields}: \code{fields}, the problem's fields as an \code{Unknowns} (\code{(:u, :T)} is converted),
+    \code{nothing} for none; every field exists from the start, a period saying which evolve. One table relates a field to its condition type, letter and word
+    (\code{get_unknown_fields()}, Table~\ref{tab:fields}); every check, every derived set of unknowns and every name
+    reads it.
+  \end{itemize}
 \item The \code{Time} is the initial state (\code{Initial}: the temperature and the pore pressure by zone, or as a
   function of the point; the initial stress is not given, an equilibrium finds it) and the \code{Period}s the
   continuum goes through, in order, each from the state the previous one left.
 \end{itemize}
 
 \begin{table}[!htbp]\centering\small
-\begin{tabular}{llll}
+\begin{tabular}{lllll}
 \toprule
-field & stored on the body & part of the physics & name of a problem of it\\
+field & its unknowns on the discretum & located at & its conditions & a problem of it\\
 \midrule
-\code{:u} & \code{B.u} (the mesh moves with it) & \code{Mechanics} & M (mechanical)\\
-\code{:T} & \code{B.T} & \code{Thermal} & T (thermal)\\
-\code{:pw} & \code{B.pw} & \code{Hydraulic} & H (hydraulic)\\
+\code{:u} & \code{D.mechanical} (\code{u}, \code{v}) & nodes & \code{MechanicalCondition} & M (mechanical)\\
+\code{:T} & \code{D.thermal} (\code{T}) & vertices & \code{ThermalCondition} & T (thermal)\\
+\code{:pw} & \code{D.hydraulic} (\code{pw}) & vertices & \code{HydraulicCondition} & H (hydraulic)\\
 \bottomrule
 \end{tabular}
-\caption{The fields that can evolve (\code{get_unknown_fields()}), in the order they are solved. A set of them is an
-\code{Unknowns}, kept in this order.}\label{tab:fields}
+\caption{The fields (\code{get_unknown_fields()}), in the order they are solved. A set of them is an \code{Unknowns},
+kept in this order; on the discretum each is an \code{AbstractUnknowns} subtype, \code{nothing} for a field the problem has
+not. The mesh moves with \code{u}.}\label{tab:fields}
 \end{table}
 
-A \code{Period} without a \code{duration} is an \emph{equilibrium}: no time passes and the body is brought to
+A \code{Period} without a \code{duration} is an \emph{equilibrium}: no time passes and the discretum is brought to
 equilibrium under its load. With one, the continuum evolves over that time, with its \code{inertia} (dynamic) or
 without (quasi-static); \code{period_analysis} names the three \code{"static"}, \code{"quasi-static"} and
 \code{"dynamic"}. A period also says whether the material yields (\code{plastic}), how the load rises (\code{ramp}, the
 first period only: once a period has been gone through the load is in full), the groups' load factor over its time
-(\code{load}, a \code{LoadHistory}: factors at times, linear between), and the physics in force from it on
-(\code{physics}: a drained boundary opened, a temperature changed). Its mechanics must hold the same values as before,
-since the body's model, density, sides and groups are built from it once.
+(\code{load}, a \code{LoadHistory}: factors at times, linear between), and the conditions in force from it on
+(\code{conditions}: a drained boundary opened, a support removed, a load doubled, a held displacement changed, which
+is applied from the displacement the discretum stands at). A period gives only conditions: the material and the fields
+are the problem's, fixed for a run by construction (a soil that wets or thaws changes through its state and its laws,
+not by being replaced; until 2026-11-18 a period gave a whole physics, its material checked equal to the first).
 
 \paragraph{What evolves.} The fields that evolve over a period are the period's \code{unknowns} if given, else derived
-from the physics in force (\code{period_unknowns}, by one rule, \code{derived_unknowns}, which the case layer follows
-too): in time, every field the physics has a part for; in an equilibrium, the displacement alone, the temperature held
-(no time passes, so nothing diffuses), unless the body holds pore water, whose equilibrium is not separated from its
-flow. Giving \code{unknowns} is a modelling assumption, e.g.\ the skeleton held still while heat diffuses,
+from the problem's fields (\code{period_unknowns}, by one rule, \code{derived_unknowns}, which the case layer follows
+too): in time, every field of the physics; in an equilibrium, the displacement alone, the temperature held (no time
+passes, so nothing diffuses), unless the discretum holds pore water, whose equilibrium is not separated from its flow.
+Giving \code{unknowns} is a modelling assumption, e.g.\ the skeleton held still while heat diffuses,
 \code{unknowns = (:T,)}.
 
 \paragraph{Checked when made.} \code{Continuum} refuses: a value by zone naming no zone, or not one per zone; a
-condition on a group the space does not have, or on a side the domain does not have; an initial temperature or pore
-pressure without its part; a ramp after the first period; a period's physics with other mechanics; a period evolving a
-field its physics has no part for. The physics in force over each period is \code{physics_in_force(periods, P)}: a
-period's own, else the one before. The continuum's checks, the problem and its run all read it from there.
+condition on a group the space does not have, on a side the domain does not have, or for a field the problem does not
+have; a field present without the material values it reads; an initial temperature or pore pressure without its field;
+a ramp after the first period; a period's conditions refused as the physics' are; a period evolving a field the problem
+does not have. The checks hold however a description is made (inner constructors). The physics in force over each
+period is \code{physics_in_force(periods, P)}: the problem's with a period's own conditions, else those before. The continuum's checks, the problem
+and its run all read it from there.
 
-\subsection{The discretisation}
+\subsection{Discretising: \code{discretize}}
 
-\code{Discretization(C; element, elements | h, min_angle, mixed, steps)} says how the continuum $C$ is discretised
-(\code{src/fem/discretization.jl}), as plain data:
+\code{discretize(C; element, elements | h, min_angle, mixed, steps)} discretises the continuum $C$ and returns its
+discretum (\code{src/solver/discretize.jl}, its checks and meshing in \code{src/fem/discretization.jl}). There is no
+object between the two: until 2026-11-17 a \code{Discretization} held these settings, and its meshing was read only
+once. What it takes:
 \begin{itemize}
-\item \emph{In space}, its \code{meshing}: either a \code{Meshing} (the element, the number of elements asked of each
-  zone, given or from one size $h$ as $2A/h^2$ for a zone of area $A$, and the smallest angle) or a \code{GivenMesh}
-  (\code{Discretization(C, mesh; spacing)}, a mesh built elsewhere). The type parameter is the meshing's type, so
-  \code{discretize(D)} dispatches on it: a \code{Meshing} is triangulated zone by zone (\code{triangulate_zones}: the
-  zones' partition into regions, its edges constrained in a Delaunay triangulation refined to each zone's area bound,
-  then refined again with the bound scaled by the count obtained over the count asked, which brings the count within
-  about 10\%); a \code{GivenMesh} is used as it is.
+\item \emph{In space}: the element, and the number of elements asked of each zone, given (\code{elements}: a number for
+  every zone, a \code{Dict} by zone name or a vector in the zones' order) or from one size $h$ as $2A/h^2$ for a zone
+  of area $A$, and the smallest angle; the zones are triangulated zone by zone (\code{triangulate_zones}: the zones'
+  partition into regions, its edges constrained in a Delaunay triangulation refined to each zone's area bound, then
+  refined again with the bound scaled by the count obtained over the count asked, which brings the count within about
+  10\%). Or a mesh built elsewhere, \code{discretize(C, mesh; spacing)}, used as it is.
 \item \code{mixed}: the P2+/P1\textsuperscript{disc} pair (Section~\ref{sec:mixed}) for the mechanics' periods; it needs
   a P2+ element. A consolidation always takes it, its total pressure being an unknown.
-\item \emph{In time}, its \code{steps}: one per period, of the period's kind. A period in time takes a
+\item \emph{In time}, \code{steps}: one per period, of the period's kind. A period in time takes a
   \code{TimeSteps(Δt; Δt_min=Δt/1024, Δt_max=Δt, θ₁, θ₂)}: its first step, the bounds an adaptive step stays within, and
   the $\theta$-scheme's parameters, which default by the kind of step (\code{step_theta}: $\tfrac12$ for the
   mechanics, 0.6 for a consolidation). An equilibrium takes \code{LoadSteps(n)}, its load in $n$ uniform steps (10 by
   default, and when \code{steps} is not given).
 \end{itemize}
-Whether a step adapts, and how a refused one is split, is the solver's, as the remeshing is; the sizes are the
-discretisation's.
+Everything is checked before meshing (\code{discretization_plan}, which \code{check_case} calls too, so that a case is
+checked without being meshed). The discretum keeps the steps and \code{mixed}; the meshing settings are not kept, the
+remesh working from the particles' spacing. Whether a step adapts, and how a refused one is split, is the solver's, as
+the remeshing is; the sizes are the discretum's.
 
-\subsection{The body}
+\subsection{The discretum}
 
-The \code{Body} is the discretised continuum and all that evolves (\code{src/solver/body.jl}). Its mesh is the current
-configuration, updated Lagrangian; the nodes carry the displacement from the initial configuration, the velocity, the
-temperature and the pore pressure; the quadrature points the elastic strain, the Kirchhoff stress, the equivalent
-plastic strain, $J$, the initial density and the constitutive model. The conditions are held as data: the sides
-(\code{fixity}, a node's fixed components from its position) and the groups (\code{member}: each particle's groups as
-bits, kept through every remesh; per group the components it holds, the displacement it holds them at, its force, and
-whether that force is a traction). Beside the state, the body records
+The \code{Discretum} is the discretised solution (\code{src/solver/discretum.jl}): what evolves, and references to what it is
+a solution of. Its eleven fields (Fig.~\ref{fig:body}):
 \begin{itemize}
-\item the physics in force (\code{physics}) and the \code{Discretization} it was built from (\code{discretization}:
-  the continuum with its whole history, and the periods' steps);
-\item the periods it has gone through (\code{solved}) and the time it has reached (\code{t});
-\item the load it stands under: the gravity (\code{gravity}) and the factor of its groups' forces and held displacements
-  (\code{factor}), 0 at first. Every step applies the load from there (\code{step_load}), so that a held displacement
-  is applied once whatever the periods, and a later equilibrium starts from the load in full rather than from zero.
+\item \code{mesh}: the current configuration, updated Lagrangian; its vertices are the particles;
+\item \code{state}: the \code{State}, the material's history at the quadrature points: the elastic strain, the
+  Kirchhoff stress, the equivalent plastic strain, $J$, the initial density, and the \code{zone} the material at the
+  point belongs to (the one source of a point's zone: its model and its other properties are read through it);
+\item the unknowns, one \code{AbstractUnknowns} subtype per field: \code{mechanical} (\code{MechanicalUnknowns}: the
+  displacement from the initial configuration and the velocity, at the nodes), \code{thermal}
+  (\code{ThermalUnknowns}: the temperature) and \code{hydraulic} (\code{HydraulicUnknowns}: the pore pressure), at the
+  vertices. A discretum has those of its problem's fields (\code{Physics(; fields)}); the others are \code{nothing}: a
+  rigid body has no displacement, a dry one no pore pressure;
+\item \code{particles}: what the particles carry of their own, their \code{spacing} (what the remesh keeps) and their
+  \code{member}ship of the space's groups (bits, one per group, picked once at their initial positions);
+\item \code{physics}: the physics in force, a reference (\code{solve!} sets a period's);
+\item \code{continuum}: the continuum it discretises, a reference (its space, its whole history; \code{extend!} appends
+  periods); \code{steps} and \code{mixed}: its time discretisation, one entry per period, and the mixed formulation;
+\item \code{progress}: the \code{Progress}: the periods it has gone through (\code{solved}), the time it has reached
+  (\code{t}), the load it stands under (the \code{gravity} and the \code{factor} of its groups' forces and held
+  displacements, 0 at first; every step applies the load from there, \code{step_load}, so a held displacement is
+  applied once whatever the periods, and a later equilibrium starts from the load in full), and whether a period
+  stopped part way (\code{interrupted}).
 \end{itemize}
 
-\code{Body(D)} meshes $D$ (\code{discretize}) and builds the body through \code{continuum_body}: each quadrature point's
-model and density from its zone, the fixity from the mechanics' sides, the groups' nodes picked at their initial
-positions (\code{body_groups}), and the initial state (\code{initial_state!}): a vertex inside one zone takes that
-zone's initial value; a vertex between zones takes the mean pore pressure, and the temperature of the zones' mean heat
-content \stated. Without mechanics the body is rigid: no model, nothing held; its temperature and pore pressure are
-solved through it.
+\begin{figure}[!htbp]\centering
+\resizebox{\textwidth}{!}{\begin{tikzpicture}[x=1cm, y=1cm,
+  T/.style={dat, align=left, anchor=north west, text width=#1, font=\footnotesize},
+  R/.style={mod, align=left, anchor=north west, text width=#1, font=\footnotesize},
+  rem/.style={font=\scriptsize\itshape, text=black!65},
+  fld/.style={font=\footnotesize\ttfamily, anchor=west},
+  lab/.style={font=\scriptsize, text=black!70, fill=white, inner sep=1pt}]
+% left column: what the discretum carries, each with its rule through a remesh
+\node[T=62mm] (mesh) at (0,0) {\textbf{\code{TriMesh}}\hfill the current configuration\\
+  \code{x} (nodes, vertices first), \code{e2n}, \code{nv}, \code{element}\\
+  {\color{black!65}\scriptsize\itshape remesh: rebuilt on the particles (alpha shape)}};
+\node[T=62mm] (state) at ($(mesh.south west)+(0,-0.35)$) {\textbf{\code{State}}\hfill quadrature points\\
+  \code{ϵ}, \code{τ}, \code{ϵp}, \code{J}: the material's history; beside it\\
+  \code{Properties}: \code{model}, $\rho_s$, $n_0$, $c_s$, $\kappa_s$, $\beta$, $k$, \ldots\\
+  {\color{black!65}\scriptsize\itshape remesh: copied where the element is kept, else the old element's fit; the properties its nearest point's}};
+\node[T=62mm] (unk) at ($(state.south west)+(0,-0.35)$) {\textbf{\code{AbstractUnknowns}}, one per field, or \code{nothing}\\
+  \code{MechanicalUnknowns}: \code{u}, \code{v}\hfill nodes\\
+  \code{ThermalUnknowns}: \code{T}\hfill vertices\\
+  \code{HydraulicUnknowns}: \code{pw}\hfill vertices\\
+  {\color{black!65}\scriptsize\itshape remesh: the particles keep theirs (an added one its edge's mean); new edge and bubble nodes: \code{u}, \code{v} interpolated}};
+\node[T=62mm] (part) at ($(unk.south west)+(0,-0.35)$) {\textbf{\code{Particles}}\hfill vertices\\
+  \code{spacing}: $h$, what the remesh keeps\\
+  \code{member}: the space's groups, bits\\
+  {\color{black!65}\scriptsize\itshape remesh: kept; an added particle takes its edge's mean $h$ and the groups both ends are in}};
+\node[T=62mm] (prog) at ($(part.south west)+(0,-0.35)$) {\textbf{\code{Progress}}\hfill the discretum's history\\
+  \code{solved}, \code{t}: periods gone through, time reached\\
+  \code{gravity}, \code{factor}: the load reached\\
+  \code{interrupted}: a period stopped part way};
+% the discretum, spanning the column, its fields level with what they hold
+\coordinate (bt) at ($(mesh.north east)+(1.6,0.7)$);
+\coordinate (bb) at ($(prog.south east)+(1.6,0)$);
+\node[draw, fill=orange!22, inner sep=0pt, fit={(bt) ($(bb)+(5.2,0)$)}] (body) {};
+\node[anchor=north, font=\small] at ($(body.north)+(0,-0.1)$) {\textbf{\code{Discretum}} (mutable)};
+\foreach \n/\t in {mesh/mesh, state/state, part/particles, prog/progress}
+  {\node[fld] at (body.west |- \n.east) {\,\t}; \draw[call] (body.west |- \n.east) -- (\n.east);}
+\node[fld, align=left] at (body.west |- unk.east) {\,mechanical\\[-1pt] \,thermal\\[-1pt] \,hydraulic};
+\draw[call] (body.west |- unk.east) -- (unk.east);
+% right column: what it refers to, and what a step reads of it
+\node[R=60mm, fill=orange!12, sharp corners] (phys) at ($(bt)+(7.2,0)$) {\textbf{\code{Physics}} in force\hfill a reference\\
+  \code{skeleton}: \code{Skeleton} by zone (\code{model}, \code{law},\\ \quad $\rho_s$, $n$, $k$, \ldots)\\
+  \code{water}, \code{ice}: \code{Water}, \code{Ice}\\
+  \code{conditions}: \code{G}, \code{groups}, \code{sides}\\
+  \code{fields}: the problem's\\
+  {\color{black!65}\scriptsize\itshape the problem's, with a period's \code{conditions} (\code{solve!}): the material fixed}};
+\node[R=60mm, fill=orange!12, sharp corners] (disc) at ($(phys.south west)+(0,-0.35)$) {\textbf{\code{Continuum}}\hfill a reference\\
+  \code{space}: \code{Space} (zones, groups, sides)\\
+  \code{time}: the initial state, the whole history\\
+  \code{physics}: at the start\\
+  and the discretum's own \code{steps}, \code{mixed} (its time)\\
+  {\color{black!65}\scriptsize\itshape \code{extend!} appends periods (and their steps)}};
+\node[R=60mm] (read) at ($(disc.south west)+(0,-0.35)$) {\textbf{read when a step needs it}\\
+  \code{reference_density(D)}: $\rho_0$, Sanavia's Eq.~67\\
+  \code{elastic_law(D)}: \code{skeleton.law}\\
+  \code{mechanical_table(D)}: the groups' conditions\\ \quad on \code{particles.member}\\
+  \code{side_fixity(D)}: the sides, at the current $\vec x$\\
+  \code{node_fixed}, \code{node_shift}, \code{node_force}\\
+  \code{thermal_points}, \code{hydraulic_points}\\
+  \code{initial_positions(D)}: $\vec x - \vec u$};
+\node[fld, anchor=east] at (body.east |- phys.west) {physics\,};
+\node[fld, anchor=east] at (body.east |- disc.west) {continuum\,};
+\draw[flow] (body.east |- phys.west) -- node[lab, above]{in force} (phys.west);
+\draw[flow] (body.east |- disc.west) -- node[lab, above]{discretises} (disc.west);
+\draw[flow] (disc.south -| read.north) -- (read.north);
+% the step
+\node[T=50mm, fill=blue!12, anchor=north] (step) at ($(body.south)+(0,-0.9)$) {\textbf{\code{Step}} (one step)\\
+  \code{law}, \code{models}, \code{fixed}: read once\\
+  \code{g}, \code{force}, \code{geo}, \code{mixed}, \ldots\\
+  trial \code{ϵ}, \code{τ}, \code{ϵp}, \code{J}};
+\draw[flow] (read.south) |- node[lab, pos=0.75, above]{once per step} (step.east);
+\draw[call] (step.north) -- node[lab, right, align=left]{accepted: trial state $\to$ \code{state},\\ $\Delta\vec u$ $\to$ \code{u}, \code{x}} (body.south);
+\end{tikzpicture}}
+\caption{The discretum in detail. Left, what it carries: the mesh, the state at the quadrature points, the unknowns of its
+fields (\code{nothing} for a field its problem has not), what the particles carry of their own, and how far it has gone,
+each with its rule through a remesh (italics). Right, what it refers to and copies nothing of: the physics in force (the
+material and the conditions) and the continuum (its space and its history; the discretum keeps its own time steps); below them, what a step reads of them, once: the
+law, the model at each point, the held components of each node.}\label{fig:body}
+\end{figure}
 
-The physics that is not the mechanics is evaluated on the mesh when a step needs it: \code{thermal_points(B)} and
-\code{hydraulic_points(B; f)} return each quadrature point's values from its zone at its initial position, the
-porosity from $J$ when it deforms, the held vertices and the convective edges. The hydraulic held values are scaled by
-the period's load factor $f$, and evaluated again at every step when they change in time.
+\paragraph{Read, not copied.} What the discretum needs of the material and the conditions it reads from the physics in force
+when a step needs it. The material at a quadrature point is the point's own (\code{D.properties}: the model,
+\code{point_models(D)}, and every other property, copied from its zone by \code{discretize}, which a script may then
+change point by point, \code{set_properties!}: a random field); the elastic law is the skeleton's
+(\code{elastic_law(D)}); the density is derived (\code{reference_density(D)}). The
+mechanical group conditions in force are laid on the particles' membership (\code{mechanical_table(D)}: for each
+condition its particles, the components it holds, the displacement it holds them at, its force and whether it is a
+traction; a roller's direction from its particles' initial positions); the sides are \code{side_fixity(D)}, tested at the
+nodes' current positions. From these, \code{node_fixed(D)} gives each node's held components (a node in a group takes
+its groups', otherwise its sides'), \code{node_shift(D)} the held displacements, \code{node_force(D)} the forces. A
+\code{Step} reads the law, the models and the held components once (\code{S.law}, \code{S.models}, \code{S.fixed}), so
+the element loops see concrete types. So a period may change the conditions, and the next step follows. (Until
+2026-11-17 the discretum kept its own copies of the model, the law and the conditions, built once.)
+
+\code{discretize} meshes the continuum and builds the discretum through \code{make_discretum}, the only way to make
+one: each quadrature point's properties from its zone (\code{point_properties}: the zones are translated there, once,
+and are the continuum's only), the particles' membership of the groups (\code{space_membership}), the unknowns at zero,
+then the initial state (\code{initial_state!}): a vertex inside one zone takes that zone's initial value; a vertex
+between zones takes the mean pore pressure, and the temperature of the zones' mean heat content \stated. The density is
+never stored: $\rho_0 = (1-n_0)\rho_s + nJS_w\rho_w$ \citep[Eqs.~60, 67]{sanavia2002}, the grains' mass and the water
+actually in the pores per reference volume, follows the volume and the saturation (until 2026-11-18 stored: constant
+$n_0\rho_w$ of water when saturated, the saturation's change added when unsaturated).
+
+The temperature's and the pore pressure's material and conditions are evaluated on the mesh when a step needs them:
+\code{thermal_points(D)} and \code{hydraulic_points(D; f)} return each quadrature point's values from its zone at its
+initial position (\code{initial_positions(D)}, $\vec x - \vec u$), the porosity from $J$ when it deforms, the held
+vertices and the convective edges. The hydraulic held values are scaled by the period's load factor $f$, and evaluated
+again at every step when they change in time.
+
+\paragraph{Through a remesh.} Each concept has its own rule (Section~\ref{sec:pfem}): the particles keep their
+displacement, temperature, pore pressure, spacing and membership (an added particle takes its edge's ends' mean, and
+the groups both are in); the new edge and bubble nodes take the old displacement and velocity interpolated; the state
+is mapped point by point (the unique element method, an element unchanged keeping its points' values, a new point
+taking its old element's fit and zone); the conditions need no transfer, being read again.
 
 %----------------------------------------------------------------------------------------------------------------------
 \section{Solving a problem}\label{sec:pipeline}
 
-\code{Problem(B, solvers)} pairs the body with a \code{Solver} for each period it has not yet gone through (one
-\code{Solver} for all, or a vector), and \code{solve!(problem)} runs them, in order, on the one body
+\code{Problem(D, solvers)} pairs the discretum with a \code{Solver} for each period it has not yet gone through (one
+\code{Solver} for all, or a vector), and \code{solve!(problem)} runs them, in order, on the one discretum
 (Fig.~\ref{fig:solve}, \code{src/solver/problem.jl}).
 
 \begin{figure}[!htbp]\centering
 \resizebox{\textwidth}{!}{\begin{tikzpicture}[node distance=3mm, lab/.style={font=\scriptsize, text=black!70, fill=white, inner sep=1pt}]
-\node[mod, text width=46mm] (plan) at (0,0) {\code{period_plan(B)}: each period left with the physics in force over it and its unknowns};
+\node[mod, text width=46mm] (plan) at (0,0) {\code{period_plan(D)}: each period left with the physics in force over it and its unknowns};
 \node[mod, text width=46mm] (chk) at (0,-1.8) {\code{Problem}: one solver per period; each (unknowns, analysis) in \code{get_solvable_periods()}};
-\node[mod, text width=46mm] (sv) at (0,-3.6) {\code{solve!}: per period, \code{B.physics} set, a \code{PeriodRun} made};
+\node[mod, text width=46mm] (sv) at (0,-3.6) {\code{solve!}: per period, \code{D.physics} set, a \code{PeriodRun} made};
 \node[mod, text width=34mm] (load) at (6.2,-2.2) {\code{load!}: an equilibrium, its \code{LoadSteps}};
 \node[mod, text width=34mm] (run) at (6.2,-5.0) {\code{run!}: a period in time, its \code{TimeSteps}; the kind of step from the unknowns, \code{time_kind}};
 \node[mod, text width=46mm, align=left] (step) at (12.4,-2.2) {\code{relax!} (displacement, mixed or not)};
 \node[mod, text width=46mm, align=left] (kinds) at (12.4,-5.0) {\code{advance!} of a \code{MechanicsStep}, \code{ConsolidationStep}, \code{HeatStep}, \code{DarcyStep} or \code{ThermoFlowStep}};
 \node[mod, text width=46mm] (dr) at (12.4,-7.4) {\code{dyrel!}: the dynamic relaxation of the fields solved (Fig.~\ref{fig:dyrel})};
-\node[mod, text width=34mm] (rem) at (6.2,-7.4) {\code{remesh!} below \code{remesh_angle}, before a step of \code{load!} or \code{run!}};
-\node[fil, text width=34mm] (fr) at (0,-7.4) {\code{after(B, …)}: e.g.\ \code{record_frames}};
+\node[mod, text width=34mm] (rem) at (6.2,-7.4) {\code{remesh!} below \code{remesh_angle} (\code{remesh} on), before a step of \code{load!} or \code{run!}};
+\node[fil, text width=34mm] (fr) at (0,-7.4) {\code{after(D, …)}: e.g.\ \code{record_frames}};
 \draw[call] (plan) -- (chk); \draw[call] (chk) -- (sv);
 \draw[call] (sv.east) -- ++(0.6,0) |- node[lab, pos=0.7, above]{no duration} (load.west);
 \draw[call] (sv.east) -- ++(0.6,0) |- node[lab, pos=0.7, above]{a duration} (run.west);
@@ -2275,11 +2479,11 @@ the period's load factor $f$, and evaluated again at every step when they change
 \code{run!} by whether it has a duration, and each step ends in a dynamic relaxation of the fields it solves.}\label{fig:solve}
 \end{figure}
 
-\paragraph{The plan and its checks.} \code{period_plan(B)} lists the periods left (from \code{B.solved + 1}), each with
-its index, the physics in force over it (from the body's, \code{physics_in_force}) and its unknowns
-(\code{period_unknowns}). \code{Problem} refuses a body not built from a discretisation, a number of solvers other than
-the number of periods left, and a period whose unknowns and analysis cannot be solved yet (Table~\ref{tab:unknowns}).
-It records \code{start = B.solved}; \code{solve!} refuses to run once the body has gone through other periods since,
+\paragraph{The plan and its checks.} \code{period_plan(D)} lists the periods left (from \code{progress.solved + 1}), each with
+its index, the physics in force over it (from the discretum's, \code{physics_in_force}) and its unknowns
+(\code{period_unknowns}). \code{Problem} refuses a discretum stopped part way (\code{progress.interrupted}), a number of
+solvers other than the number of periods left, and a period whose unknowns and analysis cannot be solved yet (Table~\ref{tab:unknowns}).
+It records \code{start = D.progress.solved}; \code{solve!} refuses to run once the discretum has gone through other periods since,
 so that a problem never solves periods it was not made for.
 
 \begin{table}[!htbp]\centering\small
@@ -2300,20 +2504,21 @@ yet: the thermo-hydro-mechanical coupling, an equilibrium of anything but the di
 water.}\label{tab:unknowns}
 \end{table}
 
-\paragraph{\code{solve!}.} For each period of the plan: the physics in force is set on the body (\code{B.physics}), a
+\paragraph{\code{solve!}.} For each period of the plan: the physics in force is set on the discretum (\code{D.physics}), a
 \code{PeriodRun} gathers the unknowns, the solver, the period, its steps and the mixed flag, and the period goes to
-\code{load!} (no duration) or \code{run!} (a duration, from the time the body has reached, \code{t0 = B.t}). Each period
-solved is counted (\code{B.solved}, and \code{B.t} by its duration). The result is each period's: \code{load!}'s DR
+\code{load!} (no duration) or \code{run!} (a duration, from the time the discretum has reached, \code{t0 = D.progress.t}). Each period
+solved is counted (\code{progress.solved}, and \code{progress.t} by its duration). The result is each period's: \code{load!}'s DR
 iterations per load step, \code{run!}'s time series (time, step, iterations, kinetic energy, largest speed, monitored
-displacements). \code{extend!(B, periods; steps)} appends periods to the body's history (the continuum and the
-discretisation are made again, so checked again); the next \code{Problem} solves them from the state the body stands in.
+displacements). \code{extend!(D, periods; steps)} appends periods to the discretum's history (the continuum is made again with them, so
+the whole history is checked again, and their steps are checked as \code{discretize}'s; the fields are the problem's, so
+no unknown is added); the next \code{Problem} solves them from the state the discretum stands in.
 
 \paragraph{The options.} A \code{Solver} holds plain values, \code{nothing} for those not given; each kind of step
 reads its own defaults (\code{get_solver_defaults()}, Table~\ref{tab:unknownmethods}) through \code{solver_options},
 and an option a kind does not use is ignored by it. \code{run_options(r, kind)} adds the period's duration and its
 steps' sizes and $\theta$, or its number of load steps.
 
-\begin{table}[!htbp]\centering\small
+\begin{table}[!htbp]\centering\small\setlength{\tabcolsep}{5pt}
 \begin{tabular}{llllll}
 \toprule
 unknowns & kind & step & its solve & tol & step control\\
@@ -2333,20 +2538,22 @@ below half its limit, and halve when refused, down to $\Delta t_{min}$; the size
 the rigid-body kinds take fixed steps whatever the option.}\label{tab:unknownmethods}
 \end{table}
 
-\paragraph{An equilibrium: \code{load!}.} The load goes in $n$ uniform steps from the load the body has reached
-(\code{B.gravity}, \code{B.factor}) to the full load: the first equilibrium applies the self-weight from zero, as
-ElastoPlasm's quasi-static solver; a later one, at full load already, only brings the body to equilibrium under what a
-period's physics changed. At each step \code{step_load} gives the body force, the groups' forces at the step's factor,
-and the held displacements' increment from the body's factor (\code{held_increment}), which \code{relax!} takes as its
+\paragraph{An equilibrium: \code{load!}.} The load goes in $n$ uniform steps from the load the discretum has reached
+(\code{progress.gravity}, \code{progress.factor}) to the full load: the first equilibrium applies the self-weight from zero, as
+ElastoPlasm's quasi-static solver; a later one, at full load already, only brings the discretum to equilibrium under what a
+period's physics changed: a force changed by the period's conditions is then applied in full in its first load step. (A
+held displacement changed by a later period is not applied yet: its increment is measured by the factor, already 1.)
+At each step \code{step_load} gives the body force, the groups' forces at the step's factor,
+and the held displacements' increment from the discretum's factor (\code{held_increment}), which \code{relax!} takes as its
 start and which DR keeps on the held components; once accepted, the load reached is recorded (\code{reached!}). A
 refused step (an inverted element, no convergence within its cap, a residual grown \code{diverge} times) is discarded
 and the increment halved, then doubled again after each accepted step up to the nominal one; below $2^{-\code{split}}$ of
-it, no equilibrium is found: a limit load, and \code{load!} stops with an error, the body at the last accepted step. The
+it, no equilibrium is found: a limit load, and \code{load!} stops with an error, the discretum at the last accepted step. The
 iteration cap of a step is \code{stall} times the most an accepted step has taken \stated; a warning says when the
 secant stiffness falls below \code{soften} times the first step's.
 
 \paragraph{A period in time: \code{run!}.} From the period's start to its duration, step by step: a remesh first when
-the smallest angle is below \code{remesh_angle} (the mechanics only), then \code{advance!} of the period's kind of step
+the smallest angle is below \code{remesh_angle} with \code{remesh} on (the mechanics only), then \code{advance!} of the period's kind of step
 (Table~\ref{tab:unknownmethods}) from the period's time $t$ to $t + \Delta t$. Its gravity is ramped over \code{ramp},
 its groups' forces and held displacements follow \code{load} (else the ramp), its hydraulic held values follow
 \code{load}. A step that does not converge within its cap is refused: an error at a fixed step, the step halved when
@@ -2355,11 +2562,13 @@ dynamic period is refused (it is applied in an equilibrium or a quasi-static per
 
 \subsection{Inside a step}
 
-A mechanical step is one call of \code{relax!} or \code{step!} on the body, which build a \code{Step} (the gravity, the
-groups' forces, the inertia's terms when dynamic, the mixed formulation's pressure when mixed, the plasticity) and
-relax the displacement increment. The temperature and the pore pressure are relaxed with it when they evolve
+A mechanical step is one call of \code{relax!} or \code{step!} on the discretum, with the period's options resolved once by
+the driver (\code{run_options}), which build a \code{Step} and relax the displacement increment. The \code{Step} holds
+what the step reads of the physics in force, once: the gravity and the groups' forces, the elastic law and the model at
+each point (\code{law}, \code{models}), each node's held components (\code{fixed}); and the inertia's terms when
+dynamic, the mixed formulation's pressure when mixed, the plasticity, and the trial state it writes, copied into the discretum's \code{State} when the step is accepted. The temperature and the pore pressure are relaxed with it when they evolve
 (\code{Temperature}, \code{PorePressure}: \code{thermal}, \code{fluid}); the converged increment can still be refused by
-the step-size test (\code{admissible}), the body then unchanged. The mixed formulation adds the Powell--Hestenes outer
+the step-size test (\code{admissible}), the discretum then unchanged. The mixed formulation adds the Powell--Hestenes outer
 iterations around the relaxation (penalty \code{γ}, continuity tolerance \code{tol_c}). The rigid-body kinds advance
 their fields alone through the fixed mesh (\code{heat_step!}, \code{darcy_step!}, \code{thermo_flow_step!}, the last two
 balances in turn until both hold, Section~\ref{sec:thermal}). The variables each step reads, writes and keeps are those of
@@ -2379,7 +2588,7 @@ then the fields that read its stress or plastic work) is one pass. The fields co
 \node[mod, text width=64mm] (res) at (0,0) {\code{res!(fields)}: every field's residual\\ from every field's iterate};
 \node[mod, text width=64mm, below=of res] (err) {$e_i = \|\vec r_i\|/n_i$ for each field};
 \node[mod, text width=64mm, below=of err] (conv) {every $e_i < \mathrm{tol}$?};
-\node[mod, align=left, text width=64mm, below=of conv] (guard) {not finite, or $\max_i e_i >$ \code{diverge} $\cdot\,e^0$: the caller's \code{stop}, else an error;\\ stalled at a round-off floor: accepted;\\ \code{itmax} reached: stopped (the caller refuses the step)};
+\node[mod, align=left, text width=64mm, below=of conv] (guard) {not finite, or $\max_i e_i >$ \code{panic_growth} $\cdot\,e^0$: the caller's \code{stop}, else an error;\\ stalled at a round-off floor: accepted;\\ \code{itmax} reached: stopped (the caller refuses the step)};
 \node[mod, align=left, text width=64mm, below=of guard] (chk) {every \code{ncheck} iterations:\\ 1.\ the damping $c_i$ from the update just made\\ 2.\ \code{refresh!}: each field's operator bounds\\ 3.\ the coefficients $\alpha_i$, $\beta_i$ from $\Delta\tilde t_i$, $c_i$};
 \node[mod, text width=64mm, below=of chk] (upd) {each field:\\ $\vec p_i\leftarrow\beta_i\vec p_i + \vec r_i/\vec d_i$,\quad $\vec x_i\leftarrow\vec x_i + \alpha_i\vec p_i$};
 \node[right=10mm of conv, font=\small\bfseries] (done) {converged};
@@ -2397,7 +2606,7 @@ $\infty$ but in \code{load!} (10).}\label{fig:dyrel}
 \end{figure}
 
 %----------------------------------------------------------------------------------------------------------------------
-\section{From a case to a body}\label{sec:caseimpl}
+\section{From a case to a discretum}\label{sec:caseimpl}
 
 A case is PFEMDraw's \code{Case}: a \code{Layout} (the domain, the zones, the groups' shapes) and its \code{Settings},
 plain values by key: each zone's values, the sides, the options by section, the run settings, and the
@@ -2422,9 +2631,9 @@ duration = 5.0
 \item \code{case_continuum(case)}: the space (zones, groups), the physics (each section switched on, its options, the
   zones' values, the groups' kinds and values), the initial state (the zones' \code{T0}) and the periods
   (\code{case_periods}: no entry is one equilibrium);
-\item \code{case_discretization(case)}: the element, the elements per zone or one size $h$, the mixed formulation, and
-  each period's steps (\code{case_time_steps});
-\item \code{case_solver(case)}: the solver's options; \code{case_body(case)} the body, \code{run_case(case)} the problem
+\item \code{case_discretization_plan(case, C)}: the element, the elements per zone or one size $h$, the mixed formulation,
+  and each period's steps (\code{case_time_steps}): the plan \code{discretize} carries out, checked without meshing;
+\item \code{case_solver(case)}: the solver's options; \code{case_discretum(case)} the discretum, \code{run_case(case)} the problem
   solved, its frames recorded into \code{frames.jld2} beside the case (\code{record_frames}).
 \end{itemize}
 A value not set takes the catalog's default (\code{case_option}, \code{zone_value}, \code{period_option}); a period's
@@ -2449,7 +2658,7 @@ and their fields, the sections and the combinations of physics that can be solve
 \node[mod, text width=34mm] (pg) at (10.2,0) {PFEMDraw's pages: menus, numbers, lists; \code{show_if}};
 \node[fil, text width=34mm] (st) at (10.2,-2.4) {\code{Settings} in the case file};
 \node[mod, text width=38mm] (rd) at (5.2,-2.4) {\code{case_option}, \code{zone_value}, \code{period_option}};
-\node[mod, text width=36mm] (sv) at (0,-2.4) {\code{case_continuum}, \code{case_discretization}, \code{check_case}};
+\node[mod, text width=42mm] (sv) at (-0.3,-2.4) {\code{case_continuum},\\ \code{case_discretization_plan},\\ \code{check_case}};
 \draw[flow] (gc) -- (cd); \draw[flow] (cd) -- (pg); \draw[flow] (pg) -- node[right,font=\scriptsize]{the user's values} (st);
 \draw[flow] (st) -- (rd); \draw[flow] (rd) -- (sv); \draw[flow] (cd) -- node[right,font=\scriptsize]{defaults, types} (rd);
 \end{tikzpicture}
@@ -2464,20 +2673,23 @@ steps, is \code{block_case()}. Written in code, it is the chain of this part, on
 {\small
 \begin{verbatim}
 using PFEMlasm
-space = Space(; L=[20.0, 10.0], zones=[Zone("block", Block([0.0, 0.0], [8.0, 8.0]))])   # where
+space = Space(; L=[20.0, 10.0], zones=[Zone("block", Block([0.0, 0.0], [8.0, 8.0]))],
+              tol=2.0e-8)                                   # where
 K, G  = get_elastic_moduli(1.0e6, 0.3)
 vm    = VonMises{Float64,2}(G, K, 0.0, 2.0e4, 2.0e4)                 # c0 = cr = 20 kPa
-sides = Dict("left" => "roller", "bottom" => "roller")
-P     = Physics(; G=10.0, mechanics=Mechanics(; model=[vm], ρ=[1000.0], sides))   # what laws
+P     = Physics(; skeleton=Skeleton(; model=vm, ρs=1000.0),          # what it is made of,
+                fields=(:u,),                                        # its fields,
+                conditions=Conditions(; G=10.0,                      # what holds and loads it
+                                      sides=["left" => Roller(), "bottom" => Roller()]))
 T     = Time(; periods=[Period(; plastic=true)])                     # when: one equilibrium
 C     = Continuum(space, T, P)                                       # what is modelled
-D     = Discretization(C; element=T7Element(), h=0.5, steps=[LoadSteps(10)])
-B     = Body(D)                                                      # the mesh, its state
-its   = only(solve!(Problem(B)))                                     # DR iterations per load step
+D     = discretize(C; element=T7Element(), h=0.5,                 # the discretum: the mesh,
+                 steps=[LoadSteps(10)])                              # its unknowns, its state
+its   = only(solve!(Problem(D)))                                     # DR iterations per load step
 \end{verbatim}}
-\noindent Its one period is an equilibrium, so the displacement alone evolves; \code{Problem(B)} gives it the default
+\noindent Its one period is an equilibrium, so the displacement alone evolves; \code{Problem(D)} gives it the default
 solver. The script \code{docs/report/pfem/example/block.jl} runs it and the case (\code{run_case(block_case())}) and finds
-the same body bit for bit (positions, stresses, plastic strain): 108,923 DR iterations over 16 load steps, the 10 asked
+the same discretum bit for bit (positions, stresses, plastic strain): 108,923 DR iterations over 16 load steps, the 10 asked
 for and 6 more where the yielding block refused a step and the increment was halved. The toe ends at 13.95~m, a
 run-out of 5.95~m (Fig.~\ref{fig:example}), against 5.6--5.8~m in \citet[Fig.~17a]{sutcliffe2026}. Both runs are without
 remeshing: remeshed (the case's default, below 20°), this static run inverts a T7 element near $g = 6$~m/s², an open
@@ -2544,7 +2756,7 @@ fields.}\label{fig:pages}
 \item[Mesh.] The formulation, the element (drawn with its nodes and quadrature points), the size per zone or one $h$;
   the mesh generated on request, on another thread.
 \item[Boundaries.] The sides (free, roller, fixed) and groups of nodes picked on the mesh by a box or a lasso, of any
-  kind the catalog lists (fixed, roller, displacement, force, traction, drained, pressure, head, seepage, temperature,
+  kind the catalog lists (fixed, roller, displacement, force, traction, drained, pressure, hydrostatic, seepage, temperature,
   convection), the held components drawn on each boundary node.
 \item[Options.] The numerical options, by section.
 \item[Workflow.] The sequence, one box per entry, added, removed and reordered; each shows the catalog's sequence fields
@@ -2559,8 +2771,9 @@ fields.}\label{fig:pages}
 
 \begin{itemize}
 \item \code{test/runtests.jl} runs \code{test/testset/<area>.jl} (mesh, mechanics, dynamics, hydro, thermal, cases;
-  403 checks); every solve goes through \code{solve!(Problem(…))}, on a body of one material whose history is
-  extended one period at a time (\code{test/period.jl}). With \code{PFEMLASM_TEST_FIGURES=1} each testset draws what it
+  about 510 checks); every period is solved through \code{solve!(Problem(…))}, on a discretum of one material whose
+  history is extended one period at a time (\code{test/period.jl}'s \code{discretum}, which builds the continuum: there
+  is no other way to make a discretum), and some tests call one step's units directly (\code{relax!}, \code{step!}). With \code{PFEMLASM_TEST_FIGURES=1} each testset draws what it
   checks into \code{test/figures/}. PFEMDraw has its own suite (376 checks), which drives the editor as a user would and
   takes screenshots of the window offscreen.
 \item \code{test/case/}: the validation problems as case files, written by their generators (\code{make_cases.jl},
@@ -2581,12 +2794,14 @@ unchanged), its frames recorded, then drawn from the frames alone (\code{test/va
 table, \code{run.jl}, \code{plot.jl}; the whole set runs in about an hour at 4 threads). Each case is compared with its
 reference from the literature: an exact or series solution, another code's published result, or an experiment. The
 cases are grouped by the physics they solve (M, H, T and their sums); each group has a table, reference and result
-side by side, then one figure per case: the comparison and the fields on the mesh (recovered at the element nodes) at
+side by side (Tables~\ref{tab:cases-m}, \ref{tab:cases-h}, \ref{tab:cases-t}, \ref{tab:cases-th} and
+\ref{tab:cases-tm}; the comparisons without a case file, Table~\ref{tab:comparisons}), then one figure per case, named in
+its table's last column: the comparison and the fields on the mesh (recovered at the element nodes) at
 three times.
 
 \subsection{Mechanics (M)}
 
-\begin{longtable}{p{3.6cm}p{3.4cm}p{4.0cm}p{4.0cm}}
+\begin{longtable}{p{3.6cm}p{3.4cm}p{3.9cm}p{4.0cm}}
 \caption{Mechanics (M): references and coarse results.}\label{tab:cases-m}\\\toprule
 Case & Reference & Theirs & PFEMlasm, coarse\\\midrule\endfirsthead
 \toprule Case & Reference & Theirs & PFEMlasm, coarse\\\midrule\endhead
@@ -2594,7 +2809,7 @@ Self-weight column & \citet[§4.1]{coombs2018}, exact & $\sigma_{zz} = -\rho_0g(
 Same, held by groups & as above & as above & $2.5\times10^{-5}$, as the column\\
 Dry oedometer & Hencky, exact & settlement $qH/M\,(1-1.5\varepsilon)$, 0.99850 $qH/M$ & 0.9985 $qH/M$\\
 Cantilever & \citet[§5.2]{coombs2020}; elastica, exact & tip $u/l = 0.555$, $v/l = 0.811$ at $fl^2/EI = 10$ & 0.555, 0.827 (beam shear at $d/l = 0.1$)\\
-Shear bands, Test~1 & \citet{duretz2018}, code & shear bands from the inclusion, at the Coulomb angle, 35° & mean $\tau_{II}$ 26.9~MPa, mean $\epsilon_p$ $3.75\times10^{-4}$ (no number of theirs compared)\\
+Shear bands, Test~1 & \citet{duretz2018}, code & shear bands from the inclusion, at the Coulomb angle, 35° & mean $\tau_{II}$ 26.9~MPa, mean $\bar\epsilon^p$ $3.75\times10^{-4}$ (no number of theirs compared)\\
 Plastic slump & --- & --- & max $|u|$ 13.0~m at 5~s, still flowing\\\bottomrule
 \end{longtable}
 
@@ -2625,7 +2840,7 @@ Plastic slump & --- & --- & max $|u|$ 13.0~m at 5~s, still flowing\\\bottomrule
 \clearpage
 \subsection{Hydraulics (H) and hydro-mechanics (M\,+\,H)}
 
-\begin{longtable}{p{3.6cm}p{3.4cm}p{4.0cm}p{4.0cm}}
+\begin{longtable}{p{3.6cm}p{3.4cm}p{3.9cm}p{4.0cm}}
 \caption{Hydraulics (H) and hydro-mechanics (M\,+\,H): references and coarse results.}\label{tab:cases-h}\\\toprule
 Case & Reference & Theirs & PFEMlasm, coarse\\\midrule\endfirsthead
 \toprule Case & Reference & Theirs & PFEMlasm, coarse\\\midrule\endhead
@@ -2654,13 +2869,13 @@ Self-weight (M\,+\,H) & \citet[Fig.~19]{tang2025}, code & $P_1$ 17.2~kPa, $P_2$ 
 \clearpage
 \subsection{Heat (T)}
 
-\begin{longtable}{p{3.6cm}p{3.4cm}p{4.0cm}p{4.0cm}}
+\begin{longtable}{p{3.6cm}p{3.4cm}p{3.9cm}p{4.0cm}}
 \caption{Heat (T): references and coarse results.}\label{tab:cases-t}\\\toprule
 Case & Reference & Theirs & PFEMlasm, coarse\\\midrule\endfirsthead
 \toprule Case & Reference & Theirs & PFEMlasm, coarse\\\midrule\endhead
 Footing & \citet[Fig.~24]{yu2024}, code & $T_A$ 6.31~°C, $T_B$ 0.11~°C at 60 months; thaw depth $\approx4.45$~m & 6.28, 0.13~°C\\
 Rock freezing & \citet[Fig.~17]{yu2024}, experiment and code & $T_A$ $-9.73$~°C, $T_B$ $-2.6$~°C at $5\times10^4$~s (their MPM) & $-9.71$, $-2.36$~°C\\
-TH2, no flow & \citet[Fig.~10]{yu2024}, Interfrost, codes & $T_{min}$ crosses 1~°C at $1.31\times10^5$~s (other codes 1.18--1.44) & $1.30\times10^5$~s\\
+TH2, no flow & \citet[Fig.~10]{yu2024}, Interfrost, codes & $T_{min}$ crosses 1~°C at $1.31\times10^5$~s (other codes 1.20--1.46) & $1.30\times10^5$~s\\
 TH3, no flow & --- & --- & $T_A$ $-0.81$~°C at $3\times10^5$~s\\\bottomrule
 \end{longtable}
 
@@ -2683,7 +2898,7 @@ TH3, no flow & --- & --- & $T_A$ $-0.81$~°C at $3\times10^5$~s\\\bottomrule
 \clearpage
 \subsection{Heat with groundwater flow (T\,+\,H)}
 
-\begin{longtable}{p{3.6cm}p{3.4cm}p{4.0cm}p{4.0cm}}
+\begin{longtable}{p{3.6cm}p{3.4cm}p{3.9cm}p{4.0cm}}
 \caption{Heat with groundwater flow (T\,+\,H): references and coarse results.}\label{tab:cases-th}\\\toprule
 Case & Reference & Theirs & PFEMlasm, coarse\\\midrule\endfirsthead
 \toprule Case & Reference & Theirs & PFEMlasm, coarse\\\midrule\endhead
@@ -2712,7 +2927,7 @@ TH3, $\nabla h = 9$~\% & \citet[Fig.~11a]{yu2024}, code & $T_A$ 4.75~°C at $3\t
 \clearpage
 \subsection{Thermo-mechanics (M\,+\,T)}
 
-\begin{longtable}{p{3.6cm}p{3.4cm}p{4.0cm}p{4.0cm}}
+\begin{longtable}{p{3.6cm}p{3.4cm}p{3.9cm}p{4.0cm}}
 \caption{Thermo-mechanics (M\,+\,T): references and coarse results.}\label{tab:cases-tm}\\\toprule
 Case & Reference & Theirs & PFEMlasm, coarse\\\midrule\endfirsthead
 \toprule Case & Reference & Theirs & PFEMlasm, coarse\\\midrule\endhead
@@ -2733,27 +2948,27 @@ are his series, transcribed in \code{hydro/verruijt.jl} and checked there: the t
 equal layers and keep the pressure and the flux continuous across the interface (Eqs~2.210--2.211); the periodic load
 meets its initial and boundary conditions.
 
-\begin{longtable}{>{\raggedright\arraybackslash}p{3.3cm}>{\raggedright\arraybackslash}p{2.9cm}>{\raggedright\arraybackslash}p{3.5cm}>{\raggedright\arraybackslash}p{4.3cm}p{0.9cm}}
+\begin{longtable}{>{\raggedright\arraybackslash}p{3.3cm}>{\raggedright\arraybackslash}p{2.9cm}>{\raggedright\arraybackslash}p{3.3cm}>{\raggedright\arraybackslash}p{4.1cm}p{0.9cm}}
 \caption{Comparisons without a case file: references and results.}\label{tab:comparisons}\\\toprule
 Comparison & Reference & Exact or theirs & PFEMlasm & Fig.\\\midrule\endfirsthead
 \toprule Comparison & Reference & Exact or theirs & PFEMlasm & Fig.\\\midrule\endhead
 \multicolumn{5}{l}{\textit{Mechanics (M)}}\\
 Self-weight column, convergence & \citet[§4.1]{coombs2018}, exact & their Q4 first order, Q8 second & T3 slope 1.06; T6, T7 2.05--2.06; T6 8.1$\times10^{-7}$ against Q8 7.6$\times10^{-6}$ at $h = 0.78$~m & \ref{fig:coombs}\\
-Capped cone, 0D tests & \citet[§4.1, Fig.~5]{popov2025}, code & extension stops at $p_T = -0.5$~MPa & $-0.5$~MPa at 12~yr; shear meets the cap at $\tau_{II} = 0.854$~MPa (20~yr); every return on $F = 0$ to 2.5~Pa & \ref{fig:popov5}\\
-Von~Mises block & \citet[§4.3, Fig.~17a]{sutcliffe2026}, code & run-out $\approx5.6$--5.8~m (ElastoPlasm's DR-MPM 5.74--6.05~m) & 5.946~m; the case file and the code give the same body & \ref{fig:example}\\
+Capped cone, 0D tests & \citet[§4.1, Fig.~5]{popov2025}, code & extension stops at $p_T = -0.5$~MPa & $-0.5$~MPa at 12~yr; shear meets the cap at $\tau_{II} = 0.854$~MPa (20~yr); every return on $F = 0$ to $2.5\times10^{-9}$~Pa & \ref{fig:popov5}\\
+Von~Mises block & \citet[§4.3, Fig.~17a]{sutcliffe2026}, code & run-out $\approx5.6$--5.8~m (ElastoPlasm's DR-MPM 5.74--6.05~m) & 5.946~m; the case file and the code give the same discretum & \ref{fig:example}\\
 \multicolumn{5}{l}{\textit{Hydraulics and hydro-mechanics (H, M\,+\,H)}}\\
 Darcy diffusion, rigid column & Terzaghi's series, exact & --- & within $4.2\times10^{-3}$, $7.5\times10^{-4}$, $8.6\times10^{-4}\,p_0$ at $T$ = 0.05, 0.2, 0.5; hydrostatic $1.8\times10^{-9}$ & \ref{fig:darcy}\\
-Terzaghi, 20 T7 & Terzaghi's series, exact & --- & isochrones within 0.96, 0.41, 0.08, 0.30, 0.20~\% of $q$ at $T$ = 0.01, 0.05, 0.2, 0.5, 1; settlement 0.28~\% & \ref{fig:darcy}\\
+Terzaghi, 20 cells (40 T7) & Terzaghi's series, exact & --- & isochrones within 0.96, 0.41, 0.08, 0.30, 0.20~\% of $q$ at $T$ = 0.01, 0.05, 0.2, 0.5, 1; settlement 0.28~\% & \ref{fig:darcy}\\
 Two layers, $k_1/k_2 = 100$, $1/100$ & \citet[§2.6]{verruijt2015}, series & --- & within 0.14, 0.10~\% of $q$ at $0.3\,t_{slow}$; 5.6, 11~\% at $0.003\,t_{slow}$ (the fronts on 0.1~m elements) & \ref{fig:twolayers}\\
 Periodic load & \citet[§2.4]{verruijt2015}, series & --- & within 3.1~\% of $q$ at $\Delta t = t_0/200$, first order in $\Delta t$ (1.11) & \ref{fig:periodicload}\\
 Mandel's problem, $\nu = 0.1$ & \citet[§3.2, Fig.~3.3]{verruijt2015}, series & centre $1.1262\,p_0$ at $ct/a^2 = 0.1$ & within 0.57, 0.31, 0.89, 0.73~\% of $p_0$ at $ct/a^2$ = 0.01, 0.1, 0.5, 1; centre $1.1259\,p_0$ & \ref{fig:mandel}\\
 Dynamic column & \citet[§4.1, Fig.~4]{liu2024}, code & base pressure peaks $\approx1.23$--1.25~kPa & peaks 1.27~kPa; $u_A(1~\text{s}) = -0.332$~mm; $\theta$ = 0.55 and $\Delta t$ = 1~ms within 0.4~\%; $\theta = \tfrac12$ unstable & \ref{fig:hydrodyn}\\
-Large-strain column & \citet{xie2004} as \citet[§4.1]{tang2025}, exact & final settlement 0.18118~m & 0.18239~m: within 0.67~\% at $\Delta T_v = 0.01$, 0.35~\% at $\Delta T_v/4$ (0.18181~m, first order); pore pressure within 5.6~\% of $p_0$ & \ref{fig:xieleo}\\
-Liakopoulos's drainage, unsaturated & \citet{lewis1998}; 1D reference, 400 cells & settlement 1.54~mm at 120~min & pore pressure within 29~Pa of 9.24~kPa, settlement within 1.1~\% & \ref{fig:liakopoulos}\\
+Large-strain column & \citet{xie2004} as \citet[§4.1]{tang2025}, exact & final settlement 0.18118~m & 0.18239~m: within 0.67~\% at $\Delta T_v = 0.01$, 0.35~\% at $\Delta T_v/4$ (0.18181~m: an observed order of about 0.5 in $\Delta T_v$, not 1, some of the error not $\Delta T_v$'s); pore pressure within 5.6~\% of $p_0$ & \ref{fig:xieleo}\\
+Liakopoulos's drainage, unsaturated & \citet{lewis1998}; 1D reference, 400 cells & the 1D reference's profiles & pore pressure within 29~Pa of 9.24~kPa, settlement 1.54~mm at 120~min, within 1.1~\% & \ref{fig:liakopoulos}\\
 \multicolumn{5}{l}{\textit{Heat, thermo-mechanics, thermo-hydraulics (T, M\,+\,T, T\,+\,H)}}\\
 Conduction, convection, latent heat & series and exact & --- & within $1.6\times10^{-2}$, $3.2\times10^{-3}$, $1.1\times10^{-3}$~K of 1~K at $\tau$ = 0.02, 0.1, 0.3, first order in $\Delta t$; steady $8\times10^{-8}$~K; energy $3.3\times10^{-8}$ & \ref{fig:heat}\\
 Periodic surface temperature & \citet[§2.4]{verruijt2015} by the heat analogy & --- & within 0.047~K of a 10~K swing at $\Delta t = t_0/200$, first order (0.90) & \ref{fig:periodicheat}\\
-Thermo-mechanics & exact & --- & free heating $6.6\times10^{-9}$, plane strain $7.1\times10^{-9}$, rollers $4\times10^{-16}$, shear heating $3\times10^{-10}$ (relative) & \ref{fig:tm}\\
+Thermo-mechanics & exact & --- & free heating $6.6\times10^{-9}$, plane strain $7.1\times10^{-9}$, rollers $4\times10^{-16}$, shear heating $1.2\times10^{-10}$ (relative) & \ref{fig:tm}\\
 Advection--diffusion & \citet{ogata1961}, exact & --- & within $8.6\times10^{-3}$~K at the finest $\Delta t$, first order (0.91); $p_w$ linear to $8.1\times10^{-8}$ & \ref{fig:th}\\\bottomrule
 \end{longtable}
 
@@ -2783,20 +2998,20 @@ the stress paths in the meridional plane, (e) the return's Newton iterations ove
 \end{figure}
 \begin{figure}[!htbp]\centering
 \includegraphics[width=\textwidth]{validation/two_layers}
-\caption{Consolidation of two layers \citep[§2.6]{verruijt2015}: upper layer 1~m, lower 2~m (interface dashed), 30 T7,
+\caption{Consolidation of two layers \citep[§2.6]{verruijt2015}: upper layer 1~m, lower 2~m (interface dashed), 30 cells (60 T7),
 conductivity contrasts 100 and 1/100; isochrones at fractions of the slower layer's time $t_{slow}$ against the
 series (lines) (\code{hydro/two_layers.jl}).}\label{fig:twolayers}
 \end{figure}
 \begin{figure}[!htbp]\centering
 \includegraphics[width=\textwidth]{validation/periodic_load}
-\caption{A layer under a periodic load on a constant one \citep[§2.4]{verruijt2015}, $t_c = t_0$, 20 T7, $\Delta t =
+\caption{A layer under a periodic load on a constant one \citep[§2.4]{verruijt2015}, $t_c = t_0$, 20 cells (40 T7), $\Delta t =
 t_0/200$: profiles in the third period and the time series at the base and mid-height against Eq.~2.166 plus
 Terzaghi's series (lines) (\code{hydro/periodic_load.jl}).}\label{fig:periodicload}
 \end{figure}
 \begin{figure}[!htbp]\centering
 \includegraphics[width=0.75\textwidth]{validation/mandel}
 \caption{Mandel's problem \citep[§3.2]{verruijt2015}: the quarter $a\times h$ = 1~m $\times$ 0.5~m, $\nu = 0.1$,
-$20\times10$ T7, driven by the plate's settlement; the pore pressure at every vertex against Eq.~3.36 (lines) at
+$20\times10$ cells (400 T7), driven by the plate's settlement; the pore pressure at every vertex against Eq.~3.36 (lines) at
 $ct/a^2$ = 0.01, 0.1, 0.5, 1 (\code{hydro/mandel.jl}).}\label{fig:mandel}
 \end{figure}
 \begin{figure}[!htbp]\centering
@@ -2812,7 +3027,7 @@ Fig.~7) and the top settlement (right, their Fig.~8), hypoelastic, $k \propto \l
 \end{figure}
 \begin{figure}[!htbp]\centering
 \includegraphics[width=\textwidth]{validation/periodic_heat}
-\caption{A periodic surface temperature on a rigid column, $t_c = t_0$, 20 T6, $\Delta t = t_0/200$: profiles in the third
+\caption{A periodic surface temperature on a rigid column, $t_c = t_0$, 20 cells (40 T6), $\Delta t = t_0/200$: profiles in the third
 period and the time series at the base and mid-height against the exact solution (lines), Verruijt's Eq.~2.166 by the
 heat analogy (\code{thermal/no_flow/periodic_heat.jl}).}\label{fig:periodicheat}
 \end{figure}
@@ -2821,8 +3036,12 @@ heat analogy (\code{thermal/no_flow/periodic_heat.jl}).}\label{fig:periodicheat}
 \section{Limitations and open questions}\label{sec:limits}
 
 \begin{itemize}
+\item The material has no internal length: the shear bands narrow with the element size (the plastic slump's peak
+  $\bar\epsilon^p$ grows from 3.6 to 8.0 between $h = 1$ and 0.5~m; Duretz's Test~1, Table~\ref{tab:cases-m}), as in any
+  local rate-independent softening or non-associated model. A regularisation (viscoplasticity, a gradient or a
+  micropolar continuum, \citealp{ohare2026}) is not implemented.
 \item THM coupling (thermal pressurisation, frost heave, thaw consolidation) is not implemented; the thaw slump of
-  \citet[§5.3.1]{yu2024} † therefore does not fail.
+  \citet[§5.3.1]{yu2024} therefore does not fail.
 \item The capped Drucker--Prager model without Perzyna viscosity: a point at the cap's tip has no stiffness against
   further opening, and the plastic slump with $\sigma_t = 10$~kPa stops at 2.1~s; the paper's cure, $\eta^{vp} > 0$, is
   not implemented.
@@ -2932,45 +3151,83 @@ is now, with the worked example of the bar (§\ref{sec:dr-example}) and its scri
 (\code{test/validation/solver/dr_convergence.jl}); no code change.
 
 %======================================================================================================================
+\paragraph{The 2026-11-16 audit, Phase~1: bugs (\code{fix-audit-bugs}).} A remesh zeroed $\vec u$ at the edge and bubble
+nodes; a consolidation step that inverted an element panicked instead of being refused; the rigid-body steps relaxed the
+discretum's own temperature and pore pressure, so a refused step left its iterate behind; a period stopped by an error
+left the discretum moved but uncounted (now \code{progress.interrupted}); \code{itmax} was each inner solve's; overlapping
+groups of one physics added up their conditions (now the later group's whole condition); case options were not checked
+against the catalog. Each fixed with a test that failed before.
+
+\paragraph{Phase~2: one rule each (\code{refactor-audit-consistency}).} The options resolved once per period; a step's
+outcome a status; remeshing a switch; one displacement setup and one scale rule for the scalar fields; one convention for
+a held value at a period's start; duplicates removed. Results within the tolerances, the digests regenerated where a
+scale changed.
+
+\paragraph{Phase~3: material, conditions, unknowns, state (\code{refactor-material}, \code{refactor-conditions},
+\code{refactor-state}).} The physics parts, each holding the properties its equation read, gave way to the four concepts
+of Part~III: the material (\code{Skeleton}, \code{Water}, \code{Ice}, each property once), the typed \code{Conditions},
+the unknowns' subtypes on the discretum (\code{nothing} for an absent field) and the \code{State} at the points; the
+conditions read from the physics in force at each step, so a period may change them. Digest-identical.
+
+\paragraph{The continuum discretised (\code{refactor-discretum}).} The \code{Discretization} type, a recipe whose meshing
+was read once, became the function \code{discretize}, and \code{Body} became \code{Discretum} (the Latin pair
+\emph{continuum}/\emph{discretum}; in continuum mechanics the body is the material continuum itself).
+
+\paragraph{The 2026-11-17 audit (\code{fix-audit2-s1}, \code{-s2}, \code{refactor-audit2-model}, \code{test-audit2},
+\code{docs-audit2}).} Seven read-only reviews (the solver's logic, the data model, the case layer, the tests and docs, the
+readability; this report's science and its form). The bugs fixed: a dynamic step's start force with the mixed formulation
+(rebuilt by the law from the stored strain, which holds the trial pressure: a mixed body at rest moved; Liu's and Tang's
+dynamic consolidations moved by $\le 0.09$~\%); a particle the alpha shape leaves in no element, now dropped; a point's
+zone from three sources, now \code{state.zone}; a later period's held displacements, now applied; a node held from a later
+dynamic period on, a mixed step not converged in its outer iterations, the iteration budget of a step, the material
+values' ranges, a dry body's density, the held water pressures under a ramp. The data model: a period gives only
+conditions (\code{Period(; conditions)}), the problem's fields \code{Physics(; fields)}, the by-zone values a
+\code{ByZone}, the checks in the inner constructors, the solver's internals unexported, one melting point (the water's).
+In this report: the plane-strain free heating, the $\theta$-scheme's loads, the dynamic mass term, Popov et~al.'s Eq.~18
+(printed with its bracket), the limits of the energy argument for non-associated and coupled operators, the power
+iteration's estimate, Hencky in extension, the plastic-strain measures, the pressures' measures, and several numbers.
+
 \begin{thebibliography}{99}\small
 \item[] \hspace{-\labelsep}A dagger (†) marks the works whose PDF is in the reference library (\code{reference/library/}, beside the repositories).
 \bibitem[Alkhimenkov \& Podladchikov(2025)]{alkhimenkov2025} † Alkhimenkov, Y., Podladchikov, Y.~Y. (2025). Accelerated pseudo-transient method for elastic, viscoelastic, and coupled hydromechanical problems with applications. \textit{Geoscientific Model Development} 18, 563--583.
-\bibitem[Belytschko et~al.(2014)]{belytschko2014} † Belytschko, T., Liu, W.~K., Moran, B., Elkhodary, K.~I. (2014). \textit{Nonlinear Finite Elements for Continua and Structures}, 2nd ed. Wiley.
-\bibitem[Biot(1941)]{biot1941} † Biot, M.~A. (1941). General theory of three-dimensional consolidation. \textit{Journal of Applied Physics} 12, 155--164.
 \bibitem[Bandara et~al.(2016)]{bandara2016} † Bandara, S., Ferrari, A., Laloui, L. (2016). Modelling landslides in unsaturated slopes subjected to rainfall infiltration using material point method. \textit{International Journal for Numerical and Analytical Methods in Geomechanics} 40, 1358--1380.
 \bibitem[Bear(1972)]{bear1972} Bear, J. (1972). \textit{Dynamics of Fluids in Porous Media}. Elsevier.
-\bibitem[Borja(2013)]{borja2013} † Borja, R.~I. (2013). \textit{Plasticity: Modeling \& Computation}. Springer.
-\bibitem[Carslaw \& Jaeger(1959)]{carslaw1959} Carslaw, H.~S., Jaeger, J.~C. (1959). \textit{Conduction of Heat in Solids}, 2nd ed. Oxford University Press.
-\bibitem[Bower(2010)]{bower2010} † Bower, A.~F. (2010). \textit{Applied Mechanics of Solids}. CRC Press.
+\bibitem[Belytschko et~al.(2014)]{belytschko2014} † Belytschko, T., Liu, W.~K., Moran, B., Elkhodary, K.~I. (2014). \textit{Nonlinear Finite Elements for Continua and Structures}, 2nd ed. Wiley.
+\bibitem[Biot(1941)]{biot1941} † Biot, M.~A. (1941). General theory of three-dimensional consolidation. \textit{Journal of Applied Physics} 12, 155--164.
 \bibitem[Bonet \& Wood(2008)]{bonet2008} Bonet, J., Wood, R.~D. (2008). \textit{Nonlinear Continuum Mechanics for Finite Element Analysis}, 2nd ed. Cambridge University Press.
+\bibitem[Borja(2013)]{borja2013} † Borja, R.~I. (2013). \textit{Plasticity: Modeling \& Computation}. Springer.
+\bibitem[Bower(2010)]{bower2010} † Bower, A.~F. (2010). \textit{Applied Mechanics of Solids}. CRC Press.
 \bibitem[Brezzi \& Fortin(1991)]{brezzi1991} Brezzi, F., Fortin, M. (1991). \textit{Mixed and Hybrid Finite Element Methods}. Springer.
+\bibitem[Bruhns et~al.(2001)]{bruhns2001} Bruhns, O.~T., Xiao, H., Meyers, A. (2001). Constitutive inequalities for an isotropic elastic strain-energy function based on Hencky's logarithmic strain tensor. \textit{Proceedings of the Royal Society of London A} 457, 2207--2226.
+\bibitem[Carslaw \& Jaeger(1959)]{carslaw1959} Carslaw, H.~S., Jaeger, J.~C. (1959). \textit{Conduction of Heat in Solids}, 2nd ed. Oxford University Press.
 \bibitem[Celia et~al.(1990)]{celia1990} Celia, M.~A., Bouloutas, E.~T., Zarba, R.~L. (1990). A general mass-conservative numerical solution for the unsaturated flow equation. \textit{Water Resources Research} 26(7), 1483--1496.
-\bibitem[de Borst et~al.(2012)]{deborst2012} † de Borst, R., Crisfield, M.~A., Remmers, J.~J.~C., Verhoosel, C.~V. (2012). \textit{Non-linear Finite Element Analysis of Solids and Structures}, 2nd ed. Wiley.
-\bibitem[Coombs et~al.(2018)]{coombs2018} Coombs, W.~M., Charlton, T.~J., Cortis, M., Augarde, C.~E. (2018). Overcoming volumetric locking in material point methods. \textit{Computer Methods in Applied Mechanics and Engineering} 333.
-\bibitem[Coombs \& Augarde(2020)]{coombs2020} Coombs, W.~M., Augarde, C.~E. (2020). AMPLE: a material point learning environment. \textit{Advances in Engineering Software} 139, 102748.
+\bibitem[Coombs et~al.(2018)]{coombs2018} † Coombs, W.~M., Charlton, T.~J., Cortis, M., Augarde, C.~E. (2018). Overcoming volumetric locking in material point methods. \textit{Computer Methods in Applied Mechanics and Engineering} 333, 1--21.
+\bibitem[Coombs \& Augarde(2020)]{coombs2020} † Coombs, W.~M., Augarde, C.~E. (2020). AMPLE: a material point learning environment. \textit{Advances in Engineering Software} 139, 102748.
 \bibitem[Coussy(2004)]{coussy2004} † Coussy, O. (2004). \textit{Poromechanics}. Wiley.
-\bibitem[De Blasio(2011)]{deblasio2011} † De Blasio, F.~V. (2011). \textit{Introduction to the Physics of Landslides}. Springer.
 \bibitem[Crouzeix \& Raviart(1973)]{crouzeix1973} Crouzeix, M., Raviart, P.-A. (1973). Conforming and nonconforming finite element methods for solving the stationary Stokes equations~I. \textit{RAIRO Analyse Numérique} 7, 33--75.
+\bibitem[Day(1965)]{day1965} Day, A.~S. (1965). An introduction to dynamic relaxation. \textit{The Engineer} 219, 218--221.
+\bibitem[De Blasio(2011)]{deblasio2011} † De Blasio, F.~V. (2011). \textit{Introduction to the Physics of Landslides}. Springer.
+\bibitem[de Borst et~al.(2012)]{deborst2012} † de Borst, R., Crisfield, M.~A., Remmers, J.~J.~C., Verhoosel, C.~V. (2012). \textit{Non-linear Finite Element Analysis of Solids and Structures}, 2nd ed. Wiley.
+\bibitem[del Castillo et~al.(2026)]{sph2026} † del Castillo, E.~M., et~al. (2026). A coupled $u$--$p_w$ SPH formulation for hydromechanical modeling of retrogressive landslides and comparison with a penalty-based approach. \textit{International Journal for Numerical and Analytical Methods in Geomechanics} 50, 4059--4089. doi:10.1002/nag.70322.
 \bibitem[de Souza Neto et~al.(2008)]{desouza2008} † de~Souza Neto, E.~A., Perić, D., Owen, D.~R.~J. (2008). \textit{Computational Methods for Plasticity: Theory and Applications}. Wiley.
-\bibitem[del Castillo et~al.(2026)]{sph2026} † del Castillo, E.~M., et~al. (2026). A coupled $u$--$p_w$ SPH formulation for hydromechanical modeling of retrogressive landslides and comparison with a penalty-based approach. \textit{International Journal for Numerical and Analytical Methods in Geomechanics}.
 \bibitem[Donea \& Huerta(2003)]{donea2003} Donea, J., Huerta, A. (2003). \textit{Finite Element Methods for Flow Problems}. Wiley.
 \bibitem[Dunavant(1985)]{dunavant1985} Dunavant, D.~A. (1985). High degree efficient symmetrical Gaussian quadrature rules for the triangle. \textit{International Journal for Numerical Methods in Engineering} 21, 1129--1148.
-\bibitem[Day(1965)]{day1965} Day, A.~S. (1965). An introduction to dynamic relaxation. \textit{The Engineer} 219, 218--221.
 \bibitem[Duretz et~al.(2018)]{duretz2018} † Duretz, T., Souche, A., de~Borst, R., Le~Pourhiet, L. (2018). The benefits of using a consistent tangent operator for viscoelastoplastic computations in geodynamics. \textit{Geochemistry, Geophysics, Geosystems} 19, 4904--4924.
+\bibitem[Duretz et~al.(2021)]{duretz2021} † Duretz, T., de~Borst, R., Yamato, P. (2021). Modeling lithospheric deformation using a compressible visco-elasto-viscoplastic rheology and the effective viscosity approach. \textit{Geochemistry, Geophysics, Geosystems} 22, e2021GC009675 (as cited by \citealp{popov2025}).
 \bibitem[Duretz et~al.(2026)]{duretz2026} † Duretz, T., de~Montserrat, A., Sevilla, R., Räss, L., Utkin, I., Spang, A. (2026). Automatic tuning of iterative pseudo-transient solvers for modeling the deformation of heterogeneous media. \textit{Geoscientific Model Development} 19, 5343.
+\bibitem[Fortin \& Glowinski(1983)]{fortin1983} Fortin, M., Glowinski, R. (1983). \textit{Augmented Lagrangian Methods: Applications to the Numerical Solution of Boundary-Value Problems}. North-Holland.
 \bibitem[Frankel(1950)]{frankel1950} Frankel, S.~P. (1950). Convergence rates of iterative treatments of partial differential equations. \textit{Mathematical Tables and Other Aids to Computation} 4, 65--75.
 \bibitem[Freeze \& Cherry(1979)]{freezecherry1979} Freeze, R.~A., Cherry, J.~A. (1979). \textit{Groundwater}. Prentice-Hall.
-\bibitem[Fortin \& Glowinski(1983)]{fortin1983} Fortin, M., Glowinski, R. (1983). \textit{Augmented Lagrangian Methods: Applications to the Numerical Solution of Boundary-Value Problems}. North-Holland.
 \bibitem[Gerya(2010)]{gerya2010} † Gerya, T. (2010). \textit{Introduction to Numerical Geodynamic Modelling}. Cambridge University Press.
 \bibitem[Grenier et~al.(2018)]{grenier2018} Grenier, C., et~al. (2018). Groundwater flow and heat transport for systems undergoing freeze-thaw: intercomparison of numerical simulators for 2D test cases. \textit{Advances in Water Resources} 114, 196--218.
 \bibitem[Hashiguchi \& Yamakawa(2012)]{hashiguchi2012} † Hashiguchi, K., Yamakawa, Y. (2012). \textit{Introduction to Finite Strain Theory for Continuum Elasto-Plasticity}. Wiley.
-\bibitem[Hidano et~al.(2024)]{hidano2024} Hidano, S., Yamaguchi, Y., et~al. (2024). Semi-implicit material point method for simulating infiltration-induced failure of unsaturated soil structures. \textit{International Journal for Numerical and Analytical Methods in Geomechanics} 48, 2659--. doi:10.1002/nag.3750.
+\bibitem[Hidano et~al.(2024)]{hidano2024} † Hidano, S., Yamaguchi, Y., et~al. (2024). Semi-implicit material point method for simulating infiltration-induced failure of unsaturated soil structures. \textit{International Journal for Numerical and Analytical Methods in Geomechanics} 48, 2661--2699. doi:10.1002/nag.3750.
 \bibitem[Hu \& Randolph(1998)]{hu1998} Hu, Y., Randolph, M.~F. (1998). A practical numerical approach for large deformation problems in soil. \textit{International Journal for Numerical and Analytical Methods in Geomechanics} 22, 327--350.
-\bibitem[Huang et~al.(2015)]{huang2015} † Huang, P., Li, S., Guo, H., Hao, Z. (2015). Large deformation failure analysis of the soil slope based on the material point method. \textit{Computational Geosciences}, doi:10.1007/s10596-015-9512-9.
+\bibitem[Huang et~al.(2015)]{huang2015} † Huang, P., Li, S., Guo, H., Hao, Z. (2015). Large deformation failure analysis of the soil slope based on the material point method. \textit{Computational Geosciences} 19, 951--963. doi:10.1007/s10596-015-9512-9.
 \bibitem[Hughes(2000)]{hughes2000} Hughes, T.~J.~R. (2000). \textit{The Finite Element Method: Linear Static and Dynamic Finite Element Analysis}. Dover.
 \bibitem[Juel et~al.(2026)]{juel2026} † Juel, M.~M., Vicari, H., Zhao, Y., Blatny, L., Jiang, C., Gaume, J. (2026). A stabilized fractional-step MPM with pressure gradient projection for coupled hydromechanical extreme deformations. \textit{Computer Methods in Applied Mechanics and Engineering} 461, 119140.
 \bibitem[Lewis \& Schrefler(1998)]{lewis1998} Lewis, R.~W., Schrefler, B.~A. (1998). \textit{The Finite Element Method in the Static and Dynamic Deformation and Consolidation of Porous Media}, 2nd ed. Wiley.
-\bibitem[Liu et~al.(2024)]{liu2024} Liu, M., Huang, W., Yuan, W.-H., Zhang, W. (2024). Modeling the large deformation failure behavior of unsaturated porous media with a two-phase fully-coupled smoothed particle finite element method. \textit{Computer Methods in Applied Mechanics and Engineering} 427, 117013.
+\bibitem[Liu et~al.(2024)]{liu2024} † Liu, M., Huang, W., Yuan, W.-H., Zhang, W. (2024). Modeling the large deformation failure behavior of unsaturated porous media with a two-phase fully-coupled smoothed particle finite element method. \textit{Computer Methods in Applied Mechanics and Engineering} 427, 117013.
 \bibitem[Mualem(1976)]{mualem1976} Mualem, Y. (1976). A new model for predicting the hydraulic conductivity of unsaturated porous media. \textit{Water Resources Research} 12(3), 513--522.
 \bibitem[Newmark(1959)]{newmark1959} Newmark, N.~M. (1959). A method of computation for structural dynamics. \textit{Journal of the Engineering Mechanics Division, ASCE} 85, 67--94.
 \bibitem[Ogata \& Banks(1961)]{ogata1961} Ogata, A., Banks, R.~B. (1961). A solution of the differential equation of longitudinal dispersion in porous media. \textit{U.S. Geological Survey Professional Paper} 411-A.
@@ -2978,14 +3235,15 @@ is now, with the worked example of the bar (§\ref{sec:dr-example}) and its scri
 \bibitem[Otter(1965)]{otter1965} Otter, J.~R.~H. (1965). Computations for prestressed concrete reactor pressure vessels using dynamic relaxation. \textit{Nuclear Structural Engineering} 1, 61--75.
 \bibitem[Otter et~al.(1966)]{otter1966} Otter, J.~R.~H., Cassell, A.~C., Hobbs, R.~E. (1966). Dynamic relaxation. \textit{Proceedings of the Institution of Civil Engineers} 35, 633--656.
 \bibitem[Polyak(1964)]{polyak1964} Polyak, B.~T. (1964). Some methods of speeding up the convergence of iteration methods. \textit{USSR Computational Mathematics and Mathematical Physics} 4, 1--17.
-\bibitem[Popov et~al.(2025)]{popov2025} Popov, A.~A., Berlie, N., Kaus, B.~J.~P. (2025). A dilatant visco-elasto-viscoplasticity model with globally continuous tensile cap: stable two-field mixed formulation. \textit{Geoscientific Model Development} 18, 7035--7058.
+\bibitem[Popov et~al.(2025)]{popov2025} † Popov, A.~A., Berlie, N., Kaus, B.~J.~P. (2025). A dilatant visco-elasto-viscoplasticity model with globally continuous tensile cap: stable two-field mixed formulation. \textit{Geoscientific Model Development} 18, 7035--7058.
 \bibitem[Räss et~al.(2022)]{rass2022} † Räss, L., Utkin, I., Duretz, T., Omlin, S., Podladchikov, Y.~Y. (2022). Assessing the robustness and scalability of the accelerated pseudo-transient method. \textit{Geoscientific Model Development} 15, 5757--5786.
 \bibitem[Rezaiee-Pajand et~al.(2019)]{rezaiee2019} † Rezaiee-Pajand, M., Estiri, H., Mohammadi-Khatami, M. (2019). Creating better dynamic relaxation methods. \textit{Engineering Computations} 36(5), 1483--1521.
+\bibitem[Sanavia et~al.(2002)]{sanavia2002} † Sanavia, L., Schrefler, B.~A., Steinmann, P. (2002). A formulation for an unsaturated porous medium undergoing large inelastic strains. \textit{Computational Mechanics} 28, 137--151 (the library holds the author's Erwin Stein Award paper of the same title).
 \bibitem[Simo(1992)]{simo1992} Simo, J.~C. (1992). Algorithms for static and dynamic multiplicative plasticity that preserve the classical return mapping schemes of the infinitesimal theory. \textit{Computer Methods in Applied Mechanics and Engineering} 99, 61--112.
 \bibitem[Simo \& Meschke(1993)]{simo1993} † Simo, J.~C., Meschke, G. (1993). A new class of algorithms for classical plasticity extended to finite strains. Application to geomaterials. \textit{Computational Mechanics} 11, 253--278.
 \bibitem[Simo \& Hughes(1998)]{simo1998} † Simo, J.~C., Hughes, T.~J.~R. (1998). \textit{Computational Inelasticity}. Springer.
 \bibitem[Spencer(2004)]{spencer2004} † Spencer, A.~J.~M. (2004). \textit{Continuum Mechanics}. Dover (first published 1980, Longman).
-\bibitem[Sutcliffe et~al.(2026)]{sutcliffe2026} Sutcliffe, S.~J.~V., Augarde, C.~E., Coombs, W.~M., Zhang, W., Duddu, R., Pretti, G., et~al. (2026). A matrix-free, scalable and robust implicit material point method. \textit{International Journal for Numerical Methods in Engineering} 127, e70384.
+\bibitem[Sutcliffe et~al.(2026)]{sutcliffe2026} † Sutcliffe, S.~J.~V., Augarde, C.~E., Coombs, W.~M., Zhang, W., Duddu, R., Pretti, G., et~al. (2026). A matrix-free, scalable and robust implicit material point method. \textit{International Journal for Numerical Methods in Engineering} 127, e70384.
 \bibitem[Tang et~al.(2025)]{tang2025} † Tang, X., Liu, W., He, S., Zhu, L., Jaboyedoff, M., Zhang, H., Sun, Y., Huo, Z. (2025). Stabilized two-phase material point method for hydromechanical coupling problems in solid--fluid porous media. \textit{Geoscientific Model Development} 18, 4743.
 \bibitem[Terzaghi(1943)]{terzaghi1943} Terzaghi, K. (1943). \textit{Theoretical Soil Mechanics}. Wiley.
 \bibitem[Underwood(1983)]{underwood1983} Underwood, P. (1983). Dynamic relaxation. In Belytschko, T., Hughes, T.~J.~R. (eds.), \textit{Computational Methods for Transient Analysis}, 245--265. North-Holland.
@@ -2995,11 +3253,11 @@ is now, with the worked example of the bar (§\ref{sec:dr-example}) and its scri
 \bibitem[Wang \& Lei(2023)]{wang2023} † Wang, L., Lei, Q. (2023). Modelling the pre- and post-failure behaviour of faulted rock slopes based on the particle finite element method with a damage mechanics model. \textit{Computers and Geotechnics} 153, 105057.
 \bibitem[Weber \& Anand(1990)]{weber1990} Weber, G., Anand, L. (1990). Finite deformation constitutive equations and a time integration procedure for isotropic, hyperelastic--viscoplastic solids. \textit{Computer Methods in Applied Mechanics and Engineering} 79, 173--202.
 \bibitem[Xie \& Leo(2004)]{xie2004} Xie, K.-H., Leo, C.~J. (2004). Analytical solutions of one-dimensional large strain consolidation of saturated and homogeneous clays. \textit{Computers and Geotechnics} 31, 301--314.
-\bibitem[Yu et~al.(2024)]{yu2024} Yu, J., Zhao, J., Zhao, S., Liang, W. (2024). Thermo-hydro-mechanical coupled material point method for modeling freezing and thawing of porous media. \textit{International Journal for Numerical and Analytical Methods in Geomechanics}.
+\bibitem[Yu et~al.(2024)]{yu2024} † Yu, J., Zhao, J., Zhao, S., Liang, W. (2024). Thermo-hydro-mechanical coupled material point method for modeling freezing and thawing of porous media. \textit{International Journal for Numerical and Analytical Methods in Geomechanics} 48, 3308--3349. doi:10.1002/nag.3794.
 \bibitem[Yu et~al.(2025)]{yu2025} † Yu, J., Zhao, J., Soga, K., Zhao, S., Liang, W. (2025). A fully coupled THMC-MPM framework for modeling phase transition and large deformation in methane hydrate-bearing sediment. \textit{Journal of the Mechanics and Physics of Solids}.
 \bibitem[Zhang et~al.(2013)]{zhang2013} † Zhang, X., Krabbenhoft, K., Pedroso, D.~M., Lyamin, A.~V., Sheng, D., Vicente da~Silva, M., Wang, D. (2013). Particle finite element analysis of large deformation and granular flow problems. \textit{Computers and Geotechnics} 54, 133--142.
-\bibitem[Zhang et~al.(2017)]{zhang2017} Zhang, X., Sheng, D., Sloan, S.~W., Bleyer, J. (2017). Lagrangian modelling of large deformation induced by progressive failure of sensitive clays with elastoviscoplasticity. \textit{International Journal for Numerical Methods in Engineering} (in \code{reference/library/articles/pfem/}).
-\bibitem[Zhang et~al.(2018)]{zhang2018} † Zhang, X., et~al. (2018). Dynamic modelling of retrogressive landslides with emphasis on the role of clay sensitivity. \textit{International Journal for Numerical and Analytical Methods in Geomechanics}, doi:10.1002/nag.2815.
+\bibitem[Zhang et~al.(2017)]{zhang2017} † Zhang, X., Sheng, D., Sloan, S.~W., Bleyer, J. (2017). Lagrangian modelling of large deformation induced by progressive failure of sensitive clays with elastoviscoplasticity. \textit{International Journal for Numerical Methods in Engineering}. doi:10.1002/nme.5539.
+\bibitem[Zhang et~al.(2018)]{zhang2018} † Zhang, X., et~al. (2018). Dynamic modelling of retrogressive landslides with emphasis on the role of clay sensitivity. \textit{International Journal for Numerical and Analytical Methods in Geomechanics} 42, 1806--1822. doi:10.1002/nag.2815.
 \bibitem[Zhang W.\ et~al.(2024)]{zhangW2024} † Zhang, W., Liu, Y., Li, J., Yuan, W. (2024). ESPFEM2D: a MATLAB 2D explicit smoothed particle finite element method code for geotechnical large deformation analysis. \textit{Computational Mechanics} 74, 467--484.
 \bibitem[Zienkiewicz et~al.(1980)]{zienkiewicz1980} Zienkiewicz, O.~C., Chang, C.~T., Bettess, P. (1980). Drained, undrained, consolidating and dynamic behaviour assumptions in soils. \textit{Géotechnique} 30(4), 385--395.
 \end{thebibliography}

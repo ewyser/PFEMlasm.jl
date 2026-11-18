@@ -5,16 +5,17 @@ using PFEMlasm
 root = @__DIR__
 soil = Dict{String,Any}("n0" => 0.37, "rho_s" => 2650.0, "cs" => 835.0, "kappa_s" => 9.0,
                         "kw" => 1.3e-10 * 1000 * 9.81 / 1.793e-3)          # Interfrost: k = 1.3e-10 m², μ = 1.793e-3 Pa s
-thermal = Dict{String,Any}("status" => "on", "sfcc" => "exponential", "Tf" => 273.15, "M" => 0.5, "Sres" => 0.05,
-                           "rho_l" => 1000.0, "cl" => 4182.0, "kappa_l" => 0.6, "rho_c" => 920.0, "cc" => 2060.0,
-                           "kappa_c" => 2.14, "Lf" => 3.34e5)                # Table 1 [1, 2]
+thermal = Dict{String,Any}("status" => "on", "sfcc" => "exponential", "M" => 0.5, "Sres" => 0.05)
+water   = Dict{String,Any}("rho" => 1000.0, "c" => 4182.0, "kappa" => 0.6)   # Table 1 [1, 2]
+ice     = Dict{String,Any}("rho" => 920.0, "c" => 2060.0, "kappa" => 2.14, "Lf" => 3.34e5)
 function settings(zones, groups, values, p1, h, duration, dt)
     wet = p1 > 0
     options = Dict{String,Any}("mechanical" => Dict{String,Any}("status" => "off"), "thermal" => thermal,
+                               "water" => copy(water), "ice" => ice,
                                "mesh" => Dict{String,Any}("element" => "T3", "sizing" => "h", "h" => h),
                                "plot" => Dict{String,Any}("status" => "off"))
-    wet && (options["hydraulic"] = Dict{String,Any}("status" => "on", "Kw" => 1.0e8, "rho_w" => 1000.0, "impedance" => 50.0,
-                                                    "drained" => ["right"]))
+    wet && (options["hydraulic"] = Dict{String,Any}("status" => "on", "impedance" => 50.0, "drained" => ["right"]))
+    wet && (options["water"]["Kw"] = 1.0e8)
     wet || (groups = filter(((k, v),) -> v != "pressure", groups))
     return Settings(; zones, groups, group_values=filter(((k, _),) -> haskey(groups, k), values), options,
                       sequence=[Dict{String,Any}("analysis" => "quasi-static", "duration" => duration, "steps" => Dict{String,Any}("dt" => dt))],

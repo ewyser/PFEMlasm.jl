@@ -10,11 +10,11 @@ const P = PFEMlasm
 h = parse(Float64, get(ARGS, 1, "0.25"))
 case = load_case(joinpath(@__DIR__, "..", "..", "case", "cantilever", "cantilever_case.toml"))
 case.settings.zones["beam"]["mesh.elements"] = round(Int, 2 * 10 / h^2)
-B = case_body(case)
+B = case_discretum(case)
 tip = argmin([norm(x - SVector(10.0, 10.5)) for x ∈ B.mesh.x[1:B.mesh.nv]])
-println("h = $h: $(size(B.mesh.e2n, 2)) elements, tip vertex at $(B.mesh.x[tip]), load on $(count(!iszero, node_force(B))) nodes")
+println("h = $h: $(size(B.mesh.e2n, 2)) elements, tip vertex at $(B.mesh.x[tip]), load on $(count(!iszero, PFEMlasm.node_force(B))) nodes")
 F, U = Float64[], SVector{2,Float64}[]
-t = @elapsed its = only(solve!(Problem(B; after=(B, s) -> (push!(F, s.load); push!(U, B.u[tip])))))
+t = @elapsed its = only(solve!(Problem(B; after=(B, s) -> (push!(F, s.load); push!(U, B.mechanical.u[tip])))))
 println("$(length(its)) steps, $(sum(its)) DR iterations, $(round(t, digits=1)) s; tip at full load: u/l = $(round(-U[end][1] / 10, digits=4)), v/l = $(round(-U[end][2] / 10, digits=4))")
 
 # the elastica, dimensionless (s ∈ [0, 1], α = P l²/EI): θ'' = −α cos θ, θ(0) = 0, θ'(1) = 0; shooting on θ'(0)
@@ -58,7 +58,7 @@ lines!(ax, last.(refp), collect(αs); color=:gray, linestyle=:dash)
 axislegend(ax; position=:rb)
 ax2 = Axis(fig[1, 2]; aspect=DataAspect(), title="deformed beam at full load: σxx [kPa]", xlabel="x [m]", ylabel="z [m]")
 geo = P.FiniteElements(B.mesh)
-s = [P.get_tensor(B.τ[i], Val(2))[1, 1] / B.J[i] for i ∈ eachindex(B.τ)]
+s = [P.get_tensor(B.state.τ[i], Val(2))[1, 1] / B.state.J[i] for i ∈ eachindex(B.state.τ)]
 sc = scatter!(ax2, first.(vec(geo.xq)), last.(vec(geo.xq)); color=vec(s) ./ 1e3, colormap=:jet, colorrange=(-500, 500), markersize=4)
 Colorbar(fig[1, 3], sc)
 save(joinpath(@__DIR__, "out", "cantilever_h$(h).png"), fig)

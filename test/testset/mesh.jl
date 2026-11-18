@@ -95,6 +95,13 @@
         Bt.thermal.T .= [270.0 + 2x[1] for x ∈ Bt.mesh.x[1:Bt.mesh.nv]]      # a linear field stays linear, an added
         remesh!(Bt; h=0.5, smooth=0.0)                                         # particle its edge's mean (untested before)
         @test Bt.mesh.nv > length(xs) && all(i -> Bt.thermal.T[i] ≈ 270.0 + 2Bt.mesh.x[i][1], 1:Bt.mesh.nv)
+        Bc = discretum(TriMesh(xs, P.alpha_triangles(xs, 10.0, 0.5); element=T6Element()), vm, 1000.0)   # a per-point
+        set_properties!(Bc; c₀=map(x -> 1.0e4 + 1.0e3 * x[1] + 5.0e2 * x[2], property_points(Bc)))   # property through a
+        c0  = map(m -> m.c₀, PFEMlasm.point_models(Bc))                                               # remesh: no fit,
+        remesh!(Bc; h=0.5, smooth=0.0)                                                               # each new value an
+        c1  = map(m -> m.c₀, PFEMlasm.point_models(Bc))                                               # old one, the
+        sd(v) = sqrt(sum(abs2, v .- sum(v) / length(v)) / length(v))                                  # spread kept
+        @test all(∈(Set(c0)), c1) && isapprox(sd(c1), sd(c0); rtol=0.25)
         test_figure("remesh_base_edge", "A stretched base edge under a low particle (red): before and after the remesh. The " *
                                         "edge is split before the alpha shape, so the area is kept (no notch cut into the body).") do
             fig = Figure(size=(900, 330))
@@ -178,7 +185,7 @@
         m  = P.mesh_space(C.space, De.meshing)
         @test m.mesh.element === T7Element() && length(m.spacing) == m.mesh.nv && sort(unique(m.zone)) == [1, 2]
         B  = discretize(C; elements=Dict("soil" => 40, "core" => 12))
-        @test B.mesh.x == m.mesh.x && B.particles.spacing == m.spacing && extrema(B.state.ρ₀) == (1800.0, 2400.0)
+        @test B.mesh.x == m.mesh.x && B.particles.spacing == m.spacing && extrema(PFEMlasm.reference_density(B)) == (1800.0, 2400.0)
     end
     @testset "a continuum's time: its periods and initial state, checked; the body's initial state" begin
         @test_throws ArgumentError Period(; inertia=true)                         # inertia in an equilibrium
@@ -246,8 +253,8 @@
             end
             remesh!(D; α=1.2)
             th, hp, pm = thermal_points(D), hydraulic_points(D), PFEMlasm.point_models(D)
-            z = D.state.zone
-            @test all(pm[i] === (vm1, vm2)[z[i]] for i ∈ eachindex(z))
+            z = map(m -> m === vm1 ? 1 : 2, pm)                     # each point's zone, by its model: the rest agrees
+            @test all(m -> m === vm1 || m === vm2, pm) && 1 ∈ z && 2 ∈ z
             @test th.κs == [κz[zi] for zi ∈ z] && hp.k == [kz[zi] for zi ∈ z]
         end
     end

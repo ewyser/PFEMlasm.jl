@@ -267,20 +267,6 @@ function hydro_penalty(D::Discretum{T2}, d::HydraulicPoints{T2}, dynamic::Bool) 
     return γ
 end
 
-# the water a step's saturation change brings into the mixture, ρ₀ += ρw n J (Sw − Swn) per reference volume (ρ = ρ₀/J):
-# the mixture's density (1 − n)ρs + n Sw ρw follows the saturation, one step late in the momentum (a stated choice). The
-# water a porosity change brings is not counted, as in the saturated body, whose density is constant.
-function gain_water!(D::Discretum{T2}, geo::FiniteElements{T2,NN,NQ}, d::HydraulicPoints{T2}, pwn, pw, J) where {T2,NN,NQ}
-    W = p1_weights(Val(NN), T2)
-    for e ∈ axes(D.state.ρ₀, 2), q ∈ 1:NQ
-        Nh = W * geo.N[q]
-        p  = dot(Nh, corners(pw, D.mesh.e2n, e))
-        pn = dot(Nh, corners(pwn, D.mesh.e2n, e))
-        D.state.ρ₀[q, e] += d.ρw * d.n[q, e] * J[q, e] * (saturation(d.retention, p) - saturation(d.retention, pn))
-    end
-    return D
-end
-
 """
     PorePressure(D, geo, d, Δt)
 
@@ -320,7 +306,6 @@ function coupling(p::PorePressure)
     return (; pore=p.x, retention=p.d.retention)
 end
 function accept!(p::PorePressure, D, S)
-    p.d.retention isa Saturated || gain_water!(D, S.geo, p.d, p.pwn, p.x, S.J)
     D.hydraulic.pw .= p.x
     return D
 end
@@ -409,7 +394,7 @@ momentum and the backward-Euler fluid balance grew a step-to-step oscillation (L
 (Zienkiewicz et al.'s u–p schemes are unconditionally stable for θ ≥ ½, a value above ½ damping the spurious modes). Biot coefficient 1, incompressible grains. Unsaturated where `pw < 0` if the fluid's
 `retention` is not `Saturated` (`retention.jl`): Bishop's stress `σ' − Sw pw I` (the total pressure's pore part
 `Sw pw`), the fluid's storage `n ΔSw`, its conductivity `k kr(Sw)` and the skeleton's volume change weighted by `Sw`
-(Liu et al. 2024, Eq 11; Yamaguchi et al. 2023, Eq 4); the mixture's density follows the water gained (`gain_water!`).
+(Liu et al. 2024, Eq 11; Yamaguchi et al. 2023, Eq 4); the mixture's density follows the water in the pores (`reference_density`, Sanavia et al. 2002, Eq 67).
 With the period `plastic`, the return map on
 the effective stress (`residual!`): Popov et al.'s trial-pressure scheme makes the total pressure `mixed.π` the trial
 one, so the fluid's volume change `−[(P − Pₙ) − (pf − pfₙ)]/K` includes the plastic part (their Eq 31). A step that does not converge (an element inverted,

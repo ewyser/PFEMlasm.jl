@@ -1,14 +1,13 @@
 # The discretum: its mesh, its state at the nodes and the quadrature points, the conditions its groups of nodes give.
 
-export Discretum, State, Particles, Progress, AbstractUnknowns, MechanicalUnknowns, ThermalUnknowns, HydraulicUnknowns
+export Discretum, State, Properties, Particles, Progress, AbstractUnknowns, MechanicalUnknowns, ThermalUnknowns, HydraulicUnknowns
 
 """
     State{T2,ST}
 
 The history of the material at the quadrature points (`NQ × elements` each): what a step starts from and what an
-accepted step writes, mapped point by point through a remesh (`map_state`). Nothing in it is a copy of the problem's
-description: the point's constitutive model is its zone's (`skeleton.model`, read through `point_models`), its elastic
-law the skeleton's.
+accepted step writes, mapped point by point through a remesh (`map_state`). What is fixed for the run is the point's
+`Properties`; the elastic law is the skeleton's.
 
 # Fields
 - `ϵ ::Matrix{ST}`: the elastic strain: logarithmic for Hencky; for the hypoelastic law, which updates the stress, an
@@ -16,24 +15,62 @@ law the skeleton's.
 - `τ ::Matrix{KirchhoffStress{T2}}`: the Kirchhoff stress [Pa].
 - `ϵp ::Matrix{T2}`: the equivalent plastic strain.
 - `J ::Matrix{T2}`: `det F`, from the initial configuration.
-- `ρ₀ ::Matrix{T2}`: the initial density [kg/m³] (grows with the water an unsaturated step gains, `gain_water!`).
-- `zone ::Matrix{Int}`: the zone of the material at the point (an index into the space's zones), where it was when the discretum was made; a new point of a remesh takes its old element's. Until 2026-11-17 the discretum held the model itself at
-  each point (`D.cmp`), a copy of the skeleton's.
+
+Until 2026-11-18 it also held each point's `zone`, which every reader of the material translated again
+(`models[zone[q, e]]`): the material is now at the points (`Properties`); and the reference density `ρ₀`, now derived
+from the properties and the state (`reference_density`, Sanavia et al. 2002, Eq 67).
 """
 struct State{T2,ST}
     ϵ    ::Matrix{ST}
     τ    ::Matrix{KirchhoffStress{T2}}
     ϵp   ::Matrix{T2}
     J    ::Matrix{T2}
-    ρ₀   ::Matrix{T2}
-    zone ::Matrix{Int}
 end
-# the state at rest of points in the zones `zone` with the initial density `ρ₀`, the strain of the elastic `law`
-function State(zone::Matrix{Int}, ρ₀::Matrix{T2}, law) where {T2}
-    size(ρ₀) == size(zone) || throw(ArgumentError("State: $(size(ρ₀)) densities for $(size(zone)) points"))
-    return State(fill(zero(strain_type(law, T2)), size(zone)), fill(zero(KirchhoffStress{T2}), size(zone)),
-                 zeros(T2, size(zone)), ones(T2, size(zone)), ρ₀, zone)
+# the state at rest of `NQ × elements` points, the strain of the elastic `law`
+function State(::Type{T2}, dims::Tuple{Int,Int}, law) where {T2}
+    return State(fill(zero(strain_type(law, T2)), dims), fill(zero(KirchhoffStress{T2}), dims), zeros(T2, dims),
+                 ones(T2, dims))
 end
+
+"""
+    Properties{T2,MD}
+
+The material at the quadrature points (`NQ × elements` each): what is fixed for a run, beside the `State`, what
+evolves. `discretize` copies each zone's values to its points (`point_properties`), after which the zones are the
+continuum's only; a script may then overwrite a property point by point (`set_properties!`: a random field of
+cohesion or conductivity, as a material point carries its own in MPM), before the discretum moves. Through a remesh a
+point keeps its values, a new point takes those of an old point of the element containing it (no fit: a random field
+keeps its values). The rule is FEMTools': store what is given, derive the rest (the current porosity from `n` and `J`,
+`ρs·cs`, the density).
+
+# Fields
+- `model ::MD`: the constitutive model (`Gc`, `Kc`, `Hp`, `c₀`, `cᵣ`, `ϕ₀`, …) at each point, a `Matrix`; `nothing`
+  for a rigid body.
+- `ρs`, `n`, `cs`, `κs`, `β`, `k`, `dc`, `dφ`, `ηc ::Union{Matrix{T2},Nothing}`: the grains' density [kg/m³], the
+  initial porosity `n₀`, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K],
+  the hydraulic conductivity [m/s] (times `J^kJ` when read), the ice cementation's (`Skeleton`'s); `nothing` where the
+  skeleton gives none.
+"""
+struct Properties{T2,MD}
+    model ::MD
+    ρs    ::Union{Matrix{T2},Nothing}
+    n     ::Union{Matrix{T2},Nothing}
+    cs    ::Union{Matrix{T2},Nothing}
+    κs    ::Union{Matrix{T2},Nothing}
+    β     ::Union{Matrix{T2},Nothing}
+    k     ::Union{Matrix{T2},Nothing}
+    dc    ::Union{Matrix{T2},Nothing}
+    dφ    ::Union{Matrix{T2},Nothing}
+    ηc    ::Union{Matrix{T2},Nothing}
+end
+# the properties of the points `src[q, e] = (qo, eo)` of `p` (a remesh's), each its own copy
+function Properties(p::Properties{T2}, src::Matrix{Tuple{Int,Int}}) where {T2}
+    take(a) = a === nothing ? nothing : [a[qo, eo] for (qo, eo) ∈ src]
+    m = take(p.model)
+    return Properties{T2,typeof(m)}(m, take(p.ρs), take(p.n), take(p.cs), take(p.κs), take(p.β), take(p.k), take(p.dc),
+                                    take(p.dφ), take(p.ηc))
+end
+
 
 """
     AbstractUnknowns
@@ -134,21 +171,6 @@ mutable struct Progress
 end
 Progress() = Progress(0, 0.0, 0.0, 0.0, nothing, false)
 
-"""
-    PointModels{CM} <: AbstractMatrix{CM}
-
-The constitutive model at each quadrature point, read, not stored: `m[q, e]` is the model of the point's zone
-(`models[zone[q, e]]`). A step builds it once from the physics in force (`point_models`), so the element loops read a
-concretely typed model.
-"""
-struct PointModels{CM} <: AbstractMatrix{CM}
-    models ::Vector{CM}
-    zone   ::Matrix{Int}
-end
-Base.size(m::PointModels) = size(m.zone)
-Base.IndexStyle(::Type{<:PointModels}) = IndexLinear()
-Base.@propagate_inbounds Base.getindex(m::PointModels, i::Int) = m.models[m.zone[i]]
-Base.@propagate_inbounds Base.getindex(m::PointModels, q::Int, e::Int) = m.models[m.zone[q, e]]
 
 """
     Discretum{T2,M,ST}
@@ -189,6 +211,7 @@ strain's.
 mutable struct Discretum{T2,M,ST}
     mesh           ::M
     state          ::State{T2,ST}
+    properties     ::Properties{T2}
     mechanical     ::Union{MechanicalUnknowns{T2},Nothing}
     thermal        ::Union{ThermalUnknowns{T2},Nothing}
     hydraulic      ::Union{HydraulicUnknowns{T2},Nothing}
@@ -204,10 +227,10 @@ end
 # its physics in force `P`: the
 # unknowns of the fields `fields` (names, the physics') at zero, the particles' `spacing` (one per vertex, or nothing)
 # and groups (`member`, `space_membership`); `discretize`'s (`make_discretum`)
-function new_discretum(mesh::TriMesh{T2}, state::State{T2}, C::Continuum, steps, mixed::Bool, P, fields; spacing=nothing,
-                  member=zeros(UInt64, mesh.nv)) where {T2}
+function new_discretum(mesh::TriMesh{T2}, state::State{T2}, props::Properties{T2}, C::Continuum, steps, mixed::Bool, P,
+                       fields; spacing=nothing, member=zeros(UInt64, mesh.nv)) where {T2}
     length(member) == mesh.nv || throw(ArgumentError("Discretum: one group membership per vertex ($(mesh.nv)), got $(length(member))"))
-    D = Discretum(mesh, state, nothing, nothing, nothing,
+    D = Discretum(mesh, state, props, nothing, nothing, nothing,
              Particles(isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing), UInt64.(member)), P, C,
              collect(Union{TimeSteps,LoadSteps}, steps), mixed, Progress())
     return add_unknowns!(D, fields)
@@ -261,14 +284,13 @@ function elastic_law(D::Discretum)
 end
 
 """
-    point_models(D) -> PointModels
+    point_models(D) -> Matrix
 
-The constitutive model at each quadrature point of `D`: its zone's (`D.state.zone`) of the skeleton's models by zone
-in force (`zone_models`).
+The constitutive model at each quadrature point of `D` (`D.properties.model`, `m[q, e]`). Until 2026-11-18 a
+`PointModels` built at each step, `models[zone[q, e]]`.
 """
 function point_models(D::Discretum)
-    ms = zone_models(D.physics.skeleton.model, D.continuum.space.zones)
-    return PointModels([m for m ∈ ms], D.state.zone)         # concretely typed
+    return D.properties.model
 end
 
 """

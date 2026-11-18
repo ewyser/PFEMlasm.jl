@@ -343,8 +343,6 @@ so a value held from $t = 0^+$ is the state there.
 
 \paragraph{On acceptance.} In this order (\code{relax!}: the other fields' \code{accept!}, then \code{accept_step!}):
 \begin{enumerate}
-\item unsaturated, the water gained, $\rho_{0,q}\mathrel{+}= \rho_wn_qJ_q\bigl(S_w(p_{w,q}) - S_w(p_{w,n,q})\bigr)$
-  (\code{gain_water!}: the mixture's density follows the saturation, one step late in the momentum \stated);
 \item $p_w\leftarrow$ its iterate, $T\leftarrow$ its iterate;
 \item the state at the points $\leftarrow$ the trial state ($\vec\varepsilon^e$, $\vec\tau$, $\bar\epsilon^p$, $J$);
   $\pi$ and $p^*$ are dropped;
@@ -361,8 +359,9 @@ relaxed on copies, and the discretum is written only here.
 \paragraph{Through a remesh} (\code{remesh!}, before a step, §\ref{sec:sol-stability} for when). The particles carry
 their positions, displacements, spacing, groups, temperature and pore pressure (an added particle at an edge's midpoint:
 the mean of the two ends, the groups both are in); the quadrature-point state ($\vec\varepsilon^e$, $\vec\tau$,
-$\bar\epsilon^p$, $J$, $\rho_0$, zone) is copied where an element survives and otherwise fitted linearly over the old
-element containing the new point (\code{map_state}, $\bar\epsilon^p\ge0$ kept, deviators made trace-free); the
+$\bar\epsilon^p$, $J$) is copied where an element survives and otherwise fitted linearly over the old
+element containing the new point (\code{map_state}, $\bar\epsilon^p\ge0$ kept, deviators made trace-free); the points'
+properties (\code{Properties}) are copied, from the nearest old point of that element (no fit); the
 displacement of a kept edge or bubble node is its own, of a new one the old field interpolated; the velocities likewise,
 then zeroed on held components. Nothing else is stored, so nothing else needs a transfer: the next step evaluates the
 material and the conditions afresh.
@@ -376,7 +375,7 @@ it evaluates at each iterate.
 \toprule
 Frozen at the step's start & At the iterate\\\midrule
 geometry: $\nabla_nN_a$, $\dd\Omega^n_q$, $\vec x_q$, the edges' lengths & $\Delta\vec F_q$, $\nabla_xN_a$, $\dd\Omega_q$, $J_q$\\
-stored state $\vec\varepsilon^e_n$, $\vec\tau_n$, $\bar\epsilon^p_n$, $J_n$, $\rho_0$ & trial $\vec\varepsilon^e$, $\vec\tau$, $\bar\epsilon^p$; $w_p$\\
+stored state $\vec\varepsilon^e_n$, $\vec\tau_n$, $\bar\epsilon^p_n$, $J_n$; $\rho_0$ from them (\code{reference_density}) & trial $\vec\varepsilon^e$, $\vec\tau$, $\bar\epsilon^p$; $w_p$\\
 load: $\vec g$, $\vec f^F$, $\mathcal H_u$ and its values; $\vec v_n$, $\vec f^{int}_n$ & inertia $\vec f^M(\Delta\vec u)$\\
 mixed: $\pi$ (within one inner solve), $p_n$, $\gamma$ & $p_t$, $p^*$\\
 porosity $n_q$, conductivity $k_q$, grains' properties & $S_w$, $k_r$, storage $m_q$; $S_l$, $\kappa_m$, $k_r^{ice}$\\
@@ -587,7 +586,7 @@ Figure~\ref{fig:sol-flow} strings the algorithms together, from the continuum to
 \node[st=72mm] (dr) at (7.6,-7.75) {\textbf{DR iteration} (\code{dyrel!}, Alg.~\ref{alg:dyrel}): \code{residual!} $\to$ trial state $\to$ vertex residuals; $\vec p\gets\beta\vec p + \vec r/\vec d$, $\vec x\gets\vec x + \alpha\vec p$};
 \node[q=36mm] (conv) at (7.6,-9.3) {every $\|\vec r_f\|/n_f <$ \code{tol}?};
 \node[st=34mm] (ph) at (12.6,-9.3) {mixed: $e_c <$ \code{tol_c}? else $\pi\gets p^*$};
-\node[st=72mm] (acc) at (7.6,-10.8) {\textbf{accept} (if admissible): state, $T$, $p_w$, $\rho_0$; $\vec v$; $\vec x$, $\vec u\mathrel{+}=\Delta\vec u$; load reached};
+\node[st=72mm] (acc) at (7.6,-10.8) {\textbf{accept} (if admissible): state, $T$, $p_w$; $\vec v$; $\vec x$, $\vec u\mathrel{+}=\Delta\vec u$; load reached};
 \node[dt=72mm] (fr) at (7.6,-12.1) {\code{after}$(D)$: a frame (\code{record_frames})};
 \node[st=26mm] (ref) at (1.5,-7.75) {\textbf{refused}: $D$ unchanged; increment or $\Delta t$ halved};
 % arrows

@@ -187,7 +187,7 @@
         Bz = case_discretum(tz)
         Fz = PFEMlasm.node_force(Bz)                                        # a traction: consistent forces, the resultant t·width
         @test sum(Fz) ≈ SVector(0.0, -1.0e4) && all(n -> iszero(Fz[n]) || Bz.mesh.x[n][2] ≈ 10.0, eachindex(Fz))
-        @test Bz.state.ρ₀[1] ≈ 0.7 * 2650 + 0.3 * 1000                    # the mixture's density, rho0 the grains'
+        @test PFEMlasm.reference_density(Bz)[1] ≈ 0.7 * 2650 + 0.3 * 1000                    # the mixture's density, rho0 the grains'
         bad = deepcopy(tz); bad.settings.options["mesh"]["element"] = "T6"
         @test any(occursin("P2+ element", e) for e ∈ check_case(bad).errors)
         mp = mesh_preview(tz)                                       # the Boundaries page: the top drained and loaded
@@ -305,5 +305,19 @@
         after(D, s) = (seen[round(s.t; digits=6)] = D.hydraulic.pw[itop[1]])
         solve_period!(B, (:pw,), "quasi-static"; duration=3.0, Δt=1.0, ramp=2.0, after, adaptive=false)
         @test seen[1.0] ≈ 5.0e3 && seen[2.0] ≈ 1.0e4 && seen[3.0] ≈ 1.0e4
+    end
+    @testset "a per-point conductivity: two layers in series" begin
+        # k varying point by point (set_properties!): a column of k₁ below, k₂ above, held at p = 0 at its base and q at
+        # its top, no gravity; steady, the pressure at the interface is the series' q (H/2)/k₁ / ((H/2)/k₁ + (H/2)/k₂)
+        xv, tri = rectangle_triangles((1.0, 2.0), (1, 8))
+        top = target("top", at_z(2.0), HeldPressure(; p=1.0e4))
+        bot = target("bot", at_z(0.0), HeldPressure(; p=0.0))
+        B   = discretum(TriMesh(xv, tri; element=T6Element()), vm, 2000.0; G=0.0, fields=(:pw,),
+                        skeleton=(; n=0.3, k=1e-5), groups=[top, bot])
+        k1, k2 = 1.0e-5, 4.0e-5
+        set_properties!(B; k=map(x -> x[2] < 1 ? k1 : k2, property_points(B)))
+        solve_period!(B, (:pw,), "quasi-static"; duration=200.0, Δt=20.0, adaptive=false)
+        mid = findfirst(i -> abs(B.mesh.x[i][2] - 1.0) < 1e-9, 1:B.mesh.nv)
+        @test B.hydraulic.pw[mid] ≈ 1.0e4 * (1 / k1) / (1 / k1 + 1 / k2) rtol=1e-3
     end
 end

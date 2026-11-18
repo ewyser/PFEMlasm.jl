@@ -55,12 +55,12 @@ end
 """
     body_mass(D) -> T2
 
-`∫ ρ₀/J dΩ` over the current mesh [kg/m]: conserved by the solve, changed by a remesh only through the alpha shape (area
+`∫ ρ₀/J dΩ` over the current mesh [kg/m] (`reference_density`): conserved by the solve, changed by a remesh only through the alpha shape (area
 added or removed) and the state's mapping.
 """
 function body_mass(D)
     geo = FiniteElements(D.mesh)
-    return sum(geo.dΩ .* D.state.ρ₀ ./ D.state.J)
+    return sum(geo.dΩ .* reference_density(D) ./ D.state.J)
 end
 
 """
@@ -116,17 +116,17 @@ function remesh!(D; α::Real=1.2, h=D.particles.spacing, smooth::Real=0.2, rmin:
     old  = D.mesh
     geo  = FiniteElements(old)
     ix   = old_mesh_index(old)
-    fits = Vector{Tuple{SMatrix{3,17,T2,51},SVector{2,T2}}}(undef, size(old.e2n, 2))   # 3 × 17 coefficients about
+    fits = Vector{Tuple{SMatrix{3,16,T2,48},SVector{2,T2}}}(undef, size(old.e2n, 2))   # 3 × 16 coefficients about
     Threads.@threads for e ∈ axes(old.e2n, 2)                                            # the element's centroid
         fits[e] = p1_fit(geo, e, state_fields(D, geo, e))
     end
     P, ids = resample_particles(D, h; smooth, rmin, lmax)   # steps 1–3
     P, ids, tri = retriangulate!(P, ids, α, lmax)           # step 4
     mesh, same, from = new_mesh(old, P.x, tri, ids, ix)     # step 5: the nodes
-    state = map_state(D, geo, fits, mesh, same, ids, ix.around)
+    state, src = map_state(D, geo, fits, mesh, same, ids, ix.around)
     u = remesh_displacement(D, old, mesh, ids, ix.around, P.u, from)
     v = remesh_velocity(D, old, mesh, ids, ix.around)
-    D.mesh, D.state = mesh, state
+    D.mesh, D.state, D.properties = mesh, state, Properties(D.properties, src)
     D.particles  = Particles(P.h, P.member)
     D.mechanical = MechanicalUnknowns(u, v)
     D.thermal === nothing || (D.thermal = ThermalUnknowns(P.T))
@@ -284,14 +284,15 @@ function map_state(D, geo::FiniteElements{T2,NN0,NQ}, fits, mesh, same, ids, aro
     ngeo = FiniteElements(mesh)
     ϵ    = Matrix{eltype(D.state.ϵ)}(undef, NQ, ne)
     τ    = Matrix{KirchhoffStress{T2}}(undef, NQ, ne)
-    ϵp, J, ρ₀ = (Matrix{T2}(undef, NQ, ne) for _ ∈ 1:3)
-    zone = Matrix{Int}(undef, NQ, ne)
+    ϵp, J = (Matrix{T2}(undef, NQ, ne) for _ ∈ 1:2)
+    src  = Matrix{Tuple{Int,Int}}(undef, NQ, ne)           # the old point each new one's properties come from
     Threads.@threads for e ∈ 1:ne                        # each new element's points, in parallel
         eo = same[e]
         if eo > 0                                         # the same element: its state, point by point (the
             for q ∈ 1:NQ                                  # vertices may be listed from another one: match by place)
                 qo = argmin([norm(geo.xq[k, eo] - ngeo.xq[q, e]) for k ∈ 1:NQ])
-                ϵ[q, e], τ[q, e], ϵp[q, e], J[q, e], ρ₀[q, e], zone[q, e] = D.state.ϵ[qo, eo], D.state.τ[qo, eo], D.state.ϵp[qo, eo], D.state.J[qo, eo], D.state.ρ₀[qo, eo], D.state.zone[qo, eo]
+                ϵ[q, e], τ[q, e], ϵp[q, e], J[q, e] = D.state.ϵ[qo, eo], D.state.τ[qo, eo], D.state.ϵp[qo, eo], D.state.J[qo, eo]
+                src[q, e] = (qo, eo)
             end
             continue
         end
@@ -302,11 +303,13 @@ function map_state(D, geo::FiniteElements{T2,NN0,NQ}, fits, mesh, same, ids, aro
             f  = C' * SVector(one(T2), x[1] - xc[1], x[2] - xc[2])
             ϵ[q, e]  = eltype(D.state.ϵ)(f[1], trace_free(f[SVector(2, 3, 4, 5, 6, 7)]))
             τ[q, e]  = KirchhoffStress(f[8], trace_free(f[SVector(9, 10, 11, 12, 13, 14)]))
-            ϵp[q, e], J[q, e], ρ₀[q, e] = max(f[15], zero(T2)), f[16], f[17]
-            zone[q, e] = D.state.zone[1, eo]
+            ϵp[q, e], J[q, e] = max(f[15], zero(T2)), f[16]
+            src[q, e] = (argmin([norm(geo.xq[k, eo] - x) for k ∈ 1:NQ]), eo)   # the nearest old point's properties, in
+                                                          # the element containing it: no fit, so a field varying point by
+                                                          # point keeps its values (as a material point carries its own)
         end
     end
-    return State(ϵ, τ, ϵp, J, ρ₀, zone)
+    return State(ϵ, τ, ϵp, J), src
 end
 
 # each new node's velocity: a particle (a kept vertex) keeps its own; an added vertex, an edge or a bubble node takes the
@@ -360,11 +363,11 @@ function interpolate_nodes!(v, f, old::TriMesh{T2}, mesh::TriMesh{T2}, ids, arou
     return v
 end
 
-# an element's 17 quadrature-point fields, `NQ × 17`: the elastic strain (vol, dev), the Kirchhoff stress (p, dev), ϵp,
-# J, ρ₀; what a remesh carries over
+# an element's 16 quadrature-point fields, `NQ × 16`: the elastic strain (vol, dev), the Kirchhoff stress (p, dev), ϵp,
+# J; what a remesh fits (the density is derived, `reference_density`; until 2026-11-18 a 17th field, ρ₀, fitted too)
 function state_fields(D, ::FiniteElements{T2,NN,NQ}, e::Int) where {T2,NN,NQ}
     return hcat(ntuple(q -> vcat(SVector(D.state.ϵ[q, e].vol), D.state.ϵ[q, e].dev, SVector(D.state.τ[q, e].p), D.state.τ[q, e].dev,
-                                 SVector(D.state.ϵp[q, e], D.state.J[q, e], D.state.ρ₀[q, e])), Val(NQ))...)'
+                                 SVector(D.state.ϵp[q, e], D.state.J[q, e])), Val(NQ))...)'
 end
 
 # how far inside old element `e`'s straight triangle the point is: its smallest barycentric coordinate

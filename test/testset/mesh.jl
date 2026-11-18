@@ -90,6 +90,11 @@
         before = (copy(Bs.mesh.x), copy(Bs.mesh.e2n))
         remesh!(Bs; h=0.5, smooth=0.0)
         @test sum(FiniteElements(Bs.mesh).dΩ) ≈ a0 && Bs.mesh.nv > length(xs)
+        Bt = discretum(TriMesh(xs, P.alpha_triangles(xs, 10.0, 0.5)), vm, 1000.0; fields=(:u, :T),   # the temperature
+                       skeleton=(; cs=800.0, κs=2.0))                                                 # follows the particles:
+        Bt.thermal.T .= [270.0 + 2x[1] for x ∈ Bt.mesh.x[1:Bt.mesh.nv]]      # a linear field stays linear, an added
+        remesh!(Bt; h=0.5, smooth=0.0)                                         # particle its edge's mean (untested before)
+        @test Bt.mesh.nv > length(xs) && all(i -> Bt.thermal.T[i] ≈ 270.0 + 2Bt.mesh.x[i][1], 1:Bt.mesh.nv)
         test_figure("remesh_base_edge", "A stretched base edge under a low particle (red): before and after the remesh. The " *
                                         "edge is split before the alpha shape, so the area is kept (no notch cut into the body).") do
             fig = Figure(size=(900, 330))

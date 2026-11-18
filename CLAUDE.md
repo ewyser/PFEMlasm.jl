@@ -1387,6 +1387,13 @@ equations are solved, after Chen, Zhao & Yu's §4, and the computational environ
 - **Not done** (stated): frames recording which fields exist (it changes `Frame`, so every `frames.jld2` written before
   would not load); `D.physics` kept as the physics in force (D5), set only by `solve!`.
 
+**Phase 4, tests for the gaps** (branch `test-audit2`): Drucker–Prager solved on the block, displacement and mixed
+(every point on or inside the cone; the toes 0.334 and 0.338 m, 1.0 % apart at h = 2 m), von Mises likewise
+(`yield_J2`); the temperature through a remesh (a linear field stays linear, an added particle its edge's mean); the
+older formats' keys in `check_case` (numeric `mesh.remesh`, `remesh_angle > 90`, `thermal.rho_l`, `thermal.Tf`, zone
+`rho0`, kind `head`). The others the review listed are Phase 1's tests (`state.zone` through a remesh, a later period's
+held displacements, a field evolving from a later period).
+
 ## Tests (`test/`)
 
 - `test/runtests.jl` drives `test/testset/<area>.jl`, one file per area (`mesh`, `mechanics`, `dynamics`, `hydro`,

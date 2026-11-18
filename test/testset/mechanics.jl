@@ -543,4 +543,49 @@
         Pp = Physics(sk, Water(), Ice(), Conditions(), (:T,))                   # the freezing curve bound, positional too
         @test isfinite(Pp.skeleton.freezing.a) && Pp.fields == Unknowns(:T)
     end
+    @testset "Drucker–Prager and von Mises solved: every point on or inside its surface" begin
+        # DP was only loaded and VM checked only through the shear heating (the 2026-11-17 audit's test gaps); DP solved
+        # with the displacement and the mixed formulation (Popov's trial pressure), which agree on the block's toe
+        toes = Float64[]
+        for (model, mixed) ∈ (("DP", false), ("DP", true), ("VM", false))
+            c = block_case(; h=2.0)
+            c.settings.options["material"]["model"] = model
+            mixed && (get!(c.settings.options, "solver", Dict{String,Any}())["formulation"] = "mixed")
+            B = case_discretum(c)
+            solve!(Problem(B))
+            m = PFEMlasm.point_models(B)
+            F = map(eachindex(B.state.τ)) do q
+                τ = B.state.τ[q]
+                if model == "VM"
+                    first(PFEMlasm.yield_J2(τ.dev, m[q].c₀))                 # ‖dev τ‖ − κ
+                else
+                    η, _, ξ = PFEMlasm.materialParam(m[q].ϕ₀, 0.0, m[q].c₀, 2)
+                    get_τII(τ) - η * τ.p - ξ                                 # τII + η P − ξ, P = −p
+                end
+            end
+            @test maximum(F) < 1e-6 * m[1].c₀ && maximum(B.state.ϵp) > 0
+            model == "DP" && push!(toes, maximum(u -> u[1], B.mechanical.u))
+        end
+        @test isapprox(toes[1], toes[2]; rtol=0.02)                          # displacement and mixed: the same toe to
+                                                                             # the mesh's error (1.0 % at h = 2 m, 0.334
+                                                                             # against 0.338 m; 0.5 % at h = 1 m, CLAUDE.md)
+    end
+
+    @testset "check_case: the older formats' keys, each refused with its new name" begin
+        base = block_case(; h=2.0, element="T3", plastic=false)
+        z    = base.layout.zones[1].name
+        for (edit!, says) ∈ ((c -> c.settings.options["mesh"]["remesh"] = 20, "mesh.remesh is now on or off"),
+                             (c -> c.settings.options["mesh"]["remesh_angle"] = 100.0, "above 90°"),
+                             (c -> c.settings.options["thermal"] = Dict{String,Any}("rho_l" => 1000.0), "thermal.rho_l is now water.rho"),
+                             (c -> c.settings.options["thermal"] = Dict{String,Any}("Tf" => 273.15), "thermal.Tf is now water.Tm"),
+                             (c -> c.settings.zones[z]["rho0"] = 2000.0, "rho0 is now rho_s"))
+            c = deepcopy(base)
+            edit!(c)
+            @test any(e -> occursin(says, e), check_case(c).errors)
+        end
+        c = deepcopy(base)                                                   # the head kind: hydrostatic now
+        push!(c.layout.groups, Zone("w", Block([0.0, 0.0], [8.0, 0.0])))
+        c.settings.groups["w"] = "head"
+        @test any(e -> occursin("hydrostatic", e), check_case(c).errors)
+    end
 end

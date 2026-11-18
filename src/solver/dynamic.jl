@@ -1,4 +1,4 @@
-export Dynamic, kinetic_energy, internal_force
+export kinetic_energy, internal_force
 
 """
     Dynamic{T2}
@@ -399,17 +399,17 @@ period), `relax!` over `Δt` without it; the gravity ramped and the groups' forc
 `run!` advances by (`advance!`).
 
 # Fields
-- `discretum ::BD`: the discretum.
+- `discretum ::DT`: the discretum.
 - `run ::R`: its period run (a `PeriodRun`).
 - `o ::O`: the period's options, resolved (`run_options`, its `run` defaults: the DR tolerance 1e-6, the θ-scheme's
   parameters the steps').
 - `inertia ::Bool`: the period dynamic.
 - `thermal ::Bool`: the temperature solved with the displacement.
 
-`BD`, `R`, `O` are the fields' types.
+`DT`, `R`, `O` are the fields' types.
 """
-struct MechanicsStep{BD,R,O}
-    discretum    ::BD
+struct MechanicsStep{DT,R,O}
+    discretum    ::DT
     run     ::R
     o       ::O
     inertia ::Bool

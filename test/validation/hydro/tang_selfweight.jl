@@ -17,7 +17,7 @@ conds = Conditions(; G=9.81, sides=["left" => Roller(), "bottom" => Roller()],
 space = Space(; groups=[Group("top", Block([-1e3, 2.0], [1e3, 2.0])), Group("right", Block([2.0, -1e3], [2.0, 1e3]))])
 C    = Continuum(space, Time(; periods=[Period(; duration=0.5, inertia=mode == "dynamic", ramp=0.1)]),
                  Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n=n0, deforming=true, k), water=Water(; Kw=2.2e9, ρw),
-                           conditions=conds, unknowns=(:u, :pw)))
+                           conditions=conds, fields=(:u, :pw)))
 B    = discretize(C, mesh; steps=[TimeSteps(Δt)])
 X    = copy(B.mesh.x)
 i1, i2 = nearest_vertex(B.mesh, (1.0, 0.0)), nearest_vertex(B.mesh, (1.0, 1.0))

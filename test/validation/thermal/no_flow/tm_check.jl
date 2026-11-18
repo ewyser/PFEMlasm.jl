@@ -17,7 +17,7 @@ include(joinpath(@__DIR__, "..", "..", "..", "period.jl"))
 say(xs...) = (println(xs...); flush(stdout))
 const P = PFEMlasm
 E, ν, β = 1.0e7, 0.3, 1.0e-4
-withT = (; unknowns=(:u, :T), skeleton=(; cs=2000.0, κs=2.0, β))
+withT = (; fields=(:u, :T), skeleton=(; cs=2000.0, κs=2.0, β))
 K, G = get_elastic_moduli(E, ν)
 model = VonMises{Float64,2}(G, K, 0.0, 1.0e12, 1.0e12)
 g0 = SVector(0.0, 0.0)
@@ -56,7 +56,7 @@ ax3 = Axis(fig[1, 1]; xlabel="Dt/H²", ylabel="top displacement [mm]", title="(3
 lines!(ax3, τs, 1e3 .* utop.(τs); color=:black)
 for (el, mixed, mk) ∈ ((T6Element(), false, :circle), (T7Element(), true, :utriangle))
     mc = TriMesh(rectangle_triangles((0.1, H), (1, 20))...; element=el)
-    Bc = discretum(mc, VonMises{Float64,2}(G, K, 0.0, 1.0e12, 1.0e12), 1000.0; unknowns=(:u, :T),
+    Bc = discretum(mc, VonMises{Float64,2}(G, K, 0.0, 1.0e12, 1.0e12), 1000.0; fields=(:u, :T),
                    skeleton=(; cs=C / 1000, κs=κ, β), domain((0.1, Inf); left=Roller(), right=Roller(), bottom=Roller())...,
                    groups=[target("top", Block([-1e3, H], [1e3, H]), HeldTemperature(; T=100.0))])
     top = findfirst(i -> mc.x[i][2] > H - 1e-9, 1:mc.nv)
@@ -77,7 +77,7 @@ axislegend(ax3; position=:rb)
 c0 = 2.0e4
 mv = VonMises{Float64,2}(G, K, 0.0, c0, c0)
 m4 = TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...; element=T6Element())
-B4 = discretum(m4, mv, 1000.0; unknowns=(:u, :T), skeleton=(; cs=2000.0, κs=0.0, χ=1.0),   # adiabatic, χ = 1
+B4 = discretum(m4, mv, 1000.0; fields=(:u, :T), skeleton=(; cs=2000.0, κs=0.0, χ=1.0),   # adiabatic, χ = 1
           domain((Inf, 1); left=Roller(), bottom=Roller())...,   # pressed by its top's particles (a group:
           groups=[target("top", Block([-1.0e3, 1.0], [1.0e3, 1.0]), Roller())])   # a side is a wall where the nodes are)
 H4, rows = 1.0, []

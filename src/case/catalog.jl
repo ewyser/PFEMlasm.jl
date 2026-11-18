@@ -42,7 +42,7 @@ Thermal (`thermal.status` on; `thermal.jl`, after Yu et al. 2024, NAG): zone pro
 temperature), `cs` [J/(kg K)] (the grains' specific heat), `kappa_s`
 [W/(m K)] (the grains' conductivity), `beta_s` [1/K] (the skeleton's linear expansivity), `dc_max` [Pa], `dphi_max`
 [rad], `eta_c` (the ice cementation, their Eqs 36–37); options `thermal.sfcc` (`none`, `exponential`: Eq B15 with
-`thermal.Tf`, `thermal.M`, `thermal.Sres`; `vanGenuchten`: Eq 25 with `thermal.lambda`, `thermal.P0`), `thermal.chi` (the
+`thermal.M`, `thermal.Sres`, the water's `water.Tm`; `vanGenuchten`: Eq 25 with `thermal.lambda`, `thermal.P0`), `thermal.chi` (the
 plastic work turned into heat), the water's and ice's constants (`water.rho`, `water.c`, `water.kappa`, `ice.rho`,
 `ice.c`, `ice.kappa`, `ice.Lf`; their Table 1: `Water`, `Ice`, the same everywhere); group kinds `temperature` (`T` [K], the group's nodes held at it) and `convection`
 (`h` [W/(m² K)], `Ta` [K], on the boundary edges between the group's nodes), neither holding a displacement.
@@ -107,8 +107,6 @@ function get_catalog()
                            "page" => "physics"),
                       Dict("key" => "thermal.sfcc", "section" => "thermal", "label" => "freezing curve", "kind" => "menu", "values" => ["none", "exponential", "vanGenuchten"],
                            "names" => ["no ice", "exponential (Eq B15)", "van Genuchten (Eq 25)"], "default" => "none", "page" => "physics"),
-                      Dict("key" => "thermal.Tf", "section" => "thermal", "label" => "T_f [K]", "values" => [273.15], "default" => ex.Tf,
-                           "show_if" => Dict("thermal.sfcc" => ["exponential"]), "page" => "physics"),
                       Dict("key" => "thermal.M", "section" => "thermal", "label" => "M [K]", "values" => [0.5], "default" => ex.M, "min" => 1.0e-6,
                            "show_if" => Dict("thermal.sfcc" => ["exponential"]), "page" => "physics"),
                       Dict("key" => "thermal.Sres", "section" => "thermal", "label" => "S_res", "values" => [0.05], "default" => ex.Sres, "min" => 0.0,
@@ -137,6 +135,8 @@ function get_catalog()
                            "show_if" => Dict("thermal.status" => ["on"])),
                       Dict("key" => "water.kappa", "label" => "water κ_w [W/(m K)]", "values" => [0.6], "default" => wa.κw, "min" => 0.0, "page" => "physics",
                            "show_if" => Dict("thermal.status" => ["on"])),
+                      Dict("key" => "water.Tm", "label" => "water T_m [K] (melting)", "values" => [273.15], "default" => wa.Tm, "min" => 0.0,
+                           "page" => "physics", "show_if" => Dict("thermal.sfcc" => ["exponential", "vanGenuchten"])),
                       Dict("key" => "water.Kw", "label" => "water Kw [Pa]", "values" => [2.2e9], "default" => wa.Kw, "min" => 0.0, "page" => "physics",
                            "show_if" => Dict("hydraulic.status" => ["on"])),
                       Dict("key" => "hydraulic.impedance", "section" => "hydraulic", "label" => "ice impedance Ω (Eq B16)",

@@ -44,7 +44,7 @@ for ((Tend, dT), T0) ∈ zip(schedule, starts)
     load = LoadHistory(ts, [T0 == 0 && s == 0 ? 0.0 : εz(T0 * ta + s) / εu for s ∈ ts])   # the plate's settlement
     push!(periods, Period(; duration=span, load))
 end
-C     = Continuum(space, Time(; periods), Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs=2000.0, n, k), water=Water(; Kw=Inf), conditions=conds, unknowns=(:u, :pw)))
+C     = Continuum(space, Time(; periods), Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs=2000.0, n, k), water=Water(; Kw=Inf), conditions=conds, fields=(:u, :pw)))
 B     = discretize(C, mesh; steps=[TimeSteps(dT * ta) for (_, dT) ∈ schedule])
 x     = getindex.(B.mesh.x[1:B.mesh.nv], 1)
 z0    = getindex.(B.mesh.x[1:B.mesh.nv], 2)

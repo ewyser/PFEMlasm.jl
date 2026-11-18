@@ -1,15 +1,15 @@
 # a body of one material, as a discretized continuum (`discretize(C, mesh)`) so that a `Problem` takes it: the
 # skeleton's model and grains' density `ρs` (the body's density `(1 − n)ρs + nρw`: `ρs` itself without porosity) and its
-# other values (`skeleton`, a NamedTuple: `n`, `k`, `cs`, …), the water and ice; the problem's fields (`unknowns`, the
+# other values (`skeleton`, a NamedTuple: `n`, `k`, `cs`, …), the water and ice; the problem's fields (`fields`, the
 # displacement by default); the conditions: the gravity `G`, the sides' (by name), the drained sides, the groups
 # (`target`s: their shapes join the space, the conditions of those `active`, all by default, of any field, the
 # `Conditions`); no history yet (`solve_period!` extends it)
 function discretum(mesh, model, ρs; G=10.0, sides=Dict{String,SideCondition}(), drained=String[], L=[Inf, Inf], groups=[],
-              active=groups, law=HenckySolid(), spacing=nothing, skeleton=(;), water=Water(), ice=Ice(), unknowns=(:u,),
+              active=groups, law=HenckySolid(), spacing=nothing, skeleton=(;), water=Water(), ice=Ice(), fields=(:u,),
               mixed=false)
     conditions = Conditions(; G, sides=Pair{String,AbstractCondition}[collect(sides); [d => Drained() for d ∈ drained]],
                             groups=[t.condition for t ∈ active])
-    physics = Physics(; skeleton=Skeleton(; model, ρs, law, skeleton...), water, ice, conditions, unknowns)
+    physics = Physics(; skeleton=Skeleton(; model, ρs, law, skeleton...), water, ice, conditions, fields)
     C = Continuum(Space(; L, groups=[t.group for t ∈ groups]), Time(), physics)
     return discretize(C, mesh; spacing, mixed)
 end
@@ -36,13 +36,13 @@ end
 # one period solved on `B`: its history extended by one period (`extend!`), an equilibrium (`analysis = "static"`,
 # `load_steps`) or one in time (`duration`, the steps `Δt` and their bounds `Δt_min`, `Δt_max`, θ-scheme `θ₁`, `θ₂`;
 # with inertia when `"dynamic"`), the fields `U` evolving over it (`unknowns`), `plastic`, its `ramp`, `load` and
-# `physics`; then solved with the other options the solver's (`solve!(Problem(B, Solver(; options…)))`); its result
-function solve_period!(B, U, analysis; plastic=false, ramp=0.0, load=nothing, physics=nothing, after=nothing, load_steps=10,
+# `conditions` (the conditions in force from it on); then solved with the other options the solver's (`solve!(Problem(B, Solver(; options…)))`); its result
+function solve_period!(B, U, analysis; plastic=false, ramp=0.0, load=nothing, conditions=nothing, after=nothing, load_steps=10,
                       duration=nothing, Δt=nothing, Δt_min=nothing, Δt_max=nothing, θ₁=nothing, θ₂=nothing, options...)
     if analysis == "static"
-        period, steps = Period(; plastic, physics, unknowns=U), LoadSteps(load_steps)
+        period, steps = Period(; plastic, conditions, unknowns=U), LoadSteps(load_steps)
     else
-        period = Period(; duration, inertia=analysis == "dynamic", plastic, ramp, load, physics, unknowns=U)
+        period = Period(; duration, inertia=analysis == "dynamic", plastic, ramp, load, conditions, unknowns=U)
         steps  = TimeSteps(Δt; Δt_min, Δt_max, θ₁, θ₂)
     end
     extend!(B, [period]; steps=[steps])

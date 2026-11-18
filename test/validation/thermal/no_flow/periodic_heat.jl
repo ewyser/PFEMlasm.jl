@@ -23,7 +23,7 @@ exact(z, t) = T0 + ΔT * (sin(π * t / t0)^2 - periodic_load(z, t; h, c=D, t0))
 
 # the thermal physics with the top held at `Ts`
 function heat_physics(Ts)
-    return Physics(; skeleton=Skeleton(; ρs=1.0, cs=C, κs=κ), unknowns=(:T,), conditions=Conditions(; groups=[GroupCondition("top", HeldTemperature(; T=Ts))]))
+    return Physics(; skeleton=Skeleton(; ρs=1.0, cs=C, κs=κ), fields=(:T,), conditions=Conditions(; groups=[GroupCondition("top", HeldTemperature(; T=Ts))]))
 end
 
 # the run with `steps` steps per period: the temperature at the vertices after each step, the times, their heights
@@ -33,7 +33,7 @@ function run_heat(steps)
     dt     = t0 / steps
     n      = periods * steps                                # one period per step, the top held at its end's value
     hist   = Time(; initial=Initial(; T=T0),
-                  periods=[Period(; duration=dt, physics=heat_physics(surface(j * dt))) for j ∈ 1:n])
+                  periods=[Period(; duration=dt, conditions=heat_physics(surface(j * dt)).conditions) for j ∈ 1:n])
     B      = discretize(Continuum(space, hist, heat_physics(T0)), mesh; steps=fill(TimeSteps(dt), n))
     t, T   = Float64[], Vector{Float64}[]
     solve!(Problem(B; after=(B, s) -> s.step == 0 || (push!(t, s.t); push!(T, copy(B.thermal.T)))))

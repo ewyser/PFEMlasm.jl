@@ -1,7 +1,6 @@
 # The fixity of a mesh's nodes from the domain's sides: the numerics' reading of the space's sides and the mechanics'
 # side conditions (`Continuum`), tested at the nodes' current positions at every step (`side_fixity(D)`).
 
-export Sides
 
 """
     Sides(L=(Inf, Inf); left=Free(), right=Free(), bottom=Free(), top=Free(), tol=1e-9)

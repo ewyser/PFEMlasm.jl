@@ -9,12 +9,13 @@ a field not given is `nothing`, which is read as the default of the kind of step
 (`get_solver_defaults`), so one `Solver` serves any period. An option a kind of step does not use is ignored by it. What
 a period is (its duration, inertia, plasticity, load) is the continuum's (`Period`), its time or load steps, the
 θ-scheme and the mixed formulation the discretization's (`TimeSteps`, `LoadSteps`, `discretize`), the fields that
-evolve the period's (`unknowns`, `period_unknowns`). A `Problem` takes one per period, or one for all (`Problem(body, solver)`), and
+evolve the period's (`unknowns`, `period_unknowns`). A `Problem` takes one per period, or one for all (`Problem(D, solver)`), and
 `solve!` runs it: there is no other way to pass these
 options.
 
 # Fields
-The dynamic relaxation (`dyrel!`, `solve!`):
+Each `nothing` (the kind of step's default, `get_solver_defaults`) or of its type (`Union{T,Nothing}`, the value given
+converted; untyped until 2026-11-18). The dynamic relaxation (`dyrel!`, `solve!`):
 - `tol`: the residual's tolerance, relative to its scale.
 - `itmax`: the iteration cap of a solve; `nothing` in `load!`/`run!`: `stall` times the most an accepted step took.
 - `c_cfl`, `c_damp`: the pseudo-time step's safety factor and the damping's.
@@ -54,31 +55,31 @@ solve!(Problem(D, s))
 See also `get_solver_defaults`, `solver_options`.
 """
 struct Solver
-    tol
-    itmax
-    c_cfl
-    c_damp
-    ncheck
-    nλ
-    λmax_safety
-    diverge
-    γ
-    tol_c
-    outer_max
-    predict
-    adaptive
-    limit
-    β
-    stall
-    split
-    soften
-    remesh
-    remesh_angle
-    α
-    smooth
-    monitor
-    verbose
-    progress
+    tol          ::Union{Float64,Nothing}
+    itmax        ::Union{Int,Nothing}
+    c_cfl        ::Union{Float64,Nothing}
+    c_damp       ::Union{Float64,Nothing}
+    ncheck       ::Union{Int,Nothing}
+    nλ           ::Union{Int,Nothing}
+    λmax_safety  ::Union{Float64,Nothing}
+    diverge      ::Union{Float64,Nothing}
+    γ            ::Union{Float64,Nothing}
+    tol_c        ::Union{Float64,Nothing}
+    outer_max    ::Union{Int,Nothing}
+    predict      ::Union{Bool,Nothing}
+    adaptive     ::Union{Bool,Nothing}
+    limit        ::Union{Symbol,Nothing}
+    β            ::Union{Float64,Nothing}
+    stall        ::Union{Float64,Nothing}
+    split        ::Union{Int,Nothing}
+    soften       ::Union{Float64,Nothing}
+    remesh       ::Union{Bool,Nothing}
+    remesh_angle ::Union{Float64,Nothing}
+    α            ::Union{Float64,Nothing}
+    smooth       ::Union{Float64,Nothing}
+    monitor      ::Union{Vector{SVector{2,Float64}},Nothing}
+    verbose      ::Union{Bool,Nothing}
+    progress     ::Union{Bool,Nothing}
 end
 
 function Solver(; options...)
@@ -148,4 +149,26 @@ function solver_options(s::Solver, driver::Symbol)
     end
     o = NamedTuple{names}(vals)
     return merge(o, (; progress=something(o.progress, show_progress())))
+end
+
+"""
+    step_theta(s::TimeSteps, kind) -> NamedTuple
+
+The θ-scheme's parameters `(; θ₁, θ₂)` of the steps `s` for the kind of step in time `kind` (`time_kind`): those `s`
+gives, else the kind's (`get_theta_defaults`), else `nothing` (a kind without inertia).
+"""
+function step_theta(s::TimeSteps, kind::Symbol)
+    d = get(get_theta_defaults(), kind, (; θ₁=nothing, θ₂=nothing))
+    return (; θ₁=something(s.θ₁, d.θ₁, Some(nothing)), θ₂=something(s.θ₂, d.θ₂, Some(nothing)))
+end
+
+"""
+    get_theta_defaults() -> NamedTuple
+
+The θ-scheme's parameters a `TimeSteps` leaves to the kind of step in time (`time_kind`): ½ for the mechanics (`run`,
+Newmark's average acceleration, no numerical damping), 0.6 for a consolidation (`consolidate`); the other kinds have
+no inertia.
+"""
+function get_theta_defaults()
+    return (; run=(; θ₁=0.5, θ₂=0.5), consolidate=(; θ₁=0.6, θ₂=0.6))
 end

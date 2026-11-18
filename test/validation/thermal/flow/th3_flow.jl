@@ -15,7 +15,7 @@ length(ARGS) ≥ 3 && (get!(per, "steps", Dict{String,Any}())["dt"] = parse(Floa
 h, Δt, t_end = case_option(case, "mesh.h"), period_option(case, per, "steps.dt"), period_option(case, per, "duration")
 B    = case_discretum(case)
 m    = B.mesh
-th   = thermal_points(case_continuum(case), B)
+th   = thermal_points(B)
 geo  = FiniteElements(m)
 zs   = collect(range(0, 1, 201))
 loc  = locate(m, [SVector(0.5, z) for z ∈ zs])
@@ -34,7 +34,7 @@ if k == 1
         any(abs.(s.t .- marks) .< Δt / 2) && (global prof = hcat(prof, sample(m, T, loc)); global maps = hcat(maps, T))
     end
 else
-    d  = hydraulic_points(case_continuum(case), B)
+    d  = hydraulic_points(B)
     Ω  = case_option(case, "hydraulic.impedance")
     p1 = maximum(d.value)
     ∇h = p1 / (1000 * 9.81 * 1.0)

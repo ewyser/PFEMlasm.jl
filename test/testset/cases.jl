@@ -9,7 +9,7 @@
         @test all(==(1), zone) && min_angle(TriMesh(xv, tri)) ≥ 25.0 - 1e-9
         B = case_discretum(c)                                                    # rollers: left fixes x, bottom fixes z
         x = B.mesh.x
-        fixed_B = node_fixed(B)
+        fixed_B = PFEMlasm.node_fixed(B)
         @test all(fixed_B[i][1] == (x[i][1] < 1e-9) && fixed_B[i][2] == (x[i][2] < 1e-9) for i ∈ eachindex(x))
         @test B.mesh.element isa T7Element && PFEMlasm.point_models(B)[1] isa VonMises && PFEMlasm.point_models(B)[1].Gc ≈ get_elastic_moduli(1.0e6, 0.3)[2]
         @test isempty(check_case(c).errors)
@@ -56,7 +56,7 @@
         @test PD.page_json(PD.MeshPage(), e).state == "ready" && !PD.page_json(PD.MeshPage(), e).job.running
         PD.generate_mesh!(e); @test PD.page_json(PD.MeshPage(), e).state == "ready"
         Bd = case_discretum(PD.current_case(e))                                # the degrees of freedom reported: the body's
-        @test occursin("$(2length(Bd.mesh.x)) displacement degrees of freedom ($(2length(Bd.mesh.x) - sum(count, node_fixed(Bd))) free)",
+        @test occursin("$(2length(Bd.mesh.x)) displacement degrees of freedom ($(2length(Bd.mesh.x) - sum(count, PFEMlasm.node_fixed(Bd))) free)",
                        join(P.mesh_preview(PD.current_case(e)).info, "\n"))
         bg = PD.page_background(PD.MeshPage(), e, PD.transform(e, 800.0, 600.0))
         @test length(bg.vertices) == 2length(xv) && length(bg.bubble) == 2size(tri, 2)
@@ -103,7 +103,7 @@
         xv, tri, zone = case_mesh(sl)
         Bl = case_discretum(sl)
         @test sort(unique(zone)) == [1, 2] && all(==(2430.0), Bl.state.ρ₀)
-        fixed_Bl = node_fixed(Bl)
+        fixed_Bl = PFEMlasm.node_fixed(Bl)
         @test all(i -> fixed_Bl[i][2] == (Bl.mesh.x[i][2] < 1e-9), eachindex(Bl.mesh.x))
         test_figure("case_meshes", "Meshes made from cases: two zones meshed at 32 and 200 elements (the fine one keeps " *
                                    "more particles through a remesh), and ElastoPlasm's slump, its two zones; colour: zone.") do
@@ -150,7 +150,7 @@
         bad = deepcopy(sl); get!(bad.settings.sequence[1], "steps", Dict{String,Any}())["load_steps"] = 10.5
         @test any(occursin("not an integer", e) for e ∈ check_case(bad).errors)
         @test sl.settings.options == slump_case().settings.options                    # the file is slump_case()'s
-        fixed_Bs = node_fixed(Bs)
+        fixed_Bs = PFEMlasm.node_fixed(Bs)
         @test all(i -> fixed_Bs[i] == SVector(x[i][1] < 1e-9 || x[i][1] > sl.layout.L[1] - 1e-9, x[i][2] < 1e-9), eachindex(x))
         # Coombs' column (2018 §4.1) from its files: the error of Eq 44 (measured 1.74e-6, 128 T6), and the same held nodes
         # and stresses, bit for bit, whether its sides or three roller groups hold it
@@ -165,7 +165,7 @@
             return B, sum(abs.(σzz .+ ρg .* (l0 .- Z)) .* V) / (ρg * l0 * prod(c.layout.L))
         end
         (B1, e1), (B2, e2) = column("column_case.toml"), column("column_groups_case.toml")
-        @test e1 < 2.5e-6 && node_fixed(B1) == node_fixed(B2) && B1.state.τ == B2.state.τ && e1 == e2
+        @test e1 < 2.5e-6 && PFEMlasm.node_fixed(B1) == PFEMlasm.node_fixed(B2) && B1.state.τ == B2.state.τ && e1 == e2
         # Duretz et al.'s Test 1 (2018) from its file: pure shear by four displacement groups, each side's normal
         # component held at its value, the other free; on a coarse mesh, elastic, in two steps: the sides reach their
         # values, and far from the inclusion the stress is the homogeneous pure shear's, √J₂ = 2Gε
@@ -175,9 +175,9 @@
         only(dz.settings.sequence)["steps"]["load_steps"] = 2; only(dz.settings.sequence)["elastic"] = true   # its period: elastic, two load steps
         Bd = case_discretum(dz)
         Lx, Lz = dz.layout.L
-        U, xd = node_shift(Bd), Bd.mesh.x
+        U, xd = PFEMlasm.node_shift(Bd), Bd.mesh.x
         side(x) = (x[1] < 1e-6, x[1] > Lx - 1e-6, x[2] < 1e-6, x[2] > Lz - 1e-6)
-        fixed_Bd = node_fixed(Bd)
+        fixed_Bd = PFEMlasm.node_fixed(Bd)
         @test all(n -> side(xd[n])[1] ? fixed_Bd[n][1] && U[n][1] == 3.5 : true, eachindex(xd))
         @test all(n -> side(xd[n])[4] ? fixed_Bd[n][2] && U[n][2] == 1.75 : true, eachindex(xd))
         @test all(n -> any(side(xd[n])) || fixed_Bd[n] == SVector(false, false), eachindex(xd))
@@ -195,8 +195,8 @@
         cb.settings.group_values["tip"]["fz"] = -1.0e3
         only(cb.settings.sequence)["steps"]["load_steps"] = 1; only(cb.settings.sequence)["elastic"] = true   # its period: elastic, one load step
         Bc = case_discretum(cb)
-        xc, Fc = Bc.mesh.x, node_force(Bc)
-        fixed_Bc = node_fixed(Bc)
+        xc, Fc = Bc.mesh.x, PFEMlasm.node_force(Bc)
+        fixed_Bc = PFEMlasm.node_fixed(Bc)
         @test sum(Fc) ≈ SVector(0.0, -1.0e3) && all(n -> iszero(Fc[n]) || (xc[n][1] ≈ 10.0 && !any(fixed_Bc[n])), eachindex(xc))
         @test all(n -> xc[n][1] < 1e-9 ? fixed_Bc[n][1] && fixed_Bc[n][2] == (xc[n] == SVector(0.0, 10.5)) : !any(fixed_Bc[n]), eachindex(xc))
         tipc  = argmin([norm(x - SVector(10.0, 10.5)) for x ∈ xc])  # before the load: the mesh moves with it
@@ -232,8 +232,8 @@
         xv, tri = rectangle_triangles((2.0, 2.0), (2, 2))
         at(xs, p) = findfirst(x -> norm(x - SVector(p...)) < 1e-12, xs)
         Bp = discretum(TriMesh(xv, tri; element=T6Element()), vm, 1000.0; groups=[target("pin", Block([-0.1, 1.9], [1.1, 2.1]), Fixed())])
-        @test node_fixed(Bp)[at(Bp.mesh.x, (0.5, 2.0))] == SVector(true, true)          # between two pinned particles
-        @test node_fixed(Bp)[at(Bp.mesh.x, (1.5, 2.0))] == SVector(false, false)        # beside a free one
+        @test PFEMlasm.node_fixed(Bp)[at(Bp.mesh.x, (0.5, 2.0))] == SVector(true, true)          # between two pinned particles
+        @test PFEMlasm.node_fixed(Bp)[at(Bp.mesh.x, (1.5, 2.0))] == SVector(false, false)        # beside a free one
         # the elastic §4.3 block: its top centre particle fixed (a click), a roller along its free face (a box: nodes on a
         # vertical line, so x held) and a roller along part of its top (nodes on a horizontal line, so z held)
         c  = block_case(; h=1.0, plastic=false)
@@ -247,7 +247,7 @@
         xs = B.mesh.x[1:B.mesh.nv]
         it, ic, is = at(xs, (4.0, 8.0)), at(xs, (8.0, 8.0)), at(xs, (1.0, 8.0))
         wall = findall(x -> abs(x[1] - 8.0) < 1e-9 && 4.9 ≤ x[2] ≤ 8.1, xs)
-        pv = vertex_pins(B)
+        pv = PFEMlasm.vertex_pins(B)
         @test pv[it] == SVector(true, true) && pv[is] == SVector(false, true) && length(wall) ≥ 4
         @test all(k -> pv[k] == SVector(true, false), wall)
         n0 = count(any, pv)
@@ -255,10 +255,10 @@
         @test B.mechanical.u[it] == zero(B.mechanical.u[it]) && B.mechanical.u[ic][1] == 0 && B.mechanical.u[ic][2] < 0 && B.mechanical.u[is][2] == 0   # held; the rollers slide
         remesh!(B; smooth=0.2)                                                     # the pins follow the particles
         xs = B.mesh.x[1:B.mesh.nv]
-        pv = vertex_pins(B)
+        pv = PFEMlasm.vertex_pins(B)
         @test pv[at(xs, B.mechanical.u[it] + SVector(4.0, 8.0))] == SVector(true, true) && count(any, pv) ≥ n0
         back = case_discretum(load_case(save_case(joinpath(mktempdir(), "g.toml"), gc)))   # the groups in the case file
-        @test node_fixed(back) == node_fixed(case_discretum(gc))
+        @test PFEMlasm.node_fixed(back) == PFEMlasm.node_fixed(case_discretum(gc))
         @test_throws r"roller needs at least two nodes" case_discretum(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "roller")))
         @test_throws ArgumentError case_discretum(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "slider")))
         # the window's checks refuse them too, without meshing
@@ -279,14 +279,14 @@
         Ba = strip()                                                               # stretched twice along x: every
         Ba.mesh.x .= [SVector(2x[1], x[2]) for x ∈ Ba.mesh.x]                      # horizontal edge is split
         remesh!(Ba; h=1.0, smooth=0.0)
-        xs, pv = Ba.mesh.x[1:Ba.mesh.nv], vertex_pins(Ba)
+        xs, pv = Ba.mesh.x[1:Ba.mesh.nv], PFEMlasm.vertex_pins(Ba)
         @test Ba.mesh.nv == 22
         @test [pv[at(xs, (x, 1.0))] for x ∈ 0:8] == [fill(SVector(true, true), 5); [SVector(false, false)]; fill(SVector(false, true), 3)]
         @test !any(k -> xs[k][2] < 1 && any(pv[k]), eachindex(xs))                # nothing below the top held
         Bd = strip()                                                               # x = 1 moved next to x = 2: one of
         Bd.mesh.x[at(Bd.mesh.x, (1.0, 1.0))] = SVector(1.95, 1.0)                  # them dropped, the edge left from 0
         remesh!(Bd; h=1.0, smooth=0.0)                                             # split again
-        xs, pv = Bd.mesh.x[1:Bd.mesh.nv], vertex_pins(Bd)
+        xs, pv = Bd.mesh.x[1:Bd.mesh.nv], PFEMlasm.vertex_pins(Bd)
         @test isnothing(at(xs, (1.95, 1.0))) && [pv[at(xs, (x, 1.0))] for x ∈ 0:4] == [fill(SVector(true, true), 3); fill(SVector(false, true), 2)]
         # a group replaces its nodes' sides: a free group frees part of a fixed base, a roller group lets it slide; groups
         # on one node add up (the corner in the wall's and the base's rollers)
@@ -299,12 +299,12 @@
                        Dict("slip" => "roller", "gap" => "free", "base" => "roller", "wall" => "roller"))
         Bf = case_discretum(fc)
         xs = Bf.mesh.x[1:Bf.mesh.nv]
-        h(p) = node_fixed(Bf)[at(xs, p)]
+        h(p) = PFEMlasm.node_fixed(Bf)[at(xs, p)]
         @test h((3.0, 0.0)) == h((4.0, 0.0)) == SVector(false, false)                      # freed
         @test h((5.0, 0.0)) == h((2.0, 0.0)) == SVector(false, true) && h((7.0, 0.0)) == SVector(true, true)   # sliding; the side's
         @test h((0.0, 0.0)) == SVector(true, true) && h((0.0, 1.0)) == SVector(true, false)   # both rollers; the wall's
         mp = mesh_preview(fc)                                                               # what the window draws
-        fixed_Bf = node_fixed(Bf)
+        fixed_Bf = PFEMlasm.node_fixed(Bf)
         @test boundary_preview(fc, mp).held == [(h[1], h[2]) for h ∈ fixed_Bf[1:Bf.mesh.nv]]
         @test_throws ArgumentError boundary_preview(withgroups([Zone("top", Spot([4.1, 8.2]))], Dict("top" => "roller")), mp)
         test_figure("groups_pins", "Groups of nodes on the §4.3 block after loading and a remesh: what each vertex holds " *
@@ -313,7 +313,7 @@
             fig = Figure(size=(560, 520))
             ax  = Axis(fig[1, 1]; aspect=DataAspect(), title="held after the remesh")
             mesh_lines!(ax, B.mesh.x, B.mesh.e2n)
-            pv  = vertex_pins(B)
+            pv  = PFEMlasm.vertex_pins(B)
             xs  = B.mesh.x[1:B.mesh.nv]
             for (h, label, c) ∈ ((SVector(true, true), "x and z", :black), (SVector(true, false), "x", :dodgerblue),
                                  (SVector(false, true), "z", :orangered))
@@ -347,12 +347,12 @@
             fig
         end
         Bm = case_discretum(dc)                                   # a moving body (audit F5.1): a step without inertia sets
-        fixed_Bm = node_fixed(Bm)
+        fixed_Bm = PFEMlasm.node_fixed(Bm)
         Bm.mechanical.v .= [SVector(1.0, 0.0) .* .!fixed_Bm[n] for n ∈ eachindex(Bm.mechanical.v)]   # its own velocity, keeping none of these
         u0 = copy(Bm.mechanical.u)
         @test P.relax!(Bm, SVector(0.0, -10.0); Δt=0.5)[2] === :converged   # accepted
         @test maximum(norm.(Bm.mechanical.v .- (Bm.mechanical.u .- u0) ./ 0.5)) < 1e-12           # in time: Δu/Δt
-        fixed_Bm = node_fixed(Bm)
+        fixed_Bm = PFEMlasm.node_fixed(Bm)
         Bm.mechanical.v .= [SVector(1.0, 0.0) .* .!fixed_Bm[n] for n ∈ eachindex(Bm.mechanical.v)]
         P.relax!(Bm, SVector(0.0, -10.0))
         @test all(iszero, Bm.mechanical.v)                              # a load step: at rest
@@ -417,5 +417,18 @@
         t = load_case(joinpath(@__DIR__, "..", "case", "terzaghi", "terzaghi_case.toml"))   # remeshing a consolidation:
         t.settings.options["mesh"]["remesh"] = "on"                                          # ignored, now said
         @test any(w -> occursin("consolidation does not remesh", w), check_case(t).warnings)
+    end
+    @testset "check_case: keys nothing reads, groups of a physics switched off" begin
+        # a misspelt option or zone value gave the default silently (until 2026-11-18)
+        c = block_case(; h=2.0, element="T3", plastic=false)
+        c.settings.options["mesh"]["alfa"] = 1.3
+        c.settings.zones[c.layout.zones[1].name]["rho"] = 2000.0
+        c.settings.zones["nozone"] = Dict{String,Any}("E" => 1.0e6)
+        push!(c.layout.groups, Zone("wet", Block([0.0, 0.0], [8.0, 0.0])))
+        c.settings.groups["wet"] = "drained"
+        w = check_case(c).warnings
+        @test any(occursin("mesh.alfa not read", x) for x ∈ w) && any(occursin("rho not read", x) for x ∈ w)
+        @test any(occursin("zone nozone: no such zone", x) for x ∈ w)
+        @test any(occursin("hydraulic groups (wet)", x) for x ∈ w)
     end
 end

@@ -39,7 +39,7 @@ function run_periodic(steps)
     load  = LoadHistory(ts, qc / q .+ sin.(π .* ts ./ t0) .^ 2)   # Eq 2.88, on qc
     first = Period(; duration=t1, load=LoadHistory([0.0], [qc / q]))
     later = Period(; duration=periods * t0, load)
-    C     = Continuum(space, Time(; periods=[first, later]), Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs=2000.0, n, k), water=Water(; Kw=Inf), conditions=conds, unknowns=(:u, :pw)))
+    C     = Continuum(space, Time(; periods=[first, later]), Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs=2000.0, n, k), water=Water(; Kw=Inf), conditions=conds, fields=(:u, :pw)))
     B     = discretize(C, mesh; steps=[TimeSteps(t1), TimeSteps(t0 / steps)])
     t, pw = Float64[], Vector{Float64}[]
     solve!(Problem(B; after=(B, s) -> (push!(t, s.t); push!(pw, copy(B.hydraulic.pw)))))

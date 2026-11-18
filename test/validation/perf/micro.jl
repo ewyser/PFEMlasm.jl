@@ -20,7 +20,7 @@ geo = FiniteElements(B.mesh)
 a_geo = @allocated FiniteElements(B.mesh); println("FiniteElements alloc               : $a_geo bytes")
 t_step = tmin(() -> PF.Step(B; g, plastic=true, geo)); println("Step(B)                      : $(round(1e6t_step,digits=1)) us")
 S  = PF.Step(B; g, plastic=true, geo)
-fixed_B = node_fixed(B)
+fixed_B = PFEMlasm.node_fixed(B)
 Δu = [SVector(1e-4*sin(i), -1e-4*cos(i)) .* SVector(!fixed_B[i][1], !fixed_B[i][2]) for i in 1:length(B.mesh.x)]
 r  = similar(Δu)
 for pl in (true, false)
@@ -111,10 +111,10 @@ for nm in ("th2_case2", "thaw_slump", "tang_selfweight")
         c = perf_case(nm); Bt = case_discretum(c); C = Bt.continuum; P = C.physics
         ne_t = size(Bt.mesh.e2n, 2); println("ne=$ne_t")
         if PF.has_field(P, :T)
-            tp = tmin(() -> PF.thermal_points(C, Bt), 10); println("thermal_points(P,B): $(round(1e3tp,digits=3)) ms ($(round(1e6tp/ne_t,digits=2)) us/element)")
+            tp = tmin(() -> PF.thermal_points(Bt), 10); println("thermal_points(P,B): $(round(1e3tp,digits=3)) ms ($(round(1e6tp/ne_t,digits=2)) us/element)")
         end
         if PF.has_field(P, :pw)
-            hp = tmin(() -> PF.hydraulic_points(C, Bt), 10); println("hydraulic_points(P,B): $(round(1e3hp,digits=3)) ms ($(round(1e6hp/ne_t,digits=2)) us/element)")
+            hp = tmin(() -> PF.hydraulic_points(Bt), 10); println("hydraulic_points(P,B): $(round(1e3hp,digits=3)) ms ($(round(1e6hp/ne_t,digits=2)) us/element)")
         end
         tg = tmin(() -> FiniteElements(Bt.mesh), 10); println("FiniteElements: $(round(1e3tg,digits=3)) ms")
     catch e

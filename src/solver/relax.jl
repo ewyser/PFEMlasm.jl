@@ -318,3 +318,12 @@ function accept_step!(D::Discretum{T2}, Δu, S::Step, Δt) where {T2}
     D.mechanical.u      .+= Δu
     return D
 end
+
+# the velocity a step without inertia leaves: Δu/Δt for a step in time, else zero (held components zero)
+function quasistatic_velocity!(D::Discretum{T2}, Δu, Δt, fixed) where {T2}
+    for n ∈ eachindex(D.mechanical.v)
+        v = Δt === nothing ? zero(SVector{2,T2}) : Δu[n] / T2(Δt)
+        D.mechanical.v[n] = v .* .!fixed[n]
+    end
+    return D
+end

@@ -5,7 +5,7 @@
 # the mixture's heat capacity and conductivity (their §2.4). The temperature lives on the vertices (PFEM's particles),
 # linear in each element, as the pore pressure (`p1_weights`).
 
-export ThermalPoints, heat_residual!, enthalpy, heat_content, mean_enthalpy_temperature
+export enthalpy, heat_content, mean_enthalpy_temperature
 
 """
     ThermalPoints{T2,S}
@@ -258,13 +258,13 @@ A time step of a period solving the temperature alone, through the rigid body (`
 once (`thermal_points`).
 
 # Fields
-- `discretum ::BD`: the discretum.
+- `discretum ::DT`: the discretum.
 - `th ::TH`: the temperature's physics evaluated on it (`thermal_points`).
 - `geo ::G`: the rigid mesh's geometry.
 - `o ::O`: the period's options, resolved (`run_options`, its `heat` defaults): the relaxation's.
 """
-struct HeatStep{BD,TH,G,O}
-    discretum ::BD
+struct HeatStep{DT,TH,G,O}
+    discretum ::DT
     th        ::TH
     geo       ::G
     o         ::O
@@ -296,7 +296,7 @@ end
 # ---- thermo-mechanics: the temperature relaxed with the displacement in each step (monolithic DR, `solve!(Δu, D, S, T)`),
 # the step's thermal strain in the elastic step, the ice cementing the strength, the plastic work heating the discretum.
 
-export thermal_step, cemented, plastic_work, ice_measure, Temperature
+export cemented, plastic_work, ice_measure
 
 """
     thermal_step(law, ϵ, τ, cmp, θv, J) -> (ϵ, τ)

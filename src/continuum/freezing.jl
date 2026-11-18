@@ -2,7 +2,7 @@
 # water's share of the pores as a function of the temperature, a law of the material (the `Skeleton`'s `freezing`), moved
 # from `solver/thermal.jl`, where the heat transfer that uses them stays.
 
-export AbstractSFCC, NoFreezing, ExponentialSFCC, VanGenuchtenSFCC, liquid_saturation, saturation_slope, with_ice
+export AbstractSFCC, NoFreezing, ExponentialSFCC, VanGenuchtenSFCC, liquid_saturation, saturation_slope
 
 """
     AbstractSFCC
@@ -31,11 +31,12 @@ the piecewise reading is a stated one).
 
 # Fields
 - `Sres ::T2`: the residual liquid saturation.
-- `Tf ::T2`: the freezing point [K].
+- `Tf ::T2`: the freezing point [K]: the water's melting temperature (`Water.Tm`), bound by `with_ice` (the
+  default water's until then); given once, by the water (until 2026-11-18 also here, `Tf`).
 - `M ::T2`: the curve's width [K].
 
 # Constructors
-    ExponentialSFCC(; Sres=0.05, Tf=273.15, M=0.5)
+    ExponentialSFCC(; Sres=0.05, M=0.5)
 
 The defaults are the paper's (Appendix B.1): the water freezes between 273.15 and about 272.15 K.
 """
@@ -44,10 +45,10 @@ struct ExponentialSFCC{T2} <: AbstractSFCC
     Tf   ::T2
     M    ::T2
 end
-function ExponentialSFCC(; Sres::Real=0.05, Tf::Real=273.15, M::Real=0.5)
+function ExponentialSFCC(; Sres::Real=0.05, M::Real=0.5)
     0 ≤ Sres < 1 || throw(ArgumentError("ExponentialSFCC: Sres must lie in [0, 1), got $Sres"))
-    Tf > 0 && M > 0 || throw(ArgumentError("ExponentialSFCC: Tf [K] and M must be positive, got $Tf, $M"))
-    return ExponentialSFCC{Float64}(Sres, Tf, M)
+    M > 0 || throw(ArgumentError("ExponentialSFCC: M must be positive, got $M"))
+    return ExponentialSFCC{Float64}(Sres, Water().Tm, M)
 end
 
 """
@@ -93,6 +94,9 @@ returned as they are.
 """
 function with_ice(c::AbstractSFCC, ice, water)
     return c
+end
+function with_ice(c::ExponentialSFCC, ice, water)           # its freezing point the water's melting temperature
+    return ExponentialSFCC{Float64}(c.Sres, water.Tm, c.M)
 end
 function with_ice(c::VanGenuchtenSFCC, ice, water)
     Tm = water.Tm

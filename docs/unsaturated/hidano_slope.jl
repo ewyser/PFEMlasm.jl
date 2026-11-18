@@ -40,7 +40,7 @@ Pc   = PFEMlasm.case_continuum(case)                   # the sand's mechanics, b
 # the skeleton: the case's model and grains, its porosity following the volume (the material is fixed for a run since
 # 2026-11-16: the initial state's period kept the porosity fixed until then, `deforming=false`)
 sk = Skeleton(; model=Pc.physics.skeleton.model, law=Pc.physics.skeleton.law, ρs, n=n0, deforming=true, k, retention=ret)
-water(groups) = Physics(; skeleton=sk, water=Water(; Kw, ρw), unknowns=(:u, :pw),
+water(groups) = Physics(; skeleton=sk, water=Water(; Kw, ρw), fields=(:u, :pw),
                         conditions=Conditions(; G=g, sides=Pc.physics.conditions.sides,
                                               groups=[PFEMlasm.mechanical_groups(Pc.physics.conditions); groups]))
 # the water's groups join the case's space: the boundary off the tank's sides, the back face's lowest 50 mm, and every point
@@ -62,7 +62,7 @@ if isfile(init)
     foreach(copyto!, state(B), deserialize(init))
 else
     held = water([GroupCondition("all", HeldPressure(p0))])
-    extend!(B, [Period(; duration=4.0, ramp=2.0, plastic=true, physics=held)]; steps=[TimeSteps(1.0)])
+    extend!(B, [Period(; duration=4.0, ramp=2.0, plastic=true, conditions=held.conditions)]; steps=[TimeSteps(1.0)])
     w = @elapsed its0 = only(solve!(Problem(B))).iterations
     println("initial state: DR its $its0, $(round(w, digits=1)) s, max |u| $(round(1e3 * maximum(norm, B.mechanical.u), sigdigits=3)) mm, ",
             "max ϵp $(round(maximum(B.state.ϵp), sigdigits=3))")
@@ -90,7 +90,7 @@ function after(B, s)                                          # each step: a lin
     mod(round(Int, t), 300) == 0 && (serialize("hidano_$(tag)_t$(round(Int, t)).jls", state(B)); serialize("hidano_$(tag).jls", snaps))
 end
 rise  = LoadHistory([0.0, 120.0] .- t0, [0.0, 1.0])          # the tank's head over the period's time (from t0)
-extend!(B, [Period(; duration=t_end - t0, inertia=dyn, plastic=true, load=rise, physics=water([surface, inflow]))];
+extend!(B, [Period(; duration=t_end - t0, inertia=dyn, plastic=true, load=rise, conditions=water([surface, inflow]).conditions)];
         steps=[TimeSteps(Δt)])
 solver = Solver(; itmax, outer_max=(itmax < 1000000 ? 2 : 200))
 tb    = B.progress.t                                                   # the body's time so far (the initial state's, if solved)

@@ -5,7 +5,7 @@ using PFEMlasm
 root = @__DIR__
 soil = Dict{String,Any}("n0" => 0.37, "rho_s" => 2650.0, "cs" => 835.0, "kappa_s" => 9.0,
                         "kw" => 1.3e-10 * 1000 * 9.81 / 1.793e-3)          # Interfrost: k = 1.3e-10 m², μ = 1.793e-3 Pa s
-thermal = Dict{String,Any}("status" => "on", "sfcc" => "exponential", "Tf" => 273.15, "M" => 0.5, "Sres" => 0.05)
+thermal = Dict{String,Any}("status" => "on", "sfcc" => "exponential", "M" => 0.5, "Sres" => 0.05)
 water   = Dict{String,Any}("rho" => 1000.0, "c" => 4182.0, "kappa" => 0.6)   # Table 1 [1, 2]
 ice     = Dict{String,Any}("rho" => 920.0, "c" => 2060.0, "kappa" => 2.14, "Lf" => 3.34e5)
 function settings(zones, groups, values, p1, h, duration, dt)

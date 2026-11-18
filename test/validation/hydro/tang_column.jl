@@ -25,7 +25,7 @@ space = Space(; L=[0.1, Inf], groups=[Group("load", Block([-1e3, H], [1e3, H])),
 C    = Continuum(space, Time(; initial=Initial(; pw=q), periods=[Period(; duration=Tend * H^2 / cv)]),   # the load on the water
                  Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n=n0, deforming=true, k, kJ=kλ2 ? 2 : 0,   # the porosity from the volume change
                                                      law=lawn == "hypo" ? HypoelasticSolid() : HenckySolid()),
-                           water=Water(; Kw=2.2e9, ρw), conditions=conds, unknowns=(:u, :pw)))
+                           water=Water(; Kw=2.2e9, ρw), conditions=conds, fields=(:u, :pw)))
 B    = discretize(C, mesh; steps=[TimeSteps(Δt)])
 X    = copy(B.mesh.x[1:B.mesh.nv])
 col  = sort(filter(i -> X[i][1] < 1e-9, 1:B.mesh.nv), by=i -> X[i][2])

@@ -16,7 +16,7 @@ case.settings.options["mesh"]["h"] = h
 only(case_periods(case))["duration"] = 2.0e5; get!(only(case_periods(case)), "steps", Dict{String,Any}())["dt"] = Δt   # the run: 2e5 s in steps Δt
 B   = case_discretum(case)                                         # its mesh, its thermal properties, its initial temperature:
 m   = B.mesh                                                  # 268.15 K in the inclusion, 278.15 K outside, the edge at the mean
-th  = thermal_points(case_continuum(case), B)                                   # heat content (`case_temperature`, a stated choice: with its
+th  = thermal_points(B)                                   # heat content (`case_temperature`, a stated choice: with its
 T   = copy(B.thermal.T)                                               # edge at 268.15 K the elements around it froze too, delaying
                                                               # the thaw by 15–30 %; at 273.15 K it came 14–25 % early)
 geo = FiniteElements(m)

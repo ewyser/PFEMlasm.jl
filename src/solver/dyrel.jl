@@ -160,19 +160,19 @@ its own pseudo-time step and damping (Duretz et al. 2026, §7.2: each field move
 - `r ::V`: its residual, written by the caller's `res!`.
 - `r₀ ::V`: the residual before the last update (the damping's Rayleigh quotient).
 - `p ::V`: the momentum.
-- `dg ::D`: the Jacobi diagonal (the preconditioner).
+- `dg ::DG`: the Jacobi diagonal (the preconditioner).
 - `nf ::T2`: the residual's scale: converged when `‖r‖/nf < tol`.
 - `Δτ ::T2`: the pseudo-time step, `c_cfl·2/√λmax`.
 - `a ::T2`, `b ::T2`: the update's coefficients, `p ← b p + r/dg`, `x ← x + a p`.
 - `refresh ::R`: how the spectrum is measured again during the iterations: `nothing`, `Remeasure`, `Rebound` or
   `Rebuild`.
 """
-mutable struct Relaxing{V,D,T2,R}
+mutable struct Relaxing{V,DG,T2,R}
     x       ::V
     r       ::V
     r₀      ::V
     p       ::V
-    dg      ::D
+    dg      ::DG
     nf      ::T2
     Δτ      ::T2
     a       ::T2
@@ -207,17 +207,17 @@ end
 function refresh!(w::Relaxing, ::Nothing, it, c_cfl)
     return false
 end
-function refresh!(w::Relaxing{V,D,T2}, rule::Remeasure, it, c_cfl) where {V,D,T2}
+function refresh!(w::Relaxing{V,DG,T2}, rule::Remeasure, it, c_cfl) where {V,DG,T2}
     (it > 0 && it % rule.every == 0) || return false
     w.Δτ = c_cfl * T2(2) / sqrt(rule.λ(w.x))
     return true
 end
-function refresh!(w::Relaxing{V,D,T2}, rule::Rebound, it, c_cfl) where {V,D,T2}
+function refresh!(w::Relaxing{V,DG,T2}, rule::Rebound, it, c_cfl) where {V,DG,T2}
     (it > 0 && it % rule.every == 0) || return false
     w.Δτ = c_cfl * T2(2) / sqrt(rule.λ(w.x))
     return false
 end
-function refresh!(w::Relaxing{V,D,T2}, rule::Rebuild, it, c_cfl) where {V,D,T2}
+function refresh!(w::Relaxing{V,DG,T2}, rule::Rebuild, it, c_cfl) where {V,DG,T2}
     (it > 0 && it % rule.every == 0) || return false
     dgn, λ = rule.op(w.x)
     for i ∈ eachindex(w.p)

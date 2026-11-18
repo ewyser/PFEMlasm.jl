@@ -3,7 +3,6 @@
 # step 2); each step solved by DR, as the coupled problem will be (Duretz et al. 2026, GMD 19:5343, §7.2: the fluid
 # pressure relaxed with its own pseudo-time step and damping).
 
-export HydraulicPoints, darcy_residual!
 
 """
     HydraulicPoints{T2}
@@ -157,15 +156,15 @@ once, or at each step when its held values change in time (`water_varies`), the 
 state; the period's start holds them on the discretum (`hold_period_start!`, `run!`).
 
 # Fields
-- `discretum ::BD`, `run ::R`: the discretum and its period run (a `PeriodRun`).
-- `d ::D`: the pore pressure's physics evaluated on the discretum (`hydraulic_points`), replaced when it varies.
+- `discretum ::DT`, `run ::R`: the discretum and its period run (a `PeriodRun`).
+- `d ::HP`: the pore pressure's physics evaluated on the discretum (`hydraulic_points`), replaced when it varies.
 - `geo ::G`: the rigid mesh's geometry.
 - `o ::O`: the period's options, resolved (`run_options`, its `darcy` defaults): the relaxation's.
 
 The body force is the physics' gravity, ramped as the period says (`ramp_factor`).
 """
-mutable struct DarcyStep{BD,R,HP,G,O}
-    discretum ::BD
+mutable struct DarcyStep{DT,R,HP,G,O}
+    discretum ::DT
     run       ::R
     d         ::HP
     geo       ::G
@@ -288,7 +287,7 @@ The pore pressure as an unknown of a consolidation step of the discretum `D` (a 
 displacement increment (`solve!(Δu, D, S, p)`) and accepted into `D.hydraulic.pw` with it.
 
 # Fields
-- `d ::D`: the pore fluid (`HydraulicPoints`).
+- `d ::HP`: the pore fluid (`HydraulicPoints`).
 - `x ::Vector{T2}`: the iterate per vertex [Pa], the drained vertices at their values.
 - `pwn ::Vector{T2}`: the pore pressure at the step's start [Pa], the discretum's (`D.hydraulic.pw`, held at the period's start,
   `hold_period_start!`): a drained vertex whose held value changes within the period counts its change over the step
@@ -299,8 +298,8 @@ displacement increment (`solve!(Δu, D, S, p)`) and accepted into `D.hydraulic.p
   iterations and kept from one Powell–Hestenes iteration to the next.
 - `λ ::T2`: its Gershgorin bound at the step's start.
 """
-struct PorePressure{T2,D}
-    d   ::D
+struct PorePressure{T2,HP}
+    d   ::HP
     x   ::Vector{T2}
     pwn ::Vector{T2}
     Δt  ::T2
@@ -418,14 +417,14 @@ was accepted after a warning). Its iterations are the DR
 iterations summed over its Powell–Hestenes iterations.
 
 # Fields
-- `discretum ::BD`, `run ::R`: the discretum and its period run (a `PeriodRun`).
+- `discretum ::DT`, `run ::R`: the discretum and its period run (a `PeriodRun`).
 - `dynamic ::Bool`: with the mixture's inertia (the period's `inertia`).
 - `o ::O`: the period's options, resolved (`run_options`, its `consolidate` defaults; `γ` `nothing`: `hydro_penalty`).
 
-`BD`, `R`, `O` (the options' NamedTuple) are the types.
+`DT`, `R`, `O` (the options' NamedTuple) are the types.
 """
-struct ConsolidationStep{BD,R,O}
-    discretum    ::BD
+struct ConsolidationStep{DT,R,O}
+    discretum    ::DT
     run     ::R
     dynamic ::Bool
     o       ::O

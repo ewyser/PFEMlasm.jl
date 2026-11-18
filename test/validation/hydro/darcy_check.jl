@@ -27,7 +27,7 @@ for (nz, el, mk) ∈ ((10, T6Element(), :circle), (20, T6Element(), :rect), (20,
     m  = TriMesh(rectangle_triangles((1.0, H), (1, nz))...; element=el)
     C  = Continuum(Space(; groups=[Group("top", Block([-1e3, H], [1e3, H]))]),
                    Time(; initial=Initial(; pw=p0), periods=[Period(; duration=0.5H^2 / c)]),
-                   Physics(; skeleton=Skeleton(; n, k), water=Water(; Kw), unknowns=(:pw,), conditions=Conditions(; G=0.0, groups=[GroupCondition("top", Drained())])))   # rigid, no gravity
+                   Physics(; skeleton=Skeleton(; n, k), water=Water(; Kw), fields=(:pw,), conditions=Conditions(; G=0.0, groups=[GroupCondition("top", Drained())])))   # rigid, no gravity
     B  = discretize(C, m; steps=[TimeSteps(0.002H^2 / c)])
     Ts = [0.05, 0.2, 0.5]
     snaps = Dict{Float64,Vector{Float64}}()
@@ -48,7 +48,7 @@ axislegend(ax; position=:lb)
 # (c) hydrostatic: gravity, top drained, incompressible fluid: one step is the steady state
 m  = TriMesh(rectangle_triangles((1.0, H), (1, 10))...; element=T6Element())
 d  = Continuum(Space(; groups=[Group("top", Block([-1e3, H], [1e3, H]))]), Time(; periods=[Period(; duration=1.0)]),
-               Physics(; skeleton=Skeleton(; n, k), water=Water(; Kw=Inf), unknowns=(:pw,), conditions=Conditions(; groups=[GroupCondition("top", Drained())])))
+               Physics(; skeleton=Skeleton(; n, k), water=Water(; Kw=Inf), fields=(:pw,), conditions=Conditions(; groups=[GroupCondition("top", Drained())])))
 B  = discretize(d, m; steps=[TimeSteps(1.0)])           # rigid, under gravity (9.81)
 solve!(Problem(B))
 pw = B.hydraulic.pw

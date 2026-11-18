@@ -18,7 +18,7 @@ ax  = Axis(fig[1, 1]; xlabel="T [K]", ylabel="z [m]", title="(a) conduction from
 for (nz, el) ∈ ((10, T6Element()), (20, T6Element()), (20, T7Element()), (20, T3Element()))
     m  = TriMesh(rectangle_triangles((0.1, H), (1, nz))...; element=el)
     top = target("top", Block([-1e3, H], [1e3, H]), HeldTemperature(; T=1.0))
-    th = continuum(Physics(; skeleton=Skeleton(; ρs=1.0, cs=C, κs=κ), unknowns=(:T,), conditions=Conditions(; groups=[top.condition])); groups=[top])
+    th = continuum(Physics(; skeleton=Skeleton(; ρs=1.0, cs=C, κs=κ), fields=(:T,), conditions=Conditions(; groups=[top.condition])); groups=[top])
     B  = mesh_discretum(m, th)                                                  # rigid: no mechanics
     snaps = Dict{Float64,Vector{Float64}}()
     its = solve_period!(B, (:T,), "quasi-static"; duration=0.3H^2 / D, Δt=0.002H^2 / D,
@@ -43,7 +43,7 @@ z  = getindex.(m.x[1:m.nv], 2)
 dts, errs = Float64[], Float64[]
 for dτ ∈ (0.01, 0.005, 0.0025, 0.00125)
     top = target("top", Block([-1e3, H], [1e3, H]), HeldTemperature(; T=1.0))
-    th = continuum(Physics(; skeleton=Skeleton(; ρs=1.0, cs=C, κs=κ), unknowns=(:T,), conditions=Conditions(; groups=[top.condition])); groups=[top])
+    th = continuum(Physics(; skeleton=Skeleton(; ρs=1.0, cs=C, κs=κ), fields=(:T,), conditions=Conditions(; groups=[top.condition])); groups=[top])
     B  = mesh_discretum(m, th)
     solve_period!(B, (:T,), "quasi-static"; duration=0.1H^2 / D, Δt=dτ * H^2 / D)
     T  = B.thermal.T
@@ -58,7 +58,7 @@ axislegend(axdt; position=:lt)
 hc, Ta = 10.0, 1.0
 m  = TriMesh(rectangle_triangles((0.1, H), (1, 10))...; element=T6Element())
 base, conv = target("base", Block([-1e3, 0.0], [1e3, 0.0]), HeldTemperature(; T=0.0)), target("top", Block([-1e3, H], [1e3, H]), Convection(; h=hc, Ta))
-th = continuum(Physics(; skeleton=Skeleton(; ρs=1.0, cs=C, κs=κ), unknowns=(:T,), conditions=Conditions(; groups=[base.condition, conv.condition])); groups=[base, conv])
+th = continuum(Physics(; skeleton=Skeleton(; ρs=1.0, cs=C, κs=κ), fields=(:T,), conditions=Conditions(; groups=[base.condition, conv.condition])); groups=[base, conv])
 B  = mesh_discretum(m, th)
 its = solve_period!(B, (:T,), "quasi-static"; duration=1.0e12, Δt=1.0e12).iterations
 T  = B.thermal.T
@@ -72,9 +72,9 @@ scatter!(axb, T, z); lines!(axb, Ta * hc .* zz ./ (κ + hc * H), zz; color=:blac
 m   = TriMesh(rectangle_triangles((1.0, 1.0), (8, 8))...; element=T6Element())
 all_ = target("all", Block([-1e3, -1e3], [1e3, 1e3]), Convection(; h=50.0, Ta=278.15))
 Pc  = continuum(Physics(; skeleton=Skeleton(; n=0.37, ρs=2650.0, cs=835.0, κs=9.0, freezing=ExponentialSFCC()), water=Water(; cw=4182.0),
-                          ice=Ice(; ρc=920.0, κc=2.14), unknowns=(:T,), conditions=Conditions(; groups=[all_.condition])); groups=[all_],
+                          ice=Ice(; ρc=920.0, κc=2.14), fields=(:T,), conditions=Conditions(; groups=[all_.condition])); groups=[all_],
                 time=Time(; initial=Initial(; T=268.15)))                   # from 268.15 K
-th  = thermal_points(Pc, m)
+th  = thermal_points(Pc.space, Pc.physics, m)
 geo = FiniteElements(m)
 W   = p1_weights(Val(6), Float64)
 Bc  = mesh_discretum(m, Pc)

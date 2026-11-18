@@ -20,15 +20,13 @@ made. `Time()` is no initial state and no history yet (`extend!` adds to it once
 - `ArgumentError`: a value by zone naming no zone of the space, or not one per zone; a condition on a group the space
   does not have; a held or loaded side the domain does not have (its size infinite there); an initial temperature or
   pore pressure without the thermal or hydraulic physics; a field present without the skeleton, or whose skeleton
-  leaves out what it reads (`get_skeleton_needs`); a ramp on a period after the first; a period's physics with another
-  material (skeleton, water, ice: fixed for a run; the conditions may change), or adding or removing the
-  displacement; a period evolving a field its
-  physics has no part for.
+  leaves out what it reads (`get_skeleton_needs`); a ramp on a period after the first; a period's conditions refused
+  as the physics' are; a period evolving a field the problem does not have.
 
 # Examples
 ```julia
 space   = Space(; L=[20, 10], zones=[Zone("soil", Block([0, 0], [20, 6]))], groups=[Group("top", Block([0, 6], [20, 6]))])
-physics = Physics(; skeleton=Skeleton(; model=vm, ρs=2000.0, cs=1000.0, κs=2.0), unknowns=(:u, :T),
+physics = Physics(; skeleton=Skeleton(; model=vm, ρs=2000.0, cs=1000.0, κs=2.0), fields=(:u, :T),
                   conditions=Conditions(; sides=["bottom" => Fixed()], groups=[GroupCondition("top", HeldTemperature(263.15))]))
 C = Continuum(space, Time(; periods=[Period(; duration=3600.0)]), physics)
 ```
@@ -47,53 +45,24 @@ end
 # the initial state and the periods checked against the space and the physics
 function check_time(space::Space, time::Time, P::Physics)
     ini = time.initial
-    later(n) = any(p -> p.physics !== nothing && has_field(p.physics, n), time.periods)   # a field a period brings
-    ini.T === nothing || has_field(P, :T) || later(:T) ||
+    ini.T === nothing || has_field(P, :T) ||
         throw(ArgumentError("Continuum: an initial temperature, but the problem has no temperature"))
-    ini.pw === nothing || has_field(P, :pw) || later(:pw) ||
+    ini.pw === nothing || has_field(P, :pw) ||
         throw(ArgumentError("Continuum: an initial pore pressure, but the problem has no pore pressure"))
-    ini.T === nothing && !has_field(P, :T) && later(:T) &&   # it would start at 0 K (until 2026-11-17, silently)
-        throw(ArgumentError("Continuum: a period brings the temperature, but it has no initial value (Initial(; T))"))
     ini.T isa Function || ini.T === nothing || zone_values(ini.T, space.zones, "Initial T")
     ini.pw isa Function || ini.pw === nothing || zone_values(ini.pw, space.zones, "Initial pw")
     for (k, p) ∈ enumerate(time.periods)
         k > 1 && p.ramp > 0 &&
             throw(ArgumentError("Continuum: period $k ramps the load from zero, but it is in full after period $(k - 1) " *
                                 "(a ramp only on the first period)"))
-        p.physics === nothing && continue
-        for (part, what) ∈ ((:skeleton, "skeleton"), (:water, "water"), (:ice, "ice"))   # the material fixed for a run
-            same_data(getfield(p.physics, part), getfield(P, part)) ||            # (a soil that wets or thaws changes
-                throw(ArgumentError("Continuum: period $k's physics changes the $what: the material is fixed for a " *   # through its state)
-                                    "run, only the conditions may change"))
-        end
-        has_field(p.physics, :u) == has_field(P, :u) ||
-            throw(ArgumentError("Continuum: period $k's physics adds or removes the displacement (the discretum is built " *
-                                "with or without it)"))
-        check_continuum(space, p.physics)
-    end
-    for (k, (p, Pk)) ∈ enumerate(zip(time.periods, physics_in_force(time.periods, P)))
-        p.unknowns === nothing && continue
-        for n ∈ p.unknowns.names
-            has_field(Pk, n) ||
-                throw(ArgumentError("Continuum: period $k evolves $n, but its physics does not have that field"))
+        p.conditions === nothing || check_conditions(space, with_conditions(P, p.conditions))   # the material and the
+        if p.unknowns !== nothing                                                             # fields: the problem's
+            for n ∈ p.unknowns.names
+                has_field(P, n) || throw(ArgumentError("Continuum: period $k evolves $n, but the problem does not have that field"))
+            end
         end
     end
     return nothing
-end
-
-# whether two descriptions hold the same values: the same object, or of one type with equal fields, entries and
-# elements, compared through containers (a `Skeleton` made again from the same values is the same)
-function same_data(a, b)
-    a === b && return true
-    typeof(a) == typeof(b) || return false
-    if a isa AbstractDict
-        return keys(a) == keys(b) && all(k -> same_data(a[k], b[k]), keys(a))
-    elseif a isa AbstractArray
-        return size(a) == size(b) && all(same_data(x, y) for (x, y) ∈ zip(a, b))
-    elseif isstructtype(typeof(a)) && !(a isa Number || a isa AbstractString || a isa Symbol)
-        return all(n -> same_data(getfield(a, n), getfield(b, n)), fieldnames(typeof(a)))
-    end
-    return isequal(a, b)
 end
 
 """
@@ -130,6 +99,14 @@ function check_continuum(space::Space, P::Physics)
         end
         sk.model === nothing || zone_models(sk.model, zones)
     end
+    check_conditions(space, P)
+    return nothing
+end
+
+# the physics' conditions against its fields and the space: each for a field the problem has (else nothing reads it),
+# on a group or side the space has
+function check_conditions(space::Space, P::Physics)
+    present = physics_fields(P)
     C = P.conditions                                         # each condition for a field the problem has (else nothing
     fields = get_unknown_fields()                            # reads it), on a group or side the space has
     for c ∈ [[g.condition for g ∈ C.groups]; [c for (_, c) ∈ C.sides if !(c isa Free)]]

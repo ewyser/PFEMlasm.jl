@@ -1,6 +1,6 @@
 # The discretum: its mesh, its state at the nodes and the quadrature points, the conditions its groups of nodes give.
 
-export Discretum, State, Particles, Progress, AbstractUnknowns, MechanicalUnknowns, ThermalUnknowns, HydraulicUnknowns, vertex_pins, node_fixed, node_shift, node_force
+export Discretum, State, Particles, Progress, AbstractUnknowns, MechanicalUnknowns, ThermalUnknowns, HydraulicUnknowns
 
 """
     State{T2,ST}
@@ -165,8 +165,8 @@ there, not copied.
   for a rigid body (no displacement among its fields: its mesh never moves).
 - `thermal ::Union{ThermalUnknowns{T2},Nothing}`: the temperature `T` at the vertices; `nothing` without it.
 - `hydraulic ::Union{HydraulicUnknowns{T2},Nothing}`: the pore pressure `pw` at the vertices; `nothing` for a dry body.
-  A discretum has the unknowns of every field its continuum's physics or any of its periods' has (`continuum_fields`; `extend!`
-  adds those a new period brings). Until 2026-11-17 every discretum had `u`, `v`, `T` and `pw`, zero when unused.
+  A discretum has the unknowns of its problem's fields (`Physics(; fields)`). Until 2026-11-17 every discretum had `u`,
+  `v`, `T` and `pw`, zero when unused.
 - `particles ::Particles{T2}`: what the particles carry of their own (`spacing`, `member`).
 - `physics ::Physics`: the physics in force (`discretize`: the continuum's; `solve!` sets a period's, which the periods
   read: the material, the conditions, the fields).
@@ -202,7 +202,7 @@ end
 
 # a discretum at rest on `mesh` with the state `state`, of the continuum `C` (its time discretization `steps`, `mixed`) and
 # its physics in force `P`: the
-# unknowns of the fields `fields` (names, `continuum_fields`) at zero, the particles' `spacing` (one per vertex, or nothing)
+# unknowns of the fields `fields` (names, the physics') at zero, the particles' `spacing` (one per vertex, or nothing)
 # and groups (`member`, `space_membership`); `discretize`'s (`make_discretum`)
 function new_discretum(mesh::TriMesh{T2}, state::State{T2}, C::Continuum, steps, mixed::Bool, P, fields; spacing=nothing,
                   member=zeros(UInt64, mesh.nv)) where {T2}
@@ -213,12 +213,8 @@ function new_discretum(mesh::TriMesh{T2}, state::State{T2}, C::Continuum, steps,
     return add_unknowns!(D, fields)
 end
 
-"""
-    add_unknowns!(D, fields) -> D
-
-The unknowns of the fields `fields` (names: `:u`, `:T`, `:pw`) the discretum `D` does not hold yet, added at zero
-(`MechanicalUnknowns` at every node, `ThermalUnknowns`, `HydraulicUnknowns` at every vertex).
-"""
+# the unknowns of the fields `fields` (names: `:u`, `:T`, `:pw`) the discretum `D` does not hold yet, at zero
+# (`MechanicalUnknowns` at every node, `ThermalUnknowns`, `HydraulicUnknowns` at every vertex)
 function add_unknowns!(D::Discretum{T2}, fields) where {T2}
     nn, nv = length(D.mesh.x), D.mesh.nv
     (:u ∈ fields && D.mechanical === nothing) && (D.mechanical = MechanicalUnknowns(zeros(SVector{2,T2}, nn), zeros(SVector{2,T2}, nn)))

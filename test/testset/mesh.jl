@@ -162,7 +162,7 @@
     end
     @testset "a continuum discretized: discretize, checked before meshing, as a case builds it" begin
         sp  = Space(; L=[4.0, 2.0], zones=[Zone("soil", Block([0, 0], [4, 2])), Zone("core", Block([1, 0.5], [2, 1.5]))])
-        Pm  = Physics(; skeleton=Skeleton(; model=vm, ρs=Dict("soil" => 1800.0, "core" => 2400.0)), unknowns=(:u,))
+        Pm  = Physics(; skeleton=Skeleton(; model=vm, ρs=Dict("soil" => 1800.0, "core" => 2400.0)), fields=(:u,))
         C   = Continuum(sp, Time(), Pm)
         @test_throws ArgumentError discretize(C)                                  # neither elements nor h
         @test_throws ArgumentError discretize(C; elements=10, h=0.5)              # both
@@ -180,11 +180,11 @@
         @test_throws ArgumentError Period(; ramp=0.1)                             # a ramp in an equilibrium
         @test_throws ArgumentError Period(; duration=0.0)
         sp  = Space(; L=[4.0, 2.0], zones=[Zone("soil", Block([0, 0], [4, 2])), Zone("core", Block([1, 0.5], [2, 1.5]))])
-        Pm  = Physics(; skeleton=Skeleton(; model=vm, ρs=2000.0), unknowns=(:u,))
+        Pm  = Physics(; skeleton=Skeleton(; model=vm, ρs=2000.0), fields=(:u,))
         @test_throws ArgumentError Continuum(sp, Time(; initial=Initial(; T=263.15)), Pm)     # no thermal part
-        Ph  = Physics(; skeleton=Skeleton(; model=vm, ρs=2000.0, n=0.3, k=1e-8), unknowns=(:u, :pw))
+        Ph  = Physics(; skeleton=Skeleton(; model=vm, ρs=2000.0, n=0.3, k=1e-8), fields=(:u, :pw))
         @test_throws ArgumentError Continuum(sp, Time(; initial=Initial(; pw=Dict("rock" => 1.0))), Ph)   # no such zone
-        @test_throws ArgumentError Continuum(sp, Time(; periods=[Period(; duration=1.0, physics=Physics())]), Ph)  # mechanics removed
+        @test_throws ArgumentError Continuum(sp, Time(; periods=[Period(; duration=1.0, unknowns=(:u, :T))]), Ph)  # no such field
         C   = Continuum(sp, Time(; initial=Initial(; pw=Dict("soil" => 10.0, "core" => 30.0))), Ph)
         B   = discretize(C; h=0.5)
         X   = B.mesh.x[1:B.mesh.nv]
@@ -196,7 +196,7 @@
     end
     @testset "a discretization in time: one entry of steps per period, of its kind; on a given mesh" begin
         sp = Space(; L=[4.0, 2.0], zones=[Zone("soil", Block([0, 0], [4, 2]))])
-        Pm = Physics(; skeleton=Skeleton(; model=vm, ρs=2000.0), unknowns=(:u,))
+        Pm = Physics(; skeleton=Skeleton(; model=vm, ρs=2000.0), fields=(:u,))
         C  = Continuum(sp, Time(; periods=[Period(), Period(; duration=1.0)]), Pm)
         @test_throws ArgumentError discretize(C; h=0.5)                                           # the period in time has no steps
         @test_throws ArgumentError discretize(C; h=0.5, steps=[TimeSteps(0.1)])                   # one entry for two periods
@@ -233,7 +233,7 @@
         κz, kz = [1.0, 5.0], [1e-5, 1e-3]
         for el ∈ (T7Element(), T3Element())
             sk = Skeleton(; model=[vm1, vm2], ρs=[2000.0, 1000.0], cs=1000.0, κs=κz, k=kz, n=0.3)
-            D  = discretize(Continuum(space, Time(), Physics(; skeleton=sk, unknowns=(:u, :T, :pw))); h=0.1, element=el)
+            D  = discretize(Continuum(space, Time(), Physics(; skeleton=sk, fields=(:u, :T, :pw))); h=0.1, element=el)
             for i ∈ eachindex(D.mesh.x)                       # a non-affine shear, then a remesh
                 u = SVector(0.6 * D.mesh.x[i][2]^2, 0.0)
                 D.mechanical.u[i] = u

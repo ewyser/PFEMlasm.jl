@@ -15,7 +15,7 @@ What a group of nodes or a side of the domain holds or applies, one type per kin
 - `ThermalCondition`: `HeldTemperature`, `Convection`;
 - `HydraulicCondition`: `Drained`, `HeldPressure`, `HydrostaticPressure`, `Seepage`.
 
-Each checks its values when made. A case names them by their kind (`get_condition_kinds`, `condition`, `kind_name`).
+Each checks its values when made. A case names them by their kind (`get_condition_kinds`, `condition`).
 """
 abstract type AbstractCondition end
 abstract type MechanicalCondition <: AbstractCondition end
@@ -194,8 +194,7 @@ end
 
 The conditions by the name a case gives them (its group kinds and side kinds, the drawing window's), in the order
 offered: each its type and the keys of its values. The one table of the strings: the case layer maps a case's kinds
-and values to conditions through it (`condition`) and back (`kind_name`), the catalog's group fields and the checks
-read it.
+and values to conditions through it (`condition`), the catalog's group fields and the checks read it.
 """
 function get_condition_kinds()
     return (; free=(; type=Free, keys=()), roller=(; type=Roller, keys=()), fixed=(; type=Fixed, keys=()),
@@ -255,17 +254,6 @@ function condition(kind::AbstractString, values::AbstractDict=Dict{String,Float6
     return t.type(; (Symbol(k) => Float64(v) for (k, v) ∈ values)...)
 end
 
-"""
-    kind_name(c) -> String
-
-The name a case gives the condition `c`'s kind (`get_condition_kinds`).
-"""
-function kind_name(c::AbstractCondition)
-    for (k, t) ∈ pairs(get_condition_kinds())
-        c isa t.type && return String(k)
-    end
-    throw(ArgumentError("no kind name for $(typeof(c))"))
-end
 
 # ---- the mechanics' reading of a condition: the components it holds and the displacement it holds them at, and the
 # load it puts on its group (a force, or a traction, flagged)
@@ -317,20 +305,24 @@ end
 
 What is held and what loads the continuum, as data, one place for every field: the gravity `G` [m/s², downwards along
 z], the conditions on the space's groups (`GroupCondition`s, typed by field: `MechanicalCondition`,
-`ThermalCondition`, `HydraulicCondition`) and on its sides (`"bottom" => Fixed()`, `"top" => Drained()`: the domain's
-walls, tested at the current positions). How a load varies in time is the period's (`ramp`, `load`). Each field reads
+`ThermalCondition`, `HydraulicCondition`) and on its sides (`"bottom" => Fixed()`, `"top" => Drained()`). How a load varies in time is the period's (`ramp`, `load`). Each field reads
 the conditions of its type (`mechanical_groups`, `thermal_groups`, `hydraulic_groups`, `mechanical_sides`,
 `drained_sides`); `Continuum` refuses one for a field the problem does not have.
 
 A side takes a `SideCondition` (`Free`, `Roller`, `Fixed`; one per side) and may be `Drained()`; other conditions on a
-side are not yet read, so refused. Until 2026-11-16 the conditions were the parts' (`Mechanics.sides/groups`,
+side are not yet read, so refused. The two kinds read a side differently, each as its physics needs (the user's choice,
+2026-11-18): a mechanical side is a **wall**, the nodes held where they stand on it now (tested at their current
+positions, every step: a body sliding along it, or pressed by its moving particles, `Sides`); a drained side is a
+**face of the material**, its vertices drained where they started (tested at their initial positions `x − u`: a
+settling column's top keeps draining, `hydraulic_points`; at the current ones it left its side after a step and stopped
+draining). Until 2026-11-16 the conditions were the parts' (`Mechanics.sides/groups`,
 `Thermal.groups`, `Hydraulic.sides/groups`) and the gravity the physics' (`Physics.G`).
 
 # Fields
 - `G ::Float64`: the gravity [m/s²].
 - `groups ::Vector{GroupCondition}`: the groups' conditions, in order (a later one sets a vertex's whole condition
   within its field; the mechanical ones add up their held components, `node_fixed`).
-- `sides ::Vector{Pair{String,AbstractCondition}}`: the sides' conditions.
+- `sides ::Vector{Pair{String,AbstractCondition}}`: the sides' conditions (a wall's, a face's: above).
 
 # Examples
 ```julia
@@ -342,20 +334,23 @@ struct Conditions
     G      ::Float64
     groups ::Vector{GroupCondition}
     sides  ::Vector{Pair{String,AbstractCondition}}
+    function Conditions(G::Real, groups::AbstractVector, sides)                  # checked however made (until
+        for g ∈ groups                                                          # 2026-11-18 the keyword form only)
+            g isa GroupCondition || throw(ArgumentError("Conditions: a group's is a GroupCondition, not $(typeof(g))"))
+        end
+        sd = Pair{String,AbstractCondition}[String(first(p)) => last(p) for p ∈ sides]
+        for (name, c) ∈ sd
+            name ∈ get_side_names() || throw(ArgumentError("Conditions: no side \"$name\" ($(join(get_side_names(), ", ")))"))
+            c isa SideCondition || c isa Drained ||
+                throw(ArgumentError("Conditions: a side takes Free(), Roller(), Fixed() or Drained(), not $c (not yet)"))
+        end
+        mech = [name for (name, c) ∈ sd if c isa SideCondition]
+        allunique(mech) || throw(ArgumentError("Conditions: a side given two mechanical conditions"))
+        return new(Float64(G), collect(GroupCondition, groups), sd)
+    end
 end
 function Conditions(; G::Real=9.81, groups=GroupCondition[], sides=Pair{String,AbstractCondition}[])
-    for g ∈ groups
-        g isa GroupCondition || throw(ArgumentError("Conditions: a group's is a GroupCondition, not $(typeof(g))"))
-    end
-    sd = Pair{String,AbstractCondition}[String(first(p)) => last(p) for p ∈ sides]
-    for (name, c) ∈ sd
-        name ∈ get_side_names() || throw(ArgumentError("Conditions: no side \"$name\" ($(join(get_side_names(), ", ")))"))
-        c isa SideCondition || c isa Drained ||
-            throw(ArgumentError("Conditions: a side takes Free(), Roller(), Fixed() or Drained(), not $c (not yet)"))
-    end
-    mech = [name for (name, c) ∈ sd if c isa SideCondition]
-    allunique(mech) || throw(ArgumentError("Conditions: a side given two mechanical conditions"))
-    return Conditions(Float64(G), collect(GroupCondition, groups), sd)
+    return Conditions(G, groups, sides)
 end
 
 # the conditions of one field's type, in order

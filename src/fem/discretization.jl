@@ -1,4 +1,4 @@
-export discretize, TimeSteps, LoadSteps
+export TimeSteps, LoadSteps
 
 """
     TimeSteps(Δt; Δt_min=Δt/1024, Δt_max=Δt, θ₁=nothing, θ₂=nothing)
@@ -21,40 +21,20 @@ struct TimeSteps
     Δt_max ::Float64
     θ₁     ::Union{Float64,Nothing}
     θ₂     ::Union{Float64,Nothing}
+    function TimeSteps(Δt::Real, Δt_min::Real, Δt_max::Real, θ₁, θ₂)  # checked however made (until 2026-11-18 the
+        Δt > 0 || throw(ArgumentError("TimeSteps: a step of $Δt s"))   # keyword form only)
+        0 < Δt_min ≤ Δt ≤ Δt_max || throw(ArgumentError("TimeSteps: the step $Δt s is not within its bounds [$Δt_min, $Δt_max] s"))
+        for (name, θ) ∈ (("θ₁", θ₁), ("θ₂", θ₂))            # the θ-scheme's (Zhang et al. 2013, Eqs 6–9): 1 backward Euler
+            θ === nothing || 0 < θ ≤ 1 || throw(ArgumentError("TimeSteps: $name = $θ, not in (0, 1]"))
+        end
+        f(x) = x === nothing ? nothing : Float64(x)
+        return new(Float64(Δt), Float64(Δt_min), Float64(Δt_max), f(θ₁), f(θ₂))
+    end
 end
 function TimeSteps(Δt::Real; Δt_min=nothing, Δt_max=nothing, θ₁=nothing, θ₂=nothing)
     Δt > 0 || throw(ArgumentError("TimeSteps: a step of $Δt s"))
-    h   = Float64(Δt)
-    lo  = Float64(something(Δt_min, h / 1024))
-    hi  = Float64(something(Δt_max, h))
-    0 < lo ≤ h ≤ hi || throw(ArgumentError("TimeSteps: the step $h s is not within its bounds [$lo, $hi] s"))
-    for (name, θ) ∈ (("θ₁", θ₁), ("θ₂", θ₂))                # the θ-scheme's (Zhang et al. 2013, Eqs 6–9): 1 backward Euler
-        θ === nothing || 0 < θ ≤ 1 || throw(ArgumentError("TimeSteps: $name = $θ, not in (0, 1]"))
-    end
-    f(x) = x === nothing ? nothing : Float64(x)
-    return TimeSteps(h, lo, hi, f(θ₁), f(θ₂))
-end
-
-"""
-    step_theta(s::TimeSteps, kind) -> NamedTuple
-
-The θ-scheme's parameters `(; θ₁, θ₂)` of the steps `s` for the kind of step in time `kind` (`time_kind`): those `s`
-gives, else the kind's (`get_theta_defaults`), else `nothing` (a kind without inertia).
-"""
-function step_theta(s::TimeSteps, kind::Symbol)
-    d = get(get_theta_defaults(), kind, (; θ₁=nothing, θ₂=nothing))
-    return (; θ₁=something(s.θ₁, d.θ₁, Some(nothing)), θ₂=something(s.θ₂, d.θ₂, Some(nothing)))
-end
-
-"""
-    get_theta_defaults() -> NamedTuple
-
-The θ-scheme's parameters a `TimeSteps` leaves to the kind of step in time (`time_kind`): ½ for the mechanics (`run`,
-Newmark's average acceleration, no numerical damping), 0.6 for a consolidation (`consolidate`); the other kinds have
-no inertia.
-"""
-function get_theta_defaults()
-    return (; run=(; θ₁=0.5, θ₂=0.5), consolidate=(; θ₁=0.6, θ₂=0.6))
+    h = Float64(Δt)
+    return TimeSteps(h, something(Δt_min, h / 1024), something(Δt_max, h), θ₁, θ₂)
 end
 
 """

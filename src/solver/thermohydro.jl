@@ -4,7 +4,7 @@
 # ζ term). The temperature and the pore pressure live on the vertices (P1, `p1_weights`); each step's two balances are
 # relaxed in turn until both hold (`thermo_flow_step!`).
 
-export th_residual!, ice_conductivity, liquid_volume, side_outflow
+export ice_conductivity, liquid_volume, side_outflow
 
 """
     ice_conductivity(Ω, n, S_l) -> k_r
@@ -195,8 +195,8 @@ the physics evaluated once, the pore pressure's again at each step when its held
 (`water_varies`).
 
 # Fields
-- `discretum ::BD`, `run ::R`: the discretum and its period run (a `PeriodRun`).
-- `th ::TH`, `d ::D`: the temperature's and the pore pressure's physics evaluated on the discretum (`d` replaced when it varies).
+- `discretum ::DT`, `run ::R`: the discretum and its period run (a `PeriodRun`).
+- `th ::TH`, `d ::HP`: the temperature's and the pore pressure's physics evaluated on the discretum (`d` replaced when it varies).
 - `geo ::G`: the rigid mesh's geometry.
 - `Ω ::T2`: the ice's impedance (the skeleton's `impedance`, 0: none).
 - `src`, `work`: `th_residual!`'s buffers.
@@ -205,8 +205,8 @@ the physics evaluated once, the pore pressure's again at each step when its held
 
 The body force is the physics' gravity, ramped as the period says (`ramp_factor`).
 """
-mutable struct ThermoFlowStep{BD,R,TH,HP,G,T2,SR,W,O}
-    discretum ::BD
+mutable struct ThermoFlowStep{DT,R,TH,HP,G,T2,SR,W,O}
+    discretum ::DT
     run       ::R
     th        ::TH
     d         ::HP

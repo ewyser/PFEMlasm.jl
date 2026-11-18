@@ -6,7 +6,7 @@ function bench(cs)
     case = perf_case("slump"; coarsen=cs); B = case_discretum(case)
     geo = FiniteElements(B.mesh); ne = size(B.mesh.e2n, 2)
     g = SVector(0.0, -9.81); S = PF.Step(B; g, plastic=true, geo)
-    fixed_B = node_fixed(B)
+    fixed_B = PFEMlasm.node_fixed(B)
     Δu = [SVector(1e-4*sin(i), -1e-4*cos(i)) .* SVector(!fixed_B[i][1], !fixed_B[i][2]) for i in 1:length(B.mesh.x)]
     r = similar(Δu)
     f() = PF.residual!(r, B, S, Δu)
@@ -17,7 +17,7 @@ function bench(cs)
         for e in axes(e2n,2), a in 1:size(e2n,1)
             n = e2n[a,e]; r[n] += fe[a,e]
         end
-        fixed_B = node_fixed(B)
+        fixed_B = PFEMlasm.node_fixed(B)
         for n in eachindex(r); r[n] = r[n] .* .!fixed_B[n]; end
         r
     end

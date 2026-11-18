@@ -41,7 +41,6 @@ status = "off"
 [settings.options.thermal]
 M = 0.5
 Sres = 0.05
-Tf = 273.15
 sfcc = "exponential"
 status = "on"
 

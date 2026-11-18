@@ -76,11 +76,9 @@ function record_frames(file::AbstractString; every::Real=0, until::Real=Inf)
     n    = Ref(0)
     next = Ref(0.0)
     function after(D, s)
-        if haskey(s, :t)
-            if s.step == 0                                    # the period's start: the next frame one interval on
-                next[] = s.t + every
-                n[] > 0 && return nothing                     # the static period's last frame already
-            end
+        s.step == 0 && haskey(s, :t) && (next[] = s.t + every)   # a period's start: the next frame one interval on
+        s.step == 0 && n[] > 0 && return nothing             # and its state the last period's last frame, already
+        if haskey(s, :t)                                     # (until 2026-11-18 recorded again for a load period)
             last = s.t ≥ until - 1.0e-9 * max(abs(until), 1)
             if every > 0 && !last && s.step > 0
                 s.t ≥ next[] - 1.0e-9 * every || return nothing

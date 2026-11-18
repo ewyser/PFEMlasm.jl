@@ -1351,6 +1351,42 @@ equations are solved, after Chen, Zhao & Yu's §4, and the computational environ
 - **Moved to Phase 3** (a design choice, the user's): one meaning for `Conditions.sides` (a mechanical side a wall at
   the current positions, a drained side a face at the initial ones).
 
+**Phase 3, the data model** (branch `refactor-audit2-model`; the user's decisions, 2026-11-18, all as recommended):
+- **`Period(; conditions, unknowns)`, no `physics`** (D1): the material and the problem's fields are the continuum's
+  `Physics`, given once; a period changes only the conditions (`with_conditions`, `physics_in_force`). `same_data` and
+  the material checks are gone (they refused `2000` against `2000.0`); `Continuum` checks a period's conditions as the
+  physics' (`check_conditions`). Every field exists from the start: a field "added later" is one that evolves only from
+  a later period (`Period(; unknowns)`), so `extend!` lost `initial` (Phase 1's) and `continuum_fields` is gone.
+  Tests and scripts: `Period(; physics=P)` → `Period(; conditions=P.conditions)`; `solve_period!(…; conditions)`.
+- **`Physics(; fields)`** (D7, was `unknowns`): the problem's fields; `Period(; unknowns)` keeps the word for what
+  evolves, the discretum's `AbstractUnknowns` for the values. Tests' `discretum(…; fields)`.
+- **`ByZone{V}`** (D2): a property by zone as written (a number, a `Dict`, a vector), numbers as `Float64`, models of
+  their concrete type; `Skeleton`'s twelve `::Any` fields and `Initial`'s two typed; `zone_values` resolves it.
+  `Problem.after::Union{Function,Nothing}`; the `Solver`'s fields `Union{T,Nothing}`.
+- **Two evaluator entry points** (D3): `thermal_points(space, P, mesh; …)` / `(D)`, `hydraulic_points(space, P, mesh;
+  …)` / `(D; …)` / `(D, period, t)`; `(C, mesh)` and `(C, D)` gone (the latter read another continuum's material).
+- **Checks in the inner constructors** (D4): `Conditions`, `Space` (also a positive tolerance), `TimeSteps`, `Period`
+  (also `ramp ≥ 0`), `Skeleton` (the ranges), `Physics` (the freezing curve bound however made); `with_fields` rebuilds
+  a struct by field name (`with_ice`; `with_strength` stays positional, a per-point hot path on copied model types).
+- **The sides' two meanings stated** (`Conditions`' docstring): a mechanical side a wall at the current positions, a
+  drained side a face of the material at its initial positions.
+- **Exports** (D8): the solver internals unexported (`Sides`, `vertex_pins`, `node_fixed`, `node_shift`, `node_force`,
+  `ThermalPoints`, `HydraulicPoints`, `heat_residual!`, `darcy_residual!`, `th_residual!`, `Temperature`,
+  `thermal_step`, `with_ice`, `Dynamic`); tests and scripts write `PFEMlasm.x`.
+- **Layers** (D9): `discretize`, `make_discretum`, `wet_density!`, `initial_state!` in `src/solver/discretize.jl` (from
+  `evaluate.jl`, `discretize` no longer exported by `fem`); `step_theta`, `get_theta_defaults` in `solver.jl`; the shapes
+  (`Zone`, `Block`, …) exported by `continuum/space.jl`; `quasistatic_velocity!` in `relax.jl`.
+- **Names** (D7): type parameters `BD` → `DT`, the points' and diagonals' `D` → `HP`, `DG`. **One melting point**:
+  `ExponentialSFCC` takes its `Tf` from `Water.Tm` (`with_ice`; its `Tf` keyword gone); the case option `thermal.Tf` is
+  `water.Tm` (old key refused), the six TH case files dropped their `Tf = 273.15` (the default).
+- **The case layer**: `check_case` split along its phases (`check_values!`, `check_setup!`, `check_legacy!`,
+  `check_periods!`, `check_groups!`, `check_sides!`, `check_plan!`, `check_unread!`, `case_size!`); it warns of option
+  and zone keys nothing reads, zones naming no layout zone, the groups of any physics switched off, and refuses more
+  than 64 groups. Dead code removed: `case_continuum`'s locals, `kind_name`. `record_frames` does not record a later
+  period's step 0 again.
+- **Not done** (stated): frames recording which fields exist (it changes `Frame`, so every `frames.jld2` written before
+  would not load); `D.physics` kept as the physics in force (D5), set only by `solve!`.
+
 ## Tests (`test/`)
 
 - `test/runtests.jl` drives `test/testset/<area>.jl`, one file per area (`mesh`, `mechanics`, `dynamics`, `hydro`,

@@ -199,8 +199,6 @@ function case_continuum(case::Case)
     isempty(zones) && throw(ArgumentError("no zone"))
     conditions = [group_condition(case, g) for g ∈ case.layout.groups]
     byzone(key) = [zone_value(case, k, key) for k ∈ eachindex(zones)]
-    groups(::Type{C}) where {C} = [g for g ∈ conditions if g.condition isa C]   # those of one physics part
-    on(key) = case_option(case, key) == "on"
     law   = case_option(case, "material.law") == "hypoelastic" ? HypoelasticSolid() : HenckySolid()
     kind  = case_option(case, "material.model")
     function model(k)
@@ -216,7 +214,7 @@ function case_continuum(case::Case)
                         β=byzone("beta_s"), model=[model(k) for k ∈ eachindex(zones)], law, k=byzone("kw"),
                         freezing=case_sfcc(case), dc=byzone("dc_max"), dφ=byzone("dphi_max"), ηc=byzone("eta_c"),
                         impedance=opt("hydraulic.impedance"), χ=opt("thermal.chi"))
-    water = Water(; ρw=opt("water.rho"), Kw=opt("water.Kw"), cw=opt("water.c"), κw=opt("water.kappa"))
+    water = Water(; ρw=opt("water.rho"), Kw=opt("water.Kw"), cw=opt("water.c"), κw=opt("water.kappa"), Tm=opt("water.Tm"))
     ice   = Ice(; ρc=opt("ice.rho"), cc=opt("ice.c"), κc=opt("ice.kappa"), Lf=opt("ice.Lf"))
     unknowns = case_unknowns(case)                            # the fields switched on (mechanical off: a rigid body)
     kept     = [g for g ∈ conditions if any(n -> g.condition isa getfield(get_unknown_fields(), n).condition, unknowns)]
@@ -224,7 +222,7 @@ function case_continuum(case::Case)
     :u ∈ unknowns && append!(sides, collect(case_sides(case)))   # window keeps the others, `check_case` warns)
     :pw ∈ unknowns && append!(sides, [sd => Drained() for sd ∈ String.(case_option(case, "hydraulic.drained"))])
     conds   = Conditions(; G=Float64(case_option(case, "G")), groups=kept, sides)
-    physics = Physics(; skeleton, water, ice, conditions=conds, unknowns=isempty(unknowns) ? nothing : unknowns)
+    physics = Physics(; skeleton, water, ice, conditions=conds, fields=isempty(unknowns) ? nothing : unknowns)
     initial = :T ∈ unknowns ? Initial(; T=byzone("T0")) : Initial()
     periods = [case_period(case, p) for p ∈ case_periods(case)]
     return Continuum(case_space(case), Time(; initial, periods), physics)
@@ -246,7 +244,7 @@ end
 function case_sfcc(case::Case)
     kind = case_option(case, "thermal.sfcc")
     opt(k) = Float64(case_option(case, "thermal.$k"))
-    kind == "exponential" && return ExponentialSFCC(; Sres=opt("Sres"), Tf=opt("Tf"), M=opt("M"))
+    kind == "exponential" && return ExponentialSFCC(; Sres=opt("Sres"), M=opt("M"))   # its T_f the water's T_m
     kind == "vanGenuchten" && return VanGenuchtenSFCC(; λ=opt("lambda"), P0=opt("P0"))
     return NoFreezing()
 end

@@ -29,7 +29,7 @@ space = Space(; L=[0.1, Inf], groups=[Group("all", Block([-1e3, -1e3], [1e3, 1e3
 function column(drained)                                     # the porosity from the volume change; drained: a group's name
     return Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n=n0, deforming=true,
                                             k, retention=ret),            # its density (1 − n0)ρs + n0ρw: ρ0, saturated
-                   water=Water(; Kw, ρw), unknowns=(:u, :pw),
+                   water=Water(; Kw, ρw), fields=(:u, :pw),
                    conditions=Conditions(; G=g, sides=mech_sides, groups=[GroupCondition(drained, Drained())]))
 end
 # the initial state: gravity on the saturated column over 1 s (one step), every vertex drained (pw = 0: the steady
@@ -55,7 +55,7 @@ after = (B, s) -> begin
 end
 starts = [0.0; first.(segs)[1:end-1]]                          # the segments as periods, time running on
 base   = column("base")                                         # then drained through its base only
-extend!(B, [Period(; duration=tend - t0, physics=k == 1 ? base : nothing) for (k, ((tend, _), t0)) ∈ enumerate(zip(segs, starts))];
+extend!(B, [Period(; duration=tend - t0, conditions=k == 1 ? base.conditions : nothing) for (k, ((tend, _), t0)) ∈ enumerate(zip(segs, starts))];
         steps=[TimeSteps(Δt * scale) for (_, Δt) ∈ segs])
 wall = @elapsed r = solve!(Problem(B; after))
 its  = reduce(vcat, [x.iterations for x ∈ r])

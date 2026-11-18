@@ -18,7 +18,7 @@ for (name, el) ∈ pairs(get_elements())
     err, sxx, its, wall = Float64[], Float64[], Int[], Float64[]
     for nz ∈ nzs
         xv, tri = rectangle_triangles((W, l0), (1, nz))
-        C   = Continuum(Space(; L=[W, Inf]), Time(; periods=[Period()]), Physics(; skeleton=Skeleton(; model, ρs=ρ0), unknowns=(:u,), conditions=Conditions(; G=g, sides=roll)))
+        C   = Continuum(Space(; L=[W, Inf]), Time(; periods=[Period()]), Physics(; skeleton=Skeleton(; model, ρs=ρ0), fields=(:u,), conditions=Conditions(; G=g, sides=roll)))
         B   = discretize(C, TriMesh(xv, tri; element=el); steps=[LoadSteps(50)])   # one equilibrium, 50 load steps
         geo = P.FiniteElements(B.mesh)
         Z   = getindex.(geo.xq, 2)                                 # the points' initial height

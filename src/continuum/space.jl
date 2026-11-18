@@ -1,7 +1,7 @@
 # The continuum's space: the domain, its named zones and the named groups conditions are put on, the reference
 # configuration the physics refers to by name. Geometry only: no values, no mesh.
 
-export Space, Group, get_side_names
+export Space, Group, get_side_names, Zone, Polygon, Block, Ball, Spot   # the shapes (PFEMDraw's)
 
 """
     Group(name, shape; boundary=true)
@@ -64,13 +64,17 @@ struct Space
     zones  ::Vector{Zone}
     groups ::Vector{Group}
     tol    ::Float64
+    function Space(L::AbstractVector, zones::AbstractVector, groups::AbstractVector, tol::Real)   # checked however
+        length(L) == 2 || throw(ArgumentError("Space: L is the domain's two sizes (x, z), not $(length(L))"))   # made
+        for (what, names) ∈ (("zone", [z.name for z ∈ zones]), ("group", [g.name for g ∈ groups]))
+            allunique(names) || throw(ArgumentError("Space: $what names are not unique ($(join(names, ", ")))"))
+        end
+        tol > 0 || throw(ArgumentError("Space: a tolerance of $tol"))
+        return new(Float64.(collect(L)), collect(Zone, zones), collect(Group, groups), Float64(tol))
+    end
 end
 function Space(; L=[Inf, Inf], zones=Zone[], groups=Group[], tol::Real=1.0e-9)
-    length(L) == 2 || throw(ArgumentError("Space: L is the domain's two sizes (x, z), not $(length(L))"))
-    for (what, names) ∈ (("zone", [z.name for z ∈ zones]), ("group", [g.name for g ∈ groups]))
-        allunique(names) || throw(ArgumentError("Space: $what names are not unique ($(join(names, ", ")))"))
-    end
-    return Space(Float64.(collect(L)), collect(Zone, zones), collect(Group, groups), Float64(tol))
+    return Space(L, zones, groups, tol)
 end
 
 # the group named `name`

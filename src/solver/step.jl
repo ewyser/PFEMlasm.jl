@@ -199,14 +199,6 @@ function residual!(r::Vector{SVector{2,T2}}, D::Discretum{T2}, S::Step{T2,<:Fini
     return r
 end
 
-# the velocity a step without inertia leaves: Δu/Δt for a step in time, else zero (held components zero)
-function quasistatic_velocity!(D::Discretum{T2}, Δu, Δt, fixed) where {T2}
-    for n ∈ eachindex(D.mechanical.v)
-        v = Δt === nothing ? zero(SVector{2,T2}) : Δu[n] / T2(Δt)
-        D.mechanical.v[n] = v .* .!fixed[n]
-    end
-    return D
-end
 
 # residual!'s buffers, `work`: the element forces and the inverted flags, reused across the calls of one solve
 function residual_work(::FiniteElements{T2,NN}, ne::Int) where {T2,NN}

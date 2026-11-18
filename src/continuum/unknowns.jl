@@ -17,10 +17,10 @@ end
 """
     physics_fields(P) -> Tuple{Vararg{Symbol}}
 
-The fields the physics `P` has (its `unknowns`), in `get_unknown_fields()`'s order; none, an empty tuple.
+The fields the physics `P` has (its `fields`), in `get_unknown_fields()`'s order; none, an empty tuple.
 """
 function physics_fields(P)
-    return P.unknowns === nothing ? () : P.unknowns.names
+    return P.fields === nothing ? () : P.fields.names
 end
 
 # whether the physics `P` has the field `name` (`:u`, `:T`, `:pw`)

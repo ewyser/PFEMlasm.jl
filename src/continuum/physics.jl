@@ -1,9 +1,24 @@
-export Physics, Skeleton, Water, Ice
+export Physics, Skeleton, Water, Ice, ByZone
+
+"""
+    ByZone{V}
+
+A property given by zone, as written: one value of type `V` for every zone, a `Dict` of them by zone name, or a vector
+of them in the zones' order (`by_zone` builds it, checking the form; `zone_values` resolves it against a space's zones,
+checking the names and the count). `V` is `Float64` for a number, a model's concrete type for a constitutive model.
+Until 2026-11-18 such fields were `::Any`.
+"""
+struct ByZone{V}
+    value ::Union{V,Dict{String,V},Vector{V}}
+end
 
 # a value given per zone (a number: every zone; a `Dict`: by zone name; a vector: in the zones' order) as a vector in
 # the zones' order (one value when there are no zones: the whole body is one zone); `V` the value's type, a number
 # (`Real`, as `Float64`) or a constitutive model (`zone_models`): one rule for both (until 2026-11-17 two copies, which
 # had already diverged once)
+function zone_values(v::ByZone, zones::AbstractVector{Zone}, what::AbstractString, ::Type{V}=Real) where {V}
+    return zone_values(v.value, zones, what, V)
+end
 function zone_values(v, zones::AbstractVector{Zone}, what::AbstractString, ::Type{V}=Real) where {V}
     nz = max(length(zones), 1)
     one(x) = V === Real ? Float64(x) : x
@@ -28,9 +43,17 @@ end
 # a value given by zone, checked when a part is made (its zones are matched later, `zone_values`): a number (a model,
 # `V`), a `Dict` of them by zone name, or a vector of them in the zones' order
 function by_zone(v, what::AbstractString, ::Type{V}=Real) where {V}
-    v isa V && return v
-    v isa AbstractDict && all(k -> k isa AbstractString, keys(v)) && all(x -> x isa V, values(v)) && return v
-    v isa AbstractVector && all(x -> x isa V, v) && return v
+    v isa ByZone && return v
+    as(x) = V === Real ? Float64(x) : x                       # a number as a Float64, a model as it is
+    if v isa V
+        return ByZone{V === Real ? Float64 : typeof(v)}(as(v))
+    elseif v isa AbstractDict && all(k -> k isa AbstractString, keys(v)) && all(x -> x isa V, values(v))
+        E = V === Real ? Float64 : mapreduce(typeof, typejoin, values(v))
+        return ByZone{E}(Dict{String,E}(String(k) => as(x) for (k, x) ∈ v))
+    elseif v isa AbstractVector && all(x -> x isa V, v)
+        E = V === Real ? Float64 : mapreduce(typeof, typejoin, v)
+        return ByZone{E}(E[as(x) for x ∈ v])
+    end
     noun = V === Real ? "number" : "model"
     throw(ArgumentError("$what: a $noun, a Dict of $(noun)s by zone name or a vector of $(noun)s in the zones' order, not $(repr(v))"))
 end
@@ -80,46 +103,53 @@ Until 2026-11-16 these were spread over `Mechanics` (`model`, `ρ`, `law`), `The
 `Hydraulic` (`k`, `kJ`, `retention`), `ThermoMechanics`, `ThermoHydraulic` and `Pores`: a property two equations read
 was given in each (the porosity, the grains' density).
 """
-struct Skeleton{EL<:AbstractElasticLaw,R<:Retention,S<:AbstractSFCC}
-    ρs        ::Any
-    n         ::Any
+const MaybeByZone = Union{ByZone{Float64},Nothing}
+struct Skeleton{EL<:AbstractElasticLaw,R<:Retention,S<:AbstractSFCC,MD<:Union{ByZone,Nothing}}
+    ρs        ::MaybeByZone
+    n         ::ByZone{Float64}
     deforming ::Bool
-    cs        ::Any
-    κs        ::Any
-    β         ::Any
-    model     ::Any
+    cs        ::MaybeByZone
+    κs        ::MaybeByZone
+    β         ::ByZone{Float64}
+    model     ::MD
     law       ::EL
-    k         ::Any
+    k         ::MaybeByZone
     kJ        ::Int
     retention ::R
     freezing  ::S
-    dc        ::Any
-    dφ        ::Any
-    ηc        ::Any
+    dc        ::ByZone{Float64}
+    dφ        ::ByZone{Float64}
+    ηc        ::ByZone{Float64}
     impedance ::Float64
     χ         ::Float64
+    function Skeleton(ρs, n, deforming::Bool, cs, κs, β, model, law::AbstractElasticLaw, k, kJ::Integer,
+                      retention::Retention, freezing::AbstractSFCC, dc, dφ, ηc, impedance::Real, χ::Real)
+        in_range(ρs, "Skeleton ρs", >(0), "positive")      # the physical ranges, however made (until 2026-11-17 none:
+        in_range(n, "Skeleton n", x -> 0 ≤ x < 1, "in [0, 1)")   # ν = 0.6 or n₀ = 1.5 ran, then stopped on a "limit
+        in_range(cs, "Skeleton cs", >(0), "positive")      # load"; until 2026-11-18 in the keyword form only)
+        in_range(κs, "Skeleton κs", >=(0), "not negative")  # 0: adiabatic (the shear-heating check)
+        in_range(k, "Skeleton k", >(0), "positive")
+        0 ≤ χ ≤ 1 || throw(ArgumentError("Skeleton χ: the plastic work's fraction turned to heat is in [0, 1], got $χ"))
+        m = model isa ByZone ? model.value : model
+        m === nothing || foreach(check_model, m isa AbstractDict ? values(m) : m isa AbstractVector ? m : (m,))
+        md = model === nothing ? nothing : models_by_zone(model)
+        return new{typeof(law),typeof(retention),typeof(freezing),typeof(md)}(maybe_by_zone(ρs, "Skeleton ρs"),
+            by_zone(n, "Skeleton n"), deforming, maybe_by_zone(cs, "Skeleton cs"), maybe_by_zone(κs, "Skeleton κs"),
+            by_zone(β, "Skeleton β"), md, law, maybe_by_zone(k, "Skeleton k"), Int(kJ), retention, freezing,
+            by_zone(dc, "Skeleton dc"), by_zone(dφ, "Skeleton dφ"), by_zone(ηc, "Skeleton ηc"), Float64(impedance), Float64(χ))
+    end
 end
 function Skeleton(; ρs=nothing, n=0.0, deforming::Bool=false, cs=nothing, κs=nothing, β=0.0, model=nothing,
                   law::AbstractElasticLaw=HenckySolid(), k=nothing, kJ::Integer=0, retention::Retention=Saturated(),
                   freezing::AbstractSFCC=NoFreezing(), dc=0.0, dφ=0.0, ηc=0.0, impedance::Real=0.0, χ::Real=0.0)
-    in_range(ρs, "Skeleton ρs", >(0), "positive")          # the physical ranges (until 2026-11-17 none: ν = 0.6 or
-    in_range(n, "Skeleton n", x -> 0 ≤ x < 1, "in [0, 1)")   # n₀ = 1.5 ran, then stopped on a "limit load")
-    in_range(cs, "Skeleton cs", >(0), "positive")
-    in_range(κs, "Skeleton κs", >=(0), "not negative")      # 0: adiabatic (the shear-heating check)
-    in_range(k, "Skeleton k", >(0), "positive")
-    0 ≤ χ ≤ 1 || throw(ArgumentError("Skeleton χ: the plastic work's fraction turned to heat is in [0, 1], got $χ"))
-    model === nothing || foreach(check_model, model isa AbstractDict ? values(model) : model isa AbstractVector ? model : (model,))
-    return Skeleton(maybe_by_zone(ρs, "Skeleton ρs"), by_zone(n, "Skeleton n"), deforming, maybe_by_zone(cs, "Skeleton cs"),
-                    maybe_by_zone(κs, "Skeleton κs"), by_zone(β, "Skeleton β"),
-                    model === nothing ? nothing : models_by_zone(model), law, maybe_by_zone(k, "Skeleton k"), Int(kJ),
-                    retention, freezing, by_zone(dc, "Skeleton dc"), by_zone(dφ, "Skeleton dφ"), by_zone(ηc, "Skeleton ηc"),
-                    Float64(impedance), Float64(χ))
+    return Skeleton(ρs, n, deforming, cs, κs, β, model, law, k, kJ, retention, freezing, dc, dφ, ηc, impedance, χ)
 end
 
 # every value of a property given by zone (a number, a `Dict` by zone name or a vector) `ok`, else an `ArgumentError`
 # saying it must be `what`; `nothing` (not given) passes
 function in_range(v, name, ok, what)
     v === nothing && return nothing
+    v isa ByZone && (v = v.value)
     vals = v isa AbstractDict ? values(v) : v isa AbstractVector ? v : (v,)
     for x ∈ vals
         x isa Real && !ok(x) && throw(ArgumentError("$name must be $what, got $x"))
@@ -187,14 +217,15 @@ end
 
 
 """
-    Physics(; skeleton=nothing, water=Water(), ice=Ice(), conditions=Conditions(), unknowns=nothing)
+    Physics(; skeleton=nothing, water=Water(), ice=Ice(), conditions=Conditions(), fields=nothing)
 
 What a continuum is made of, what holds and loads it, and which fields it has, as descriptions (plain data): the
 material, the `skeleton` (by zone) and the `water` and `ice` filling its pores (the same everywhere), each property
 given once whichever equation reads it; the `conditions` (`Conditions`: the gravity, the groups' and sides'
-conditions, typed by field); and the problem's fields, `unknowns` (`Unknowns`, or their names: `(:u, :T)`; without
-`:u` the body is rigid), each period evolving them all by default (the displacement alone in an equilibrium,
-`period_unknowns`). The couplings follow from the fields present (a thermal strain when the displacement and the
+conditions, typed by field: those at the start, a period may give others); and the problem's fields, `fields`
+(`Unknowns`, or their names: `(:u, :T)`; without `:u` the body is rigid), each period evolving them all by default
+(the displacement alone in an equilibrium, `period_unknowns`). The material and the fields are the problem's, given
+once: a period changes only the conditions (`Period(; conditions)`). The couplings follow from the fields present (a thermal strain when the displacement and the
 temperature both are, `β` its size). Values by zone and conditions by group or side refer to a `Space` by name; the two
 make a `Continuum`, which checks that they agree, that the skeleton gives what the fields read, and that each condition
 is for a field the problem has. The skeleton's freezing curve is bound here to the ice and the water (`with_ice`).
@@ -203,7 +234,8 @@ is for a field the problem has. The skeleton's freezing curve is bound here to t
 - `skeleton ::Union{Skeleton,Nothing}`: the solid matrix and its pore space, by zone (needed by any field).
 - `water ::Water`, `ice ::Ice`: what fills the pores (real water and ice by default).
 - `conditions ::Conditions`: the gravity and the conditions.
-- `unknowns ::Union{Unknowns,Nothing}`: the problem's fields (`nothing`: none).
+- `fields ::Union{Unknowns,Nothing}`: the problem's fields (`nothing`: none; `unknowns` until 2026-11-18, a word
+  `Period(; unknowns)` keeps for what evolves over a period).
 
 The user's design (2026-11-16): material, conditions, unknowns and state, each value in one place. Until then the
 fields were the parts present (`Mechanics`, `Thermal`, `Hydraulic`), which held the conditions and, before that, the
@@ -214,18 +246,32 @@ struct Physics
     water      ::Water
     ice        ::Ice
     conditions ::Conditions
-    unknowns   ::Union{Unknowns,Nothing}
+    fields     ::Union{Unknowns,Nothing}
+    function Physics(skeleton, water::Water, ice::Ice, conditions::Conditions, fields)   # the freezing curve bound
+        skeleton === nothing || skeleton isa Skeleton ||                                   # however made (until
+            throw(ArgumentError("Physics: the skeleton is a Skeleton, not $(typeof(skeleton))"))   # 2026-11-18 in the
+        skeleton = skeleton === nothing ? nothing : with_ice(skeleton, ice, water)        # keyword form only)
+        fields isa Tuple && (fields = Unknowns(fields...))
+        return new(skeleton, water, ice, conditions, fields)
+    end
 end
 function Physics(; skeleton=nothing, water::Water=Water(), ice::Ice=Ice(), conditions::Conditions=Conditions(),
-                 unknowns=nothing)
-    skeleton = skeleton === nothing ? nothing : with_ice(skeleton, ice, water)
-    unknowns isa Tuple && (unknowns = Unknowns(unknowns...))
-    return Physics(skeleton, water, ice, conditions, unknowns)
+                 fields=nothing)
+    return Physics(skeleton, water, ice, conditions, fields)
+end
+# the physics with other conditions (a period's): the same material and fields, by construction
+function with_conditions(P::Physics, c::Conditions)
+    return Physics(P.skeleton, P.water, P.ice, c, P.fields)
 end
 
 # the skeleton with its freezing curve bound to the ice and the water (`with_ice`)
 function with_ice(s::Skeleton, ice::Ice, water::Water)
-    f = with_ice(s.freezing, ice, water)
-    return Skeleton(s.ρs, s.n, s.deforming, s.cs, s.κs, s.β, s.model, s.law, s.k, s.kJ, s.retention, f, s.dc, s.dφ,
-                    s.ηc, s.impedance, s.χ)
+    return with_fields(s; freezing=with_ice(s.freezing, ice, water))
+end
+
+# a copy of the struct `x` with the fields `changes` replaced, made again through its constructor (so checked), field by
+# name (until 2026-11-18 `with_ice` listed the skeleton's 17 fields in order, broken silently by a field added)
+function with_fields(x; changes...)
+    T = typeof(x).name.wrapper
+    return T((get(changes, f, getfield(x, f)) for f ∈ fieldnames(typeof(x)))...)
 end

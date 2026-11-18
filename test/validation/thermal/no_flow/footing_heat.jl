@@ -18,7 +18,7 @@ case.settings.options["mesh"]["h"] = h
 only(case_periods(case))["duration"] = 60month; get!(only(case_periods(case)), "steps", Dict{String,Any}())["dt"] = Δt   # the run: 60 months in steps Δt
 B   = case_discretum(case)
 m   = B.mesh
-th  = thermal_points(case_continuum(case), B)                                   # top 293.15 K, right and base 268.15 K (they win at the corners)
+th  = thermal_points(B)                                   # top 293.15 K, right and base 268.15 K (they win at the corners)
 T   = [th.held[i] ? th.value[i] : B.thermal.T[i] for i ∈ 1:m.nv]
 zs  = collect(range(6, 0, 601))
 axis = locate(m, [SVector(0.0, z) for z ∈ zs])

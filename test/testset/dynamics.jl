@@ -53,7 +53,7 @@
         @test nsteps == (3, 6)
         @test P.strain_increment(FiniteElements(Bt.mesh), Bt.mesh.e2n, fill(SVector(1.0, 2.0), length(Bt.mesh.x))) < 1e-12
         # the predictor changes the iteration's start, not the step's solution
-        Bp = discretum(TriMesh(xv, tri), vm, 1000.0; rollers(1.0)...); Bp.mechanical.v .= [SVector(0.0, -1.0) .* .!f for f ∈ node_fixed(Bp)]
+        Bp = discretum(TriMesh(xv, tri), vm, 1000.0; rollers(1.0)...); Bp.mechanical.v .= [SVector(0.0, -1.0) .* .!f for f ∈ PFEMlasm.node_fixed(Bp)]
         Bq = deepcopy(Bp)
         P.step!(Bp, SVector(0.0, -10.0), 0.02; solver=Solver(; predict=true)); P.step!(Bq, SVector(0.0, -10.0), 0.02; solver=Solver(; predict=false))
         @test maximum(norm.(Bp.mechanical.u .- Bq.mechanical.u)) < 1e-7 * maximum(norm, Bp.mechanical.u)
@@ -109,12 +109,12 @@
                         groups=[top], active=[])
         solve_period!(B, (:u,), "dynamic"; duration=0.05, Δt=0.01, adaptive=false)
         P0  = B.physics
-        P1  = Physics(; skeleton=P0.skeleton, unknowns=(:u,),
+        P1  = Physics(; skeleton=P0.skeleton, fields=(:u,),
                       conditions=Conditions(; G=P0.conditions.G, sides=P0.conditions.sides, groups=[top.condition]))
         itop = [i for i ∈ eachindex(B.mesh.x) if abs((B.mesh.x[i] - B.mechanical.u[i])[2] - 2.0) < 1e-9]
         u1  = B.mechanical.u[itop]
         @test maximum(i -> abs(B.mechanical.v[i][2]), itop) > 0.1                 # moving when it is fixed
-        solve_period!(B, (:u,), "dynamic"; duration=0.05, Δt=0.01, adaptive=false, physics=P1)
+        solve_period!(B, (:u,), "dynamic"; duration=0.05, Δt=0.01, adaptive=false, conditions=P1.conditions)
         @test B.mechanical.u[itop] == u1
     end
 end

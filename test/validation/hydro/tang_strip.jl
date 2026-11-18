@@ -16,7 +16,7 @@ conds = Conditions(; G=0.0, sides=["left" => Roller(), "right" => Roller(), "bot
                    groups=[GroupCondition("strip", Traction(; tz=-q)),   # the strip, x ≤ 3 m, consistent forces
                            GroupCondition("top", Drained())])
 space = Space(; L=[L, Inf], groups=[Group("strip", Block([-1e3, L], [3.0, L])), Group("top", Block([-1e3, L], [1e3, L]))])
-C    = Continuum(space, Time(; periods=[Period(; duration=0.1, inertia=mode == "dynamic")]), Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n=n0, deforming=true, k), water=Water(; Kw=2.2e9, ρw), conditions=conds, unknowns=(:u, :pw)))
+C    = Continuum(space, Time(; periods=[Period(; duration=0.1, inertia=mode == "dynamic")]), Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n=n0, deforming=true, k), water=Water(; Kw=2.2e9, ρw), conditions=conds, fields=(:u, :pw)))
 B    = discretize(C, mesh; steps=[TimeSteps(Δt)])
 X    = copy(B.mesh.x)
 t = @elapsed its = only(solve!(Problem(B))).iterations

@@ -21,10 +21,10 @@ if isfile(file)
     F = readdlm(file, ',')
 else
     Pt = Continuum(Space(; groups=[Group("left", Block([0.0, -1e3], [0.0, 1e3]))]), Time(; periods=[Period(; duration=maximum(times))]),
-                   Physics(; skeleton=Skeleton(; n=0.37, ρs=2650.0, cs=835.0, κs=9.0, freezing=ExponentialSFCC(; Sres=0.05, Tf=273.15, M=0.5)),
+                   Physics(; skeleton=Skeleton(; n=0.37, ρs=2650.0, cs=835.0, κs=9.0, freezing=ExponentialSFCC(; Sres=0.05, M=0.5)),
                              water=Water(; ρw=1000.0, cw=4182.0, κw=0.6), ice=Ice(; ρc=920.0, cc=2060.0, κc=2.14),
-                             unknowns=(:T,), conditions=Conditions(; groups=[GroupCondition("left", HeldTemperature(; T=278.15))])))
-    th = thermal_points(Pt, m)
+                             fields=(:T,), conditions=Conditions(; groups=[GroupCondition("left", HeldTemperature(; T=278.15))])))
+    th = thermal_points(Pt.space, Pt.physics, m)
     B  = discretize(Pt, m; steps=[TimeSteps(Δt)])          # rigid: no mechanics
     inside(x) = all(lo .- 1e-9 .≤ x .≤ hi .+ 1e-9)
     onedge(x) = inside(x) && !all(lo .+ 1e-9 .< x .< hi .- 1e-9)

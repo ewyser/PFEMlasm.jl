@@ -15,22 +15,21 @@ accepted step writes, mapped point by point through a remesh (`map_state`). What
 - `τ ::Matrix{KirchhoffStress{T2}}`: the Kirchhoff stress [Pa].
 - `ϵp ::Matrix{T2}`: the equivalent plastic strain.
 - `J ::Matrix{T2}`: `det F`, from the initial configuration.
-- `ρ₀ ::Matrix{T2}`: the initial density [kg/m³] (grows with the water an unsaturated step gains, `gain_water!`).
 
 Until 2026-11-18 it also held each point's `zone`, which every reader of the material translated again
-(`models[zone[q, e]]`): the material is now at the points (`Properties`).
+(`models[zone[q, e]]`): the material is now at the points (`Properties`); and the reference density `ρ₀`, now derived
+from the properties and the state (`reference_density`, Sanavia et al. 2002, Eq 67).
 """
 struct State{T2,ST}
     ϵ    ::Matrix{ST}
     τ    ::Matrix{KirchhoffStress{T2}}
     ϵp   ::Matrix{T2}
     J    ::Matrix{T2}
-    ρ₀   ::Matrix{T2}
 end
-# the state at rest of points with the initial density `ρ₀`, the strain of the elastic `law`
-function State(ρ₀::Matrix{T2}, law) where {T2}
-    return State(fill(zero(strain_type(law, T2)), size(ρ₀)), fill(zero(KirchhoffStress{T2}), size(ρ₀)),
-                 zeros(T2, size(ρ₀)), ones(T2, size(ρ₀)), ρ₀)
+# the state at rest of `NQ × elements` points, the strain of the elastic `law`
+function State(::Type{T2}, dims::Tuple{Int,Int}, law) where {T2}
+    return State(fill(zero(strain_type(law, T2)), dims), fill(zero(KirchhoffStress{T2}), dims), zeros(T2, dims),
+                 ones(T2, dims))
 end
 
 """

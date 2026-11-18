@@ -526,7 +526,7 @@
         sk = Skeleton(; model=VonMises{Float64,2}(5e6, 1e7, 0.0, 1e4, 1e4), ρs=2000.0, n=0.2, cs=800.0, κs=2.0)
         dry = discretize(Continuum(space, Time(), Physics(; skeleton=sk, fields=(:u,))); h=0.5)
         wet = discretize(Continuum(space, Time(; initial=Initial(; T=280.0)), Physics(; skeleton=sk, fields=(:u, :T))); h=0.5)
-        @test all(≈(1600.0), dry.state.ρ₀) && all(≈(1800.0), wet.state.ρ₀)   # (1 − n)ρs; with water, + nρw (1800 until
+        @test all(≈(1600.0), PFEMlasm.reference_density(dry)) && all(≈(1800.0), PFEMlasm.reference_density(wet))   # (1 − n)ρs; with water, + nρw (1800 until
         c = block_case(; h=2.0, element="T3", plastic=false)                                  # 2026-11-17 for both)
         c.settings.zones[c.layout.zones[1].name]["nu"] = 0.6
         @test any(e -> occursin("ν < 0.5", e), check_case(c).errors)
@@ -587,5 +587,37 @@
         push!(c.layout.groups, Zone("w", Block([0.0, 0.0], [8.0, 0.0])))
         c.settings.groups["w"] = "head"
         @test any(e -> occursin("hydrostatic", e), check_case(c).errors)
+    end
+    @testset "the material at the points: set_properties!, Sanavia's density" begin
+        # a block weaker in its left half (a per-point cohesion, as a random field would give) yields there only
+        xv, tri = rectangle_triangles((8.0, 8.0), (4, 4))
+        B = discretum(TriMesh(xv, tri; element=T6Element()), VonMises{Float64,2}(5e6, 1e7, 0.0, 2.0e4, 2.0e4), 1000.0;
+                      domain((8.0, Inf); left=Roller(), bottom=Roller())...)
+        X = property_points(B)
+        set_properties!(B; c₀=map(x -> x[1] < 4 ? 2.0e3 : 1.0e6, X))
+        @test all(m -> m.cᵣ == m.c₀, PFEMlasm.point_models(B))                  # c₀ alone: cᵣ follows (no softening)
+        solve_period!(B, (:u,), "static"; plastic=true, load_steps=2)
+        @test any(>(0), B.state.ϵp[X .|> x -> x[1] < 4]) && all(==(0), B.state.ϵp[X .|> x -> x[1] > 4])
+        @test_throws ArgumentError set_properties!(B; c₀=1.0)                    # once it has moved: fixed for the run
+        Bn = discretum(TriMesh(xv, tri; element=T6Element()), VonMises{Float64,2}(5e6, 1e7, 0.0, 2.0e4, 2.0e4), 1000.0)
+        @test_throws ArgumentError set_properties!(Bn; nu=0.3)                   # not a property
+        @test_throws ArgumentError set_properties!(Bn; n=1.5)                    # out of its range
+        set_properties!(Bn; E=2.0e6)                                             # E converted with the point's ν
+        @test PFEMlasm.point_models(Bn)[1].Gc ≈ get_elastic_moduli(2.0e6, 2 / 7)[2]   # ν = (3K − 2G)/2(3K + G) = 2/7
+        # ρ₀ = (1 − n₀)ρs + n J Sw ρw, Sanavia et al. (2002) Eq 67 (n J = J − 1 + n₀ deforming): a compressed unsaturated
+        # point, and the weight of a saturated one changed by exactly the water its volume change expels
+        vg = VanGenuchten(; pref=1.0e4, λ=0.5)
+        Bw = discretum(TriMesh(xv, tri; element=T7Element()), VonMises{Float64,2}(5e6, 1e7, 0.0, 2.0e4, 2.0e4), 2000.0;
+                       fields=(:u, :pw), skeleton=(; n=0.3, k=1e-6, deforming=true, retention=vg))
+        Bw.hydraulic.pw .= -5.0e3
+        Bw.state.J .= 0.98
+        Sw = saturation(vg, -5.0e3)
+        @test PFEMlasm.reference_density(Bw)[1] ≈ (1 - 0.3) * 2000 + (0.98 - 1 + 0.3) * Sw * 1000
+        Bs = discretum(TriMesh(xv, tri; element=T7Element()), VonMises{Float64,2}(5e6, 1e7, 0.0, 2.0e4, 2.0e4), 2000.0;
+                       fields=(:u, :pw), skeleton=(; n=0.3, k=1e-6, deforming=true))
+        dΩ₀ = FiniteElements(Bs.mesh).dΩ
+        w0  = sum(PFEMlasm.reference_density(Bs) .* dΩ₀)
+        Bs.state.J .= 1 .- 0.01 .* reshape(sin.(1:length(Bs.state.J)) .^ 2, size(Bs.state.J))
+        @test sum(PFEMlasm.reference_density(Bs) .* dΩ₀) - w0 ≈ 1000 * sum((Bs.state.J .- 1) .* dΩ₀) rtol=1e-12
     end
 end

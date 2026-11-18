@@ -58,6 +58,7 @@ struct Step{T2,G,F,DY,MX,EL,CM,ST,W}
     τ        ::Matrix{KirchhoffStress{T2}}
     ϵp       ::Matrix{T2}
     J        ::Matrix{T2}
+    ρ₀       ::Matrix{T2}
     inverted ::Base.RefValue{Bool}
     work     ::W
 end
@@ -65,7 +66,7 @@ function Step(D::Discretum{T2}; g=zero(SVector{2,T2}), force=nothing, dynamic=no
               geo=FiniteElements(D.mesh)) where {T2}
     work = residual_work(geo, size(D.mesh.e2n, 2))
     return Step(geo, SVector{2,T2}(g), force, dynamic, mixed, plastic, elastic_law(D), point_models(D), node_fixed(D), copy(D.state.ϵ), copy(D.state.τ), copy(D.state.ϵp), copy(D.state.J),
-                Ref(false), work)
+                reference_density(D), Ref(false), work)
 end
 
 """
@@ -158,12 +159,12 @@ function residual!(r::Vector{SVector{2,T2}}, D::Discretum{T2}, S::Step{T2,<:Fini
             end
             ∇ₓN = geo.∇N[q, e] * inv(ΔFs[q])                 # ∂Nₐ/∂x on the current configuration
             dΩ  = det(ΔFs[q]) * geo.dΩ[q, e]                  # the current volume of the point
-            ρ   = D.state.ρ₀[q, e] / J[q, e]
+            ρ   = S.ρ₀[q, e] / J[q, e]                     # the step's start's reference density (`reference_density`)
             f  += (geo.N[q] * (ρ * gθ)' - ∇ₓN * σ) * dΩ
         end
         if dynamic !== nothing                               # inertia: M̃ (vₙΔt − Δu)/Δt², M̃ = M/(θ₁θ₂)
             V  = element_values(dynamic.v, e2n, e, Val(NN))
-            f += element_mass(D, geo, e) * (V * dynamic.Δt - U) / (dynamic.θ₁ * dynamic.θ₂ * dynamic.Δt^2)
+            f += element_mass(D, geo, e, S.ρ₀) * (V * dynamic.Δt - U) / (dynamic.θ₁ * dynamic.θ₂ * dynamic.Δt^2)
         end
         for a ∈ 1:NN
             fe[a, e] = SVector(f[a, 1], f[a, 2])
@@ -206,25 +207,26 @@ function residual_work(::FiniteElements{T2,NN}, ne::Int) where {T2,NN}
 end
 
 """
-    element_mass(D, geo, e) -> SMatrix{NN,NN,T2}
+    element_mass(D, geo, e, ρ₀) -> SMatrix{NN,NN,T2}
 
-Element `e`'s consistent mass `∫ ρ NᵀN dΩ` on `geo`, with `ρ = ρ₀/J`: the mass is the same on every configuration
+Element `e`'s consistent mass `∫ ρ NᵀN dΩ` on `geo`, with `ρ = ρ₀/J` (`ρ₀` the reference density, `reference_density`): the mass is the same on every configuration
 (`ρ dΩ = ρ₀ dΩ₀`), so the step's start geometry gives it for the whole step. Not lumped: row sums give a quadratic
 element zero or negative corner masses. For `T6StraightElement`, whose 3-point rule integrates the mass inexactly, the
 element's mass times the exact matrix of a straight quadratic triangle (the density's variation within the element
 dropped, a stated choice; the mass exact).
 """
-function element_mass(D::Discretum{T2}, geo::FiniteElements{T2,NN,NQ}, e::Int) where {T2,NN,NQ}
+function element_mass(D::Discretum{T2}, geo::FiniteElements{T2,NN,NQ}, e::Int, ρ₀::AbstractMatrix) where {T2,NN,NQ}
     M = zero(SMatrix{NN,NN,T2,NN * NN})
     for q ∈ 1:NQ
-        M += (D.state.ρ₀[q, e] / D.state.J[q, e] * geo.dΩ[q, e]) * (geo.N[q] * geo.N[q]')
+        M += (ρ₀[q, e] / D.state.J[q, e] * geo.dΩ[q, e]) * (geo.N[q] * geo.N[q]')
     end
     return M
 end
-function element_mass(D::Discretum{T2,<:TriMesh{T2,T6StraightElement}}, geo::FiniteElements{T2,6,NQ}, e::Int) where {T2,NQ}
+function element_mass(D::Discretum{T2,<:TriMesh{T2,T6StraightElement}}, geo::FiniteElements{T2,6,NQ}, e::Int,
+                      ρ₀::AbstractMatrix) where {T2,NQ}
     m = zero(T2)                                             # the element's mass, exact with its 3-point rule
     for q ∈ 1:NQ
-        m += D.state.ρ₀[q, e] / D.state.J[q, e] * geo.dΩ[q, e]
+        m += ρ₀[q, e] / D.state.J[q, e] * geo.dΩ[q, e]
     end
     return m * p2_unit_mass(T2)
 end

@@ -567,8 +567,9 @@ PFEM keeps Lagrangian particles but solves on a body-fitted mesh of them:
     effective saturation, `Liakopoulos`); Bishop's stress `σ' − Sw pw I` (`bishop`, in `residual!` and `pore_law`), the
     fluid's storage `n(Sw − Swn) + n Sw Δpw/Kw` written as a difference (mass-conservative, Celia et al. 1990), the
     skeleton's volume change weighted by `Sw`, the conductivity `k kr(Sw)`; the relaxation's diagonal adds the moisture
-    capacity at the step's start; the mixture's density follows the water gained, one step late (`gain_water!`; the
-    porosity change's water not counted, as saturated). Saturated runs bit-identical to before (a gravity column, 5
+    capacity at the step's start; the mixture's density followed the water gained, one step late (`gain_water!`; the
+    porosity change's water not counted, as saturated; since 2026-11-18 derived, `reference_density`, Sanavia's Eq 67,
+    the volume's water counted too). Saturated runs bit-identical to before (a gravity column, 5
     steps). **Liakopoulos's drainage** (`dump/unsat/liakopoulos.jl`, `liakopoulos_nz20_s1.0.png`; Lewis & Schrefler's
     k = 4.5e-6 m/s and real water, not Liu's scaled values): against the same equations in 1D on 400 cells (small
     strain, same time steps) pw within 29 Pa of 9.2 kPa, top settlement within 1.1% (1.54 mm at 120 min); 194 steps
@@ -1430,6 +1431,39 @@ held displacements, a field evolving from a later period).
   and the properties plan changes the wet results): the implementation-environment section (software and versions,
   hardware, the cost and settings of every run, reproducibility), the figures redrawn (K on every axis, legible legends
   in Figs 10–11).
+
+## The material at the quadrature points (branch `refactor-properties`, 2026-11-18; plan
+`~/.claude/plans/2-material-constants-at-sleepy-shannon.md`)
+
+The user: every constant at the points, so it can vary point by point (a Gaussian random field of cohesion or
+permeability, as an MPM material point carries its own); the zones leave the discretum. Two commits:
+- **`Properties`** (`discretum.jl`): `model`, `ρs`, `n`, `cs`, `κs`, `β`, `k`, `dc`, `dφ`, `ηc`, `NQ × elements` each
+  (`nothing` where the skeleton gives none), beside the `State` (what evolves: `ϵ`, `τ`, `ϵp`, `J`). `discretize`
+  copies each zone's value to its points once (`point_properties`; `make_discretum` passes the points' zones to
+  `initial_state!`, which runs before any change); the zones are the continuum's only. `State.zone`, `PointModels` and
+  the evaluators' per-step zone lookups are gone: `point_models(D)` is `D.properties.model`; `thermal_points(D)`,
+  `hydraulic_points(D; …)` read the points' arrays (aliased, never written; `k .* J.^kJ` a new array); the mesh-only
+  forms `(space, P, mesh; u, J)` build `point_properties` from the zones. Through a remesh a point keeps its values, a
+  new one takes the **nearest old point's** in the element containing it (no fit: a random field keeps its values;
+  `map_state` returns the source of each new point, `Properties(p, src)`). Digest-identical (with the first point's
+  then, as the zone was).
+- **`ρ₀` derived, Sanavia et al. (2002, Eq 67)** (`reference_density(D)`, `evaluate.jl`): `(1 − n₀)ρs + n J Sw ρw`, `n`
+  the current porosity, `Sw` from the pore pressure (1 saturated or without), `ρw` the water's when the problem has
+  water in its pores (else 0); a `Step` takes it once from the step's start (`S.ρ₀`; the momentum's density one step
+  late, as before). `State.ρ₀`, `wet_density!`, `gain_water!` gone; the remesh fits 16 fields (no ρ₀). Digests: the six
+  dry or gravity-free ones identical; the thaw slump (water in its pores, under gravity) moved by ≤ 4e-6 m in u
+  (0.11 % of its peak), 0.16 % in p, 3e-4 K in T at 20 s (J down to 0.995: its water now leaves with the volume). Tang's
+  strip 6.602 mm (was 6.601: its inertia follows the water), the self-weight block's P1, P2 as recorded; Liakopoulos's
+  drainage against its 1D reference (small strain, the density not following the water) within 30.3 Pa (was 29) of
+  9.24 kPa, settlement within 1.5 % (was 1.1 %), the top at −1.537 mm (was −1.54): the drained water now lightens the
+  column.
+- **`set_properties!(D; c₀, ϕ₀, E, ν, k, n, …)`** (`discretize.jl`): a number or an `NQ × elements` array per property,
+  `property_points(D)` the points' initial positions to sample a field at; a model's parameters rebuilt through its own
+  constructor (`with_parameters`, its checks run; `E`, `ν` converted, the other from the point's model; `c₀` alone sets
+  `cᵣ`), every value range-checked; refused once the discretum has moved (fixed for a run). The random-field generator
+  is left for later (sources in `reference/library/`: Fenton & Vanmarcke 1990, Green et al. 2015, Remmerswaal 2023).
+- **Reading older notes:** `point_models(D)[q, e]` is `D.properties.model[q, e]`; `D.state.zone` is gone (the properties
+  are at the points); `D.state.ρ₀` is `reference_density(D)`.
 
 ## Tests (`test/`)
 

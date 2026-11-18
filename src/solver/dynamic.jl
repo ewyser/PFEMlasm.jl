@@ -72,8 +72,9 @@ function kinetic_energy(D::Discretum{T2}) where {T2}
     e2n = D.mesh.e2n
     NN  = size(e2n, 1)
     E   = zero(T2)
+    ρ₀  = reference_density(D)
     for e ∈ axes(e2n, 2)
-        M = element_mass(D, geo, e)
+        M = element_mass(D, geo, e, ρ₀)
         for a ∈ 1:NN, b ∈ 1:NN
             E += M[a, b] * dot(D.mechanical.v[e2n[a, e]], D.mechanical.v[e2n[b, e]])
         end

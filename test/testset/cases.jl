@@ -102,7 +102,7 @@
         sl = slump_case(; h=2.0)
         xv, tri, zone = case_mesh(sl)
         Bl = case_discretum(sl)
-        @test sort(unique(zone)) == [1, 2] && all(==(2430.0), Bl.state.ρ₀)
+        @test sort(unique(zone)) == [1, 2] && all(==(2430.0), PFEMlasm.reference_density(Bl))
         fixed_Bl = PFEMlasm.node_fixed(Bl)
         @test all(i -> fixed_Bl[i][2] == (Bl.mesh.x[i][2] < 1e-9), eachindex(Bl.mesh.x))
         test_figure("case_meshes", "Meshes made from cases: two zones meshed at 32 and 200 elements (the fine one keeps " *

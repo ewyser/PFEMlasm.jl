@@ -107,11 +107,16 @@ end
 # evaluators. A discretum's points carry their properties (until 2026-11-18 a zone, `state.zone`, read again here)
 function initial_zones(space::Space, mesh::TriMesh{T2}, u) where {T2}
     X   = u === nothing ? mesh.x : [mesh.x[i] - u[i] for i ∈ eachindex(mesh.x)]
-    N   = quadrature_shapes(mesh.element, T2)                # the shape functions only: no geometry of the mesh
+    return X, [zone_index(space.zones, x) for x ∈ point_positions(mesh, X)]
+end
+
+# the quadrature points' positions (`NQ × elements`) for the nodes at `X`, through the shape functions only (no
+# geometry of the mesh): `initial_zones`' and `property_points`'
+function point_positions(mesh::TriMesh{T2}, X) where {T2}
+    N   = quadrature_shapes(mesh.element, T2)
     e2n = mesh.e2n
     NN, NQ = size(e2n, 1), length(N)
-    Xq  = [sum(N[q][a] * X[e2n[a, e]] for a ∈ 1:NN) for q ∈ 1:NQ, e ∈ axes(e2n, 2)]
-    return X, [zone_index(space.zones, x) for x ∈ Xq]
+    return [sum(N[q][a] * X[e2n[a, e]] for a ∈ 1:NN) for q ∈ 1:NQ, e ∈ axes(e2n, 2)]
 end
 
 # the grains' heat capacity per unit volume of grains `ρs·cs` [J/(m³ K)] by zone (`initial_state!`'s mean between zones)
@@ -268,11 +273,33 @@ function hydraulic_points(D::Discretum, p::Period, t::Real)
     return hydraulic_points(D; f=water_factor(p, t), held=load_factor(p, t), gravity=ramp_factor(p, t))
 end
 
-# the density [kg/m³] of the grains and the water filling the pores, (1 − n₀)ρs + n₀ Sw ρw (the porosity at the start;
-# the mixture's density then follows the volume through ρ₀/J, and the water gained when unsaturated); the water counted
-# when the problem has water in its pores (the temperature or the pore pressure, `make_discretum`), else the pores are
-# empty (until 2026-11-17 a dry body counted the water of its porosity): at a porosity `n`, the grains' density `ρs`
-# and the water's `ρw` filling the pores to `Sw`
-@inline function mixture_density(n::Real, ρs::Real, ρw::Real, Sw::Real=1)
-    return (1 - n) * ρs + n * Sw * ρw
+"""
+    reference_density(D) -> Matrix{T2}
+
+The density per reference volume at each quadrature point [kg/m³] (`NQ × elements`; the current one is `ρ₀/J`),
+derived from the points' properties and the state, never stored: the grains' mass and the water actually in the pores,
+`ρ₀ = (1 − n₀)ρs + n J Sw ρw` (the pull-back of the mixture's density `ρ = (1 − n)ρs + n Sw ρw`, Sanavia et al. 2002,
+Eq 60; with a deforming porosity `n J = J − 1 + n₀`, their Eq 67), `n` the current porosity (`porosity`: `n₀` unless
+`deforming`), `Sw` the saturation at the pore pressure (1 saturated, or without pore water), `ρw` the water's when the
+problem has water in its pores (the temperature or the pore pressure), else 0 (a dry body's pores are empty). A `Step`
+takes it once from the step's start (`S.ρ₀`): the momentum's density one step late, as the water gained was before (a
+stated choice; Sanavia et al.'s is implicit, inside their Newton iteration). Until 2026-11-18 `ρ₀` was stored: constant
+`n₀ρw` of water when saturated (the water squeezed out never removed), the saturation's change added when unsaturated
+(`gain_water!`), the volume's not.
+"""
+function reference_density(D::Discretum{T2}) where {T2}
+    pr, P, J = D.properties, D.physics, D.state.J
+    sk  = P.skeleton
+    ρw  = any(∈(physics_fields(P)), (:T, :pw)) ? T2(P.water.ρw) : zero(T2)
+    n   = porosity(pr.n, sk.deforming, J, "Skeleton")
+    sat = D.hydraulic !== nothing && !(sk.retention isa Saturated)
+    e2n = D.mesh.e2n
+    N   = quadrature_shapes(D.mesh.element, T2)
+    W   = p1_weights(Val(size(e2n, 1)), T2)
+    ρ₀  = similar(J)
+    for e ∈ axes(J, 2), q ∈ axes(J, 1)
+        Sw = sat ? saturation(sk.retention, dot(W * N[q], corners(D.hydraulic.pw, e2n, e))) : one(T2)
+        ρ₀[q, e] = (1 - pr.n[q, e]) * pr.ρs[q, e] + n[q, e] * J[q, e] * Sw * ρw
+    end
+    return ρ₀
 end

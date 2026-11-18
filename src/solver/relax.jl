@@ -14,7 +14,8 @@ solve's `Kγ/(K + γ)` (`mixed_pressure`), taken pointwise: the projection only 
 stay a bound. With `dynamic`, the consistent mass `M̃/Δt²` added (`residual!`), which raises the diagonal.
 """
 function stiffness_estimate(D::Discretum{T2}, geo::FiniteElements{T2,NN,NQ}; γ::Real=Inf, dynamic=nothing,
-                            models=point_models(D), fixed=node_fixed(D)) where {T2,NN,NQ}
+                            models=point_models(D), fixed=node_fixed(D),
+                            ρ₀=dynamic === nothing ? nothing : reference_density(D)) where {T2,NN,NQ}
     e2n = D.mesh.e2n
     nn  = length(D.mesh.x)
     ne  = size(e2n, 2)
@@ -32,7 +33,7 @@ function stiffness_estimate(D::Discretum{T2}, geo::FiniteElements{T2,NN,NQ}; γ:
             Ke += Bq' * C * Bq * geo.dΩ[q, e]
         end
         if dynamic !== nothing                               # the dynamic step's M̃/Δt², on both components
-            Me = element_mass(D, geo, e) / (dynamic.θ₁ * dynamic.θ₂ * dynamic.Δt^2)
+            Me = element_mass(D, geo, e, ρ₀) / (dynamic.θ₁ * dynamic.θ₂ * dynamic.Δt^2)
             Z  = zero(Me)
             Ke += vcat(hcat(Me, Z), hcat(Z, Me))
         end
@@ -95,7 +96,7 @@ end
 # step, else the force the held displacements alone need or the discretum's stresses exert, else 1), `λnow(x)` (`λmax_estimate` at the iterate) and the
 # `stop` test (an inverted element, or the residual `diverge` times its start)
 function displacement_setup(D::Discretum{T2}, S::Step, Δu, res!, r, nf::T2; λstart, λmax_safety, diverge, diverged) where {T2}
-    dg, rs = stiffness_estimate(D, S.geo; γ=S.mixed === nothing ? Inf : S.mixed.γ, S.dynamic, S.models, S.fixed)
+    dg, rs = stiffness_estimate(D, S.geo; γ=S.mixed === nothing ? Inf : S.mixed.γ, S.dynamic, S.models, S.fixed, S.ρ₀)
     nn     = length(Δu)
     h      = element_size(S.geo)           # a typical element size, for power_λmax's finite difference
     if S.dynamic !== nothing                                   # the step's own scale: also the inertia of vₙ (no gravity)
@@ -139,7 +140,7 @@ function external_norm(D::Discretum{T2}, S::Step{T2,<:FiniteElements{T2,NN,NQ}})
     geo, g, force = S.geo, S.g, S.force
     f = force === nothing ? zeros(SVector{2,T2}, length(D.mesh.x)) : copy(force)
     for e ∈ axes(D.mesh.e2n, 2), q ∈ 1:NQ
-        ρ = D.state.ρ₀[q, e] / D.state.J[q, e]
+        ρ = S.ρ₀[q, e] / D.state.J[q, e]
         for a ∈ 1:NN
             n     = D.mesh.e2n[a, e]
             f[n] += geo.N[q][a] * ρ * g * geo.dΩ[q, e]

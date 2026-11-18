@@ -6,13 +6,13 @@
         for el ∈ (T3Element(), T6Element(), T6StraightElement(), T7Element(), T7StraightElement())   # consistent mass
             Bm  = discretum(TriMesh(xv, tri; element=el), vm, 1000.0)
             geo = FiniteElements(Bm.mesh)
-            Ms  = [P.element_mass(Bm, geo, e) for e ∈ axes(Bm.mesh.e2n, 2)]
+            Ms  = [P.element_mass(Bm, geo, e, P.reference_density(Bm)) for e ∈ axes(Bm.mesh.e2n, 2)]
             @test sum(sum, Ms) ≈ 2000.0 && all(M -> M ≈ M', Ms)
         end
         # T6straight's exact mass equals T6's 6-point (degree 4, exact) one on the same straight mesh
         B6, B6s = (discretum(TriMesh(xv, tri; element=el), vm, 1000.0) for el ∈ (T6Element(), T6StraightElement()))
         g6, g6s = FiniteElements(B6.mesh), FiniteElements(B6s.mesh)
-        @test all(P.element_mass(B6, g6, e) ≈ P.element_mass(B6s, g6s, e) for e ∈ axes(B6.mesh.e2n, 2))
+        @test all(P.element_mass(B6, g6, e, P.reference_density(B6)) ≈ P.element_mass(B6s, g6s, e, P.reference_density(B6s)) for e ∈ axes(B6.mesh.e2n, 2))
         # Δt → ∞ with backward Euler: the static step
         Bs = discretum(TriMesh(xv, tri), vm, 1000.0; rollers(1.0)...); Bd = deepcopy(Bs)
         P.relax!(Bs, SVector(0.0, -10.0)); P.step!(Bd, SVector(0.0, -10.0), 1.0e6; θ₁=1, θ₂=1)

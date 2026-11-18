@@ -1065,7 +1065,7 @@ The discretisation has four kinds of locations (Fig.~\ref{fig:locations}).
   $\vec u$, $\Delta\vec u$, $\vec v$};
 \draw[red!75!black, semithick] (0,-3.8) ++(-2.6pt,-2.6pt) -- ++(5.2pt,5.2pt) (0,-3.8) ++(-2.6pt,2.6pt) -- ++(5.2pt,-5.2pt);
 \node[right, text width=62mm, align=left] at (0.25,-3.8) {\textbf{quadrature point} (7): $\vec\varepsilon^e$, $\vec\tau$,
-  $\bar\epsilon^p$, $J$, $\rho_0$, zone; $\pi$, $p_t$, $p^*$, $p_n$; $n$, $k$, $C$, $\kappa$, $\beta$; $w_p$};
+  $\bar\epsilon^p$, $J$ (and the properties); $\pi$, $p_t$, $p^*$, $p_n$; $n$, $k$, $C$, $\kappa$, $\beta$; $w_p$};
 \end{scope}
 \end{tikzpicture}
 
@@ -1150,9 +1150,8 @@ $T$ & temperature [K] & \code{D.thermal.T}; iterate \code{Temperature.T}; start 
 $S_l$ & liquid fraction of the pore water, $S_l(T)$ & local & q.p., vertices & evaluation & derived (SFCC)\\
 $\Delta H$ & heat taken up over the step [J/m³] & local & vertices (lumped) & evaluation & derived\\
 \multicolumn{6}{l}{\emph{Material}}\\
-$\rho_0$ & reference density of the mixture [kg/m³]; $\rho = \rho_0/J$ & \code{D.state.ρ₀} & q.p. & kept & derived when the discretum is made, $(1-n_0)\rho_s + n_0\rho_w$; grows with the water an unsaturated step gains\\
-zone & the zone of the material at the point & \code{D.state.zone} & q.p. & kept & given (the point's place when the discretum is made; a new point of a remesh its old element's)\\
-$G$, $K$, $H_p$, $c_0$, $c_r$, $\phi$, $\psi$, $p_T$ & constitutive model, and the elastic law & \code{Skeleton.model}, \code{.law}; read through \code{point_models(D)} (\code{S.models}, \code{S.law}) & by zone & problem & given\\
+$\rho_0$ & reference density of the mixture [kg/m³]; $\rho = \rho_0/J$ & \code{reference_density(D)}, \code{S.ρ₀} & q.p. & step & derived: $(1-n_0)\rho_s + nJS_w\rho_w$ \citep[Eq.~67]{sanavia2002}, the grains' and the water actually in the pores\\
+$G$, $K$, $H_p$, $c_0$, $c_r$, $\phi$, $\psi$, $p_T$; $\rho_s$, $n_0$, $c_s$, $\kappa_s$, $\beta$, $k$, cementation & the material at the point (\code{Properties}), the elastic law & \code{D.properties} (\code{.model}: \code{point_models(D)}, \code{S.models}), \code{Skeleton.law} & q.p. & kept & given by zone, copied to the points by \code{discretize}; a script may set them point by point (\code{set_properties!})\\
 $\rho_s$, $n_0$ & grains' density, initial porosity & \code{Skeleton.ρs}, \code{.n} & by zone & problem & given\\
 $\rho_w$, $K_w$ & water's density and bulk modulus & \code{Water.ρw}, \code{.Kw} & constants & problem & given\\
 $n$ & porosity, $1 - (1 - n_0)/J$ & \code{HydraulicPoints.n}, \code{ThermalPoints.n} & q.p. & step & derived (rebuilt from the discretum)\\
@@ -1220,7 +1219,7 @@ evaluated at the iterates, and the acceptance, which writes the converged trial 
 \begin{figure}[!htbp]\centering
 \resizebox{\textwidth}{!}{\begin{tikzpicture}[every node/.style={font=\small}]
 % the step's start state and loads
-\node[dat, align=left, text width=40mm] (bq) at (0,0) {\textbf{Discretum, q.p.} (\code{State})\\ $\vec\varepsilon^e_n$, $\vec\tau_n$, $\bar\epsilon^p_n$, $J_n$, $\rho_0$, zone};
+\node[dat, align=left, text width=40mm] (bq) at (0,0) {\textbf{Discretum, q.p.} (\code{State}, \code{Properties})\\ $\vec\varepsilon^e_n$, $\vec\tau_n$, $\bar\epsilon^p_n$, $J_n$; the material};
 \node[dat, align=left, text width=40mm] (bn) at (0,-1.5) {\textbf{Discretum, nodes}\\ $\vec x_n$ (\code{FiniteElements}), $\vec v_n$};
 \node[dat, align=left, text width=40mm] (st) at (0,-3.0) {\textbf{Step} (from the physics in force)\\ $\vec g$, $\vec f$, $\Delta t$, $\theta$; law, models, fixed;\\ $\pi$, $\gamma$, $p_n$};
 % iterates
@@ -1260,7 +1259,7 @@ each DR iteration (Fig.~\ref{fig:dyrel}); the momentum first, since the others r
 
 \paragraph{Through a remesh.} The particles carry their vertex fields ($\vec u$, $p_w$, $T$, groups, spacing; an added
 particle takes the mean of its edge's ends, and the groups both are in), the quadrature-point state ($\vec\varepsilon^e$,
-$\vec\tau$, $\bar\epsilon^p$, $J$, $\rho_0$, zone) is mapped from the old element containing each new point
+$\vec\tau$, $\bar\epsilon^p$, $J$; the properties copied from the nearest old point, not fitted) is mapped from the old element containing each new point
 (Section~\ref{sec:pfem}), and the displacement and velocity of the new edge and bubble nodes are interpolated. The
 material and the conditions need no transfer: the next step reads them again from the physics in force (the model at a
 point from its zone, the held components from the groups and sides, the porosity and properties at the points).
@@ -2370,9 +2369,9 @@ a solution of. Its eleven fields (Fig.~\ref{fig:body}):
   \code{x} (nodes, vertices first), \code{e2n}, \code{nv}, \code{element}\\
   {\color{black!65}\scriptsize\itshape remesh: rebuilt on the particles (alpha shape)}};
 \node[T=62mm] (state) at ($(mesh.south west)+(0,-0.35)$) {\textbf{\code{State}}\hfill quadrature points\\
-  \code{ϵ}, \code{τ}, \code{ϵp}, \code{J}, \code{ρ₀}: the material's history\\
-  \code{zone}: its zone (the model is the zone's)\\
-  {\color{black!65}\scriptsize\itshape remesh: copied where the element is kept, else the old element's fit and zone (UEM)}};
+  \code{ϵ}, \code{τ}, \code{ϵp}, \code{J}: the material's history; beside it\\
+  \code{Properties}: \code{model}, $\rho_s$, $n_0$, $c_s$, $\kappa_s$, $\beta$, $k$, \ldots\\
+  {\color{black!65}\scriptsize\itshape remesh: copied where the element is kept, else the old element's fit; the properties its nearest point's}};
 \node[T=62mm] (unk) at ($(state.south west)+(0,-0.35)$) {\textbf{\code{AbstractUnknowns}}, one per field, or \code{nothing}\\
   \code{MechanicalUnknowns}: \code{u}, \code{v}\hfill nodes\\
   \code{ThermalUnknowns}: \code{T}\hfill vertices\\
@@ -2409,7 +2408,7 @@ a solution of. Its eleven fields (Fig.~\ref{fig:body}):
   and the discretum's own \code{steps}, \code{mixed} (its time)\\
   {\color{black!65}\scriptsize\itshape \code{extend!} appends periods (and their steps)}};
 \node[R=60mm] (read) at ($(disc.south west)+(0,-0.35)$) {\textbf{read when a step needs it}\\
-  \code{point_models(D)}: \code{skeleton.model[state.zone]}\\
+  \code{reference_density(D)}: $\rho_0$, Sanavia's Eq.~67\\
   \code{elastic_law(D)}: \code{skeleton.law}\\
   \code{mechanical_table(D)}: the groups' conditions\\ \quad on \code{particles.member}\\
   \code{side_fixity(D)}: the sides, at the current $\vec x$\\
@@ -2437,8 +2436,10 @@ law, the model at each point, the held components of each node.}\label{fig:body}
 \end{figure}
 
 \paragraph{Read, not copied.} What the discretum needs of the material and the conditions it reads from the physics in force
-when a step needs it. The model at a quadrature point is its zone's (\code{point_models(D)}, an \code{AbstractMatrix}
-over the skeleton's models indexed by \code{state.zone}); the elastic law is the skeleton's (\code{elastic_law(D)}). The
+when a step needs it. The material at a quadrature point is the point's own (\code{D.properties}: the model,
+\code{point_models(D)}, and every other property, copied from its zone by \code{discretize}, which a script may then
+change point by point, \code{set_properties!}: a random field); the elastic law is the skeleton's
+(\code{elastic_law(D)}); the density is derived (\code{reference_density(D)}). The
 mechanical group conditions in force are laid on the particles' membership (\code{mechanical_table(D)}: for each
 condition its particles, the components it holds, the displacement it holds them at, its force and whether it is a
 traction; a roller's direction from its particles' initial positions); the sides are \code{side_fixity(D)}, tested at the
@@ -2449,11 +2450,13 @@ the element loops see concrete types. So a period may change the conditions, and
 2026-11-17 the discretum kept its own copies of the model, the law and the conditions, built once.)
 
 \code{discretize} meshes the continuum and builds the discretum through \code{make_discretum}, the only way to make
-one: each quadrature point's zone and density, the particles' membership of the groups (\code{space_membership}), the
-unknowns at zero, then the initial state (\code{initial_state!}): a vertex inside one zone takes that zone's initial
-value; a vertex between zones takes the mean pore pressure, and the temperature of the zones' mean heat content
-\stated. With an unsaturated retention the density starts with the water actually in the pores,
-$(1-n_0)\rho_s + n_0S_w(p_{w0})\rho_w$ (\code{wet_density!}).
+one: each quadrature point's properties from its zone (\code{point_properties}: the zones are translated there, once,
+and are the continuum's only), the particles' membership of the groups (\code{space_membership}), the unknowns at zero,
+then the initial state (\code{initial_state!}): a vertex inside one zone takes that zone's initial value; a vertex
+between zones takes the mean pore pressure, and the temperature of the zones' mean heat content \stated. The density is
+never stored: $\rho_0 = (1-n_0)\rho_s + nJS_w\rho_w$ \citep[Eqs.~60, 67]{sanavia2002}, the grains' mass and the water
+actually in the pores per reference volume, follows the volume and the saturation (until 2026-11-18 stored: constant
+$n_0\rho_w$ of water when saturated, the saturation's change added when unsaturated).
 
 The temperature's and the pore pressure's material and conditions are evaluated on the mesh when a step needs them:
 \code{thermal_points(D)} and \code{hydraulic_points(D; f)} return each quadrature point's values from its zone at its
@@ -3259,6 +3262,7 @@ iteration's estimate, Hencky in extension, the plastic-strain measures, the pres
 \bibitem[Popov et~al.(2025)]{popov2025} † Popov, A.~A., Berlie, N., Kaus, B.~J.~P. (2025). A dilatant visco-elasto-viscoplasticity model with globally continuous tensile cap: stable two-field mixed formulation. \textit{Geoscientific Model Development} 18, 7035--7058.
 \bibitem[Räss et~al.(2022)]{rass2022} † Räss, L., Utkin, I., Duretz, T., Omlin, S., Podladchikov, Y.~Y. (2022). Assessing the robustness and scalability of the accelerated pseudo-transient method. \textit{Geoscientific Model Development} 15, 5757--5786.
 \bibitem[Rezaiee-Pajand et~al.(2019)]{rezaiee2019} † Rezaiee-Pajand, M., Estiri, H., Mohammadi-Khatami, M. (2019). Creating better dynamic relaxation methods. \textit{Engineering Computations} 36(5), 1483--1521.
+\bibitem[Sanavia et~al.(2002)]{sanavia2002} † Sanavia, L., Schrefler, B.~A., Steinmann, P. (2002). A formulation for an unsaturated porous medium undergoing large inelastic strains. \textit{Computational Mechanics} 28, 137--151 (the library holds the author's Erwin Stein Award paper of the same title).
 \bibitem[Simo(1992)]{simo1992} Simo, J.~C. (1992). Algorithms for static and dynamic multiplicative plasticity that preserve the classical return mapping schemes of the infinitesimal theory. \textit{Computer Methods in Applied Mechanics and Engineering} 99, 61--112.
 \bibitem[Simo \& Meschke(1993)]{simo1993} † Simo, J.~C., Meschke, G. (1993). A new class of algorithms for classical plasticity extended to finite strains. Application to geomaterials. \textit{Computational Mechanics} 11, 253--278.
 \bibitem[Simo \& Hughes(1998)]{simo1998} † Simo, J.~C., Hughes, T.~J.~R. (1998). \textit{Computational Inelasticity}. Springer.

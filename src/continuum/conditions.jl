@@ -52,6 +52,10 @@ struct Fixed <: SideCondition end
 
 The components given held at those displacements [m] at full load, applied with the load (`held_increment`); a
 component not given is free. At least one.
+
+# Fields
+- `ux ::Union{Float64,Nothing}`: the horizontal displacement held [m]; `nothing`: free.
+- `uz ::Union{Float64,Nothing}`: the vertical displacement held [m]; `nothing`: free.
 """
 struct Displacement <: MechanicalCondition
     ux ::Union{Float64,Nothing}
@@ -63,10 +67,14 @@ function Displacement(; ux=nothing, uz=nothing)
 end
 
 """
-    Force(; fx=0, fz=0)
+    Force(; fx=nothing, fz=nothing)
 
 A dead load: the force [N/m, per unit thickness] on the group at full load, shared equally by its nodes (`node_force`);
-it holds nothing, so its nodes keep what the sides give them. At least one component given.
+it holds nothing, so its nodes keep what the sides give them. At least one component given (the other 0).
+
+# Fields
+- `fx ::Float64`: the horizontal force [N/m].
+- `fz ::Float64`: the vertical force [N/m].
 """
 struct Force <: LoadCondition
     fx ::Float64
@@ -78,10 +86,14 @@ function Force(; fx=nothing, fz=nothing)
 end
 
 """
-    Traction(; tx=0, tz=0)
+    Traction(; tx=nothing, tz=nothing)
 
 A distributed dead load [Pa] on the group's boundary edges, as consistent nodal forces (`traction_forces!`); it holds
-nothing. At least one component given.
+nothing. At least one component given (the other 0).
+
+# Fields
+- `tx ::Float64`: the horizontal traction [Pa].
+- `tz ::Float64`: the vertical traction [Pa].
 """
 struct Traction <: LoadCondition
     tx ::Float64
@@ -93,9 +105,12 @@ function Traction(; tx=nothing, tz=nothing)
 end
 
 """
-    HeldTemperature(T)
+    HeldTemperature(; T)
 
-The group's vertices held at the temperature `T` [K].
+The group's vertices held at a temperature.
+
+# Fields
+- `T ::Float64`: the temperature [K].
 """
 struct HeldTemperature <: ThermalCondition
     T ::Float64
@@ -109,7 +124,11 @@ end
     Convection(; h, Ta)
 
 The boundary edges between the group's vertices exchanging heat with the ambient temperature `Ta` [K] through the
-coefficient `h` [W/(m² K)] (Yu et al. 2024, Eq 24).
+coefficient `h` (Yu et al. 2024, Eq 24).
+
+# Fields
+- `h ::Float64`: the heat transfer coefficient [W/(m² K)].
+- `Ta ::Float64`: the ambient temperature [K].
 """
 struct Convection <: ThermalCondition
     h  ::Float64
@@ -128,9 +147,12 @@ The group's vertices' pore pressure held at zero (free drainage).
 struct Drained <: HydraulicCondition end
 
 """
-    HeldPressure(p)
+    HeldPressure(; p)
 
-The group's vertices' pore pressure held at `p` [Pa], scaled by a period's `load` (`LoadHistory`).
+The group's vertices' pore pressure held, scaled by a period's `load` (`LoadHistory`).
+
+# Fields
+- `p ::Float64`: the pore pressure [Pa].
 """
 struct HeldPressure <: HydraulicCondition
     p ::Float64
@@ -141,12 +163,15 @@ function HeldPressure(; p=nothing)
 end
 
 """
-    HydrostaticPressure(surface)
+    HydrostaticPressure(; surface)
 
 Free water whose surface is at the height `surface` [m] against the group: its vertices below the surface held at the
 hydrostatic pore pressure `ρw G (surface − z)` (`z` their current height), those above it not held (no flux); the
 surface scaled by a period's `load` (a rising or falling water level). A pressure, as every hydraulic condition: the
-unknown is the pore pressure (it was `head` with `hw` until 2026-11-16).
+unknown is the pore pressure.
+
+# Fields
+- `surface ::Float64`: the height of the water surface [m].
 """
 struct HydrostaticPressure <: HydraulicCondition
     surface ::Float64

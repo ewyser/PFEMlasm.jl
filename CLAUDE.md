@@ -23,7 +23,8 @@ This file holds the current state and the rules only. History is in git and in t
 
 ## Checking a change
 
-- Suite: `julia --project -t 4 test/runtests.jl [areas]` (areas: `mesh mechanics dynamics hydro thermal cases`).
+- Suite: `julia --project -t 4 test/runtests.jl [areas]` (areas: `mesh mechanics dynamics hydro thermal cases docs`;
+  `docs`: every field of the data model's types described under its docstring's `# Fields`).
 - Digests (whole runs, every frame's arrays): `julia -t 4 --project=test/validation test/validation/digest.jl`; read
   the exit code. A refactor must be digest-identical; a digest that moves is explained (what, how much, why) in the
   commit, and the reference saved again.
@@ -53,6 +54,9 @@ Load order, a strict stack: `constitutive` → `continuum` → `fem` → `solver
   properties to the nearest old point.
 - `src/case/`: case files (TOML, `test/case/`), `check_case`, `run_case`, `draw_case` (PFEMDraw window). Strings only
   at this edge (`get_condition_kinds()`).
+- Data-model diagrams, by reflection: `PFEMLASM_QUIET=1 julia --project docs/datamodel/make.jl` (`datamodel.md`,
+  `datamodel.html`; `reflect.jl` shared with the `docs` tests). Report diagrams in the style of its Fig. 15
+  (`fig:sol-flow`).
 - `src/post/`: fields, `record_frames` (JLD2), Makie extension (`video_window`, `animate_frames`).
 
 The method, every scheme and its source: `docs/report/pfem/report.tex` (`latexmk -lualatex -outdir=build`), with

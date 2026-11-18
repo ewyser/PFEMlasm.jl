@@ -10,7 +10,7 @@ include("figures.jl")
 include("period.jl")
 include("common.jl")
 
-const AREAS = ["mesh", "mechanics", "dynamics", "hydro", "thermal", "cases"]
+const AREAS = ["mesh", "mechanics", "dynamics", "hydro", "thermal", "cases", "docs"]
 areas = isempty(ARGS) ? AREAS : ARGS
 for a ∈ areas
     a ∈ AREAS || error("no test area $a; the areas: $(join(AREAS, ", "))")

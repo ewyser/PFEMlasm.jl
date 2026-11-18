@@ -231,48 +231,48 @@ classDiagram
     progress : Bool?
   }
   class State{
-    ϵ : Matrix~Any~
-    τ : Matrix~Any~
-    ϵp : Matrix~Any~
-    J : Matrix~Any~
+    ϵ : Matrix~ST~
+    τ : Matrix~KirchhoffStress~
+    ϵp : Matrix~T2~
+    J : Matrix~T2~
   }
   class Properties{
     model : MD
-    ρs : Matrix~Any~?
-    n : Matrix~Any~?
-    cs : Matrix~Any~?
-    κs : Matrix~Any~?
-    β : Matrix~Any~?
-    k : Matrix~Any~?
-    dc : Matrix~Any~?
-    dφ : Matrix~Any~?
-    ηc : Matrix~Any~?
+    ρs : Matrix~T2~?
+    n : Matrix~T2~?
+    cs : Matrix~T2~?
+    κs : Matrix~T2~?
+    β : Matrix~T2~?
+    k : Matrix~T2~?
+    dc : Matrix~T2~?
+    dφ : Matrix~T2~?
+    ηc : Matrix~T2~?
   }
   class MechanicalUnknowns{
-    u : Vector~Any~
-    v : Vector~Any~
+    u : Vector~SVector~
+    v : Vector~SVector~
   }
   class ThermalUnknowns{
-    T : Vector~Any~
+    T : Vector~T2~
   }
   class HydraulicUnknowns{
-    pw : Vector~Any~
+    pw : Vector~T2~
   }
   class Particles{
-    spacing : Vector~Any~
+    spacing : Vector~T2~
     member : Vector~UInt64~
   }
   class Physics
   class Continuum
-  class LoadSteps{
-    n : Int64
-  }
   class TimeSteps{
     Δt : Float64
     Δt_min : Float64
     Δt_max : Float64
     θ₁ : Float64?
     θ₂ : Float64?
+  }
+  class LoadSteps{
+    n : Int64
   }
   class Progress{
     solved : Int64
@@ -297,8 +297,8 @@ classDiagram
   Discretum --&gt; "1" Particles : particles
   Discretum --&gt; "1" Physics : physics
   Discretum --&gt; "1" Continuum : continuum
-  Discretum --&gt; "*" LoadSteps : steps
   Discretum --&gt; "*" TimeSteps : steps
+  Discretum --&gt; "*" LoadSteps : steps
   Discretum --&gt; "1" Progress : progress
   State --&gt; "*" KirchhoffStress : τ
   Progress --&gt; "0..1" Conditions : conditions
@@ -483,39 +483,36 @@ classDiagram
 <tr><td><code>progress</code></td><td><code>Bool?</code></td><td>a line per step</td></tr>
 </tbody></table></div></article>
 <article id="t-State"><h3>State</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>ϵ</code></td><td><code>MatrixAny</code></td><td>the elastic strain: logarithmic for Hencky</td></tr>
-<tr><td><code>τ</code></td><td><code>MatrixAny</code></td><td>the Kirchhoff stress [Pa].</td></tr>
-<tr><td><code>ϵp</code></td><td><code>MatrixAny</code></td><td>the equivalent plastic strain.</td></tr>
-<tr><td><code>J</code></td><td><code>MatrixAny</code></td><td><code>det F</code>, from the initial configuration.</td></tr>
+<tr><td><code>ϵ</code></td><td><code>MatrixST</code></td><td>the elastic strain: logarithmic for Hencky</td></tr>
+<tr><td><code>τ</code></td><td><code>MatrixKirchhoffStress</code></td><td>the Kirchhoff stress [Pa].</td></tr>
+<tr><td><code>ϵp</code></td><td><code>MatrixT2</code></td><td>the equivalent plastic strain.</td></tr>
+<tr><td><code>J</code></td><td><code>MatrixT2</code></td><td><code>det F</code>, from the initial configuration.</td></tr>
 </tbody></table></div></article>
 <article id="t-Properties"><h3>Properties</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>model</code></td><td><code>MD</code></td><td>the constitutive model (<code>Gc</code>, <code>Kc</code>, <code>Hp</code>, <code>c₀</code>, <code>cᵣ</code>, <code>ϕ₀</code>, …) at each point, a <code>Matrix</code></td></tr>
-<tr><td><code>ρs</code></td><td><code>MatrixAny?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
-<tr><td><code>n</code></td><td><code>MatrixAny?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
-<tr><td><code>cs</code></td><td><code>MatrixAny?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
-<tr><td><code>κs</code></td><td><code>MatrixAny?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
-<tr><td><code>β</code></td><td><code>MatrixAny?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
-<tr><td><code>k</code></td><td><code>MatrixAny?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
-<tr><td><code>dc</code></td><td><code>MatrixAny?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
-<tr><td><code>dφ</code></td><td><code>MatrixAny?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
-<tr><td><code>ηc</code></td><td><code>MatrixAny?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
+<tr><td><code>ρs</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
+<tr><td><code>n</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
+<tr><td><code>cs</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
+<tr><td><code>κs</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
+<tr><td><code>β</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
+<tr><td><code>k</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
+<tr><td><code>dc</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
+<tr><td><code>dφ</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
+<tr><td><code>ηc</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
 </tbody></table></div></article>
 <article id="t-MechanicalUnknowns"><h3>MechanicalUnknowns</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>u</code></td><td><code>VectorAny</code></td><td>the total displacement [m].</td></tr>
-<tr><td><code>v</code></td><td><code>VectorAny</code></td><td>the velocity [m/s](the dynamic solve's, <code>step!</code>/<code>run!</code></td></tr>
+<tr><td><code>u</code></td><td><code>VectorSVector</code></td><td>the total displacement [m].</td></tr>
+<tr><td><code>v</code></td><td><code>VectorSVector</code></td><td>the velocity [m/s](the dynamic solve's, <code>step!</code>/<code>run!</code></td></tr>
 </tbody></table></div></article>
 <article id="t-ThermalUnknowns"><h3>ThermalUnknowns</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>T</code></td><td><code>VectorAny</code></td><td>the temperature [K]</td></tr>
+<tr><td><code>T</code></td><td><code>VectorT2</code></td><td>the temperature [K]</td></tr>
 </tbody></table></div></article>
 <article id="t-HydraulicUnknowns"><h3>HydraulicUnknowns</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>pw</code></td><td><code>VectorAny</code></td><td>the pore pressure [Pa], positive in compression</td></tr>
+<tr><td><code>pw</code></td><td><code>VectorT2</code></td><td>the pore pressure [Pa], positive in compression</td></tr>
 </tbody></table></div></article>
 <article id="t-Particles"><h3>Particles</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>spacing</code></td><td><code>VectorAny</code></td><td>each particle's spacing [m], what the remesh keeps (<code>remesh!</code>)</td></tr>
+<tr><td><code>spacing</code></td><td><code>VectorT2</code></td><td>each particle's spacing [m], what the remesh keeps (<code>remesh!</code>)</td></tr>
 <tr><td><code>member</code></td><td><code>VectorUInt64</code></td><td>the space's groups each particle belongs to, bit <code>g</code> for the space's group <code>g</code> (<code>space_membership</code>), whatever its position: a group follows the material. The conditions on the groups are the physics in force's, read at each step (<code>mechanical_table</code>).</td></tr>
-</tbody></table></div></article>
-<article id="t-LoadSteps"><h3>LoadSteps</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>n</code></td><td><code>Int64</code></td><td>the number of load steps (at least 1).</td></tr>
 </tbody></table></div></article>
 <article id="t-TimeSteps"><h3>TimeSteps</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>Δt</code></td><td><code>Float64</code></td><td>the first step [s].</td></tr>
@@ -523,6 +520,9 @@ classDiagram
 <tr><td><code>Δt_max</code></td><td><code>Float64</code></td><td>its bounds [s].</td></tr>
 <tr><td><code>θ₁</code></td><td><code>Float64?</code></td><td>the θ-scheme's parameters, or <code>nothing</code>.</td></tr>
 <tr><td><code>θ₂</code></td><td><code>Float64?</code></td><td>the θ-scheme's parameters, or <code>nothing</code>.</td></tr>
+</tbody></table></div></article>
+<article id="t-LoadSteps"><h3>LoadSteps</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
+<tr><td><code>n</code></td><td><code>Int64</code></td><td>the number of load steps (at least 1).</td></tr>
 </tbody></table></div></article>
 <article id="t-Progress"><h3>Progress</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>solved</code></td><td><code>Int64</code></td><td>how many periods it has gone through (<code>solve!</code></td></tr>

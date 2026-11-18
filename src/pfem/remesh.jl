@@ -123,10 +123,10 @@ function remesh!(D; α::Real=1.2, h=D.particles.spacing, smooth::Real=0.2, rmin:
     P, ids = resample_particles(D, h; smooth, rmin, lmax)   # steps 1–3
     P, ids, tri = retriangulate!(P, ids, α, lmax)           # step 4
     mesh, same, from = new_mesh(old, P.x, tri, ids, ix)     # step 5: the nodes
-    state = map_state(D, geo, fits, mesh, same, ids, ix.around)
+    state, src = map_state(D, geo, fits, mesh, same, ids, ix.around)
     u = remesh_displacement(D, old, mesh, ids, ix.around, P.u, from)
     v = remesh_velocity(D, old, mesh, ids, ix.around)
-    D.mesh, D.state = mesh, state
+    D.mesh, D.state, D.properties = mesh, state, Properties(D.properties, src)
     D.particles  = Particles(P.h, P.member)
     D.mechanical = MechanicalUnknowns(u, v)
     D.thermal === nothing || (D.thermal = ThermalUnknowns(P.T))
@@ -285,13 +285,14 @@ function map_state(D, geo::FiniteElements{T2,NN0,NQ}, fits, mesh, same, ids, aro
     ϵ    = Matrix{eltype(D.state.ϵ)}(undef, NQ, ne)
     τ    = Matrix{KirchhoffStress{T2}}(undef, NQ, ne)
     ϵp, J, ρ₀ = (Matrix{T2}(undef, NQ, ne) for _ ∈ 1:3)
-    zone = Matrix{Int}(undef, NQ, ne)
+    src  = Matrix{Tuple{Int,Int}}(undef, NQ, ne)           # the old point each new one's properties come from
     Threads.@threads for e ∈ 1:ne                        # each new element's points, in parallel
         eo = same[e]
         if eo > 0                                         # the same element: its state, point by point (the
             for q ∈ 1:NQ                                  # vertices may be listed from another one: match by place)
                 qo = argmin([norm(geo.xq[k, eo] - ngeo.xq[q, e]) for k ∈ 1:NQ])
-                ϵ[q, e], τ[q, e], ϵp[q, e], J[q, e], ρ₀[q, e], zone[q, e] = D.state.ϵ[qo, eo], D.state.τ[qo, eo], D.state.ϵp[qo, eo], D.state.J[qo, eo], D.state.ρ₀[qo, eo], D.state.zone[qo, eo]
+                ϵ[q, e], τ[q, e], ϵp[q, e], J[q, e], ρ₀[q, e] = D.state.ϵ[qo, eo], D.state.τ[qo, eo], D.state.ϵp[qo, eo], D.state.J[qo, eo], D.state.ρ₀[qo, eo]
+                src[q, e] = (qo, eo)
             end
             continue
         end
@@ -303,10 +304,10 @@ function map_state(D, geo::FiniteElements{T2,NN0,NQ}, fits, mesh, same, ids, aro
             ϵ[q, e]  = eltype(D.state.ϵ)(f[1], trace_free(f[SVector(2, 3, 4, 5, 6, 7)]))
             τ[q, e]  = KirchhoffStress(f[8], trace_free(f[SVector(9, 10, 11, 12, 13, 14)]))
             ϵp[q, e], J[q, e], ρ₀[q, e] = max(f[15], zero(T2)), f[16], f[17]
-            zone[q, e] = D.state.zone[1, eo]
+            src[q, e] = (1, eo)                           # the containing old element's first point's properties
         end
     end
-    return State(ϵ, τ, ϵp, J, ρ₀, zone)
+    return State(ϵ, τ, ϵp, J, ρ₀), src
 end
 
 # each new node's velocity: a particle (a kept vertex) keeps its own; an added vertex, an edge or a bubble node takes the

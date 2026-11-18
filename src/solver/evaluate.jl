@@ -102,14 +102,11 @@ function roller_components(g::GroupCondition, xv, ks)
     return dx ≥ dz ? SVector(false, true) : SVector(true, false)
 end
 
-# the nodes' initial positions (`x − u`; the current ones without `u`) and the zone of each quadrature point: `zone`
-# given (a discretum's `state.zone`, the one source of a point's zone once it exists, carried through a remesh), else
-# found at the point's initial position (a mesh without a discretum, or the discretum being made). Until 2026-11-17 a
-# discretum's points were looked up again here, and after a remesh a few took their model from one zone (`state.zone`)
-# and their conductivity, porosity or β from another
-function initial_zones(space::Space, mesh::TriMesh{T2}, u; zone=nothing) where {T2}
+# the nodes' initial positions (`x − u`; the current ones without `u`) and the zone of each quadrature point there:
+# what `discretize` translates the zones into the points' properties with (`point_properties`), and the mesh-only
+# evaluators. A discretum's points carry their properties (until 2026-11-18 a zone, `state.zone`, read again here)
+function initial_zones(space::Space, mesh::TriMesh{T2}, u) where {T2}
     X   = u === nothing ? mesh.x : [mesh.x[i] - u[i] for i ∈ eachindex(mesh.x)]
-    zone === nothing || return X, zone
     N   = quadrature_shapes(mesh.element, T2)                # the shape functions only: no geometry of the mesh
     e2n = mesh.e2n
     NN, NQ = size(e2n, 1), length(N)
@@ -117,40 +114,57 @@ function initial_zones(space::Space, mesh::TriMesh{T2}, u; zone=nothing) where {
     return X, [zone_index(space.zones, x) for x ∈ Xq]
 end
 
-# the grains' heat capacity per unit volume of grains `ρs·cs` [J/(m³ K)] by zone (`thermal_points`, `initial_state!`)
+# the grains' heat capacity per unit volume of grains `ρs·cs` [J/(m³ K)] by zone (`initial_state!`'s mean between zones)
 function grains_capacity(sk::Skeleton, zones)
     return zone_values(sk.ρs, zones, "Skeleton ρs") .* zone_values(sk.cs, zones, "Skeleton cs")
 end
 
-# the porosity at the quadrature points (zones `zq`): its values by zone, or, `deforming`, 1 − (1 − n₀)/J, clamped
-function porosity(n, deforming::Bool, space::Space, zq, J, what)
-    n0 = zone_values(n, space.zones, "$what n")
-    deforming || return [n0[z] for z ∈ zq]
+"""
+    point_properties(space, sk, zq) -> Properties
+
+The skeleton `sk`'s values by zone copied to the points in the zones `zq` (`NQ × elements`, `initial_zones`): what
+`discretize` gives a discretum (`Properties`), and the mesh-only evaluators their points. Each property its own array.
+"""
+function point_properties(space::Space, sk::Skeleton, zq::AbstractMatrix{Int})
+    at(v, what) = v === nothing ? nothing : (vals = zone_values(v, space.zones, what); [vals[z] for z ∈ zq])
+    m = sk.model === nothing ? nothing : (ms = zone_models(sk.model, space.zones); [ms[z] for z ∈ zq])
+    return Properties{Float64,typeof(m)}(m, at(sk.ρs, "Skeleton ρs"), at(sk.n, "Skeleton n"), at(sk.cs, "Skeleton cs"),
+                                         at(sk.κs, "Skeleton κs"), at(sk.β, "Skeleton β"), at(sk.k, "Skeleton k"),
+                                         at(sk.dc, "Skeleton dc"), at(sk.dφ, "Skeleton dφ"), at(sk.ηc, "Skeleton ηc"))
+end
+
+# the porosity at the quadrature points: the initial `n₀` (each point's), or, `deforming`, 1 − (1 − n₀)/J, clamped
+function porosity(n0::AbstractMatrix, deforming::Bool, J, what)
+    deforming || return n0
     J === nothing && throw(ArgumentError("$what: a deforming porosity needs the discretum's J"))
-    return [clamp(1 - (1 - n0[zq[i]]) / J[i], 0.0, 1 - 1e-12) for i ∈ CartesianIndices(zq)]
+    return [clamp(1 - (1 - n0[i]) / J[i], 0.0, 1 - 1e-12) for i ∈ CartesianIndices(n0)]
 end
 
 """
-    thermal_points(space, P, mesh; u=nothing, J=nothing, zone=nothing) -> ThermalPoints
+    thermal_points(space, P, mesh; u=nothing, J=nothing) -> ThermalPoints
     thermal_points(D) -> ThermalPoints
 
-The temperature's physics `P` (its conditions; the skeleton's, the water's and the ice's properties) on the `space`
-evaluated on `mesh`: each quadrature point's zone values from its zone (`zone`, else found at its initial position
-`x − u`, the nodes' displacement `u`; the current one without), the porosity from `J` when `deforming`, the held vertices
-and convective edges from the groups at the vertices' initial positions. `thermal_points(D)`: the discretum's physics in
-force (`D.physics`) on its space, its zones `D.state.zone`; the drivers' only form (until 2026-11-18 also `(C, mesh)`
-and `(C, D)`, the latter reading another continuum's material).
+The temperature's physics `P` (its conditions; the water's and the ice's properties, the skeleton's curves) on the
+`space` evaluated on `mesh`, the points' properties `props` (`Properties`: their porosity, capacity, conductivity,
+expansion, cementation): the porosity from `J` when `deforming`, the held vertices and convective edges from the groups
+at the vertices' initial positions (`x − u`, the nodes' displacement `u`; the current ones without). `thermal_points(D)`:
+the discretum's physics in force (`D.physics`) on its space, its points' properties `D.properties`, the drivers' only
+form; `(space, P, mesh; u, J)` gives the points the zones' values (`point_properties`) at their initial positions
+(until 2026-11-18 also `(C, mesh)` and `(C, D)`, the latter reading another continuum's material). The arrays are the
+properties' own, not copied: nothing writes them.
 """
-function thermal_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing, J=nothing, zone=nothing) where {T2}
+function thermal_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing, J=nothing) where {T2}
+    _, zq = initial_zones(space, mesh, u)
+    return thermal_points(space, P, mesh, point_properties(space, P.skeleton, zq); u, J)
+end
+function thermal_points(space::Space, P::Physics, mesh::TriMesh{T2}, props::Properties; u=nothing, J=nothing) where {T2}
     has_field(P, :T) || throw(ArgumentError("thermal_points: the problem has no temperature"))
     tg = thermal_groups(P.conditions)
     sk, wa, ic = P.skeleton, P.water, P.ice
-    X, zq = initial_zones(space, mesh, u; zone)
+    X   = u === nothing ? mesh.x : [mesh.x[i] - u[i] for i ∈ eachindex(mesh.x)]
     nv  = mesh.nv
     e2n = mesh.e2n
-    at(v, what) = (vals = zone_values(v, space.zones, what); [vals[z] for z ∈ zq])
-    n   = porosity(sk.n, sk.deforming, space, zq, J, "Skeleton")
-    Cz  = grains_capacity(sk, space.zones)
+    n   = porosity(props.n, sk.deforming, J, "Skeleton")
     held, Tb = falses(nv), zeros(nv)
     conv = Dict{Int,NTuple{2,Float64}}()
     if !isempty(tg)
@@ -160,17 +174,16 @@ function thermal_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing, 
         end                                                                # could be both held and convective)
     end
     edges = [(a, b) for (a, b) ∈ boundary_edges(mesh) if haskey(conv, a) && haskey(conv, b)]
-    return ThermalPoints(n, [Cz[z] for z ∈ zq], at(sk.κs, "Skeleton κs"), wa.ρw, wa.cw, wa.κw, ic.ρc, ic.cc, ic.κc,
+    return ThermalPoints(n, props.ρs .* props.cs, props.κs, wa.ρw, wa.cw, wa.κw, ic.ρc, ic.cc, ic.κc,
                          ic.Lf, sk.freezing, collect(held), Tb, edges, [conv[a][1] for (a, _) ∈ edges],
-                         [conv[a][2] for (a, _) ∈ edges], at(sk.β, "Skeleton β"), at(sk.dc, "Skeleton dc"),
-                         at(sk.dφ, "Skeleton dφ"), at(sk.ηc, "Skeleton ηc"), sk.χ)
+                         [conv[a][2] for (a, _) ∈ edges], props.β, props.dc, props.dφ, props.ηc, sk.χ)
 end
 function thermal_points(D::Discretum)
-    return thermal_points(D.continuum.space, D.physics, D.mesh; u=nodal_displacement(D), D.state.J, D.state.zone)
+    return thermal_points(D.continuum.space, D.physics, D.mesh, D.properties; u=nodal_displacement(D), D.state.J)
 end
 
 """
-    hydraulic_points(space, P, mesh; u=nothing, J=nothing, pw=nothing, f=1, held=f, gravity=1, zone=nothing) -> HydraulicPoints
+    hydraulic_points(space, P, mesh[, props]; u=nothing, J=nothing, pw=nothing, f=1, held=f, gravity=1) -> HydraulicPoints
     hydraulic_points(D; f=1, held=f, gravity=1), hydraulic_points(D, period, t) -> HydraulicPoints
 
 The pore water's physics `P` on the `space` evaluated on `mesh`: each quadrature point's porosity and conductivity from its
@@ -185,18 +198,22 @@ the gravity. `hydraulic_points(D; …)`: the discretum's physics in force (`D.ph
 `(C, D)`).
 """
 function hydraulic_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing, J=nothing, pw=nothing, f::Real=1,
-                          held::Real=f, gravity::Real=1, zone=nothing) where {T2}
+                          held::Real=f, gravity::Real=1) where {T2}
+    _, zq = initial_zones(space, mesh, u)
+    return hydraulic_points(space, P, mesh, point_properties(space, P.skeleton, zq); u, J, pw, f, held, gravity)
+end
+function hydraulic_points(space::Space, P::Physics, mesh::TriMesh{T2}, props::Properties; u=nothing, J=nothing,
+                          pw=nothing, f::Real=1, held::Real=f, gravity::Real=1) where {T2}
     has_field(P, :pw) || throw(ArgumentError("hydraulic_points: the problem has no pore pressure"))
     hg, ds = hydraulic_groups(P.conditions), drained_sides(P.conditions)
-    X, zq = initial_zones(space, mesh, u; zone)
+    X   = u === nothing ? mesh.x : [mesh.x[i] - u[i] for i ∈ eachindex(mesh.x)]
     nv  = mesh.nv
     sk, wa = P.skeleton, P.water
-    n   = porosity(sk.n, sk.deforming, space, zq, J, "Skeleton")
-    kz  = zone_values(sk.k, space.zones, "Skeleton k")
-    k   = [kz[z] for z ∈ zq]
+    n   = porosity(props.n, sk.deforming, J, "Skeleton")
+    k   = props.k                                            # the points' own, not written: scaled into a new array
     if sk.kJ != 0
         J === nothing && throw(ArgumentError("Skeleton: a conductivity following J needs the discretum's J"))
-        k .*= J .^ sk.kJ
+        k = k .* J .^ sk.kJ
     end
     dr  = isempty(ds) ? falses(nv) : [on_sides(X[i], ds, space.L, space.tol) for i ∈ 1:nv]
     hp  = zeros(T2, nv)
@@ -240,8 +257,8 @@ function hydraulic_hold(::Seepage, x, i, at, ::Type{T2}) where {T2}   # held at 
     return at.pw[i] ≥ 0, zero(T2)
 end
 function hydraulic_points(D::Discretum; f::Real=1, held::Real=f, gravity::Real=1)
-    return hydraulic_points(D.continuum.space, D.physics, D.mesh; u=nodal_displacement(D), D.state.J, D.hydraulic.pw, f,
-                            held, gravity, D.state.zone)
+    return hydraulic_points(D.continuum.space, D.physics, D.mesh, D.properties; u=nodal_displacement(D), D.state.J,
+                            D.hydraulic.pw, f, held, gravity)
 end
 # the pore pressure's physics on the discretum at the time `t` of the period `p`: its held pressures at the period's load
 # factor (`load_factor`: its `LoadHistory`, else its ramp), as every load and held value; a hydrostatic head under the
@@ -251,16 +268,11 @@ function hydraulic_points(D::Discretum, p::Period, t::Real)
     return hydraulic_points(D; f=water_factor(p, t), held=load_factor(p, t), gravity=ramp_factor(p, t))
 end
 
-# the discretum's density by zone [kg/m³]: the grains and the water filling the pores, (1 − n₀)ρs + n₀ Sw ρw (the
-# porosity at the start; the mixture's density then follows the volume through ρ₀/J, and the water gained when
-# unsaturated). `wet`: the problem has water in its pores (the temperature, whose freezing reads it, or the pore
-# pressure); else they are empty, (1 − n₀)ρs (until 2026-11-17 a dry body counted the water of its porosity, a water
-# density the window does not show it)
-function mixture_density(sk::Skeleton, water::Water, zones; wet::Bool=true)
-    nz, ρs = zone_values(sk.n, zones, "Skeleton n"), zone_values(sk.ρs, zones, "Skeleton ρs")
-    return [mixture_density(nz[z], ρs[z], wet ? water.ρw : 0.0) for z ∈ eachindex(nz)]
-end
-# the formula, at a porosity `n`, the grains' density `ρs` and the water's `ρw` filling the pores to `Sw`
+# the density [kg/m³] of the grains and the water filling the pores, (1 − n₀)ρs + n₀ Sw ρw (the porosity at the start;
+# the mixture's density then follows the volume through ρ₀/J, and the water gained when unsaturated); the water counted
+# when the problem has water in its pores (the temperature or the pore pressure, `make_discretum`), else the pores are
+# empty (until 2026-11-17 a dry body counted the water of its porosity): at a porosity `n`, the grains' density `ρs`
+# and the water's `ρw` filling the pores to `Sw`
 @inline function mixture_density(n::Real, ρs::Real, ρw::Real, Sw::Real=1)
     return (1 - n) * ρs + n * Sw * ρw
 end

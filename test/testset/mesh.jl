@@ -246,8 +246,8 @@
             end
             remesh!(D; α=1.2)
             th, hp, pm = thermal_points(D), hydraulic_points(D), PFEMlasm.point_models(D)
-            z = D.state.zone
-            @test all(pm[i] === (vm1, vm2)[z[i]] for i ∈ eachindex(z))
+            z = map(m -> m === vm1 ? 1 : 2, pm)                     # each point's zone, by its model: the rest agrees
+            @test all(m -> m === vm1 || m === vm2, pm) && 1 ∈ z && 2 ∈ z
             @test th.κs == [κz[zi] for zi ∈ z] && hp.k == [kz[zi] for zi ∈ z]
         end
     end

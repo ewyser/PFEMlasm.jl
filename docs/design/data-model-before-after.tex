@@ -1,6 +1,7 @@
-% The data model before and after the simplification proposed in simplify-data-model.md (P1–P4, P6–P8), in the
-% style of the report's Fig. 15 (fig:sol-flow). "Before" is the report's generated figure (fig/datamodel.tex, by
-% docs/datamodel/tikz.jl) with what goes marked; "after" is a proposal, drawn by hand: no code holds it yet.
+% The data model before and after the simplification proposed in simplify-data-model.md, in the style of the
+% report's Fig. 15 (fig:sol-flow). Fig. 1, before: the report's generated figure (fig/datamodel.tex, by
+% docs/datamodel/tikz.jl) with what goes marked. Fig. 2, after, the schematic: the idea, drawn by hand, valid as long
+% as the design. Fig. 3, after, in detail: provisional, drawn by hand until tikz.jl draws it from the code.
 %   cd docs/design && latexmk -lualatex -outdir=build data-model-before-after.tex
 \documentclass[11pt,a4paper]{article}
 \usepackage[margin=1.6cm]{geometry}
@@ -83,16 +84,57 @@ data that evolves; blue, rounded: a computation. \gone{Red}: what the proposal r
 again by \code{initial_state!}, and the points' \code{Properties}, which repeats ten of its names. A condition on a place is written three times, joined by a string: a \code{Group} in the \code{Space}, a \code{GroupCondition} naming it, the sides in a list of their own. How to solve is in three places: the steps given to \code{discretize} and kept by the discretum, the \code{Solver}'s 25 options (each \code{nothing} until resolved by the kind of step), and the \code{Problem} pairing them, with nothing of its own. ``Unknowns'' is three things kept apart: the fields the body has (\code{Physics.fields}), their initial values (\code{Initial}), those that evolve (\code{Period.unknowns}); their values three slots, each possibly \code{nothing}. The material mixes the three fields in one \code{Skeleton}, where the fields, their values and the conditions are split by field; a period says how its load varies in two exclusive ways (\code{ramp}, \code{load}).}
 \end{figure}
 
-% ---------------------------------------------------------------- after
+% ---------------------------------------------------------------- after, the schematic
 \begin{figure}[p]
+\centering
+\begin{tikzpicture}[font=\small,
+  st/.style={box, rounded corners=3pt, fill=blue!7, text width=#1},
+  dt/.style={box, fill=orange!12, text width=#1},
+  dm/.style={box, fill=orange!28, text width=#1},
+  head/.style={font=\small\itshape, text=black!70},
+  lab/.style={font=\scriptsize, text=black!70, fill=white, inner sep=1pt}]
+\node[head] at (0,1.5) {the body};
+\node[head] at (8.4,1.5) {its evolution};
+\node[head, rotate=90] at (-4.7,0) {described};
+\node[head, rotate=90] at (-4.7,-3.4) {made numerical};
+\node[dt=58mm] (C) at (0,0) {\textbf{\code{Continuum}}\\ {\footnotesize where it is (\code{space}), what it is made of (\code{material}), the fields it has and their initial values (\code{fields})}};
+\node[dt=58mm] (E) at (8.4,0) {\textbf{\code{Evolution}}\\ {\footnotesize what happens to it: the \code{periods}, each its duration, loading, conditions (\code{place => what}) and the fields that evolve}};
+\node[st=58mm] (disc) at (0,-2.3) {\code{discretize(C; element, h, mixed)}: how in space};
+\node[st=58mm] (seqf) at (8.4,-2.3) {\code{sequence(E; steps, relaxation, control, remeshing)}: how in time};
+\node[dm=58mm] (D) at (0,-4.5) {\textbf{\code{Discretum}}\\ {\footnotesize the solution: \code{mesh}, \code{state}, \code{properties}, \code{unknowns} (one per field), \code{particles}, \code{progress}; no settings}};
+\node[dt=58mm] (S) at (8.4,-4.5) {\textbf{\code{Sequence}}\\ {\footnotesize one \code{Solver} per period, every default resolved}};
+\node[st=78mm] (solve) at (4.2,-7.0) {\code{solve!(D, S)}: each period with its \code{Solver}; the discretum moves, the descriptions and the sequence do not};
+\node[dt=50mm] (F) at (4.2,-9.0) {\textbf{\code{Frame}}\\ {\footnotesize a snapshot of the solution, in the discretum's types}};
+\draw[call, blue!60!black] (C.south) -- node[lab, right]{\code{C}} (disc.north);
+\draw[call, blue!60!black] (disc.south) -- node[lab, right]{returns} (D.north);
+\draw[call, blue!60!black] (E.south) -- node[lab, right]{\code{E}} (seqf.north);
+\draw[call, blue!60!black] (seqf.south) -- node[lab, right]{returns} (S.north);
+\draw[flow] (D.west) -- (-3.6,-4.5) |- node[lab, pos=0.25]{continuum} (C.west);
+\draw[flow] (S.east) -- (12.0,-4.5) |- node[lab, pos=0.25]{evolution} (E.east);
+\draw[call, blue!60!black] (D.south) |- node[lab, left, pos=0.25]{\code{D}} (solve.west);
+\draw[call, blue!60!black] (S.south) |- node[lab, right, pos=0.25]{\code{S}} (solve.east);
+\draw[call] (solve.south) -- node[lab, right]{\code{after}} (F.north);
+\end{tikzpicture}
+\caption{\textbf{After}, the schematic (proposed in \code{simplify-data-model.md}). Orange: data; deeper orange: data
+that evolves; blue, rounded: a computation; dashed: a reference. A body and its evolution, each described, then made
+numerical by a function named for what it decides: \code{discretize} how in space (it makes the unknowns, so it is
+fixed with the discretum), \code{sequence} how in time (the same discretum can be run again with another). The
+\code{Discretum} holds the solution and no settings; \code{solve!(D, S)} runs the one on the other, and going on from
+where a run stopped is another call, \code{solve!(D, sequence(E2))}. A run is recorded as \code{Frame}s, by
+\code{after}. The fields, in detail: Fig.~3.}
+\end{figure}
+
+% ---------------------------------------------------------------- after, in detail
+\begin{figure}[p]
+\renewcommand{\new}[1]{#1}
 \centering
 \resizebox{\textwidth}{!}{%
 \begin{tikzpicture}[font=\small,
   st/.style={box, rounded corners=3pt, fill=blue!7, text width=#1},
   dt/.style={box, fill=orange!12, text width=#1},
   dm/.style={box, fill=orange!28, text width=#1},
-  chg/.style={draw=newc, line width=1.2pt},
-  opt/.style={draw=newc, line width=1.2pt, dash pattern=on 3pt off 2pt},
+  chg/.style={},
+  opt/.style={dash pattern=on 3pt off 2pt},
   fam/.style={box, fill=gray!15, text width=#1},
   lab/.style={font=\scriptsize, text=black!70, fill=white, inner sep=1pt}]
 % the state
@@ -133,11 +175,14 @@ again by \code{initial_state!}, and the points' \code{Properties}, which repeats
 \draw[call] (solv.south -| steps.north) -- node[lab, right]{steps} (steps.north);
 % the run
 \node[st=120mm, chg] (solve) at (8.6,-16.2) {\new{\code{solve!(D, S; after, from)}}: each period with its \code{Solver}, by \code{load!} (an equilibrium) or \code{run!} (in time), from the load the body stands under; the discretum moves, the descriptions and the sequence do not};
+% the record
+\node[dt=31mm, chg] (frame) at (9.6,-14.45) {\textbf{\code{Frame}} {\scriptsize\new{(I)}}\\ {\footnotesize \new{\code{mesh}, \code{state}, \code{unknowns}, \code{progress}, \code{step}}}};
+\draw[call] (solve.north -| frame.south) -- node[lab, right]{\code{after}} (frame.south);
 % arrows: the state
 \draw[call] (phys.north -| skel.south) -- node[lab, right]{skeleton} (skel.south);
 \draw[call] (phys.north -| wi.south) -- node[lab, right]{water, ice} (wi.south);
 \draw[call] ([xshift=-5mm]cont.north) -- node[lab, right]{material} ([xshift=-5mm]cont.north |- phys.south);
-\draw[call, newc, line width=1.2pt] ([yshift=2mm]cont.east) -| node[lab, right, pos=0.75, text=newc]{fields} (flds.south);
+\draw[call] ([yshift=2mm]cont.east) -| node[lab, right, pos=0.75]{fields} (flds.south);
 \draw[call] ([yshift=-1mm]cont.east) -| node[lab, right, pos=0.75]{space} (space.south);
 % arrows: the evolution
 \draw[call] (per.west) -- node[lab, above]{conditions} (per.west -| cond.east);
@@ -155,24 +200,16 @@ again by \code{initial_state!}, and the points' \code{Properties}, which repeats
 \draw[call] (D.south -| unk.north) -- node[lab, left]{unknowns} (unk.north);
 \draw[call] ([yshift=-3mm]D.east) -| node[lab, right, pos=0.75]{particles} (part.north);
 \draw[call] ([yshift=-2mm]D.west) -- (-0.3,-9.0) |- node[lab, above, pos=0.75]{progress} (prog.west);
-\draw[call, newc, line width=1.2pt] (prog.east) -- node[lab, above, text=newc]{load} (lr.west);
+\draw[call] (prog.east) -- node[lab, above]{load} (lr.west);
 \draw[call] (seq.south -| solv.north) -- node[lab, right]{solvers} (solv.north);
 % the run
 \draw[call, blue!60!black] ([yshift=-4mm]D.west) -- (-0.9,-9.2) |- node[lab, above, pos=0.75]{\code{D}} (solve.west);
 \draw[call, blue!60!black] ([yshift=-2mm]seq.east) -- (17.1,-9.0) |- node[lab, above, pos=0.75]{\code{S}} (solve.east);
 \end{tikzpicture}}
-\caption{\textbf{After} (proposed in \code{simplify-data-model.md}). Colours as before; grey: a family, named by the idea, its members listed (in the code an abstract type, \code{AbstractUnknown}, \code{AbstractCondition}, or a named union: \code{Place}, \code{InitialValue}, \code{Steps}, \code{Loading}); \new{green}: what changes,
-dashed where optional. The \code{Continuum} is a body (where it is, \code{Space}; what it is made of, \code{Material}; the
-fields it has, each with its initial value, \code{Fields}), the \code{Evolution} what happens to it (the periods, each its conditions and the fields that
-evolve). Each made numerical by a function named for what it decides: \code{discretize} how in space (it makes the
-unknowns), \code{sequence} how in time (the steps, the relaxation, the step control, the remeshing; one concrete
-\code{Solver} per period, the defaults resolved once); \code{solve!(D, S)} runs one on the other, and going on is
-another call. The conditions are the periods' only, written where they apply (\code{:bottom => Fixed()},
-\code{Block(…) => Drained()}: a side with a support a wall, any other place the material it picks at the start,
-resolved into the particles' \code{member} bits, the discretum keeping which place each bit is, \code{Particles.places}); the conditions in force are read, not copied, and the load the
-body stands under is kept by value (\code{LoadReached}). Gone: \code{Time}, \code{Problem}, \code{extend!},
-\code{Physics.conditions}, \code{Discretum.physics}, \code{Discretum.steps}, \code{with_conditions},
-\code{physics_in_force}, \code{Progress.conditions}, \code{Space.groups}, \code{Group}, \code{GroupCondition},
-\code{Conditions.groups/sides}, \code{Initial}, \code{Unknowns}, \code{Discretum.mechanical/thermal/hydraulic}, \code{Physics} (now \code{Material}, the fields beside it); the discretum's \code{unknowns} holding the body's fields exactly; \code{Period.ramp}, \code{Period.load} (one \code{loading}: \code{Ramp}, \code{History}). The model by the three fields throughout: the skeleton (\code{mechanical}, \code{thermal}, \code{hydraulic}, \code{freezing}) and the points' properties as the fields, their values and the conditions. \code{initial_state!} (now \code{initial_values!}), \code{Progress.solved} (\code{solve!} returns how far it got). A function given as a place or an initial value is never kept in the discretum. Not drawn: the case files, one section per part (G).}
+\caption{\textbf{After}, in detail: the fields of Fig.~2's parts. Provisional: drawn by hand, until the code holds
+the proposal and \code{tikz.jl} draws it, as Fig.~1. Colours as in Fig.~2; grey: a family, named by the idea, its members
+listed (in the code an abstract type, \code{AbstractUnknown}, \code{AbstractCondition}, or a named union: \code{Place},
+\code{InitialValue}, \code{Steps}, \code{Loading}); dashed box: optional (P2). Each box's note says what it is; what goes,
+and what replaces it, is the note's table ``What goes''. Not drawn: the case files, one section per part (G).}
 \end{figure}
 \end{document}

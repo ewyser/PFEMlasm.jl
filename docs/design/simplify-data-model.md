@@ -1,8 +1,13 @@
 # Simplifying the data model: a design note
 
 Branch `design-simplify-model`, from `dev` at `17a928e` (2026-11-18). Decided (below); nothing is changed in the code yet.
-The model before and after, in the report's Fig. 15 style: `data-model-before-after.tex`
-(`latexmk -lualatex -outdir=build data-model-before-after.tex`).
+The figures, in the report's Fig. 15 style, in `data-model-before-after.pdf` (from `data-model-before-after.tex`:
+`latexmk -lualatex -outdir=build data-model-before-after.tex`):
+
+- **Fig. 1, before**: the report's data-model figure, generated from the code at `17a928e` (`tikz.jl`), what goes in red.
+- **Fig. 2, after, the schematic**: the idea, the body and its evolution, each described and made numerical; drawn by
+  hand, valid as long as the design is.
+- **Fig. 3, after, in detail**: the fields of Fig. 2's parts; provisional (below, "In detail").
 
 ## What is kept (decided before)
 
@@ -31,7 +36,7 @@ The model before and after, in the report's Fig. 15 style: `data-model-before-af
 
 The `Continuum` describes a body (where it is, what it is made of, its fields and their initial values); the
 `Evolution` describes what happens to it; the `Discretum` holds the solution. Each
-has its numerical form, made by a function named for what it decides, and the one refers to the other:
+has its numerical form, made by a function named for what it decides, and the one refers to the other (Fig. 2):
 
 | | the body | its evolution |
 |---|---|---|
@@ -208,6 +213,31 @@ the one left mixed:
 - Kept: names for what the drawing window picks (it needs them), resolved by the reader to shapes. Old case files
   read through a converter, or rewritten once (`test/case/make_cases.jl` writes them).
 
+**I. Frames: a snapshot of the discretum's solution** (with E).
+
+- Today a `Frame(mesh, u, τ, J, ϵp, T, pw, step, t, g)` copies the discretum's arrays into a flat struct of its own,
+  and plots read a discretum through it (`as_frame(D)`, then `get_quantities`). One shape for every reader, but:
+  every field twice, kept in step by hand (`Frame(D, s)`, `as_frame`); a field the body has not recorded as zeros
+  (a dry, mechanical run shows `T = 0 K` and `pw = 0`, and the video window offers both); `t` or `g` `NaN` to say
+  which kind of step, and the gravity only, not the load factor; `after(D, s)` given a loose `(; step, t)` or
+  `(; step, g)` that repeats `D.progress`.
+- After: `Frame(mesh, state, unknowns, progress, step)`, the discretum without its properties, particles,
+  continuum or settings, made of its own types (`State`, the `NamedTuple` of E's unknowns, B's `Progress`). A field
+  is added once; the quantities read `F.state.τ`, `F.unknowns.T` as `D.state.τ`, `D.unknowns.T` (`as_frame` goes);
+  `available_quantities(F)` follows `keys(F.unknowns)`, so a plot or the window offers `T` only for a body that has
+  it (the open item "frames recording which fields exist").
+- The step typed, not `NaN`: `after(D, step)` with `step::LoadStep | TimeStep` (its number; one of D's `LoadSteps`, `TimeSteps`); the time and the load
+  reached from `D.progress`; the title of a frame by dispatch on the step's type.
+- The unknowns stored whole (`v` and the mixed pressure with `u`): a stated choice, the simplest (one shape), the
+  arrays at the points (`τ`) larger than them. If size matters, each unknown's values only, a method per type
+  (`values(::MechanicalUnknown) = (; u)`).
+- The files depend on more struct layouts (`Progress`, the conditions held by `LoadReached`): accepted, frames are
+  scratch output (`dump/`, not reproducible), remade by a rerun; today a new field already breaks old files.
+- The digests hash each frame's arrays (`test/validation/digest.jl`: `u`, `τ`, `J`, `ϵp`, `T`, `pw`, `step`, `t`):
+  the digest rebuilds that tuple from the new frame (zeros for a field the body has not, `NaN` for a load step's
+  `t`), so the references hold; the tuple simplified afterwards, the references saved again, said so in the commit.
+- Cost: `record.jl`, `field.jl`'s quantities, the Makie extension (`frame_title`, the window's quantity list), the
+  digest, the tests and the plotting scripts that read frames. Digest-identical through the shim.
 
 ### Consistency (found reviewing the proposal, 2026-11-18)
 
@@ -232,10 +262,17 @@ the one left mixed:
    that started there, `Displacement` included (mechanical, not a support: surprising, so said). Each condition's
    docstring says it; a test checks one condition of each kind on a side.
 
-**The method: the digests through A–F.** The digests run from the case files, which change only at G; so each of
-A–F is changed in `src/` and the case reader first and checked digest-identical, then the tests and
+**The method: the digests through A–F and I.** The digests run from the case files, which change only at G; so each of
+A–F and I is changed in `src/` and the case reader first and checked digest-identical, then the tests and
 `test/validation/` rewritten. G last, its case files converted and the digests' references checked against the
 converted ones before they are saved again.
+
+## In detail
+
+Fig. 3 draws the fields of each part, as the parts below give them: drawn by hand, so provisional. Once A–I are in
+the code, `tikz.jl` draws it from the code, as it draws Fig. 1 (the families from `reflect.jl`'s `FAMILIES`,
+consistency 5), and the hand-drawn one goes. What changes is not marked on it: the table "What goes" lists it. The
+report takes Fig. 2 into Part III, beside the generated figure.
 
 ## Not proposed
 
@@ -256,8 +293,9 @@ converted ones before they are saved again.
 | `Period.ramp`, `Period.load` | `Period.loading` (`Ramp`, `History`) (H) |
 | the 17 mixed fields of `Skeleton`; the zones read after `discretize` | `Skeleton(; mechanical, thermal, hydraulic, freezing)`; `D.properties` (F, P2) |
 | a case's `settings.sequence` (analysis and steps mixed), groups by name | one section per part (G) |
+| `Frame`'s own flat fields, `as_frame`, zeros for an absent field, `NaN` for the kind of step, `after(D, (; step, t))` | `Frame(mesh, state, unknowns, progress, step)`, `after(D, step)` with `LoadStep`/`TimeStep` (I) |
 
-## Decisions (the user, 2026-11-18; F, G, H added the same day)
+## Decisions (the user, 2026-11-18; F, G, H, I added the same day)
 
 1. **C, walls: by the condition's type.** On a side each kind has one sensible meaning: a support (`Free`,
    `Roller`, `Fixed`) is a wall (what lets material sliding onto a base be held; the material that started on a side
@@ -276,9 +314,10 @@ converted ones before they are saved again.
    zone-independent parts). `Skeleton{V}` deferred: its checks are per zone and `set_properties!` works on
    `Properties`; worth it only if the two lists drift (the `docs` test would show it).
 5. **Order.**
-   1. **A + B + E + H, one branch** (the continuum and its evolution): A and E rewrite the same constructors
+   1. **A + B + E + H + I, one branch** (the continuum and its evolution): A and E rewrite the same constructors
       (`Physics` → `Material` + `Fields`, `Time` → `Fields` + `Evolution`); apart, every test and the case reader
-      would be rewritten twice. B follows A; H is the period's.
+      would be rewritten twice. B follows A; H is the period's; I reads E's unknowns and B's progress, and E
+      rewrites `as_frame`'s readers anyway.
    2. **D** (`sequence`, `solve!(D, S)`): the solver's side only.
    3. **F + P2** (the material by field, one source at the points).
    4. **C** (places): after A, the places resolved where the sequence meets the discretum.

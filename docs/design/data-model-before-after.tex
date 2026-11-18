@@ -99,7 +99,7 @@ again by \code{initial_state!}, and the points' \code{Properties}, which repeats
 \node[dt=46mm, chg] (skel) at (2.3,0.75) {\textbf{\code{Skeleton}}\\ {\footnotesize \new{\code{mechanical}}: \code{model}, \code{law}, \code{ρs}, \code{n}, \code{deforming}\\ \new{\code{thermal}}: \code{cs}, \code{κs}, \code{β}, \code{χ}\\ \new{\code{hydraulic}}: \code{k}, \code{kJ}, \code{retention}\\ \new{\code{freezing}}: \code{curve}, \code{dc}, \code{dφ}, \code{ηc}, \code{impedance}}\\[1pt] {\scriptsize\new{by field (F); by zone, read once (P2)}}};
 \node[dt=24mm] (wi) at (6.1,0.0) {{\footnotesize \textbf{\code{Water}}\\ \code{ρw}, \code{Kw}, \code{cw}, \code{κw}, \code{Tm}\\[2pt] \textbf{\code{Ice}}\\ \code{ρc}, \code{cc}, \code{κc}, \code{Lf}}};
 \node[dt=60mm, chg] (phys) at (3.5,-2.6) {\textbf{\new{\code{Material}}}\\ {\footnotesize \code{skeleton}, \code{water}, \code{ice}}\\[1pt] {\scriptsize\new{what it is made of (\code{Physics} renamed)}}};
-\node[dt=26mm, chg] (flds) at (8.6,-2.6) {\textbf{\new{\code{Fields}}}\\ {\footnotesize \code{u}, \code{T}, \code{pw}}\\[1pt] {\scriptsize\new{its state: each its initial value}}};
+\node[dt=26mm, chg] (flds) at (8.6,-2.6) {\textbf{\new{\code{Fields}}}\\ {\footnotesize \code{u}, \code{T}, \code{pw}}\\[1pt] {\scriptsize\new{the fields, each its initial value}}};
 \node[dt=22mm, chg] (space) at (11.9,-2.6) {\textbf{\code{Space}}\\ {\footnotesize \code{L}, \code{zones}, \code{tol}}};
 \node[dt=34mm, chg] (cont) at (4.6,-4.7) {\textbf{\code{Continuum}}\\ {\footnotesize \code{space}, \new{\code{material}, \code{fields}}}\\[1pt] {\scriptsize\new{a body}}};
 % its evolution
@@ -107,17 +107,17 @@ again by \code{initial_state!}, and the points' \code{Properties}, which repeats
 \node[dt=36mm, chg] (per) at (16.3,0.0) {\textbf{\code{Period}}\\ {\footnotesize \code{duration}, \code{inertia}, \code{plastic}, \new{\code{loading}}, \code{conditions}, \new{\code{evolves}}}\\[1pt] {\scriptsize\new{\code{evolves}: the fields that do}}};
 \node[dt=30mm, chg] (evo) at (15.4,-4.7) {\textbf{\new{\code{Evolution}}}\\ {\footnotesize \code{periods}}\\[1pt] {\scriptsize\new{what happens to it}}};
 % made numerical
-\node[st=64mm, chg] (disc) at (4.6,-6.7) {\code{discretize(C; element, elements | h, min_angle, mixed)}: \new{how in space}; the zones meshed, the material to the points, the initial state};
+\node[st=64mm, chg] (disc) at (4.6,-6.7) {\code{discretize(C; element, elements | h, min_angle, mixed)}: \new{how in space}; the zones meshed, the material to the points, the initial values};
 \node[st=64mm, chg] (seqf) at (13.6,-6.7) {\new{\code{sequence(E; steps, relaxation, control, remeshing)}}: \new{how in time}; an option once or one per period, every default resolved};
-\node[dm=80mm, chg] (D) at (4.6,-8.8) {\textbf{\code{Discretum}}\\ {\footnotesize \code{mesh}, \new{\code{strain_stress}}, \code{properties}, \new{\code{unknowns}}, \code{particles}, \code{continuum}, \code{mixed}, \code{progress}}\\[1pt] {\scriptsize\new{the body's state, no settings}}};
+\node[dm=80mm, chg] (D) at (4.6,-8.8) {\textbf{\code{Discretum}}\\ {\footnotesize \code{mesh}, \code{state}, \code{properties}, \new{\code{unknowns}}, \code{particles}, \code{continuum}, \code{mixed}, \code{progress}}\\[1pt] {\scriptsize\new{the solution, no settings}}};
 \node[dt=56mm, chg] (seq) at (13.6,-8.8) {\textbf{\new{\code{Sequence}}}\\ {\footnotesize \code{evolution}, \code{solvers}}\\[1pt] {\scriptsize\new{one \code{Solver} per period, concrete}}};
 % the discretum's parts
-\node[dm=21mm, chg] (state) at (0.55,-11.5) {\textbf{\new{\code{StrainStress}}}\\ {\footnotesize \code{ϵ}, \code{τ}, \code{ϵp}, \code{J}}};
+\node[dm=21mm] (state) at (0.55,-11.5) {\textbf{\code{State}}\\ {\footnotesize \code{ϵ}, \code{τ}, \code{ϵp}, \code{J}}};
 \node[dt=27mm, opt] (props) at (3.3,-11.5) {\textbf{\code{Properties}}\\ {\footnotesize \code{model}, \code{ρs}, \code{n}, \code{cs}, \code{κs}, \code{β}, \code{k}, \code{dc}, \code{dφ}, \code{ηc}}\\[1pt] {\scriptsize\new{by field; one source (F, P2)}}};
 \node[fam=32mm, chg] (unk) at (6.9,-11.5) {{\footnotesize \textbf{Unknown}\\ \code{MechanicalUnknown}: \code{u}, \code{v}\\ \code{ThermalUnknown}: \code{T}\\ \code{HydraulicUnknown}: \code{pw}\\[1pt] {\scriptsize\new{one per field the body has: no \code{nothing}}}}};
 \node[dt=19mm, chg] (part) at (10.0,-11.5) {\textbf{\code{Particles}}\\ {\footnotesize \code{spacing}, \code{member}, \new{\code{places}}}\\[1pt] {\scriptsize\new{\code{places[g]}: the place behind bit \code{g}}}};
 \node[dm=22mm, chg] (prog) at (1.6,-14.0) {\textbf{\code{Progress}}\\ {\footnotesize \code{t}, \new{\code{load}}, \code{interrupted}}\\[1pt] {\scriptsize\new{no \code{solved}: facts about the body}}};
-\node[dm=40mm, chg] (lr) at (5.8,-14.0) {\textbf{\new{\code{LoadReached}}}\\ {\footnotesize \code{gravity}, \code{factor}, \code{conditions}}\\[1pt] {\scriptsize\new{what the state stands under, by value}}};
+\node[dm=40mm, chg] (lr) at (5.8,-14.0) {\textbf{\new{\code{LoadReached}}}\\ {\footnotesize \code{gravity}, \code{factor}, \code{conditions}}\\[1pt] {\scriptsize\new{what the body stands under, by value}}};
 % the sequence's part
 \node[dt=46mm, chg] (solv) at (13.6,-11.5) {\textbf{\code{Solver}}\\ {\footnotesize \code{steps}, \code{relaxation}, \code{control}, \code{remeshing}}\\[1pt] {\scriptsize\new{\code{Relaxation}, \code{StepControl}, \code{Remeshing}}}};
 % the families (grey): named by the idea, their members listed
@@ -132,7 +132,7 @@ again by \code{initial_state!}, and the points' \code{Properties}, which repeats
 \draw[call] (flds.north -| ival.south) -- node[lab, right]{each} (ival.south);
 \draw[call] (solv.south -| steps.north) -- node[lab, right]{steps} (steps.north);
 % the run
-\node[st=120mm, chg] (solve) at (8.6,-16.2) {\new{\code{solve!(D, S; after, from)}}: each period with its \code{Solver}, by \code{load!} (an equilibrium) or \code{run!} (in time), from the load the state stands under; the discretum moves, the descriptions and the sequence do not};
+\node[st=120mm, chg] (solve) at (8.6,-16.2) {\new{\code{solve!(D, S; after, from)}}: each period with its \code{Solver}, by \code{load!} (an equilibrium) or \code{run!} (in time), from the load the body stands under; the discretum moves, the descriptions and the sequence do not};
 % arrows: the state
 \draw[call] (phys.north -| skel.south) -- node[lab, right]{skeleton} (skel.south);
 \draw[call] (phys.north -| wi.south) -- node[lab, right]{water, ice} (wi.south);
@@ -170,9 +170,9 @@ unknowns), \code{sequence} how in time (the steps, the relaxation, the step cont
 another call. The conditions are the periods' only, written where they apply (\code{:bottom => Fixed()},
 \code{Block(…) => Drained()}: a side with a support a wall, any other place the material it picks at the start,
 resolved into the particles' \code{member} bits, the discretum keeping which place each bit is, \code{Particles.places}); the conditions in force are read, not copied, and the load the
-state stands under is kept by value (\code{LoadReached}). Gone: \code{Time}, \code{Problem}, \code{extend!},
+body stands under is kept by value (\code{LoadReached}). Gone: \code{Time}, \code{Problem}, \code{extend!},
 \code{Physics.conditions}, \code{Discretum.physics}, \code{Discretum.steps}, \code{with_conditions},
 \code{physics_in_force}, \code{Progress.conditions}, \code{Space.groups}, \code{Group}, \code{GroupCondition},
-\code{Conditions.groups/sides}, \code{Initial}, \code{Unknowns}, \code{Discretum.mechanical/thermal/hydraulic}, \code{Physics} (now \code{Material}, the fields beside it); the discretum's \code{unknowns} holding the body's fields exactly; \code{Period.ramp}, \code{Period.load} (one \code{loading}: \code{Ramp}, \code{History}). The model by the three fields throughout: the skeleton (\code{mechanical}, \code{thermal}, \code{hydraulic}, \code{freezing}) and the points' properties as the fields, their values and the conditions. \code{State} (now \code{StrainStress}: ``state'' is the discretum's only), \code{Progress.solved} (\code{solve!} returns how far it got). A function given as a place or an initial value is never kept in the discretum. Not drawn: the case files, one section per part (G).}
+\code{Conditions.groups/sides}, \code{Initial}, \code{Unknowns}, \code{Discretum.mechanical/thermal/hydraulic}, \code{Physics} (now \code{Material}, the fields beside it); the discretum's \code{unknowns} holding the body's fields exactly; \code{Period.ramp}, \code{Period.load} (one \code{loading}: \code{Ramp}, \code{History}). The model by the three fields throughout: the skeleton (\code{mechanical}, \code{thermal}, \code{hydraulic}, \code{freezing}) and the points' properties as the fields, their values and the conditions. \code{initial_state!} (now \code{initial_values!}), \code{Progress.solved} (\code{solve!} returns how far it got). A function given as a place or an initial value is never kept in the discretum. Not drawn: the case files, one section per part (G).}
 \end{figure}
 \end{document}

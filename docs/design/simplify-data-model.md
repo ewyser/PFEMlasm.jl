@@ -30,13 +30,13 @@ The model before and after, in the report's Fig. 15 style: `data-model-before-af
 ## The proposal: a body and its evolution
 
 The `Continuum` describes a body (where it is, what it is made of, its fields and their initial values); the
-`Evolution` describes what happens to it; the `Discretum` holds its state. Each
+`Evolution` describes what happens to it; the `Discretum` holds the solution. Each
 has its numerical form, made by a function named for what it decides, and the one refers to the other:
 
 | | the body | its evolution |
 |---|---|---|
 | the description | `Continuum(; space, material, fields)` | `Evolution(periods)` |
-| what it holds | where (geometry, zones), what it is made of (`Material`), its state (`Fields`: the fields it has, their initial values) | the periods: duration, inertia, plastic, loading, conditions, the fields that evolve |
+| what it holds | where (geometry, zones), what it is made of (`Material`), its fields (`Fields`: the fields it has, their initial values) | the periods: duration, inertia, plastic, loading, conditions, the fields that evolve |
 | made numerical by | `discretize(C; element, h, mixed)`: how in space | `sequence(E; steps, relaxation, control, remeshing)`: how in time |
 | into | `Discretum` (refers to `C`): `mesh` ← `space`, `properties` ← `material`, `unknowns` ← `fields` | `Sequence` (refers to `E`): a `Solver` per period |
 
@@ -52,8 +52,8 @@ solve!(D, S)
 
 - **Why two places for how to solve, by when a choice must be made.** How in space makes the unknowns (`mixed` adds
   the pressure's), so it is fixed with the discretum. How in time changes nothing of what the discretum is: the same
-  discretum can be run again with a smaller step or a tighter tolerance. The discretum is the state, never settings.
-- **Going on from a state** is another call, `solve!(D, sequence(E2; …))`: no `extend!`, no history kept in the
+  discretum can be run again with a smaller step or a tighter tolerance. The discretum holds the solution, never settings.
+- **Going on from where a run stopped** is another call, `solve!(D, sequence(E2; …))`: no `extend!`, no history kept in the
   discretum (`D.continuum.time` today).
 - **Names.** `Discretum`, not `Discretization`: it pairs with `Continuum`, both name the thing (the act is
   `discretize`). `solve!`, with the bang: it changes the discretum.
@@ -65,7 +65,7 @@ solve!(D, S)
 - `Continuum(; space, material, fields)`: nothing that changes. `Time` goes, its initial values into the `Fields`
   (E), its periods into the `Evolution`.
 - A period gives its conditions, or `nothing`: unchanged. An evolution's first period without any keeps those the
-  state stands under, so a later sequence starts where the last one stopped.
+  body stands under, so a later sequence starts where the last one stopped.
 - Removed: `Physics.conditions`, `Discretum.physics`, `with_conditions`, `physics_in_force`; the conditions in force
   are `conditions(D, S)`, read, not copied.
 - The check that a condition is for a field the body has moves to where the sequence meets the discretum
@@ -73,12 +73,12 @@ solve!(D, S)
 - **H, one way to say how a load varies in time.** A `Period` has `ramp` (the gravity and the forces rising over so
   many seconds) and `load` (a `LoadHistory` factor), exclusive of each other: one field
   `loading = Ramp(10.0) | History(t, f) | nothing` says it once. `Period.plastic` stays, documented as the one
-  material switch of the evolution (a modelling step: the initial state found elastically, then let yield).
+  material switch of the evolution (a modelling step: the initial stress found elastically, then let yield).
 
-**B. The load the state stands under** (was P3).
+**B. The load the body stands under** (was P3).
 
 - `Progress(; t, load, interrupted)` with `load = LoadReached(gravity, factor, conditions)`: the conditions **by
-  value**, a fact about the state (what it is in equilibrium with), read by the next sequence's ramp and held
+  value**, a fact about the body (what it is in equilibrium with), read by the next sequence's ramp and held
   increments (`hold_period_start!`, `held_increment`). Replaces `Progress.conditions`, compared by `===`.
 - `Progress(; t, load, interrupted)`: facts about the body only. No `solved`: a count of a sequence's periods means
   something only beside that sequence, which the discretum does not hold. `solve!` returns how far it got; going on
@@ -136,7 +136,7 @@ solve!(D, S)
 - Remeshing stays in time: it acts while a period runs and differs between periods, though `α` and `smooth` are
   spatial in kind.
 
-**E. The state: `Fields`, beside `Space` and `Material`** (replaces P5).
+**E. The fields: `Fields`, beside `Space` and `Material`** (replaces P5).
 
 - Today "unknowns" is three things kept apart: which fields the body has (`Physics.fields::Unknowns`), their initial
   values (`Time.initial::Initial`, which must agree with the former), which evolve in a period
@@ -146,7 +146,7 @@ solve!(D, S)
   - `Space`: where (the geometry, the zones).
   - `Material(; skeleton, water, ice)`: what it is made of. `Physics` renamed: without the conditions (A) and the
     fields it holds only the material, which its name should say.
-  - `Fields(; u=0, T=273.15, pw=Hydrostatic(; surface=5.0))`: its state, the fields the body has, each given its
+  - `Fields(; u=0, T=273.15, pw=Hydrostatic(; surface=5.0))`: the fields the body has, each given its
     initial value (`0`: at rest; a number or by zone; a typed profile, `Hydrostatic`, `Linear`; a function of the
     point in scripts, decision 3). A type of its own, checked when made (only
     `u`, `T`, `pw`; each value valid), documented and checked by the `docs` tests like any other. `Initial` goes, and
@@ -192,7 +192,7 @@ the one left mixed:
   thermal, `pw` the hydraulic and `Water`; freezing `Ice`).
 - `set_properties!(D; c₀, k, …)` keeps its flat keywords (each name unique), as `sequence`.
 - With **P2** (one source for the material at the points: after `discretize` read only from `D.properties` and
-  the skeleton's zone-independent parts; `initial_state!` uses the points' `n` and capacity): both change the
+  the skeleton's zone-independent parts; `initial_values!` uses the points' `n` and capacity): both change the
   material and `Properties`, so one step.
 - Cost: every reader of the skeleton and of `Properties`' fields, the case reader's material table. Digest-identical.
 
@@ -211,9 +211,10 @@ the one left mixed:
 
 ### Consistency (found reviewing the proposal, 2026-11-18)
 
-1. **One word, "state".** The body is the `Continuum` (a description), the state the `Discretum`'s. Its field
-   `state` (strain, stress, plastic strain, `J` at the points) is named for what it holds: `D.strain_stress`,
-   type `StrainStress(ϵ, τ, ϵp, J)` (a name to settle; not `State`).
+1. **"State" means `D.state` only.** `State` and `D.state` are kept: in the code the name has one meaning, the
+   history at the points (`ϵ`, `τ`, `ϵp`, `J`). The words around it follow: the discretum holds the solution,
+   `Fields` gives the fields and their initial values. `initial_state!` sets the unknowns' initial values, not
+   `D.state`, so it becomes `initial_values!`.
 2. **`Progress` without `solved`** (B above).
 3. **The gravity a hydrostatic start assumes.** `G` stays a condition (a load: ramped, can be off), so the
    continuum does not see it; `Hydrostatic(; surface, g=9.81)` carries its own (the default a stated choice), and

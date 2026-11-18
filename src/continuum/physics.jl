@@ -67,6 +67,8 @@ function maybe_by_zone(v, what::AbstractString)
     return v === nothing ? nothing : by_zone(v, what)
 end
 
+const MaybeByZone = Union{ByZone{Float64},Nothing}
+
 """
     Skeleton(; ρs=nothing, n=0.0, deforming=false, cs=nothing, κs=nothing, β=0.0, model=nothing, law=HenckySolid(),
              k=nothing, kJ=0, retention=Saturated(), freezing=NoFreezing(), dc=0.0, dφ=0.0, ηc=0.0, impedance=0.0,
@@ -81,8 +83,8 @@ the temperature `cs` and `κs`, the pore pressure `k`). A material describes its
 given and not read is not refused.
 
 # Fields
-- `ρs`: the grains' density [kg/m³] by zone; the body's density is `(1 − n)ρs + nρw`, the pores filled with water
-  (air not modelled: a dry body gives `n = 0` and its bulk density as `ρs`).
+- `ρs`: the grains' density [kg/m³] by zone; the mixture's is derived, `(1 − n₀)ρs + n J S_w ρw` (`reference_density`,
+  Sanavia et al. 2002, Eq 67), the water counted only when the problem has water in its pores.
 - `n`: the porosity by zone (with `deforming`, the initial porosity `n₀`, then `n = 1 − (1 − n₀)/J`).
 - `deforming ::Bool`: whether the porosity follows the volume change (incompressible grains).
 - `cs`, `κs`: the grains' specific heat [J/(kg K)] and conductivity [W/(m K)] by zone (the heat capacity per unit volume
@@ -90,7 +92,8 @@ given and not read is not refused.
 - `β`: the skeleton's linear thermal expansivity [1/K] by zone (Yu et al. 2024, Eq 29).
 - `model`: the constitutive model (`VonMises`, `DruckerPrager`, `CappedDruckerPrager`), one or by zone.
 - `law ::AbstractElasticLaw`: `HenckySolid()` (finite strain) or `HypoelasticSolid()`.
-- `k`: the hydraulic conductivity [m/s] by zone, times `J^kJ` (`kJ = 2`: Tang et al.'s `k ∝ λ²`).
+- `k`: the hydraulic conductivity [m/s] by zone, times `J^kJ`.
+- `kJ ::Int`: the exponent of `J` on the conductivity (0: constant; 2: Tang et al.'s `k ∝ λ²`).
 - `retention ::Retention`: the soil–water retention (`Saturated()` by default).
 - `freezing ::AbstractSFCC`: the freezing curve (`NoFreezing()` by default), bound to the physics' ice and water
   (`with_ice`, by `Physics`).
@@ -98,12 +101,7 @@ given and not read is not refused.
   by zone (Yu et al. 2024, Eqs 34, 36).
 - `impedance`: the ice's impedance on the conductivity (`ice_conductivity`, Yu et al. 2024, Eq B16; 0: none).
 - `χ`: the share of the plastic work turned into heat (Taylor–Quinney; Yu et al. 2025).
-
-Until 2026-11-16 these were spread over `Mechanics` (`model`, `ρ`, `law`), `Thermal` (`Cs`, `κs`, the curve),
-`Hydraulic` (`k`, `kJ`, `retention`), `ThermoMechanics`, `ThermoHydraulic` and `Pores`: a property two equations read
-was given in each (the porosity, the grains' density).
 """
-const MaybeByZone = Union{ByZone{Float64},Nothing}
 struct Skeleton{EL<:AbstractElasticLaw,R<:Retention,S<:AbstractSFCC,MD<:Union{ByZone,Nothing}}
     ρs        ::MaybeByZone
     n         ::ByZone{Float64}
@@ -176,9 +174,15 @@ end
 """
     Water(; ρw=1000.0, Kw=2.2e9, cw=4200.0, κw=0.6, Tm=273.15)
 
-The pore water, the same everywhere: its density [kg/m³], bulk modulus [Pa] (`Inf`: incompressible), specific heat
-[J/(kg K)], conductivity [W/(m K)] and melting temperature [K]. Real water by default (Yu et al. 2024, Table 1); how it
-behaves in the pores (flow, retention, freezing) is the skeleton's.
+The pore water, the same everywhere. Real water by default (Yu et al. 2024, Table 1); how it behaves in the pores
+(flow, retention, freezing) is the skeleton's.
+
+# Fields
+- `ρw ::Float64`: its density [kg/m³].
+- `Kw ::Float64`: its bulk modulus [Pa] (`Inf`: incompressible).
+- `cw ::Float64`: its specific heat [J/(kg K)].
+- `κw ::Float64`: its thermal conductivity [W/(m K)].
+- `Tm ::Float64`: its melting temperature [K], the one the freezing curves read.
 """
 struct Water
     ρw ::Float64
@@ -197,9 +201,14 @@ end
 """
     Ice(; ρc=917.0, cc=2060.0, κc=2.2, Lf=3.34e5)
 
-The pore ice, the same everywhere: its density [kg/m³], specific heat [J/(kg K)], conductivity [W/(m K)] and the
-latent heat of fusion [J/kg]. Real ice by default (Yu et al. 2024, Table 1); read where water freezes (the skeleton's
-`freezing` curve).
+The pore ice, the same everywhere. Real ice by default (Yu et al. 2024, Table 1); read where water freezes (the
+skeleton's `freezing` curve).
+
+# Fields
+- `ρc ::Float64`: its density [kg/m³].
+- `cc ::Float64`: its specific heat [J/(kg K)].
+- `κc ::Float64`: its thermal conductivity [W/(m K)].
+- `Lf ::Float64`: the latent heat of fusion [J/kg].
 """
 struct Ice
     ρc ::Float64

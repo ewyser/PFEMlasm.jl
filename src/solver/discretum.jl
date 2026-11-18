@@ -150,10 +150,10 @@ How far the discretum has gone through its continuum's history, and the load it 
 # Fields
 - `solved ::Int`: how many periods it has gone through (`solve!`; `extend!` adds periods).
 - `t ::Float64`: the time it has reached [s] (the periods solved' durations).
-- `gravity ::Float64`: the gravity it stands under [m/s²], and `factor ::Float64` the factor of its groups' forces and
-  held displacements (`node_force`, `node_shift`): the load reached, 0 at first. Each step applies the load from there
-  (`load!`, `run!`): a later equilibrium starts from the full load, not from zero, and a held displacement is applied
-  once, whatever the periods (`held_increment`).
+- `gravity ::Float64`: the gravity it stands under [m/s²].
+- `factor ::Float64`: the factor of its groups' forces and held displacements (`node_force`, `node_shift`): the load
+  reached, 0 at first. Each step applies the load from there (`load!`, `run!`): a later equilibrium starts from the
+  full load, not from zero, and a held displacement is applied once, whatever the periods (`held_increment`).
 - `conditions ::Union{Conditions,Nothing}`: the conditions it reached that load under (a reference to the physics'
   then; `nothing` at first): the held displacements it stands at are theirs times `factor`, so a period that changes a
   held displacement applies the difference (`held_increment`; until 2026-11-17 it was ignored once at full load).
@@ -182,7 +182,9 @@ there, not copied.
 
 # Fields
 - `mesh ::M`: the current configuration, a `TriMesh` of one element.
-- `state ::State{T2,ST}`: the history at the quadrature points (`ϵ`, `τ`, `ϵp`, `J`, `ρ₀`, `zone`).
+- `state ::State{T2,ST}`: the history at the quadrature points (`ϵ`, `τ`, `ϵp`, `J`).
+- `properties ::Properties{T2}`: the material at the quadrature points (the model, `ρs`, `n`, `cs`, `κs`, `β`, `k`, the
+  ice cementation's), copied from the zones by `discretize`, changed point by point by `set_properties!`.
 - `mechanical ::Union{MechanicalUnknowns{T2},Nothing}`: the displacement `u` and velocity `v` at the nodes; `nothing`
   for a rigid body (no displacement among its fields: its mesh never moves).
 - `thermal ::Union{ThermalUnknowns{T2},Nothing}`: the temperature `T` at the vertices; `nothing` without it.
@@ -194,8 +196,8 @@ there, not copied.
   read: the material, the conditions, the fields).
 - `continuum ::Continuum`: what it is a discretization of, a reference: its space (zones, groups, sides) and its
   history (the initial state, the periods; `extend!` appends to it).
-- `steps ::Vector{Union{TimeSteps,LoadSteps}}`: its time discretization, one per period of the continuum's time, and
-  `mixed ::Bool` the mixed formulation of its mechanics' periods (`discretize`'s).
+- `steps ::Vector{Union{TimeSteps,LoadSteps}}`: its time discretization, one per period of the continuum's time.
+- `mixed ::Bool`: the mixed formulation of its mechanics' periods (`discretize`'s).
 - `progress ::Progress`: how far it has gone (`solved`, `t`), the load it stands under (`gravity`, `factor`), whether
   a period stopped part way (`interrupted`).
 

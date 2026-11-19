@@ -83,8 +83,8 @@ Five branches, each from `dev` and merged before the next. Each is digest-identi
 
 | branch | parts | what |
 |---|---|---|
-| 1 | 1–5 | the body and its evolution: they rewrite the same constructors (`Physics` → `Material` + `Fields`, `Time` → `Fields` + `Evolution`); apart, every test and the case reader would be rewritten twice |
-| 2 | 6 | the numerics in time: the solver's side only |
+| 1 | 1–5, and 6's call | the body and its evolution: they rewrite the same constructors (`Physics` → `Material` + `Fields`, `Time` → `Fields` + `Evolution`); apart, every test and the case reader would be rewritten twice. With part 6's call (`sequence`, `Sequence`, `solve!(D, S)`, the steps out of `discretize`; the user, 2026-11-19): without `Time` in the continuum the periods reach the solve only through it |
+| 2 | 6, the solver | the `Solver`'s groups (`Relaxation`, `StepControl`, `Remeshing`), concrete; the steps into it; output with the call |
 | 3 | 7 | the material |
 | 4 | 8 | places: after part 1, the places resolved where the sequence meets the discretum |
 | 5 | 9 | case files: last, once the structure they mirror is in place |
@@ -258,6 +258,38 @@ Five branches, each from `dev` and merged before the next. Each is digest-identi
   drawing window picked), `[sequence]` (steps and options, once or per period). The reader becomes a near-mechanical
   mapping.
 - Old case files are rewritten once (`test/case/make_cases.jl` writes them), or read through a converter.
+
+## Branch 1, as done (`simplify-1-body-evolution`, 2026-11-19)
+
+Parts 1–5 and part 6's call, digest-identical at every stage (the unknowns as a `NamedTuple`; the continuum, the
+evolution and the sequence; the frames), the tests rewritten (607 checks). Where it departs from the parts above:
+
+- **Two conditions in `Progress`, not one.** `Progress(t, load::LoadReached, conditions, interrupted)`: the conditions
+  the load was reached under (`load.conditions`, which the held increments compare, by value) and those in force over
+  the last period gone through (`conditions`, what a later sequence's first period without any keeps). Part 2 had
+  them as one, but they differ after a period that changes the conditions without reaching a load under them (heat
+  alone, a rigid body): folding them would apply a changed held displacement no more, or leave a rigid body standing
+  under no conditions.
+- **The low-level functions take the conditions.** `node_fixed(D, c)`, `mechanical_table(D, c)`, `thermal_points(D, c)`,
+  `hydraulic_points(D, c; …)`, `relax!(D, g; conditions)`, `step!`, `Step`, `remesh!`, `internal_force`; by default
+  those the discretum stands under (`standing(D)`, an error when none). `stand_under!(D, c)` makes a discretum at
+  rest stand under conditions, for a script that drives them without a sequence (the tests' helpers).
+  `case_discretum(case)` stands under the case's conditions (the window's previews, and a misconfigured roller still
+  refused when the discretum is built); its sequence's first period gives the same.
+- **`Sequence(evolution, steps, solvers)`.** The steps stay in the sequence until branch 2 moves them into the
+  `Solver`; `sequence(E; steps, solver)` takes today's `Solver` (one, or one per period).
+- **`loading`: a capability dropped.** `ramp` and `load` were not exclusive in the code: a period could ramp the
+  gravity while its forces followed a history. No period, test or case did; `Ramp | History` no longer writes it.
+- **The step a frame records:** `LoadStepReached(step)`, `TimeStepReached(step)` (part 5's names), given to
+  `after(D, s)`; the time and the load reached are the discretum's, so `run!` now moves `D.progress.t` at every step
+  (and `solve!` sets the period's end exactly, `t0 + duration`, as before).
+- **`solve!(D, S; from=k)`** starts at period `k`; a discretum an error left part way is still refused.
+- **The checks where the evolution meets the discretum** (`period_plan`): the fields evolving, the conditions against
+  the body (`check_conditions`), a roller's direction (until then `discretize`'s), a hydrostatic start's gravity.
+- **Initial values:** `Fields(; T)` takes no temperature ≤ 0 as a number; the tests' bodies at 0 give it as a function
+  (`rest`). A field without an initial value is not given: every field present has one.
+- **Not done here:** `InitialValue`, `Loading` named and documented, but `reflect.jl`'s `FAMILIES` lists the abstract
+  types only (the named unions in branch 5's diagrams); the digest's frame tuple, to simplify in a commit of its own.
 
 ## The method
 

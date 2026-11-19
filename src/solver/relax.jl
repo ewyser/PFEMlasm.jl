@@ -176,7 +176,7 @@ resolved once), on the step's start configuration `geo` (`FiniteElements(D.mesh)
 displacement calls (`load!`, `run!`); called directly, a unit of the tests. `status` says how it ended (`step_status`):
 `:converged`, the step accepted: the state at the quadrature points,
 the nodes moved by `Δu` (the step's end is the next step's reference; a straight element's edge and bubble nodes put
-back on its edges, `straighten!`), `D.mechanical.u` accumulated. Otherwise `D` unchanged: `:inverted`, an iterate inverted a quadrature
+back on its edges, `straighten!`), `D.unknowns.u.u` accumulated. Otherwise `D` unchanged: `:inverted`, an iterate inverted a quadrature
 point (the increment too large for the step's start mesh); `:diverged`, the residual grew `diverge` times its start;
 `:capped`, no convergence within `itmax` (the DR iterations summed over the outer iterations, as `iterations` counts
 them); `:inadmissible`, converged but refused by `admissible`.
@@ -187,29 +187,29 @@ it, so Drucker–Prager as well as von Mises), starting from the step's start; P
 solve (Duretz et al. 2026, Algorithm 1; Popov et al. use Newton iterations instead): `solve!` the displacement at `π`,
 then `π ← p*`,
 until the projected continuity residual `max|Π(pₜ − π)/K| < tol_c` (`continuity_error`) (Popov et al.'s Eq 34 in weak form, Eq 62).
-With `dynamic` (a `Dynamic`), one implicit time step (`residual!`), and `D.mechanical.v` updated (Zhang et al. 2013, Eq 9).
-Without it, `D.mechanical.v` is the step's own rate, `Δu/Δt` (`Δt`, a quasi-static step in time: backward Euler), or zero (no
+With `dynamic` (a `Dynamic`), one implicit time step (`residual!`), and `D.unknowns.u.v` updated (Zhang et al. 2013, Eq 9).
+Without it, `D.unknowns.u.v` is the step's own rate, `Δu/Δt` (`Δt`, a quasi-static step in time: backward Euler), or zero (no
 `Δt`, a load step: an equilibrium at rest); a stated choice, so that no velocity of an earlier dynamic step outlives
 the steps without inertia that follow it (it did until the audit of 2026-11-11, F5.1: a dynamic period after a
 quasi-static one started from the velocities of the dynamic period before).
 `guess`, if given, is the iteration's starting `Δu` (only the start: the solution is the same to the tolerance).
 `admissible(Δu, geo)`, if given, may refuse the converged increment (`D` unchanged; the dynamic time step's size control).
-What is solved is the displacement, with the temperature `D.thermal.T` when its physics `thermal` is given (thermo-mechanics,
-a `ThermalPoints`, or `true`: the discretum's physics in force, `thermal_points(D)`) or the pore pressure `D.hydraulic.pw`
-when `fluid` is (hydro-mechanics, a `HydraulicPoints`, or `true`, `hydraulic_points(D)`), each relaxed with the displacement (`Temperature`, `PorePressure`; `solve!(Δu, D, S, x)`) and accepted
+What is solved is the displacement, with the temperature `D.unknowns.T.T` when its physics `thermal` is given (thermo-mechanics,
+a `ThermalPoints`, or `true`: the discretum's material under `conditions`, `thermal_points(D, conditions)`) or the pore pressure `D.unknowns.pw.pw`
+when `fluid` is (hydro-mechanics, a `HydraulicPoints`, or `true`, `hydraulic_points(D, conditions)`), each relaxed with the displacement (`Temperature`, `PorePressure`; `solve!(Δu, D, S, x)`) and accepted
 with it, over the step's duration (`dynamic`'s, else `Δt`): the fields that evolve over the period decide which is given (`run!`). Both,
 or one without a duration, is an `ArgumentError`.
 `γ` defaults to `10 G_max`, a stated choice (Duretz et al. take 15 times the mean viscosity, §6.1.1, whose elastic
 counterpart would be `15⟨G⟩`). `iterations` sums the inner DR iterations; `outer` counts the Powell–Hestenes
 iterations (1 without `mixed`).
 """
-function relax!(D::Discretum{T2}, g::SVector{2,T2}; dynamic=nothing, admissible=nothing, guess=nothing, thermal=nothing,
-                fluid=nothing, Δt=nothing, plastic::Bool=false, force=nothing, λstart=nothing, mixed::Bool=false,
+function relax!(D::Discretum{T2}, g::SVector{2,T2}; conditions::Conditions=standing(D), dynamic=nothing, admissible=nothing,
+                guess=nothing, thermal=nothing, fluid=nothing, Δt=nothing, plastic::Bool=false, force=nothing, λstart=nothing, mixed::Bool=false,
                 solver::Solver=Solver(), options=solver_options(solver, :relax), geo=FiniteElements(D.mesh)) where {T2}
     o       = options
     γ, tol_c, outer_max, itmax = o.γ, o.tol_c, o.outer_max, o.itmax
     Δu      = guess === nothing ? zeros(SVector{2,T2}, length(D.mesh.x)) : copy(guess)
-    others  = step_unknowns(D, geo, thermal, fluid, dynamic === nothing ? Δt : dynamic.Δt)   # besides the displacement
+    others  = step_unknowns(D, geo, thermal, fluid, dynamic === nothing ? Δt : dynamic.Δt, conditions)   # besides u
     dv      = Ref(false)                                     # set by the solve's `stop` when the residual diverges
     kernel  = kernel_options(o, dv, λstart)
     r       = similar(Δu)
@@ -221,7 +221,7 @@ function relax!(D::Discretum{T2}, g::SVector{2,T2}; dynamic=nothing, admissible=
         foreach(o -> start_pressure!(π0, o, D, geo), others)   # the total pressure: with a pore pressure, its part
         mx = Mixed(π0, γm, similar(π0), similar(π0), copy(π0))
     end
-    S  = Step(D; g, force, dynamic, mixed=mx, plastic, geo)
+    S  = Step(D; conditions, g, force, dynamic, mixed=mx, plastic, geo)
     it, outer = 0, 0
     while true                                               # `itmax` the step's, over its outer iterations: each
         n   = solve!(Δu, D, S, others...; merge(kernel, (; itmax=itmax - it))...)   # solve the rest (until 2026-11-16
@@ -274,24 +274,25 @@ function kernel_options(o, diverged, λstart)
     return (; o.tol, o.itmax, o.c_cfl, o.c_damp, o.ncheck, o.nλ, o.λmax_safety, o.diverge, diverged, λstart)
 end
 
-# the unknowns a step solves besides the displacement, from the physics given for them, over `Δt`
-function step_unknowns(D::Discretum, geo, thermal, fluid, Δt)
+# the unknowns a step solves besides the displacement, from the points given for them (`true`: evaluated under the
+# conditions `c`), over `Δt`
+function step_unknowns(D::Discretum, geo, thermal, fluid, Δt, c::Conditions)
     thermal !== nothing && fluid !== nothing &&
         throw(ArgumentError("relax!: the temperature and the pore pressure together are not solved"))
     (thermal !== nothing || fluid !== nothing) && Δt === nothing &&
         throw(ArgumentError("relax!: the temperature or the pore pressure needs the step's duration Δt"))
-    thermal !== nothing && D.thermal === nothing &&
+    thermal !== nothing && !has_field(D, :T) &&
         throw(ArgumentError("relax!: the discretum has no temperature (not among its problem's fields)"))
-    fluid !== nothing && D.hydraulic === nothing &&
+    fluid !== nothing && !has_field(D, :pw) &&
         throw(ArgumentError("relax!: the discretum has no pore pressure (not among its problem's fields)"))
-    thermal === true && (thermal = thermal_points(D))      # the discretum's physics in force: its material is the
-    fluid === true && (fluid = hydraulic_points(D))         # only one (until 2026-11-17 a `Continuum` given here was
+    thermal === true && (thermal = thermal_points(D, c))   # the discretum's material under the conditions: its
+    fluid === true && (fluid = hydraulic_points(D, c))      # only one (until 2026-11-17 a `Continuum` given here was
     thermal === false && (thermal = nothing)                 # evaluated instead, with its own material)
     fluid === false && (fluid = nothing)
     thermal isa Union{Nothing,ThermalPoints} ||
-        throw(ArgumentError("relax!: thermal is true (the discretum's physics) or a ThermalPoints, not a $(typeof(thermal))"))
+        throw(ArgumentError("relax!: thermal is true (the discretum's material) or a ThermalPoints, not a $(typeof(thermal))"))
     fluid isa Union{Nothing,HydraulicPoints} ||
-        throw(ArgumentError("relax!: fluid is true (the discretum's physics) or a HydraulicPoints, not a $(typeof(fluid))"))
+        throw(ArgumentError("relax!: fluid is true (the discretum's material) or a HydraulicPoints, not a $(typeof(fluid))"))
     thermal !== nothing && return (Temperature(D, thermal, Δt),)
     fluid !== nothing && return (PorePressure(D, geo, fluid, Δt),)
     return ()
@@ -308,23 +309,23 @@ function accept_step!(D::Discretum{T2}, Δu, S::Step, Δt) where {T2}
     dynamic = S.dynamic
     if dynamic !== nothing
         θ₂, dt = dynamic.θ₂, dynamic.Δt
-        for n ∈ eachindex(D.mechanical.v)
-            D.mechanical.v[n] = ((Δu[n] / dt - (one(T2) - θ₂) * dynamic.v[n]) / θ₂) .* .!S.fixed[n]
+        for n ∈ eachindex(D.unknowns.u.v)
+            D.unknowns.u.v[n] = ((Δu[n] / dt - (one(T2) - θ₂) * dynamic.v[n]) / θ₂) .* .!S.fixed[n]
         end
     else
         quasistatic_velocity!(D, Δu, Δt, S.fixed)
     end
     D.mesh.x .+= Δu
     straighten!(D.mesh)
-    D.mechanical.u      .+= Δu
+    D.unknowns.u.u      .+= Δu
     return D
 end
 
 # the velocity a step without inertia leaves: Δu/Δt for a step in time, else zero (held components zero)
 function quasistatic_velocity!(D::Discretum{T2}, Δu, Δt, fixed) where {T2}
-    for n ∈ eachindex(D.mechanical.v)
+    for n ∈ eachindex(D.unknowns.u.v)
         v = Δt === nothing ? zero(SVector{2,T2}) : Δu[n] / T2(Δt)
-        D.mechanical.v[n] = v .* .!fixed[n]
+        D.unknowns.u.v[n] = v .* .!fixed[n]
     end
     return D
 end

@@ -20,25 +20,28 @@ conds = Conditions(; G=0.0, sides=["left" => Roller(), "right" => Roller(), "bot
 space = Space(; L=[1.0, Inf], groups=[Group("load", top), Group("drain", top)])
 schedule = ((1.0e-4, 1.0e-4), (0.02, 5.0e-4), (0.2, 2.0e-3), (1.0, 1.0e-2))   # (end, step) in T: the step grows
 starts   = [0.0; [Tend for (Tend, _) ∈ schedule[1:end-1]]]
-history = Time(; periods=[Period(; duration=(Tend - T0) * H^2 / cv) for ((Tend, _), T0) ∈ zip(schedule, starts)])
-C = Continuum(space, history, Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs=2000.0, n, k), water=Water(; Kw), conditions=conds, fields=(:u, :pw)))
-B = discretize(C, mesh; steps=[TimeSteps(dT * H^2 / cv) for (_, dT) ∈ schedule])
-# the pore pressure is the body's, B.hydraulic.pw (zero at first)
+history = Evolution([Period(; duration=(Tend - T0) * H^2 / cv, conditions=j == 1 ? conds : nothing)
+                     for (j, ((Tend, _), T0)) ∈ enumerate(zip(schedule, starts))])
+C = Continuum(; space, material=Material(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs=2000.0, n, k), water=Water(; Kw)),
+              fields=Fields(; u=0, pw=x -> 0.0))
+B = discretize(C, mesh)
+S = sequence(history; steps=[TimeSteps(dT * H^2 / cv) for (_, dT) ∈ schedule])
+# the pore pressure is the body's, B.unknowns.pw.pw (zero at first)
 z  = getindex.(B.mesh.x[1:B.mesh.nv], 2)
 itop = argmax(z)
 Tsnap = [0.01, 0.05, 0.2, 0.5, 1.0]
 snaps = Dict{Float64,Tuple{Float64,Vector{Float64}}}()
 Tser, sser, its_all = Float64[], Float64[], Int[]
-results = solve!(Problem(B; after=(B, s) -> begin
-                             s.step == 0 && return
-                             j  = B.progress.solved + 1                 # the period being solved, from B.progress.t on
+j, tj = 0, 0.0                                                  # the period being solved, and its start's time
+results = solve!(B, S; after=(B, s) -> begin
+                             s.step == 0 && (global j += 1; global tj = B.progress.t; return)
                              dT = schedule[j][2]
-                             T  = starts[j] + (s.t - B.progress.t) * cv / H^2
-                             push!(Tser, T); push!(sser, -B.mechanical.u[itop][2])
+                             T  = starts[j] + (B.progress.t - tj) * cv / H^2
+                             push!(Tser, T); push!(sser, -B.unknowns.u.u[itop][2])
                              for Ts ∈ Tsnap
-                                 (!haskey(snaps, Ts) && abs(T - Ts) < 1e-9 + 0.5dT) && (snaps[Ts] = (T, copy(B.hydraulic.pw)))
+                                 (!haskey(snaps, Ts) && abs(T - Ts) < 1e-9 + 0.5dT) && (snaps[Ts] = (T, copy(B.unknowns.pw.pw)))
                              end
-                         end))
+                         end)
 for r ∈ results
     append!(its_all, r.iterations)
 end

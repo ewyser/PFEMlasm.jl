@@ -9,20 +9,19 @@
         hy  = [dr.condition]
         dry, wet = Skeleton(; ρs=1.0, cs=2.0e6, κs=2.0), Skeleton(; ρs=1.0, cs=2.0e6, κs=2.0, n=0.3, k=1.0e-4)
         water = Water(; Kw=1.0e7)
-        for (U, physics, groups) ∈ (((:T,), Physics(; skeleton=dry, fields=(:T,), conditions=Conditions(; groups=th)), [top]),
-                                    ((:pw,), Physics(; skeleton=wet, water, fields=(:pw,), conditions=Conditions(; G=0.0, groups=hy)), [dr]),
-                                    ((:T, :pw), Physics(; skeleton=wet, water, fields=(:T, :pw),
-                                                        conditions=Conditions(; G=0.0, groups=[th; hy])), [top, dr]))
-            Bq = mesh_discretum(m, continuum(physics; groups))
-            Bq.hydraulic === nothing || (Bq.hydraulic.pw .= 1.0e4)
-            fields(B) = (B.thermal === nothing ? nothing : copy(B.thermal.T), B.hydraulic === nothing ? nothing : copy(B.hydraulic.pw))
+        for (U, material, c, groups) ∈ (((:T,), Material(; skeleton=dry), Conditions(; groups=th), [top]),
+                                        ((:pw,), Material(; skeleton=wet, water), Conditions(; G=0.0, groups=hy), [dr]),
+                                        ((:T, :pw), Material(; skeleton=wet, water), Conditions(; G=0.0, groups=[th; hy]), [top, dr]))
+            Bq = mesh_discretum(m, continuum(material, U; groups), c)
+            haskey(Bq.unknowns, :pw) && (Bq.unknowns.pw.pw .= 1.0e4)
+            fields(B) = (haskey(B.unknowns, :T) ? copy(B.unknowns.T.T) : nothing, haskey(B.unknowns, :pw) ? copy(B.unknowns.pw.pw) : nothing)
             start = Ref{Any}(nothing)                                # the period's initial state (Darcy's held values set)
             after = (B, s) -> s.step == 0 && (start[] = fields(B))
             @test_throws "not converged" solve_period!(Bq, U, "quasi-static"; duration=1.0e3, Δt=1.0e3, itmax=1, after)
-            @test fields(Bq) == start[] && (Bq.thermal === nothing) == (:T ∉ U) && (Bq.hydraulic === nothing) == (:pw ∉ U)                           # capped: refused, an error at a fixed step (until
+            @test fields(Bq) == start[] && haskey(Bq.unknowns, :T) == (:T ∈ U) && haskey(Bq.unknowns, :pw) == (:pw ∈ U)                           # capped: refused, an error at a fixed step (until
                                                                      # 2026-11-16 the unconverged iterate was left in the body)
-            @test Bq.progress.interrupted && Bq.progress.solved == 0                   # left part way: no problem takes it again (one
-            @test_throws ArgumentError Problem(Bq)                   # would have rerun the period on the moved body)
+            @test Bq.progress.interrupted && Bq.progress.t == 0                        # left part way: no sequence takes it again (one
+            @test_throws "left part way" solve_period!(Bq, U, "quasi-static"; duration=1.0, Δt=1.0)   # would rerun the period on the moved body)
         end
     end
 
@@ -32,17 +31,18 @@
         series(ζ, τ) = sum(2 / M * sin(M * ζ / H) * exp(-M^2 * τ) for M ∈ (π * (2j + 1) / 2 for j ∈ 0:400))
         m  = TriMesh(rectangle_triangles((0.1, H), (1, 10))...; element=T6Element())
         top = target("top", at_z(H), HeldTemperature(; T=1.0))
-        Br = mesh_discretum(m, continuum(Physics(; skeleton=Skeleton(; ρs=1.0, cs=C, κs=κ), fields=(:T,), conditions=Conditions(; groups=[top.condition])); groups=[top]))   # rigid
+        heat = Material(; skeleton=Skeleton(; ρs=1.0, cs=C, κs=κ))
+        Br = mesh_discretum(m, continuum(heat, (:T,); groups=[top]), Conditions(; groups=[top.condition]))   # rigid
         solve_period!(Br, (:T,), "quasi-static"; duration=0.1H^2 / D, Δt=0.002H^2 / D)
-        T  = Br.thermal.T
+        T  = Br.unknowns.T.T
         z  = getindex.(m.x[1:m.nv], 2)
         @test maximum(abs.(T .- (1 .- series.(H .- z, 0.1)))) < 6.0e-3              # measured 3.5e-3 (Δt's: first order)
         Tc = copy(T)
         base, conv = target("base", at_z(0.0), HeldTemperature(; T=0.0)), target("top", at_z(H), Convection(; h=10.0, Ta=1.0))
-        th = continuum(Physics(; skeleton=Skeleton(; ρs=1.0, cs=C, κs=κ), fields=(:T,), conditions=Conditions(; groups=[base.condition, conv.condition])); groups=[base, conv])
-        Br = mesh_discretum(m, th)                                           # steady state, a convective top: linear, exact
+        th = continuum(heat, (:T,); groups=[base, conv])
+        Br = mesh_discretum(m, th, Conditions(; groups=[base.condition, conv.condition]))   # steady state, a convective top: linear, exact
         solve_period!(Br, (:T,), "quasi-static"; duration=1.0e12, Δt=1.0e12)
-        T  = Br.thermal.T
+        T  = Br.unknowns.T.T
         @test maximum(abs.(T .- 10 .* z ./ 12)) < 1.0e-6
         test_figure("heat_conduction", "Heat on a rigid column (T6, 10 elements), left: conduction from a held top at " *
                                        "τ = 0.1 against the series (within 6e-3, first order in Δt); right: steady state under " *
@@ -60,18 +60,19 @@
         end
         mb  = TriMesh(rectangle_triangles((1.0, 1.0), (4, 4))...; element=T6Element())   # energy, with latent heat
         all_ = target("all", everywhere(), Convection(; h=50.0, Ta=278.15))
-        Pb  = continuum(Physics(; skeleton=Skeleton(; n=0.37, ρs=2650.0, cs=835.0, κs=9.0, freezing=ExponentialSFCC()),
-                                fields=(:T,), conditions=Conditions(; groups=[all_.condition])); groups=[all_])
-        th  = thermal_points(Pb.space, Pb.physics, mb)
+        Pb  = continuum(Material(; skeleton=Skeleton(; n=0.37, ρs=2650.0, cs=835.0, κs=9.0, freezing=ExponentialSFCC())),
+                        (:T,); groups=[all_])
+        cb  = Conditions(; groups=[all_.condition])
+        th  = thermal_points(Pb.space, Pb.material, cb, mb)
         geo = FiniteElements(mb)
-        Bb  = mesh_discretum(mb, Pb)
-        Bb.thermal.T .= 268.15; Tn = copy(Bb.thermal.T)
+        Bb  = mesh_discretum(mb, Pb, cb)
+        Bb.unknowns.T.T .= 268.15; Tn = copy(Bb.unknowns.T.T)
         solve_period!(Bb, (:T,), "quasi-static"; duration=2.0e4, Δt=2.0e4)
-        T   = Bb.thermal.T
+        T   = Bb.unknowns.T.T
         E   = heat_content(mb, geo, th, T, Tn)
         Q   = 2.0e4 * sum(th.h[k] * norm(mb.x[a] - mb.x[b]) * (th.Ta[k] - (T[a] + T[b]) / 2) for (k, (a, b)) ∈ enumerate(th.edges))
         @test abs(E / Q - 1) < 1.0e-8 && minimum(T) < 273.15           # still partly frozen
-        vg = Physics(; skeleton=Skeleton(; freezing=VanGenuchtenSFCC())).skeleton.freezing   # bound to the ice and water
+        vg = Material(; skeleton=Skeleton(; freezing=VanGenuchtenSFCC())).skeleton.freezing   # bound to the ice and water
         @test liquid_saturation(vg, 274.15) == 1 && 0 < liquid_saturation(vg, 272.15) < 1
         @test_throws ArgumentError liquid_saturation(VanGenuchtenSFCC(), 272.15)    # not bound: no ρc, Lf of its own
         sf = PFEMlasm.with_ice(VanGenuchtenSFCC(; λ=0.4), Ice(), Water())      # the slope against a difference quotient
@@ -88,7 +89,7 @@
                        groups=[all_])
         _, ok, _ = P.relax!(B, SVector(0.0, 0.0); thermal=true, Δt=1.0)
         ν  = (3K - 2G) / (2(3K + G))
-        @test ok === :converged && isapprox(maximum(n -> n[1], B.mechanical.u), exp((1 + ν) * b) - 1; rtol=1e-7) && all(==(50.0), B.thermal.T)
+        @test ok === :converged && isapprox(maximum(n -> n[1], B.unknowns.u.u), exp((1 + ν) * b) - 1; rtol=1e-7) && all(==(50.0), B.unknowns.T.T)
         @test isapprox(sum(t -> get_tensor(t)[3, 3], B.state.τ) / length(B.state.τ), -2G * (1 + ν) * b; rtol=1e-7)
         B2 = discretum(mesh(), VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), 1000.0; withT...,    # all sides rollers: p = 3KβΔT, at rest
                   domain((1, 1); left=Roller(), right=Roller(), bottom=Roller(), top=Roller())..., groups=[all_])
@@ -99,12 +100,12 @@
                   domain((Inf, 1); left=Roller(), bottom=Roller())..., groups=[target("top", at_z(1.0), Roller())])   # pressed by its top
         heating = Tuple{Float64,Float64}[]                            # (measured, expected) ΔT of each step
         for k ∈ 1:15
-            Hn, Tn, Jn = 1 - (k - 1) * 0.002, copy(B4.thermal.T), sum(B4.state.J) / length(B4.state.J)
+            Hn, Tn, Jn = 1 - (k - 1) * 0.002, copy(B4.unknowns.T.T), sum(B4.state.J) / length(B4.state.J)
             _, ok, _ = P.relax!(B4, SVector(0.0, 0.0); thermal=true, Δt=1.0, plastic=true,
                               guess=[SVector(0.0, x[2] > Hn - 1e-9 ? -0.002 : 0.0) for x ∈ B4.mesh.x])
             @test ok === :converged
             τz = sum(t -> get_tensor(t)[2, 2], B4.state.τ) / length(B4.state.τ)
-            push!(heating, (sum(B4.thermal.T .- Tn) / length(Tn), abs(τz) * log(Hn / (Hn - 0.002)) / Jn / 2.0e6))
+            push!(heating, (sum(B4.unknowns.T.T .- Tn) / length(Tn), abs(τz) * log(Hn / (Hn - 0.002)) / Jn / 2.0e6))
             if k == 15                                                # flowing: C ΔT = |τzz| Δln λ/Jₙ, uniform
                 @test isapprox(heating[end][1], heating[end][2]; rtol=1e-4)
                 # measured 5e-6 here, 5e-10 by step 30 (the flow settling)
@@ -136,18 +137,18 @@
                                     sequence=[Dict("analysis" => "quasi-static", "duration" => 2000.0, "steps" => Dict("dt" => 500.0))]))
         @test isempty(check_case(case).errors)
         B = case_discretum(case)
-        Te = sort(unique(B.thermal.T))                                       # the inclusion's edge at the mean heat content:
+        Te = sort(unique(B.unknowns.T.T))                                       # the inclusion's edge at the mean heat content:
         @test length(Te) == 3 && Te[[1, 3]] == [268.15, 278.15] && 272.15 < Te[2] < 273.15   # in the freezing range
         @test isempty(case_groups(case, B.mesh.x[1:B.mesh.nv], B.mesh.e2n[1:3, :]).held)   # no mechanical group
         B, r = run_case(case)
         its = only(r).iterations
-        @test length(its) == 4 && 268.15 < minimum(B.thermal.T) < 273.15 && maximum(B.thermal.T) ≤ 278.15 + 1e-9
+        @test length(its) == 4 && 268.15 < minimum(B.unknowns.T.T) < 273.15 && maximum(B.unknowns.T.T) ≤ 278.15 + 1e-9
         test_figure("frozen_inclusion", "A frozen inclusion (268.15 K) in soil at 278.15 K, heated from the left, after 2000 s " *
                                         "through run_case: the temperature at the vertices, between 268.15 and 278.15 K.") do
             fig = Figure(size=(800, 420))
             ax  = Axis(fig[1, 1]; aspect=DataAspect(), title="T after 2000 s")
             mesh_lines!(ax, B.mesh.x, B.mesh.e2n)
-            s   = vertex_field!(ax, B.mesh.x[1:B.mesh.nv], B.thermal.T; colormap=:thermal, colorrange=(268.15, 278.15), markersize=8)
+            s   = vertex_field!(ax, B.mesh.x[1:B.mesh.nv], B.unknowns.T.T; colormap=:thermal, colorrange=(268.15, 278.15), markersize=8)
             Colorbar(fig[1, 2], s; label="T [K]")
             fig
         end
@@ -164,16 +165,16 @@
         ends = [Group("left", at_x(0.0)), Group("right", at_x(L))]
         th = [GroupCondition("left", HeldTemperature(; T=1.0)), GroupCondition("right", HeldTemperature(; T=0.0))]
         sk = Skeleton(; n, ρs=2650.0, cs=835.0, κs, k=Kh)
-        rigid(U, hg=GroupCondition[]) = mesh_discretum(m, Continuum(Space(; groups=ends), Time(), Physics(; skeleton=sk, water=Water(; Kw=1e8),
-                                                    fields=U, conditions=Conditions(; G=0.0, groups=[th; hg]))))   # a horizontal strip
+        rigid(U, hg=GroupCondition[]) = mesh_discretum(m, Continuum(; space=Space(; groups=ends), material=Material(; skeleton=sk, water=Water(; Kw=1e8)),
+                                                       fields=rest(U)), Conditions(; G=0.0, groups=[th; hg]))   # a horizontal strip
         Ba, Bb = rigid((:T,)), rigid((:T, :pw))   # no flow: the conduction alone, as the heat alone
         solve_period!(Ba, (:T,), "quasi-static"; duration=2e4, Δt=1e3)
         solve_period!(Bb, (:T, :pw), "quasi-static"; duration=2e4, Δt=1e3)
-        @test Ba.thermal.T == Bb.thermal.T
+        @test Ba.unknowns.T.T == Bb.unknowns.T.T
         p1 = 80.0                                             # uniform flow: pw linear, the steady advected profile (Pe ≈ 4.2)
         Bf = rigid((:T, :pw), [GroupCondition("right", Drained()), GroupCondition("left", HeldPressure(; p=p1))])
         solve_period!(Bf, (:T, :pw), "quasi-static"; duration=1e12, Δt=1e12)
-        T, pw = Bf.thermal.T, Bf.hydraulic.pw
+        T, pw = Bf.unknowns.T.T, Bf.unknowns.pw.pw
         x  = getindex.(m.x[1:m.nv], 1)
         Pe = 1000 * 4200.0 * Kh * p1 / (1000 * 9.81 * L) * L / ((1 - n) * κs + n * 0.6)
         @test maximum(abs.(pw .- p1 .* (1 .- x ./ L))) < 1e-6 * p1
@@ -204,11 +205,10 @@
         vm1   = VonMises{Float64,2}(5e6, 1e7, 0.0, 1e12, 1e12)
         space = Space(; L=[1.0, 1.0], zones=[Zone("s", Block([0.0, 0.0], [1.0, 1.0]))])
         sk    = Skeleton(; model=vm1, ρs=2000.0, cs=1000.0, κs=2.0)
-        Pt    = Physics(; skeleton=sk, fields=(:u, :T), conditions=Conditions(; sides=["bottom" => Fixed()]))
-        D = discretize(Continuum(space, Time(; initial=Initial(; T=280.0), periods=[Period(), Period(; duration=1.0)]), Pt);
-                       h=0.5, steps=[LoadSteps(1), TimeSteps(1.0)])
-        @test all(==(280.0), D.thermal.T)
-        r = solve!(Problem(D))                                   # the equilibrium holds it, the period in time evolves it
-        @test D.progress.solved == 2 && all(≈(280.0), D.thermal.T)
+        D = discretize(Continuum(; space, material=Material(; skeleton=sk), fields=Fields(; u=0, T=280.0)); h=0.5)
+        E = Evolution([Period(; conditions=Conditions(; sides=["bottom" => Fixed()])), Period(; duration=1.0)])
+        @test all(==(280.0), D.unknowns.T.T)
+        r = solve!(D, sequence(E; steps=[LoadSteps(1), TimeSteps(1.0)]))   # the equilibrium holds it, the period in time evolves it
+        @test length(r) == 2 && D.progress.t == 1.0 && all(≈(280.0), D.unknowns.T.T)
     end
 end

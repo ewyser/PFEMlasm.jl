@@ -1,68 +1,46 @@
-# The continuum: a space and its time governed by physics, what is modelled, whatever the method solving it.
+# The continuum: a body, what is modelled whatever the method solving it: where it is, what it is made of, the fields
+# it has and their initial values. How it evolves is the `Evolution`'s.
 
 export Continuum
 
 """
-    Continuum(space, time, physics)
+    Continuum(; space, material=Material(), fields=Fields())
 
-What is modelled: the `Space` (the domain, its zones and groups, in the reference configuration) and its `Time` (the
-initial state, the periods it goes through) governed by the `Physics` (the laws by part and coupling, the gravity, the
-conditions; a period may change it). Agnostic of the numerics: `discretize` discretizes it in space and time into a
-`Discretum`, a `Problem` solves it. The three are checked against each other when the continuum is
-made. `Time()` is no initial state and no history yet (`extend!` adds to it once a discretum is made).
+A body, as a description (plain data): where it is (`Space`: the domain, its zones and groups, in the reference
+configuration), what it is made of (`Material`: the skeleton by zone, the water and the ice) and the fields it has with
+their initial values (`Fields`). Nothing in it changes: what happens to it is the `Evolution`'s (the periods, their
+conditions), and it knows no numerical method: `discretize` makes it numerical in space, a `Discretum`. The three
+parts are checked against each other when it is made, the one place that sees them all. Until 2026-11-19
+`Continuum(space, time, physics)`, its time now the fields' initial values and the evolution, its physics the material
+and the fields (the conditions the periods').
 
 # Fields
-- `space ::Space`: where.
-- `time ::Time`: when.
-- `physics ::Physics`: what laws (those at the start).
+- `space ::Space`: where it is.
+- `material ::Material`: what it is made of.
+- `fields ::Fields`: the fields it has, each with its initial value.
 
 # Throws
-- `ArgumentError`: a value by zone naming no zone of the space, or not one per zone; a condition on a group the space
-  does not have; a held or loaded side the domain does not have (its size infinite there); an initial temperature or
-  pore pressure without the thermal or hydraulic physics; a field present without the skeleton, or whose skeleton
-  leaves out what it reads (`get_skeleton_needs`); a ramp on a period after the first; a period's conditions refused
-  as the physics' are; a period evolving a field the problem does not have.
+- `ArgumentError`: a value by zone naming no zone of the space, or not one per zone; a field present without the
+  skeleton, or whose skeleton leaves out what it reads (`get_skeleton_needs`).
 
 # Examples
 ```julia
-space   = Space(; L=[20, 10], zones=[Zone("soil", Block([0, 0], [20, 6]))], groups=[Group("top", Block([0, 6], [20, 6]))])
-physics = Physics(; skeleton=Skeleton(; model=vm, ρs=2000.0, cs=1000.0, κs=2.0), fields=(:u, :T),
-                  conditions=Conditions(; sides=["bottom" => Fixed()], groups=[GroupCondition("top", HeldTemperature(263.15))]))
-C = Continuum(space, Time(; periods=[Period(; duration=3600.0)]), physics)
+space = Space(; L=[20, 10], zones=[Zone("soil", Block([0, 0], [20, 6]))])
+C = Continuum(; space, material=Material(; skeleton=Skeleton(; model=vm, ρs=2000.0, cs=1000.0, κs=2.0)),
+                fields=Fields(; u=0, T=263.15))
 ```
 """
 struct Continuum
-    space   ::Space
-    time    ::Time
-    physics ::Physics
-    function Continuum(space::Space, time::Time, physics::Physics)
-        check_continuum(space, physics)
-        check_time(space, time, physics)
-        return new(space, time, physics)
+    space    ::Space
+    material ::Material
+    fields   ::Fields
+    function Continuum(space::Space, material::Material, fields::Fields)
+        check_continuum(space, material, fields)
+        return new(space, material, fields)
     end
 end
-
-# the initial state and the periods checked against the space and the physics
-function check_time(space::Space, time::Time, P::Physics)
-    ini = time.initial
-    ini.T === nothing || has_field(P, :T) ||
-        throw(ArgumentError("Continuum: an initial temperature, but the problem has no temperature"))
-    ini.pw === nothing || has_field(P, :pw) ||
-        throw(ArgumentError("Continuum: an initial pore pressure, but the problem has no pore pressure"))
-    ini.T isa Function || ini.T === nothing || zone_values(ini.T, space.zones, "Initial T")
-    ini.pw isa Function || ini.pw === nothing || zone_values(ini.pw, space.zones, "Initial pw")
-    for (k, p) ∈ enumerate(time.periods)
-        k > 1 && p.ramp > 0 &&
-            throw(ArgumentError("Continuum: period $k ramps the load from zero, but it is in full after period $(k - 1) " *
-                                "(a ramp only on the first period)"))
-        p.conditions === nothing || check_conditions(space, with_conditions(P, p.conditions))   # the material and the
-        if p.unknowns !== nothing                                                             # fields: the problem's
-            for n ∈ p.unknowns.names
-                has_field(P, n) || throw(ArgumentError("Continuum: period $k evolves $n, but the problem does not have that field"))
-            end
-        end
-    end
-    return nothing
+function Continuum(; space::Space, material::Material=Material(), fields::Fields=Fields())
+    return Continuum(space, material, fields)
 end
 
 """
@@ -78,14 +56,14 @@ function get_skeleton_needs()
 end
 
 # the values by zone checked against the space's zones, what the fields present read of the skeleton given, the
-# conditions against the space's groups and sides
-function check_continuum(space::Space, P::Physics)
+# initial values by zone against the zones
+function check_continuum(space::Space, M::Material, F::Fields)
     zones = space.zones
     byzone(v, what) = zone_values(v, zones, what)
-    present = physics_fields(P)
-    sk = P.skeleton
+    present = field_names(F)
+    sk = M.skeleton
     if !isempty(present)
-        sk === nothing && throw(ArgumentError("Continuum: the problem has $(physics_name(present)), but no skeleton " *
+        sk === nothing && throw(ArgumentError("Continuum: the body has $(physics_name(present)), but no skeleton " *
                                               "(Skeleton: the material its fields read)"))
         for n ∈ present, f ∈ getfield(get_skeleton_needs(), n)
             getfield(sk, f) === nothing &&
@@ -99,19 +77,18 @@ function check_continuum(space::Space, P::Physics)
         end
         sk.model === nothing || zone_models(sk.model, zones)
     end
-    check_conditions(space, P)
+    F.T isa ByZone && byzone(F.T, "Fields T")
+    F.pw isa ByZone && byzone(F.pw, "Fields pw")
     return nothing
 end
 
-# the physics' conditions against its fields and the space: each for a field the problem has (else nothing reads it),
-# on a group or side the space has
-function check_conditions(space::Space, P::Physics)
-    present = physics_fields(P)
-    C = P.conditions                                         # each condition for a field the problem has (else nothing
-    fields = get_unknown_fields()                            # reads it), on a group or side the space has
+# conditions checked against a body: each for a field it has (else nothing reads it), on a group or side its space
+# has; what `solve!` checks of each period's conditions in force (until 2026-11-19 `Continuum`'s, of the physics')
+function check_conditions(space::Space, present::Tuple, C::Conditions; who::AbstractString="solve!")
+    fields = get_unknown_fields()
     for c ∈ [[g.condition for g ∈ C.groups]; [c for (_, c) ∈ C.sides if !(c isa Free)]]
         n = keys(fields)[findfirst(f -> c isa getfield(fields, f).condition, keys(fields))]
-        n ∈ present || throw(ArgumentError("Continuum: a $(nameof(typeof(c))) condition, but the problem has no " *
+        n ∈ present || throw(ArgumentError("$who: a $(nameof(typeof(c))) condition, but the body has no " *
                                            "$(getfield(fields, n).word) field"))
     end
     for g ∈ C.groups
@@ -119,7 +96,7 @@ function check_conditions(space::Space, P::Physics)
     end
     for sd ∈ [name for (name, c) ∈ C.sides if !(c isa Free)]
         far = (sd == "right" && !isfinite(space.L[1])) || (sd == "top" && !isfinite(space.L[2]))
-        far && throw(ArgumentError("Continuum: a condition on the $sd side, but the domain has none there (L = $(space.L))"))
+        far && throw(ArgumentError("$who: a condition on the $sd side, but the domain has none there (L = $(space.L))"))
     end
     return nothing
 end

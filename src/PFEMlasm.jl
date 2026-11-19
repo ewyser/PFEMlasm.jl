@@ -23,9 +23,9 @@ for f ∈ ["models.jl", "tensor.jl", "elasticity.jl", "laws.jl", "drucker_prager
 end
 export drucker_prager, von_mises
 
-# the continuum: what is modelled, described as data and agnostic of the numerics (no mesh, no discretum): the space (the
-# domain, its zones and groups), the materials' laws (freezing, retention), the physics by part and coupling
-for f ∈ ["space.jl", "conditions.jl", "freezing.jl", "retention.jl", "unknowns.jl", "physics.jl", "time.jl", "continuum.jl"]
+# the descriptions, as data and agnostic of the numerics (no mesh, no discretum): the body (the continuum: its space,
+# its material and the laws of its parts, its fields) and how it evolves (the evolution: its periods, their conditions)
+for f ∈ ["space.jl", "conditions.jl", "freezing.jl", "retention.jl", "material.jl", "fields.jl", "evolution.jl", "continuum.jl"]
     include(joinpath(@__DIR__, "continuum", f))
 end
 
@@ -36,9 +36,10 @@ for f ∈ ["elements.jl", "shape_functions.jl", "integration_points.jl", "triang
 end
 export LinearElement, QuadraticElement, ReferenceElement, ShapeFunctions, IntegrationPoints
 
-# solver: the discretum, the steps, the continuum evaluated on a mesh (evaluate.jl), a continuum discretized (discretize.jl), a discretum and its periods solved (problem.jl)
-for f ∈ ["progress.jl", "solver.jl", "dyrel.jl", "period_run.jl", "sides.jl", "discretum.jl", "step.jl", "relax.jl", "load.jl", "dynamic.jl",
-         "hydro.jl", "thermal.jl", "thermohydro.jl", "evaluate.jl", "discretize.jl", "problem.jl"]
+# solver: the discretum, an evolution made numerical and run on it (sequence.jl), the steps, the continuum evaluated on
+# a mesh (evaluate.jl), a continuum discretized (discretize.jl)
+for f ∈ ["progress.jl", "solver.jl", "dyrel.jl", "sides.jl", "discretum.jl", "sequence.jl", "step.jl", "relax.jl", "load.jl",
+         "dynamic.jl", "hydro.jl", "thermal.jl", "thermohydro.jl", "evaluate.jl", "discretize.jl"]
     include(joinpath(@__DIR__, "solver", f))
 end
 

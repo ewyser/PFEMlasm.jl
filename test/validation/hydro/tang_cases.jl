@@ -6,14 +6,14 @@ mkpath(joinpath(@__DIR__, "out"))
 using PFEMlasm, LinearAlgebra
 root = joinpath(@__DIR__, "..", "..", "case", "tang")
 t = @elapsed B, r = run_case(load_case(joinpath(root, "tang_strip_case.toml")))
-um = norm.(B.mechanical.u); i = argmax(um)
-println("strip: max |u| = $(round(1e3 * um[i], sigdigits=4)) mm at $(round.(B.mesh.x[i] - B.mechanical.u[i], digits=2)) (Tang 6.737 mm, top-left corner), $(round(t)) s")
+um = norm.(B.unknowns.u.u); i = argmax(um)
+println("strip: max |u| = $(round(1e3 * um[i], sigdigits=4)) mm at $(round.(B.mesh.x[i] - B.unknowns.u.u[i], digits=2)) (Tang 6.737 mm, top-left corner), $(round(t)) s")
 c  = load_case(joinpath(root, "tang_selfweight_case.toml"))
 P  = Dict{Float64,Tuple{Float64,Float64}}()
-nearest(B, x) = argmin([norm(B.mesh.x[k] - B.mechanical.u[k] - x) for k ∈ 1:B.mesh.nv])
+nearest(B, x) = argmin([norm(B.mesh.x[k] - B.unknowns.u.u[k] - x) for k ∈ 1:B.mesh.nv])
 B0 = case_discretum(c); i1, i2 = nearest(B0, [1.0, 0.0]), nearest(B0, [1.0, 1.0])
 for te ∈ (0.1, 0.5)
     c.settings.sequence[1]["duration"] = te
     t = @elapsed B, r = run_case(c)
-    println("self-weight, t = $te s: P1 $(round(B.hydraulic.pw[i1] / 1e3, digits=1)) kPa, P2 $(round(B.hydraulic.pw[i2] / 1e3, digits=1)) kPa, $(round(t)) s")
+    println("self-weight, t = $te s: P1 $(round(B.unknowns.pw.pw[i1] / 1e3, digits=1)) kPa, P2 $(round(B.unknowns.pw.pw[i2] / 1e3, digits=1)) kPa, $(round(t)) s")
 end

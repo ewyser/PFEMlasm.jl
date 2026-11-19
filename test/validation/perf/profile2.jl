@@ -20,7 +20,7 @@ function analyse(n)
         for ip in stack
             for (f, file) in fr(ip)
                 leaf === nothing && (leaf = (f, file))
-                file in ("static.jl","hydro.jl","thermal.jl","thermohydro.jl","dynamic.jl","dyrel.jl","elasticity.jl","retention.jl","physics.jl","remesh.jl","geometry.jl","constitutive.jl","p1.jl") && push!(fs, file)
+                file in ("static.jl","hydro.jl","thermal.jl","thermohydro.jl","dynamic.jl","dyrel.jl","elasticity.jl","retention.jl","material.jl","remesh.jl","geometry.jl","constitutive.jl","p1.jl") && push!(fs, file)
                 f in ("run!", "load!") && (inrun = true)
             end
         end

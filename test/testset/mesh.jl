@@ -92,9 +92,9 @@
         @test sum(FiniteElements(Bs.mesh).dΩ) ≈ a0 && Bs.mesh.nv > length(xs)
         Bt = discretum(TriMesh(xs, P.alpha_triangles(xs, 10.0, 0.5)), vm, 1000.0; fields=(:u, :T),   # the temperature
                        skeleton=(; cs=800.0, κs=2.0))                                                 # follows the particles:
-        Bt.thermal.T .= [270.0 + 2x[1] for x ∈ Bt.mesh.x[1:Bt.mesh.nv]]      # a linear field stays linear, an added
+        Bt.unknowns.T.T .= [270.0 + 2x[1] for x ∈ Bt.mesh.x[1:Bt.mesh.nv]]      # a linear field stays linear, an added
         remesh!(Bt; h=0.5, smooth=0.0)                                         # particle its edge's mean (untested before)
-        @test Bt.mesh.nv > length(xs) && all(i -> Bt.thermal.T[i] ≈ 270.0 + 2Bt.mesh.x[i][1], 1:Bt.mesh.nv)
+        @test Bt.mesh.nv > length(xs) && all(i -> Bt.unknowns.T.T[i] ≈ 270.0 + 2Bt.mesh.x[i][1], 1:Bt.mesh.nv)
         Bc = discretum(TriMesh(xs, P.alpha_triangles(xs, 10.0, 0.5); element=T6Element()), vm, 1000.0)   # a per-point
         set_properties!(Bc; c₀=map(x -> 1.0e4 + 1.0e3 * x[1] + 5.0e2 * x[2], property_points(Bc)))   # property through a
         c0  = map(m -> m.c₀, PFEMlasm.point_models(Bc))                                               # remesh: no fit,
@@ -120,10 +120,10 @@
             Br = discretum(TriMesh(xs, P.alpha_triangles(xs, 10.0, 0.5); element=el), vm, 1000.0)
             X0 = copy(Br.mesh.x)
             Br.mesh.x .= [R * x + c for x ∈ X0]
-            Br.mechanical.u      .= Br.mesh.x .- X0
+            Br.unknowns.u.u      .= Br.mesh.x .- X0
             remesh!(Br; h=0.5, smooth=0.0)
             @test Br.mesh.nv > length(xs)
-            @test maximum(n -> norm(Br.mesh.x[n] - Br.mechanical.u[n] - R' * (Br.mesh.x[n] - c)), eachindex(Br.mesh.x)) < 1e-12
+            @test maximum(n -> norm(Br.mesh.x[n] - Br.unknowns.u.u[n] - R' * (Br.mesh.x[n] - c)), eachindex(Br.mesh.x)) < 1e-12
         end
         # a mesh already Delaunay with unique diagonals: an equilateral patch keeps every element's state
         xe = [SVector(i + 0.5 * isodd(k), k * √3 / 2) for k ∈ 0:3 for i ∈ 0:3]
@@ -154,7 +154,9 @@
         @test length(pts) == 6ne && size(faces) == (4ne, 3)
         @test all(P.cross2(pts[faces[j, 2]] - pts[faces[j, 1]], pts[faces[j, 3]] - pts[faces[j, 1]]) > 0 for j ∈ axes(faces, 1))
         @test_throws ArgumentError quadrature_field(Bf, :nope)
-        @test all(k -> size(quadrature_field(Bf, k)) == size(Bf.state.τ), keys(get_quantities()))
+        @test all(k -> size(quadrature_field(Bf, k)) == size(Bf.state.τ), available_quantities(Bf))
+        @test :T ∉ available_quantities(Bf) && :pw ∉ available_quantities(Bf)            # its fields only (until
+        @test_throws ArgumentError quadrature_field(Bf, :T)                               # 2026-11-19 zeros)
         test_figure("field_recovery", "A quadratic field given at the quadrature points, recovered at the element nodes " *
                                       "(continuous) and drawn as plot_field draws it, beside the field itself; recovery is " *
                                       "exact for a quadratic (to 1e-10).") do
@@ -174,8 +176,8 @@
     end
     @testset "a continuum discretized: discretize, checked before meshing, as a case builds it" begin
         sp  = Space(; L=[4.0, 2.0], zones=[Zone("soil", Block([0, 0], [4, 2])), Zone("core", Block([1, 0.5], [2, 1.5]))])
-        Pm  = Physics(; skeleton=Skeleton(; model=vm, ρs=Dict("soil" => 1800.0, "core" => 2400.0)), fields=(:u,))
-        C   = Continuum(sp, Time(), Pm)
+        C   = Continuum(; space=sp, material=Material(; skeleton=Skeleton(; model=vm, ρs=Dict("soil" => 1800.0, "core" => 2400.0))),
+                          fields=Fields(; u=0))
         @test_throws ArgumentError discretize(C)                                  # neither elements nor h
         @test_throws ArgumentError discretize(C; elements=10, h=0.5)              # both
         @test_throws ArgumentError discretize(C; elements=Dict("soil" => 10))     # a zone without
@@ -187,41 +189,58 @@
         B  = discretize(C; elements=Dict("soil" => 40, "core" => 12))
         @test B.mesh.x == m.mesh.x && B.particles.spacing == m.spacing && extrema(PFEMlasm.reference_density(B)) == (1800.0, 2400.0)
     end
-    @testset "a continuum's time: its periods and initial state, checked; the body's initial state" begin
+    @testset "an evolution's periods, checked; the fields' initial values, the body's initial state" begin
         @test_throws ArgumentError Period(; inertia=true)                         # inertia in an equilibrium
-        @test_throws ArgumentError Period(; ramp=0.1)                             # a ramp in an equilibrium
+        @test_throws ArgumentError Period(; loading=Ramp(0.1))                    # a loading in an equilibrium
         @test_throws ArgumentError Period(; duration=0.0)
+        @test_throws ArgumentError Ramp(0.0)                                      # none: no loading
+        @test_throws ArgumentError Period(; duration=1.0, evolves=(:u, :Temp))    # not a field
+        @test Period(; duration=1.0, evolves=(:T, :u)).evolves == (:u, :T)        # in the fields' order
+        @test_throws ArgumentError Evolution(Period[])                            # no period
+        @test_throws ArgumentError Evolution([Period(), Period(; duration=1.0, loading=Ramp(0.5))])   # a ramp later
+        @test_throws ArgumentError Fields(; u=1.0)                                # the displacement starts at rest
+        @test_throws ArgumentError Fields(; T=-5.0)                               # not a temperature
+        @test_throws ArgumentError Fields(; T=Hydrostatic(; surface=1.0))
         sp  = Space(; L=[4.0, 2.0], zones=[Zone("soil", Block([0, 0], [4, 2])), Zone("core", Block([1, 0.5], [2, 1.5]))])
-        Pm  = Physics(; skeleton=Skeleton(; model=vm, ρs=2000.0), fields=(:u,))
-        @test_throws ArgumentError Continuum(sp, Time(; initial=Initial(; T=263.15)), Pm)     # no thermal part
-        Ph  = Physics(; skeleton=Skeleton(; model=vm, ρs=2000.0, n=0.3, k=1e-8), fields=(:u, :pw))
-        @test_throws ArgumentError Continuum(sp, Time(; initial=Initial(; pw=Dict("rock" => 1.0))), Ph)   # no such zone
-        @test_throws ArgumentError Continuum(sp, Time(; periods=[Period(; duration=1.0, unknowns=(:u, :T))]), Ph)  # no such field
-        C   = Continuum(sp, Time(; initial=Initial(; pw=Dict("soil" => 10.0, "core" => 30.0))), Ph)
+        sk  = Skeleton(; model=vm, ρs=2000.0, n=0.3, k=1e-8)
+        wet(pw) = Continuum(; space=sp, material=Material(; skeleton=sk), fields=Fields(; u=0, pw))
+        @test_throws ArgumentError Continuum(; space=sp, material=Material(; skeleton=Skeleton(; model=vm, ρs=2000.0)),
+                                               fields=Fields(; u=0, T=263.15))   # no cs, κs: the temperature reads them
+        @test_throws ArgumentError wet(Dict("rock" => 1.0))                                   # no such zone
+        C   = wet(Dict("soil" => 10.0, "core" => 30.0))
         B   = discretize(C; h=0.5)
         X   = B.mesh.x[1:B.mesh.nv]
-        @test all(B.hydraulic.pw[i] == 30.0 for i ∈ eachindex(X) if 1.01 < X[i][1] < 1.99 && 0.51 < X[i][2] < 1.49)  # inside the core
-        @test all(B.hydraulic.pw[i] == 10.0 for i ∈ eachindex(X) if X[i][1] > 2.01 || X[i][2] > 1.51)             # in the soil only
-        Cf  = Continuum(sp, Time(; initial=Initial(; pw=x -> 1.0e4 * (2 - x[2]))), Ph)       # hydrostatic, a function
-        Bf  = discretize(Cf; h=0.5)
-        @test Bf.hydraulic.pw[1:Bf.mesh.nv] ≈ [1.0e4 * (2 - x[2]) for x ∈ Bf.mesh.x[1:Bf.mesh.nv]]
+        @test all(B.unknowns.pw.pw[i] == 30.0 for i ∈ eachindex(X) if 1.01 < X[i][1] < 1.99 && 0.51 < X[i][2] < 1.49)  # inside the core
+        @test all(B.unknowns.pw.pw[i] == 10.0 for i ∈ eachindex(X) if X[i][1] > 2.01 || X[i][2] > 1.51)             # in the soil only
+        Bf  = discretize(wet(x -> 1.0e4 * (2 - x[2])); h=0.5)                                # hydrostatic, a function
+        @test Bf.unknowns.pw.pw[1:Bf.mesh.nv] ≈ [1.0e4 * (2 - x[2]) for x ∈ Bf.mesh.x[1:Bf.mesh.nv]]
+        Bh  = discretize(wet(Hydrostatic(; surface=2.0, g=10.0)); h=0.5)                     # the same, a typed profile
+        @test Bh.unknowns.pw.pw == Bf.unknowns.pw.pw
+        Bl  = discretize(wet(Linear(; at=2.0, value=0.0, gradient=-1.0e4)); h=0.5)            # and as a linear one
+        @test Bl.unknowns.pw.pw ≈ Bf.unknowns.pw.pw
+        c   = Conditions(; G=9.81, sides=["bottom" => Fixed()])                              # a hydrostatic start under
+        S   = sequence(Evolution([Period(; duration=1.0, conditions=c)]); steps=[TimeSteps(1.0)])   # another gravity: refused
+        @test_throws "hydrostatic under g = 10.0" solve!(Bh, S)
     end
-    @testset "a discretization in time: one entry of steps per period, of its kind; on a given mesh" begin
+    @testset "a sequence: one entry of steps per period, of its kind; a discretization in space, on a given mesh" begin
         sp = Space(; L=[4.0, 2.0], zones=[Zone("soil", Block([0, 0], [4, 2]))])
-        Pm = Physics(; skeleton=Skeleton(; model=vm, ρs=2000.0), fields=(:u,))
-        C  = Continuum(sp, Time(; periods=[Period(), Period(; duration=1.0)]), Pm)
-        @test_throws ArgumentError discretize(C; h=0.5)                                           # the period in time has no steps
-        @test_throws ArgumentError discretize(C; h=0.5, steps=[TimeSteps(0.1)])                   # one entry for two periods
-        @test_throws ArgumentError discretize(C; h=0.5, steps=[TimeSteps(0.1), TimeSteps(0.1)])   # an equilibrium in time steps
-        @test_throws ArgumentError discretize(C; h=0.5, element=T6Element(), mixed=true, steps=[LoadSteps(), TimeSteps(0.1)])
+        C  = Continuum(; space=sp, material=Material(; skeleton=Skeleton(; model=vm, ρs=2000.0)), fields=Fields(; u=0))
+        E  = Evolution([Period(), Period(; duration=1.0)])
+        @test_throws ArgumentError sequence(E)                                                   # the period in time has no steps
+        @test_throws ArgumentError sequence(E; steps=[TimeSteps(0.1)])                           # one entry for two periods
+        @test_throws ArgumentError sequence(E; steps=[TimeSteps(0.1), TimeSteps(0.1)])           # an equilibrium in time steps
+        @test_throws ArgumentError sequence(E; steps=[LoadSteps(), TimeSteps(0.1)], solver=[Solver()])   # one solver per period
+        @test_throws ArgumentError discretize(C; h=0.5, element=T6Element(), mixed=true)        # mixed: a P2+ element
         @test_throws ArgumentError TimeSteps(0.0)
         @test_throws ArgumentError LoadSteps(0)
-        D  = discretize(C; h=0.5, mixed=true, steps=[LoadSteps(5), TimeSteps(0.1; Δt_max=0.2)])
-        @test D.steps[1].n == 5 && D.steps[2].Δt_max == 0.2 && D.mixed && D.continuum === C
-        @test P.discretization_plan(Continuum(sp, Time(; periods=[Period()]), Pm); h=0.5).steps[1].n == 10   # an equilibrium's default
+        S  = sequence(E; steps=[LoadSteps(5), TimeSteps(0.1; Δt_max=0.2)])
+        @test S.steps[1].n == 5 && S.steps[2].Δt_max == 0.2 && S.evolution === E && length(S.solvers) == 2
+        @test sequence(Evolution([Period()])).steps[1].n == 10                                  # an equilibrium's default
+        D  = discretize(C; h=0.5, mixed=true)
+        @test D.mixed && D.continuum === C
         mesh = TriMesh(rectangle_triangles((4.0, 2.0), (4, 2))...)
-        Bm = discretize(C, mesh; steps=[LoadSteps(), TimeSteps(0.1)])
-        @test Bm.mesh === mesh && Bm.steps[2].Δt == 0.1 && all(isnan, Bm.particles.spacing)
+        Bm = discretize(C, mesh)
+        @test Bm.mesh === mesh && all(isnan, Bm.particles.spacing)
     end
     @testset "a particle detached from the body is dropped by the remesh" begin
         # a particle the alpha shape leaves in no triangle had a zero stiffness: every later step was refused (λmax
@@ -230,11 +249,11 @@
         nv = D.mesh.nv
         k  = argmin([abs(x[1] - 8) + abs(x[2] - 8) for x ∈ D.mesh.x[1:nv]])   # the top corner particle, ejected 5 m
         D.mesh.x[k] += SVector(0.0, 5.0)
-        D.mechanical.u[k] += SVector(0.0, 5.0)
+        D.unknowns.u.u[k] += SVector(0.0, 5.0)
         @test_logs (:info, r"particle\(s\) in no element dropped") remesh!(D; α=1.2)
         @test all(n -> n ∈ D.mesh.e2n, 1:D.mesh.nv)            # every particle in an element
         @test length(D.particles.spacing) == D.mesh.nv
-        @test length(only(solve!(Problem(D, Solver(; remesh=false))))) == 10   # every load step accepted
+        @test length(only(solve!(D, case_sequence(block_case(; h=1.0, element="T3", plastic=false), D; remesh=false)))) == 10   # every load step accepted
     end
     @testset "a point's zone after a remesh: one source for its model and its other properties" begin
         # after a remesh a few points took their model from `state.zone` and their conductivity, κs or β from a lookup
@@ -245,10 +264,11 @@
         κz, kz = [1.0, 5.0], [1e-5, 1e-3]
         for el ∈ (T7Element(), T3Element())
             sk = Skeleton(; model=[vm1, vm2], ρs=[2000.0, 1000.0], cs=1000.0, κs=κz, k=kz, n=0.3)
-            D  = discretize(Continuum(space, Time(), Physics(; skeleton=sk, fields=(:u, :T, :pw))); h=0.1, element=el)
+            D  = discretize(Continuum(; space, material=Material(; skeleton=sk), fields=rest((:u, :T, :pw))); h=0.1, element=el)
+            stand_under!(D, Conditions())
             for i ∈ eachindex(D.mesh.x)                       # a non-affine shear, then a remesh
                 u = SVector(0.6 * D.mesh.x[i][2]^2, 0.0)
-                D.mechanical.u[i] = u
+                D.unknowns.u.u[i] = u
                 D.mesh.x[i] += u
             end
             remesh!(D; α=1.2)

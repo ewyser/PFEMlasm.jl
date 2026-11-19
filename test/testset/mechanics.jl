@@ -111,14 +111,14 @@
         Δu = [SVector(-ε * (x[1] - 1.0), ε * (x[2] - 0.5)) .* fixed_Bp[n] for (n, x) ∈ enumerate(Bp.mesh.x)]
         it, ok = P.relax!(Bp, SVector(0.0, 0.0); guess=Δu)
         @test ok === :converged && it > 0
-        @test maximum(n -> norm(Bp.mechanical.u[n] - SVector(-ε * (xv[n][1] - 1.0), ε * (xv[n][2] - 0.5))), eachindex(xv)) < 1e-6 * ε
+        @test maximum(n -> norm(Bp.unknowns.u.u[n] - SVector(-ε * (xv[n][1] - 1.0), ε * (xv[n][2] - 0.5))), eachindex(xv)) < 1e-6 * ε
         @test all(t -> isapprox(get_τII(t), 2G * ε; rtol=1e-3), Bp.state.τ)  # Hencky: log(1 ± ε) ≈ ±ε to 1e-4
         test_figure("pure_shear", "Pure shear of a box by held displacements only (the inside starts at rest): the " *
                                   "displacement (arrows, exaggerated) and the stress τII/2Gε, uniform at 1 (to 1e-3).") do
             fig = Figure(size=(900, 380))
             ax  = Axis(fig[1, 1]; aspect=DataAspect(), title="displacement")
             mesh_lines!(ax, Bp.mesh.x, Bp.mesh.e2n)
-            arrows2d!(ax, Point2f.(xv), Vec2f.(Bp.mechanical.u[1:length(xv)] ./ ε .* 0.1))
+            arrows2d!(ax, Point2f.(xv), Vec2f.(Bp.unknowns.u.u[1:length(xv)] ./ ε .* 0.1))
             ax2 = Axis(fig[1, 2]; aspect=DataAspect(), title="τII / 2Gε")
             m   = plot_field!(ax2, Bp, [get_τII(t) / (2G * ε) for t ∈ Bp.state.τ]; colorrange=(0.99, 1.01))
             Colorbar(fig[1, 3], m)
@@ -232,7 +232,7 @@
         c.settings.options["material"]["model"] = "DPC"
         B = case_discretum(c)
         @test PFEMlasm.point_models(B)[1] isa CappedDruckerPrager && PFEMlasm.point_models(B)[1].pT == -1.0e4
-        solve!(Problem(B))                                                   # its period: plastic, 10 load steps
+        solve!(B, plain_sequence(c))                                         # its period: plastic, 10 load steps
         F = [first(cap_yield(cap_geometry(PFEMlasm.point_models(B)[q].ϕ₀, PFEMlasm.point_models(B)[q].ψ₀, PFEMlasm.point_models(B)[q].c₀, PFEMlasm.point_models(B)[q].pT), get_τII(B.state.τ[q]), B.state.τ[q].p)) for q ∈ eachindex(B.state.τ)]
         @test maximum(F) < 1e-6 * 2.0e4 && maximum(B.state.ϵp) > 0
         test_figure("capped_drucker_prager", "Popov et al. (2025) Fig 5 reproduced: the 0D stress integration tests on " *
@@ -295,7 +295,7 @@
         Bn = case_discretum(cn)
         err = nothing                                        # the capped attempts (the step, its two halves) are refused,
         @test_logs min_level=Base.CoreLogging.Warn begin     # not warned of (dyrel!'s cap at @debug since 2026-11-16)
-            err = try solve!(Problem(Bn, Solver(; itmax=5, split=2))); nothing catch e; e end
+            err = try solve!(Bn, plain_sequence(cn; solver=Solver(; itmax=5, split=2))); nothing catch e; e end
         end
         @test err isa ErrorException && occursin("no static equilibrium found beyond g = 0.0", err.msg) &&
               occursin("dynamic", err.msg) && occursin("not converged in 5 iterations", err.msg)
@@ -316,22 +316,23 @@
         @test_throws PanicError PFEMlasm.dyrel!(two(grow), grow; tol=1e-9, itmax=100, kern...)
     end
 
-    @testset "the unknowns: only the body's fields, each with its physics" begin
-        @test Unknowns(:T, :u) == Unknowns(:u, :T) && :T ∈ Unknowns(:u, :T) && :pw ∉ Unknowns(:u, :T)
-        @test_throws ArgumentError Unknowns(:u, :Temp)                # not a field
-        @test_throws ArgumentError Unknowns(:u, :u)                   # twice
-        @test_throws ArgumentError Unknowns()                         # none
+    @testset "the fields: only the body's, each its unknowns; what a period can evolve" begin
+        @test Period(; duration=1.0, evolves=(:T, :u)).evolves == (:u, :T)
+        @test_throws ArgumentError Period(; evolves=(:u, :Temp))      # not a field
+        @test_throws ArgumentError Period(; evolves=(:u, :u))         # twice
+        @test_throws ArgumentError Period(; evolves=())               # none
         B  = discretum(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...), vm, 1000.0; rollers(1.0)...)
+        @test keys(B.unknowns) == (:u,) && B.unknowns.u isa MechanicalUnknown && P.lives_at(B.unknowns.u) === :nodes
         @test_throws ArgumentError P.relax!(B, SVector(0.0, -10.0); thermal=true)                # no duration
         @test_throws ArgumentError P.relax!(B, SVector(0.0, -10.0); thermal=true, Δt=1.0, fluid=true)   # THM: not solved
         Bt = discretum(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...), vm, 1000.0; rollers(1.0)...,
                   skeleton=(; n=0.3, k=1e-6, cs=2000.0, κs=2.0), fields=(:u, :T, :pw))
-        extend!(Bt, [Period(; duration=1.0)]; steps=[TimeSteps(1.0)])                           # all three evolve
-        @test_throws ArgumentError Problem(Bt)                                                  # THM: not yet
+        @test keys(Bt.unknowns) == (:u, :T, :pw) && P.lives_at(Bt.unknowns.pw) === :vertices
+        @test_throws ArgumentError solve_period!(Bt, nothing, "quasi-static"; duration=1.0, Δt=1.0)   # all three: THM, not yet
         Bt = discretum(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...), vm, 1000.0; rollers(1.0)...,
                   skeleton=(; cs=2000.0, κs=2.0), fields=(:u, :T))
-        extend!(Bt, [Period(; unknowns=(:T,))])
-        @test_throws ArgumentError Problem(Bt)                                                  # no time: nothing evolves
+        @test_throws ArgumentError solve_period!(Bt, (:T,), "static")                            # no time: nothing evolves
+        @test_throws ArgumentError solve_period!(Bt, (:pw,), "quasi-static"; duration=1.0, Δt=1.0)   # a field it has not
         B3 = discretum(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...; element=T3Element()), vm, 1000.0; rollers(1.0)...,
                   skeleton=(; n=0.3, k=1e-6), fields=(:u, :pw))
         @test_throws ArgumentError solve_period!(B3, (:u, :pw), "quasi-static"; duration=1.0, Δt=1.0)   # T3: no total pressure
@@ -343,120 +344,115 @@
         @test_throws ArgumentError Displacement()                                               # a value at least
         @test_throws ArgumentError Conditions(; sides=["bottom" => HeldTemperature(1.0)])        # not on a side yet
         @test_throws ArgumentError Conditions(; sides=["bottom" => Fixed(), "bottom" => Roller()])   # two on one side
-        @test_throws ArgumentError Continuum(Space(; groups=[Group("g", Spot([0.0, 0.0]))]), Time(),   # a condition for
-            Physics(; skeleton=Skeleton(; model=vm, ρs=1.0), fields=(:u,),                       # a field the problem
-                    conditions=Conditions(; groups=[GroupCondition("g", Drained())])))              # does not have
+        @test_throws ArgumentError P.check_conditions(Space(; groups=[Group("g", Spot([0.0, 0.0]))]), (:u,),   # a condition
+                                                      Conditions(; groups=[GroupCondition("g", Drained())]))     # for a field the body has not
         @test P.condition("hydrostatic", Dict("surface" => 1.0)) == HydrostaticPressure(1.0)
         soil = Space(; L=[1.0, 2.0], zones=[Zone("soil", Block([0, 0], [1, 2]))])
         sand = Skeleton(; model=Dict("sand" => vm), ρs=1.0)
-        @test_throws ArgumentError Continuum(soil, Time(), Physics(; skeleton=sand, fields=(:u,)))
-        @test_throws ArgumentError Continuum(Space(), Time(), Physics(; skeleton=sand, fields=(:u,)))
-        @test_throws ArgumentError Continuum(soil, Time(), Physics(; skeleton=Skeleton(; ρs=1.0), fields=(:u,)))   # no model
-        @test_throws ArgumentError Continuum(soil, Time(), Physics(; skeleton=Skeleton(; ρs=1.0, κs=2.0), fields=(:T,)))   # no cs
-        @test_throws ArgumentError Continuum(soil, Time(), Physics(; skeleton=Skeleton(; n=0.3), fields=(:pw,)))   # no k
-        @test_throws ArgumentError Continuum(soil, Time(), Physics(; fields=(:u,)))   # no skeleton at all
-        Cm = Continuum(soil, Time(), Physics(; skeleton=Skeleton(; model=vm, ρs=1.0), fields=(:u,)))
+        body(space, sk, F) = Continuum(; space, material=Material(; skeleton=sk), fields=F)
+        @test_throws ArgumentError body(soil, sand, Fields(; u=0))
+        @test_throws ArgumentError body(Space(), sand, Fields(; u=0))
+        @test_throws ArgumentError body(soil, Skeleton(; ρs=1.0), Fields(; u=0))                     # no model
+        @test_throws ArgumentError body(soil, Skeleton(; ρs=1.0, κs=2.0), Fields(; T=273.15))       # no cs
+        @test_throws ArgumentError body(soil, Skeleton(; n=0.3), Fields(; pw=0.0))                  # no k
+        @test_throws ArgumentError Continuum(; space=soil, fields=Fields(; u=0))                    # no skeleton at all
+        @test_throws ArgumentError body(soil, Skeleton(; model=vm, ρs=1.0), Fields(; u=0, pw=Dict("sand" => 1.0)))   # no such zone
+        Cm = body(soil, Skeleton(; model=vm, ρs=1.0), Fields(; u=0))
         @test P.discretization_plan(Cm; h=0.5).meshing isa P.Meshing
         @test_throws ArgumentError discretize(Cm; h=-0.5)
         @test_throws ArgumentError discretize(Cm; h=0.5, min_angle=70.0)
-        Cinf = Continuum(Space(; zones=soil.zones), Time(), Physics(; skeleton=Skeleton(; model=vm, ρs=1.0), fields=(:u,)))
+        Cinf = body(Space(; zones=soil.zones), Skeleton(; model=vm, ρs=1.0), Fields(; u=0))
         @test_throws ArgumentError discretize(Cinf; h=0.5)                                       # L unbounded
-        @test_throws ArgumentError discretize(Continuum(Space(; L=[1.0, 2.0]), Time(), Cm.physics); h=0.5)   # no zone
+        @test_throws ArgumentError discretize(Continuum(; space=Space(; L=[1.0, 2.0]), Cm.material, Cm.fields); h=0.5)   # no zone
         @test_throws ArgumentError discretize(Cm, TriMesh(rectangle_triangles((1.0, 2.0), (1, 2))...); spacing=[0.5, 0.5])
         @test_throws ArgumentError TimeSteps(1.0; θ₁=1.5)
         gs = Float64[]                                               # a second equilibrium starts at full gravity: its
         Bg = discretum(TriMesh(rectangle_triangles((1.0, 1.0), (1, 2))...), vm, 1000.0; G=10.0, rollers(1.0)...)   # initial
         solve_period!(Bg, (:u,), "static"; load_steps=1)                                        # frame says so (g = 0
-        solve_period!(Bg, (:u,), "static"; load_steps=1, after=(B, s) -> s.step == 0 && push!(gs, s.g))   # until 2026-11-16)
+        solve_period!(Bg, (:u,), "static"; load_steps=1, after=(B, s) -> s.step == 0 && push!(gs, B.progress.load.gravity))   # until 2026-11-16)
         @test gs == [10.0]
     end
 
-    @testset "a problem: a body from its continuum, its periods, solved in order" begin
-        Pm = Physics(; skeleton=Skeleton(; model=vm, ρs=1000.0, cs=2000.0, κs=2.0), fields=(:u,),
-                       conditions=Conditions(; G=10.0, sides=rollers(1.0).sides))
-        function mk(periods=[Period(; duration=1.0)], steps=[TimeSteps(1.0)]; initial=Initial())   # a body with its history
-            C = continuum(Pm; L=[1.0, Inf], time=Time(; initial, periods))
-            return discretize(C, TriMesh(rectangle_triangles((1.0, 2.0), (2, 4))...); steps)
-        end
-        @test_throws ArgumentError mk([Period(; duration=1.0, unknowns=(:u, :T))])               # no thermal part
-        @test_throws ArgumentError Period(; unknowns=(:u, :Temp))                                # not a field
-        @test_throws ArgumentError Problem(mk(), [Solver(), Solver()])                          # one solver per period
+    @testset "a sequence: a body and its evolution, the periods solved in order; going on, another call" begin
+        c0  = Conditions(; G=10.0, sides=rollers(1.0).sides)
+        mat = Material(; skeleton=Skeleton(; model=vm, ρs=1000.0, cs=2000.0, κs=2.0))
+        mk(F=Fields(; u=0)) = discretize(continuum(mat, F; L=[1.0, Inf]), TriMesh(rectangle_triangles((1.0, 2.0), (2, 4))...))
+        seq(periods, steps=[TimeSteps(1.0)]; solver=Solver()) = sequence(Evolution(periods); steps, solver)
+        @test_throws ArgumentError P.period_plan(mk(), seq([Period(; duration=1.0, conditions=c0, evolves=(:u, :T))]))   # no temperature
+        @test_throws ArgumentError solve!(mk(), seq([Period(; duration=1.0)]))                  # no conditions at all
+        @test_throws ArgumentError seq([Period(; duration=1.0)]; solver=[Solver(), Solver()])  # one solver per period
         @test_throws ArgumentError Solver(; analysis="static")                                   # the period's now
-        @test_throws ArgumentError Period(; duration=1.0, conditions=Pm.skeleton)                # not a Conditions
+        @test_throws ArgumentError Period(; duration=1.0, conditions=mat.skeleton)               # not a Conditions
         @test_throws ArgumentError Solver(; lstep=2)                                              # not an option
         @test_throws ArgumentError Skeleton(; model=vm, ρs="heavy")                               # by zone: numbers
         @test_throws ArgumentError Skeleton(; cs=Dict("soil" => "a lot"))
         soil = Space(; L=[1.0, 2.0], zones=[Zone("soil", Block([0, 0], [1, 2]))])                # the continuum's checks:
-        @test_throws ArgumentError Continuum(soil, Time(), Physics(; skeleton=Skeleton(; model=vm, ρs=Dict("sand" => 1.0)), fields=(:u,)))   # no such zone
-        @test_throws ArgumentError Continuum(soil, Time(), Physics(; skeleton=Skeleton(; model=vm, ρs=[1.0, 2.0]), fields=(:u,)))            # one per zone
+        @test_throws ArgumentError Continuum(; space=soil, material=Material(; skeleton=Skeleton(; model=vm, ρs=Dict("sand" => 1.0))), fields=Fields(; u=0))   # no such zone
+        @test_throws ArgumentError Continuum(; space=soil, material=Material(; skeleton=Skeleton(; model=vm, ρs=[1.0, 2.0])), fields=Fields(; u=0))            # one per zone
         @test_throws ArgumentError Conditions(; sides=["north" => Fixed()])                                             # no such side
         @test_throws ArgumentError Space(; zones=[Zone("a", Block([0, 0], [1, 1])), Zone("a", Block([0, 0], [1, 1]))])  # names twice
-        th = Physics(; skeleton=Pm.skeleton, conditions=Pm.conditions, fields=(:u, :T))          # with the temperature:
-        mkt(periods, steps=[TimeSteps(1.0)]) = discretize(continuum(th; L=[1.0, Inf], time=Time(; initial=Initial(; T=273.15), periods)),
-                                                          TriMesh(rectangle_triangles((1.0, 2.0), (2, 4))...); steps)
-        @test Problem(mkt([Period(; duration=1.0)])) isa Problem                                 # its fields: u and T
-        @test P.period_unknowns(Period(; duration=1.0), th) == Unknowns(:u, :T) && P.period_unknowns(Period(), th) == Unknowns(:u)
-        wet = Physics(; skeleton=Skeleton(; model=vm, ρs=1000.0, n=0.3, k=1e-6), conditions=Pm.conditions, fields=(:u, :pw))
-        @test P.period_unknowns(Period(), wet) == Unknowns(:u, :pw)                             # pore water: not separated
-        mkw = (periods, steps) -> discretize(continuum(wet; L=[1.0, Inf], time=Time(; periods)),
-                                                      TriMesh(rectangle_triangles((1.0, 2.0), (2, 4))...); steps)
-        @test_throws ArgumentError Problem(mkw([Period()], [LoadSteps()]))                       # its equilibrium: no driver
-        @test Problem(mkw([Period(; duration=1.0, unknowns=(:u,)), Period(; duration=1.0)],
-                          [TimeSteps(1.0), TimeSteps(1.0)])) isa Problem                       # a consolidation second
-        @test_throws ArgumentError Problem(mkt([Period(; unknowns=(:u, :T))], [LoadSteps()]))  # (u, T) static: none
+        @test P.period_unknowns(Period(; duration=1.0), (:u, :T)) == (:u, :T) && P.period_unknowns(Period(), (:u, :T)) == (:u,)
+        @test P.period_unknowns(Period(), (:u, :pw)) == (:u, :pw)                                # pore water: not separated
+        Dt = mk(Fields(; u=0, T=273.15))                                                       # with the temperature:
+        @test only(P.period_plan(Dt, seq([Period(; duration=1.0, conditions=c0)]))).run.unknowns == (:u, :T)   # u and T
+        @test_throws ArgumentError P.period_plan(Dt, seq([Period(; conditions=c0, evolves=(:u, :T))], [LoadSteps()]))   # (u, T) static: none
+        wet = Material(; skeleton=Skeleton(; model=vm, ρs=1000.0, n=0.3, k=1e-6))
+        Dw  = discretize(continuum(wet, (:u, :pw); L=[1.0, Inf]), TriMesh(rectangle_triangles((1.0, 2.0), (2, 4))...))
+        @test_throws ArgumentError P.period_plan(Dw, seq([Period(; conditions=c0)], [LoadSteps()]))   # its equilibrium: no driver
+        @test length(P.period_plan(Dw, seq([Period(; duration=1.0, conditions=c0, evolves=(:u,)), Period(; duration=1.0)],
+                                           [TimeSteps(1.0), TimeSteps(1.0)]))) == 2                # a consolidation second
         held  = Conditions(; G=10.0, sides=["left" => Roller()])                                # a period's conditions:
-        @test mk([Period(; duration=1.0, conditions=held)]) isa Discretum                       # read in force (its material
-        @test_throws ArgumentError mk([Period(; duration=1.0, conditions=Conditions(; sides=["left" => Drained()]))])   # the
-                                                                                               # problem's); for a field it has
-        @test_throws ArgumentError mk([Period(), Period(; duration=1.0, ramp=0.5)], [LoadSteps(), TimeSteps(1.0)])  # a ramp later
+        @test only(P.period_plan(mk(), seq([Period(; duration=1.0, conditions=held)]))).run.conditions === held   # read, not copied
+        @test_throws ArgumentError P.period_plan(mk(), seq([Period(; duration=1.0, conditions=Conditions(; sides=["left" => Drained()]))]))
+                                                                                               # for a field it has
+        @test_throws ArgumentError Evolution([Period(), Period(; duration=1.0, loading=Ramp(0.5))])  # a ramp later
         @test_throws ArgumentError TimeSteps(1.0; Δt_max=0.5)                                    # the step beyond its bounds
         @test TimeSteps(1.0).Δt_min == 1.0 / 1024 && TimeSteps(1.0).Δt_max == 1.0               # the bounds resolved there
         @test P.step_theta(TimeSteps(1.0), :consolidate) == (; θ₁=0.6, θ₂=0.6) && P.step_theta(TimeSteps(1.0), :heat).θ₁ === nothing
-        Cg = continuum(Pm; L=[1.0, Inf])
+        Cg = continuum(mat, (:u,); L=[1.0, Inf])
         Dm = P.discretization_plan(Cg, TriMesh(rectangle_triangles((1.0, 2.0), (2, 4))...))
         @test Dm.meshing isa P.GivenMesh && Dm.meshing.spacing === nothing
         @test_throws ArgumentError P.zone_sizes(Cg.space, Dm.meshing)                             # no element count asked
-        B1 = mk([Period(), Period(; duration=0.2)], [LoadSteps(2), TimeSteps(0.1)])
-        r  = solve!(Problem(B1, [Solver(), Solver(; tol=1.0e-6)]))
-        @test length(r[1]) == 2 && r[2].t ≈ [0.0, 0.1, 0.2] && maximum(norm, B1.mechanical.u) > 0
-        @test B1.progress.solved == 2 && B1.progress.t ≈ 0.2 && isempty(Problem(B1).solvers)                     # nothing left
-        extend!(B1, [Period(; duration=0.1)]; steps=[TimeSteps(0.1)])                           # its history extended:
-        Pb = Problem(B1)
-        extend!(B1, [Period(; duration=0.1)]; steps=[TimeSteps(0.1)])                           # again, after the problem:
-        @test only(solve!(Pb)).t ≈ [0.2, 0.3] && B1.progress.solved == 3                                 # it solves its own period only
-        @test_throws ArgumentError solve!(Pb)                                                    # the body has moved on
-        @test only(solve!(Problem(B1))).t ≈ [0.3, 0.4] && B1.progress.solved == 4                        # the next problem, the rest
-        Ct  = continuum(th; L=[1.0, Inf], time=Time(; initial=Initial(; T=270.0), periods=[Period(; duration=0.1, unknowns=(:u,))]))
-        Bt  = discretize(Ct, TriMesh(rectangle_triangles((1.0, 2.0), (2, 4))...); steps=[TimeSteps(0.1)])   # a field held:
-        @test only(solve!(Problem(Bt))).t ≈ [0.0, 0.1] && all(==(270.0), Bt.thermal.T)    # the temperature as it was
-        h = LoadHistory([0.0, 1.0, 2.0], [0.0, 2.0, 2.0])                                      # data: linear, then held
+        B1 = mk()
+        S1 = seq([Period(; conditions=c0), Period(; duration=0.2)], [LoadSteps(2), TimeSteps(0.1)]; solver=[Solver(), Solver(; tol=1.0e-6)])
+        r  = solve!(B1, S1)
+        @test length(r[1]) == 2 && r[2].t ≈ [0.0, 0.1, 0.2] && maximum(norm, B1.unknowns.u.u) > 0
+        @test B1.progress.t ≈ 0.2 && B1.progress.conditions === c0 && B1.progress.load.conditions == c0   # what it stands under
+        S2 = seq([Period(; duration=0.1)], [TimeSteps(0.1)])                                    # going on: another sequence,
+        @test only(solve!(B1, S2)).t ≈ [0.2, 0.3]                                               # under the conditions it stands under
+        @test only(solve!(B1, S2)).t ≈ [0.3, 0.4]                                               # the same again, from where it is
+        @test only(solve!(B1, S1; from=2)).t ≈ [0.4, 0.5, 0.6]                                  # a sequence from a later period
+        @test_throws ArgumentError solve!(B1, S1; from=3)
+        Bt  = mk(Fields(; u=0, T=270.0))                                                        # a field held:
+        @test only(solve!(Bt, seq([Period(; duration=0.1, conditions=c0, evolves=(:u,))], [TimeSteps(0.1)]))).t ≈ [0.0, 0.1] &&
+              all(==(270.0), Bt.unknowns.T.T)                                                   # the temperature as it was
+        h = History([0.0, 1.0, 2.0], [0.0, 2.0, 2.0])                                      # data: linear, then held
         @test h(-1.0) == 0.0 && h(0.5) == 1.0 && h(3.0) == 2.0
-        @test_throws ArgumentError LoadHistory([1.0, 0.0], [0.0, 1.0])
+        @test_throws ArgumentError History([1.0, 0.0], [0.0, 1.0])
         press = target("press", at_z(2.0), Displacement(; uz=-0.01))                             # a held displacement
         mkd   = () -> discretum(TriMesh(rectangle_triangles((1.0, 2.0), (1, 2))...), vm, 1000.0; G=0.0, rollers(1.0)..., groups=[press])
         Bd    = mkd()
         itop  = findall(x -> x[2] > 2.0 - 1e-9, Bd.mesh.x)
-        solve_period!(Bd, (:u,), "quasi-static"; duration=1.0, Δt=0.25, load=LoadHistory([0.0, 1.0], [0.0, 0.5]))
-        @test all(i -> Bd.mechanical.u[i][2] ≈ -0.005, itop)                                                # follows the load: half
+        solve_period!(Bd, (:u,), "quasi-static"; duration=1.0, Δt=0.25, load=History([0.0, 1.0], [0.0, 0.5]))
+        @test all(i -> Bd.unknowns.u.u[i][2] ≈ -0.005, itop)                                                # follows the load: half
         Bd    = mkd()
         solve_period!(Bd, (:u,), "quasi-static"; duration=1.0, Δt=0.5)                           # at once: at the first step
-        @test all(i -> Bd.mechanical.u[i][2] ≈ -0.01, itop) && Bd.progress.factor == 1.0
+        @test all(i -> Bd.unknowns.u.u[i][2] ≈ -0.01, itop) && Bd.progress.load.factor == 1.0
         Bd    = mkd()
         solve_period!(Bd, (:u,), "static"; load_steps=2)                                         # applied once, whatever
         solve_period!(Bd, (:u,), "static"; load_steps=2)                                         # the periods (each added
-        @test all(i -> Bd.mechanical.u[i][2] ≈ -0.01, itop)                                                 # it again before)
+        @test all(i -> Bd.unknowns.u.u[i][2] ≈ -0.01, itop)                                                 # it again before)
         solve_period!(Bd, (:u,), "quasi-static"; duration=1.0, Δt=0.5)
-        @test all(i -> Bd.mechanical.u[i][2] ≈ -0.01, itop)
+        @test all(i -> Bd.unknowns.u.u[i][2] ≈ -0.01, itop)
         @test_throws ArgumentError solve_period!(mkd(), (:u,), "dynamic"; duration=1.0, Δt=0.5)   # dynamic: held as they start
         top = target("top", at_z(1.0), HeldTemperature(; T=1.0))
-        Br = mesh_discretum(TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...),                     # rigid: no mechanics
-                       continuum(Physics(; skeleton=Skeleton(; ρs=1000.0, cs=2000.0, κs=2.0), fields=(:T,), conditions=Conditions(; groups=[top.condition])); groups=[top]))
-        extend!(Br, [Period()])                                                                 # an equilibrium: u alone
-        @test_throws ArgumentError Problem(Br)
-        Br = mesh_discretum(TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...),
-                       continuum(Physics(; skeleton=Skeleton(; ρs=1000.0, cs=2000.0, κs=2.0), fields=(:T,), conditions=Conditions(; groups=[top.condition])); groups=[top]))
+        rigid() = mesh_discretum(TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...),          # rigid: no mechanics
+                                 continuum(Material(; skeleton=Skeleton(; ρs=1000.0, cs=2000.0, κs=2.0)), (:T,); groups=[top]),
+                                 Conditions(; groups=[top.condition]))
+        @test_throws ArgumentError solve_period!(rigid(), nothing, "static")                    # an equilibrium: u alone
+        Br = rigid()
         solve_period!(Br, (:T,), "quasi-static"; duration=1.0e12, Δt=1.0e12)                        # one step: the steady state
-        @test all(T -> isapprox(T, 1.0; atol=1e-6), Br.thermal.T) && Br.mechanical === nothing                   # heated through, still
+        @test all(T -> isapprox(T, 1.0; atol=1e-6), Br.unknowns.T.T) && !haskey(Br.unknowns, :u)                   # heated through, still
     end
 
     @testset "a period changes the conditions: the body reads those in force" begin
@@ -466,17 +462,13 @@
         load(tz) = target("top", at_z(2.0), Traction(; tz))
         Bq = discretum(msh(), vm, 1000.0; G=0.0, rollers(1.0)..., groups=[load(-q)])
         itop = findall(x -> x[2] > 2.0 - 1e-9, Bq.mesh.x)                       # before it moves
-        P2 = Physics(; skeleton=Bq.physics.skeleton, fields=(:u,),
-                     conditions=Conditions(; G=0.0, sides=collect(rollers(1.0).sides), groups=[load(-2q).condition]))
-        extend!(Bq, [Period(), Period(; conditions=P2.conditions)]; steps=[LoadSteps(2), LoadSteps(2)])
-        solve!(Problem(Bq))
+        c2 = Conditions(; G=0.0, sides=collect(rollers(1.0).sides), groups=[load(-2q).condition])
+        solve!(Bq, sequence(Evolution([Period(), Period(; conditions=c2)]); steps=[LoadSteps(2), LoadSteps(2)]))
         B2 = discretum(msh(), vm, 1000.0; G=0.0, rollers(1.0)..., groups=[load(-2q)])
         solve_period!(B2, (:u,), "static"; load_steps=2)
-        @test all(i -> isapprox(Bq.mechanical.u[i], B2.mechanical.u[i]; rtol=1e-6), itop) && B2.mechanical.u[itop[1]][2] < -1e-3
-        Pf = Physics(; skeleton=Bq.physics.skeleton, fields=(:u,),
-                     conditions=Conditions(; G=0.0, sides=["bottom" => Roller()], groups=[load(-2q).condition]))
-        Bq.physics = Pf                                                         # the walls freed: their nodes too
-        @test !any(f -> f[1], PFEMlasm.node_fixed(Bq)) && any(f -> f[2], PFEMlasm.node_fixed(Bq))
+        @test all(i -> isapprox(Bq.unknowns.u.u[i], B2.unknowns.u.u[i]; rtol=1e-6), itop) && B2.unknowns.u.u[itop[1]][2] < -1e-3
+        cf = Conditions(; G=0.0, sides=["bottom" => Roller()], groups=[load(-2q).condition])   # the walls freed:
+        @test !any(f -> f[1], PFEMlasm.node_fixed(Bq, cf)) && any(f -> f[2], PFEMlasm.node_fixed(Bq, cf))   # their nodes too
     end
     @testset "a later period's held displacements: changed or added, applied" begin
         # a held displacement changed by a later period was ignored once the load was in full (until 2026-11-17)
@@ -486,16 +478,15 @@
         sk    = Skeleton(; model=vm1, ρs=2000.0)
         cond(uz; extra=GroupCondition[]) = Conditions(; G=0.0, sides=["bottom" => Fixed(), "left" => Roller()],
                                                        groups=[GroupCondition("top", Displacement(; uz)); extra])
-        phys(c) = Physics(; skeleton=sk, fields=(:u,), conditions=c)
-        initial(D, k) = [i for i ∈ eachindex(D.mesh.x) if D.mesh.x[i][k] - D.mechanical.u[i][k] > 1 - 1e-9]
-        for (P2, ux) ∈ ((phys(cond(-0.02)), nothing), (phys(cond(-0.02; extra=[GroupCondition("right", Displacement(; ux=0.01))])), 0.01))
-            C = Continuum(space, Time(; periods=[Period(), Period(; conditions=P2.conditions)]), phys(cond(-0.01)))
-            D = discretize(C; h=0.25, element=T6Element(), steps=[LoadSteps(2), LoadSteps(2)])
-            solve!(Problem(D, Solver(; verbose=false, progress=false)))
-            @test all(i -> D.mechanical.u[i][2] ≈ -0.02, initial(D, 2))           # the top at period 2's value
+        initial(D, k) = [i for i ∈ eachindex(D.mesh.x) if D.mesh.x[i][k] - D.unknowns.u.u[i][k] > 1 - 1e-9]
+        for (c2, ux) ∈ ((cond(-0.02), nothing), (cond(-0.02; extra=[GroupCondition("right", Displacement(; ux=0.01))]), 0.01))
+            D = discretize(Continuum(; space, material=Material(; skeleton=sk), fields=Fields(; u=0)); h=0.25, element=T6Element())
+            E = Evolution([Period(; conditions=cond(-0.01)), Period(; conditions=c2)])
+            solve!(D, sequence(E; steps=[LoadSteps(2), LoadSteps(2)], solver=Solver(; verbose=false, progress=false)))
+            @test all(i -> D.unknowns.u.u[i][2] ≈ -0.02, initial(D, 2))           # the top at period 2's value
             if ux !== nothing                                                       # the added group: moved by its
                 right = initial(D, 1)                                               # value from where it stood
-                @test minimum(i -> D.mechanical.u[i][1], right) ≈ 0.01 && maximum(i -> D.mechanical.u[i][1], right) > 0.01
+                @test minimum(i -> D.unknowns.u.u[i][1], right) ≈ 0.01 && maximum(i -> D.unknowns.u.u[i][1], right) > 0.01
             end
         end
     end
@@ -505,9 +496,9 @@
         xv, tri = rectangle_triangles((4.0, 2.0), (8, 4))
         B  = discretum(TriMesh(xv, tri), VonMises{Float64,2}(Gm, Km, 0.0, 1e12, 1e12), 2000.0;
                        domain((4.0, Inf); left=Roller(), bottom=Roller())..., mixed=true)
-        u0 = copy(B.mechanical.u)
+        u0 = copy(B.unknowns.u.u)
         it, status, outer = P.relax!(B, SVector(0.0, -10.0); mixed=true, solver=Solver(; outer_max=2))
-        @test status === :outer && outer == 2 && B.mechanical.u == u0              # refused: nothing moved
+        @test status === :outer && outer == 2 && B.unknowns.u.u == u0              # refused: nothing moved
         @test P.relax!(B, SVector(0.0, -10.0); mixed=true)[2] === :converged
     end
     @testset "material values in their physical ranges" begin
@@ -520,12 +511,12 @@
         @test_throws ArgumentError Water(; Kw=0.0)
         @test_throws ArgumentError VanGenuchtenSFCC(; λ=1.0)
         @test_throws ArgumentError ExponentialSFCC(; Sres=1.5)
-        @test_throws ArgumentError Initial(; T=-5.0)
+        @test_throws ArgumentError Fields(; T=-5.0)
         @test Skeleton(; ρs=2000.0, cs=1000.0, κs=0.0) isa Skeleton                           # adiabatic: allowed
         space = Space(; L=[1.0, 1.0], zones=[Zone("s", Block([0.0, 0.0], [1.0, 1.0]))])      # a dry body's pores empty:
         sk = Skeleton(; model=VonMises{Float64,2}(5e6, 1e7, 0.0, 1e4, 1e4), ρs=2000.0, n=0.2, cs=800.0, κs=2.0)
-        dry = discretize(Continuum(space, Time(), Physics(; skeleton=sk, fields=(:u,))); h=0.5)
-        wet = discretize(Continuum(space, Time(; initial=Initial(; T=280.0)), Physics(; skeleton=sk, fields=(:u, :T))); h=0.5)
+        dry = discretize(Continuum(; space, material=Material(; skeleton=sk), fields=Fields(; u=0)); h=0.5)
+        wet = discretize(Continuum(; space, material=Material(; skeleton=sk), fields=Fields(; u=0, T=280.0)); h=0.5)
         @test all(≈(1600.0), PFEMlasm.reference_density(dry)) && all(≈(1800.0), PFEMlasm.reference_density(wet))   # (1 − n)ρs; with water, + nρw (1800 until
         c = block_case(; h=2.0, element="T3", plastic=false)                                  # 2026-11-17 for both)
         c.settings.zones[c.layout.zones[1].name]["nu"] = 0.6
@@ -534,14 +525,15 @@
     @testset "the descriptions' checks hold however they are made" begin
         # the positional constructors bypassed every check (until 2026-11-18)
         @test_throws ArgumentError Conditions(9.81, GroupCondition[], ["nope" => Fixed()])
-        @test_throws ArgumentError Period(-1.0, true, false, 0.0, nothing, nothing, nothing)
+        @test_throws ArgumentError Period(-1.0, true, false, nothing, nothing, nothing)
+        @test_throws ArgumentError Fields(1.0, nothing, nothing)
         @test_throws ArgumentError TimeSteps(-1.0, 2.0, 0.5, 7.0, nothing)
         z = Zone("a", Block([0.0, 0.0], [1.0, 1.0]))
         @test_throws ArgumentError Space([1.0, 1.0], [z, z], Group[], 1e-9)
         sk = Skeleton(; ρs=2000.0, cs=800.0, κs=2.0, n=0.3, freezing=VanGenuchtenSFCC())
         @test_throws ArgumentError P.with_fields(sk; n=P.ByZone{Float64}(1.5))
-        Pp = Physics(sk, Water(), Ice(), Conditions(), (:T,))                   # the freezing curve bound, positional too
-        @test isfinite(Pp.skeleton.freezing.a) && Pp.fields == Unknowns(:T)
+        Mp = Material(sk, Water(), Ice())                                       # the freezing curve bound, positional too
+        @test isfinite(Mp.skeleton.freezing.a)
     end
     @testset "Drucker–Prager and von Mises solved: every point on or inside its surface" begin
         # DP was only loaded and VM checked only through the shear heating (the 2026-11-17 audit's test gaps); DP solved
@@ -552,7 +544,7 @@
             c.settings.options["material"]["model"] = model
             mixed && (get!(c.settings.options, "solver", Dict{String,Any}())["formulation"] = "mixed")
             B = case_discretum(c)
-            solve!(Problem(B))
+            solve!(B, plain_sequence(c))
             m = PFEMlasm.point_models(B)
             F = map(eachindex(B.state.τ)) do q
                 τ = B.state.τ[q]
@@ -564,7 +556,7 @@
                 end
             end
             @test maximum(F) < 1e-6 * m[1].c₀ && maximum(B.state.ϵp) > 0
-            model == "DP" && push!(toes, maximum(u -> u[1], B.mechanical.u))
+            model == "DP" && push!(toes, maximum(u -> u[1], B.unknowns.u.u))
         end
         @test isapprox(toes[1], toes[2]; rtol=0.02)                          # displacement and mixed: the same toe to
                                                                              # the mesh's error (1.0 % at h = 2 m, 0.334
@@ -609,7 +601,7 @@
         vg = VanGenuchten(; pref=1.0e4, λ=0.5)
         Bw = discretum(TriMesh(xv, tri; element=T7Element()), VonMises{Float64,2}(5e6, 1e7, 0.0, 2.0e4, 2.0e4), 2000.0;
                        fields=(:u, :pw), skeleton=(; n=0.3, k=1e-6, deforming=true, retention=vg))
-        Bw.hydraulic.pw .= -5.0e3
+        Bw.unknowns.pw.pw .= -5.0e3
         Bw.state.J .= 0.98
         Sw = saturation(vg, -5.0e3)
         @test PFEMlasm.reference_density(Bw)[1] ≈ (1 - 0.3) * 2000 + (0.98 - 1 + 0.3) * Sw * 1000

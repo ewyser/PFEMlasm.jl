@@ -1,63 +1,43 @@
-export Frame, record_frames, load_frames, animate_frames, plot_frame, video_window
+export Frame, record_frames, load_frames, animate_frames, plot_frame, video_window, available_quantities
 
 """
-    Frame{T2,M,S}
+    Frame{T2,M,ST,U}
 
-A discretum's state at one step of a run, what its plots need: written by `record_frames`, read by `load_frames`, drawn like
-a discretum (`plot_fields`, `quadrature_field`, `recover`, `animate_frames`). The mesh is the frame's own: a remesh changes
-it.
+A snapshot of a discretum's solution at one step of a run, what its plots need: written by `record_frames`, read by
+`load_frames`, drawn as a discretum is (`plot_fields`, `quadrature_field`, `recover`, `animate_frames`). The discretum
+without its properties, particles, continuum or settings, made of its own types: a field is added once, and the
+quantities read a frame as they read a discretum (`F.state.τ`, `F.unknowns.T.T`), only those of the fields the body
+has (`available_quantities`). The mesh is the frame's own: a remesh changes it. Until 2026-11-19 a flat copy of the
+arrays (`u`, `τ`, `J`, `ϵp`, `T`, `pw`, `step`, `t`, `g`), a field the body has not recorded as zeros, the kind of step
+told by a `NaN` in `t` or `g`; files recorded before do not load (frames are scratch output, remade by a rerun).
 
 # Fields
 - `mesh ::M`: the mesh (`TriMesh`), its nodes where they are then.
-- `u ::Vector{SVector{2,T2}}`: each node's displacement [m].
-- `τ ::Matrix{S}`: the Kirchhoff stress at the quadrature points (`NQ × elements`) [Pa].
-- `J ::Matrix{T2}`: `det F` at the quadrature points.
-- `ϵp ::Matrix{T2}`: the equivalent plastic strain at the quadrature points.
-- `T ::Vector{T2}`: the temperature [K] at the vertices (zero unless a thermal solve set it). Frames recorded before it
-  was a field do not load.
-- `pw ::Vector{T2}`: the pore pressure [Pa] at the vertices (zero for a dry body). Frames recorded before it was a
-  field do not load.
-- `step ::Int`: the step (0: the initial state of a period).
-- `t ::T2`: the time reached [s] (a time step, `run!`), else NaN.
-- `g ::T2`: the gravity reached [m/s²] (a load step, `load!`), else NaN.
+- `state ::State{T2,ST}`: the history at the quadrature points (`ϵ`, `τ`, `ϵp`, `J`).
+- `unknowns ::U`: the unknowns of the body's fields, by name (`D.unknowns`'s, whole: the velocity and the mixed
+  pressure with the displacement, a stated choice, the simplest: one shape; smaller than the state at the points).
+- `progress ::Progress`: what the body had gone through: the time reached (`t`), the load (`load`: its gravity, factor
+  and conditions), the conditions in force.
+- `step ::StepReached`: the step (`LoadStepReached` or `TimeStepReached`, its number; 0 the initial state of a period).
 
 # Constructors
-- `Frame(D, s)`: the discretum `D` after step `s`, the `(; step, t)` or `(; step, g)` that `run!`/`load!` pass to `after`.
+- `Frame(D, s)`: the discretum `D` after the step `s`, the one `load!`/`run!` pass to `after`.
 """
-struct Frame{T2,M,S}
-    mesh ::M
-    u    ::Vector{SVector{2,T2}}
-    τ    ::Matrix{S}
-    J    ::Matrix{T2}
-    ϵp   ::Matrix{T2}
-    T    ::Vector{T2}
-    pw   ::Vector{T2}
-    step ::Int
-    t    ::T2
-    g    ::T2
+struct Frame{T2,M,ST,U}
+    mesh     ::M
+    state    ::State{T2,ST}
+    unknowns ::U
+    progress ::Progress
+    step     ::StepReached
 end
-function Frame(D::Discretum{T2}, s) where {T2}
-    F = as_frame(D)
-    return Frame(deepcopy(F.mesh), copy(F.u), copy(F.τ), copy(F.J), copy(F.ϵp), copy(F.T), copy(F.pw), Int(s.step),
-                 T2(get(s, :t, NaN)), T2(get(s, :g, NaN)))
-end
-
-# the discretum as a frame (its arrays, not copies), what the quantities read (`get_quantities`); a frame as it is
-function as_frame(D::Discretum{T2}) where {T2}
-    nn, nv = length(D.mesh.x), D.mesh.nv                    # a field the discretum has not: zero, as a frame stores it
-    u  = D.mechanical === nothing ? zeros(SVector{2,T2}, nn) : D.mechanical.u
-    T  = D.thermal === nothing ? zeros(T2, nv) : D.thermal.T
-    pw = D.hydraulic === nothing ? zeros(T2, nv) : D.hydraulic.pw
-    return Frame(D.mesh, u, D.state.τ, D.state.J, D.state.ϵp, T, pw, 0, T2(D.progress.t), T2(D.progress.gravity))
-end
-function as_frame(F::Frame)
-    return F
+function Frame(D::Discretum{T2}, s::StepReached) where {T2}
+    return Frame(deepcopy(D.mesh), deepcopy(D.state), deepcopy(D.unknowns), deepcopy(D.progress), s)
 end
 
 """
     record_frames(file; every=0, until=Inf) -> Function
 
-What a `Problem`'s `after` (`Problem(D; after)`) is to record the run into `file` (JLD2, written anew), one `Frame` per
+What `solve!`'s `after` (`solve!(D, S; after)`) is to record the run into `file` (JLD2, written anew), one `Frame` per
 call: every load step, and of the time steps the first at or past each multiple of `every` seconds (0: every one) and
 the last (`t ≥ until`), so that a video's frames are about evenly spaced in time although the steps are not (they are
 not exactly: a frame's time is its step's, up to one step past the mark). A period in time's initial state, the same as
@@ -65,9 +45,10 @@ the equilibrium's last, is not recorded twice. Read it back with `load_frames`; 
 
 # Examples
 ```julia
-D   = case_discretum(slump_case())                      # its periods: an equilibrium, then 5 s dynamic
+case = slump_case()                                     # its periods: an equilibrium, then 5 s dynamic
+D   = case_discretum(case)
 rec = record_frames("run/frames.jld2"; every=0.1, until=5.0)
-solve!(Problem(D; after=rec))
+solve!(D, case_sequence(case, D); after=rec)
 ```
 """
 function record_frames(file::AbstractString; every::Real=0, until::Real=Inf)
@@ -76,14 +57,15 @@ function record_frames(file::AbstractString; every::Real=0, until::Real=Inf)
     n    = Ref(0)
     next = Ref(0.0)
     function after(D, s)
-        s.step == 0 && haskey(s, :t) && (next[] = s.t + every)   # a period's start: the next frame one interval on
+        t = D.progress.t                                     # the time reached
+        s.step == 0 && s isa TimeStepReached && (next[] = t + every)   # a period's start: the next frame one interval on
         s.step == 0 && n[] > 0 && return nothing             # and its state the last period's last frame, already
-        if haskey(s, :t)                                     # (until 2026-11-18 recorded again for a load period)
-            last = s.t ≥ until - 1.0e-9 * max(abs(until), 1)
+        if s isa TimeStepReached                             # (until 2026-11-18 recorded again for a load period)
+            last = t ≥ until - 1.0e-9 * max(abs(until), 1)
             if every > 0 && !last && s.step > 0
-                s.t ≥ next[] - 1.0e-9 * every || return nothing
+                t ≥ next[] - 1.0e-9 * every || return nothing
             end
-            every > 0 && s.step > 0 && (next[] = (floor(s.t / every + 1.0e-9) + 1) * every)
+            every > 0 && s.step > 0 && (next[] = (floor(t / every + 1.0e-9) + 1) * every)
         end
         n[] += 1
         jldopen(file, "a+") do f

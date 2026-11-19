@@ -12,7 +12,8 @@ run yet (`get_solvable_periods`, for what evolves over it as the problem derives
 of heat or flow alone: nothing evolves; with pore water: not separated from the flow), for a period's value not of its
 field's type (`period_option`), `run.stage` or `run.steps` (older formats, `case_periods`), the old keys
 `run.analysis`, `options.hydro` and `options.mechanics` (now `hydraulic`, `mechanical`), and what the continuum and its
-discretization refuse (`case_discretization_plan`: a ramp after the first period, a step that is not positive, …); a warning
+discretization refuse (`case_discretization_plan`, `case_evolution`, `sequence`: a ramp after the first period, a step
+that is not positive, …); a warning
 for a period's settings nothing reads (a key the catalog does not have, the steps of the other kind of period); each
 zone's number of elements asked and its element size.
 """
@@ -153,11 +154,16 @@ function check_sides!(out, case)
     return out
 end
 
-# the history as built (`case_discretization_plan`: what the constructors refuse), and remeshing a consolidation
+# the history as built (`case_discretization_plan`, `case_evolution`, `sequence`: what the constructors refuse), and
+# remeshing a consolidation
 function check_plan!(out, case, physics, periods)
     (; errors, warnings, info) = out
     if isempty(errors) && !isempty(physics) && !isempty(case.layout.zones) && length(case.layout.L) == 2   # the history as built
-        try case_discretization_plan(case) catch err
+        try                                                  # the discretization, the evolution and its steps
+            case_discretization_plan(case)
+            check_conditions(case_space(case), case_unknowns(case), case_conditions(case); who="check_case")
+            sequence(case_evolution(case); steps=[case_time_steps(case, p) for p ∈ case_periods(case)])
+        catch err
             err isa ArgumentError || rethrow()
             push!(errors, err.msg)
         end

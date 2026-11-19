@@ -7,15 +7,18 @@ const P = PFEMlasm
 
 # ---- the views: the types each opens from, and the ones it shows without their fields (described in another view)
 const VIEWS = [
-    (key="continuum", title="The description: Continuum",
-     text="What is solved, independent of any mesh: space, time, physics.",
+    (key="continuum", title="What: the Continuum",
+     text="A body, independent of any mesh: where it is, what it is made of, the fields it has and their initial values.",
      roots=[P.Continuum], leaves=Type[]),
-    (key="discretum", title="The solution: Problem and Discretum",
-     text="What a run holds: the discretum on its mesh, its state and properties at the quadrature points, its unknowns at the nodes, and the solvers of its periods.",
-     roots=[P.Problem], leaves=Type[P.Continuum, P.Physics, P.Conditions]),
+    (key="evolution", title="How: the Evolution",
+     text="How the body evolves: its periods, each its duration, loading, conditions and the fields that evolve.",
+     roots=[P.Evolution], leaves=Type[]),
+    (key="discretum", title="Made numerical: the Discretum and the Sequence",
+     text="The body in space (the discretum on its mesh: its state and properties at the quadrature points, its unknowns at the nodes, what it has gone through) and its evolution in time (the sequence: each period's steps and solver).",
+     roots=[P.Discretum, P.Sequence], leaves=Type[P.Continuum, P.Evolution, P.Conditions]),
 ]
 # the families of types a field may hold (shown with their members)
-const FAMILIES = [P.AbstractCondition, P.AbstractUnknowns, P.AbstractTriangleElement, P.AbstractElasticLaw,
+const FAMILIES = [P.AbstractCondition, P.AbstractUnknown, P.AbstractTriangleElement, P.AbstractElasticLaw,
                   P.AbstractSFCC, P.Retention]
 
 ours(T) = parentmodule(T) ∈ (P, P.PFEMDraw)

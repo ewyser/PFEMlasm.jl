@@ -218,20 +218,19 @@ mutable struct ThermoFlowStep{DT,R,TH,HP,G,T2,SR,W,O}
     o         ::O
 end
 function time_step(::Val{:thermo_flow}, D::Discretum{T2}, r::PeriodRun, o) where {T2}
-    P   = D.physics
     geo = FiniteElements(D.mesh)
-    Ω   = T2(P.skeleton.impedance)
-    return ThermoFlowStep(D, r, thermal_points(D), hydraulic_points(D), geo, Ω, similar(geo.dΩ), Vector{SVector{3,T2}}(undef, size(D.mesh.e2n, 2)), o)
+    Ω   = T2(D.continuum.material.skeleton.impedance)
+    return ThermoFlowStep(D, r, thermal_points(D, r.conditions), hydraulic_points(D, r.conditions), geo, Ω, similar(geo.dΩ), Vector{SVector{3,T2}}(undef, size(D.mesh.e2n, 2)), o)
 end
 function advance!(k::ThermoFlowStep{<:Discretum{T2}}, t, dt, cap, admissible, λv) where {T2}
     D, r = k.discretum, k.run
-    water_varies(D.physics, r.period) && (k.d = hydraulic_points(D, r.period, t + dt))   # at the step's end
-    g  = SVector(zero(T2), -T2(D.physics.conditions.G * ramp_factor(r.period, t + dt)))
-    T, pw  = copy(D.thermal.T), copy(D.hydraulic.pw)                           # the discretum's only once accepted (a refused step leaves them)
+    water_varies(D, r.conditions, r.period) && (k.d = hydraulic_points(D, r.conditions, r.period, t + dt))   # at its end
+    g  = SVector(zero(T2), -T2(r.conditions.G * ramp_factor(r.period, t + dt)))
+    T, pw  = copy(D.unknowns.T.T), copy(D.unknowns.pw.pw)                           # the discretum's only once accepted (a refused step leaves them)
     it, ok = thermo_flow_step!(T, pw, D.mesh, k.geo, k.th, k.d, k.Ω, dt, g; k.o.tol, itmax=cap, k.o.ncheck, k.o.c_cfl,
                                k.o.c_damp, k.o.outer_max, k.src, k.work)
     status = step_status(false, false, !ok)
-    status === :converged && (copyto!(D.thermal.T, T); copyto!(D.hydraulic.pw, pw))
+    status === :converged && (copyto!(D.unknowns.T.T, T); copyto!(D.unknowns.pw.pw, pw))
     return it, status, "relax $it"
 end
 

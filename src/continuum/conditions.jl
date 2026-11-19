@@ -149,7 +149,7 @@ struct Drained <: HydraulicCondition end
 """
     HeldPressure(; p)
 
-The group's vertices' pore pressure held, scaled by a period's `load` (`LoadHistory`).
+The group's vertices' pore pressure held, scaled by a period's `History` (`Loading`).
 
 # Fields
 - `p ::Float64`: the pore pressure [Pa].
@@ -167,7 +167,7 @@ end
 
 Free water whose surface is at the height `surface` [m] against the group: its vertices below the surface held at the
 hydrostatic pore pressure `ρw G (surface − z)` (`z` their current height), those above it not held (no flux); the
-surface scaled by a period's `load` (a rising or falling water level). A pressure, as every hydraulic condition: the
+surface scaled by a period's `History` (a rising or falling water level). A pressure, as every hydraulic condition: the
 unknown is the pore pressure.
 
 # Fields
@@ -331,9 +331,10 @@ end
 
 What is held and what loads the continuum, as data, one place for every field: the gravity `G` [m/s², downwards along
 z], the conditions on the space's groups (`GroupCondition`s, typed by field: `MechanicalCondition`,
-`ThermalCondition`, `HydraulicCondition`) and on its sides (`"bottom" => Fixed()`, `"top" => Drained()`). How a load varies in time is the period's (`ramp`, `load`). Each field reads
+`ThermalCondition`, `HydraulicCondition`) and on its sides (`"bottom" => Fixed()`, `"top" => Drained()`). How a load varies in time is the period's (`loading`). Each field reads
 the conditions of its type (`mechanical_groups`, `thermal_groups`, `hydraulic_groups`, `mechanical_sides`,
-`drained_sides`); `Continuum` refuses one for a field the problem does not have.
+`drained_sides`); `solve!` refuses one for a field the body does not have. The conditions are the evolution's
+periods' (`Period(; conditions)`), compared by value.
 
 A side takes a `SideCondition` (`Free`, `Roller`, `Fixed`; one per side) and may be `Drained()`; other conditions on a
 side are not yet read, so refused. The two kinds read a side differently, each as its physics needs (the user's choice,
@@ -377,6 +378,28 @@ struct Conditions
 end
 function Conditions(; G::Real=9.81, groups=GroupCondition[], sides=Pair{String,AbstractCondition}[])
     return Conditions(G, groups, sides)
+end
+
+# conditions compared by value (`LoadReached`: the conditions a load was reached under, against those in force): the
+# same gravity, the same groups' and sides' conditions in the same order, each condition by its type and values (until
+# 2026-11-19 by identity, a reference to the physics' then)
+function Base.:(==)(a::Conditions, b::Conditions)
+    return a.G == b.G && a.groups == b.groups && a.sides == b.sides
+end
+function Base.hash(c::Conditions, h::UInt)
+    return hash(c.sides, hash(c.groups, hash(c.G, hash(:Conditions, h))))
+end
+function Base.:(==)(a::GroupCondition, b::GroupCondition)
+    return a.group == b.group && a.condition == b.condition
+end
+function Base.hash(g::GroupCondition, h::UInt)
+    return hash(g.condition, hash(g.group, hash(:GroupCondition, h)))
+end
+function Base.:(==)(a::C, b::C) where {C<:AbstractCondition}
+    return all(f -> getfield(a, f) == getfield(b, f), fieldnames(C))
+end
+function Base.hash(c::C, h::UInt) where {C<:AbstractCondition}
+    return foldl((h, f) -> hash(getfield(c, f), h), fieldnames(C); init=hash(nameof(C), h))
 end
 
 # the conditions of one field's type, in order

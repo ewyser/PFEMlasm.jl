@@ -1,7 +1,7 @@
 # The report's worked example (§ "A worked example: the block in code"): Sutcliffe et al.'s §4.3 block (2026), an
 # 8 × 8 m von Mises block on a smooth base, written once as a case (`block_case`, solved by `run_case`) and once in code
-# with the objects `run_case` builds (Space, Physics, Time, Continuum, discretize, Problem, solve!). Both runs must give the
-# same body; the figure is the plastic strain on the final mesh.
+# with the objects `run_case` builds (Space, Material, Fields, Continuum, Evolution, discretize, sequence, solve!). Both
+# runs must give the same body; the figure is the plastic strain on the final mesh.
 # Usage, from the repository root: julia -t 4 --project=test/validation docs/report/pfem/example/block.jl
 using PFEMlasm, CairoMakie
 
@@ -10,13 +10,14 @@ space  = Space(; L=[20.0, 10.0], zones=[Zone("block", Block([0.0, 0.0], [8.0, 8.
 K, G   = get_elastic_moduli(1.0e6, 0.3)                                     # E = 1 MPa, ν = 0.3
 vm     = VonMises{Float64,2}(G, K, 0.0, 2.0e4, 2.0e4)                       # c₀ = cᵣ = 20 kPa, no hardening
 sides  = Dict("left" => Roller(), "bottom" => Roller())
-P      = Physics(; skeleton=Skeleton(; model=[vm], ρs=[1000.0]), fields=(:u,),   # what it is made of, its fields,
-                 conditions=Conditions(; G=10.0, sides))                         # what holds and loads it
-T      = Time(; periods=[Period(; plastic=true)])                           # when: one equilibrium, plastic
-C      = Continuum(space, T, P)                                              # what is modelled
-B      = discretize(C; element=T7Element(), h=0.5, steps=[LoadSteps(10)])   # 2·64/h² elements, 10 load steps: the mesh,
-                                                                             # its unknowns, its state
-t_code = @elapsed its = only(solve!(Problem(B)))            # the displacement solved
+M      = Material(; skeleton=Skeleton(; model=[vm], ρs=[1000.0]))           # what it is made of
+C      = Continuum(; space, material=M, fields=Fields(; u=0))                # what is modelled: its fields, at rest
+E      = Evolution([Period(; plastic=true, conditions=Conditions(; G=10.0, sides))])   # how it evolves: one equilibrium,
+                                                                             # plastic, under what holds and loads it
+B      = discretize(C; element=T7Element(), h=0.5)                          # 2·64/h² elements: the mesh, its unknowns,
+                                                                             # its state
+S      = sequence(E; steps=[LoadSteps(10)])                                 # 10 load steps
+t_code = @elapsed its = only(solve!(B, S))                  # the displacement solved
 
 # --- 2. as a case ----------------------------------------------------------------------------------------------------
 case = block_case(; h=0.5)

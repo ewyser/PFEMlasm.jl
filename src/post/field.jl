@@ -3,8 +3,9 @@ export get_quantities, quadrature_field, recover, field_triangles, plot_field, p
 """
     get_quantities() -> NamedTuple
 
-What can be shown or plotted of a discretum, by key, each `(; data, name, unit, scale, colormap, centred)`: `data(D)` its values at
-the quadrature points (`NQ × elements`, SI), `name` what it is, `unit` and `scale` how it is shown (`data · scale` in
+What can be shown or plotted of a discretum or a recorded `Frame`, by key, each `(; data, name, unit, scale, colormap,
+centred)`: `data(D)` its values at the quadrature points (`NQ × elements`, SI), read alike of either (`D.state`,
+`D.unknowns`); those of the fields the body has (`available_quantities`), `name` what it is, `unit` and `scale` how it is shown (`data · scale` in
 `unit`), `colormap` Makie's, `centred` whether its colour range is symmetric about zero (a signed quantity). As ElastoPlasm's `quantities()`, the one table of the plots, `quadrature_field` and the
 window's quantities (`video_window`).
 - `p`: the Cauchy pressure, positive in compression; `σxx`, `σzz`, `σxz`: the Cauchy stress;
@@ -13,14 +14,14 @@ window's quantities (`video_window`).
 - `u`, `ux`, `uz`: the displacement, its magnitude and components (the nodes' interpolated to the points).
 """
 function get_quantities()
-    return (; p   = (; data=D -> [D.τ[i].p / D.J[i] for i ∈ CartesianIndices(D.τ)], name="pressure", unit="kPa", scale=1.0e-3, colormap=:viridis, centred=false),
+    return (; p   = (; data=D -> [D.state.τ[i].p / D.state.J[i] for i ∈ CartesianIndices(D.state.τ)], name="pressure", unit="kPa", scale=1.0e-3, colormap=:viridis, centred=false),
               σxx = (; data=D -> stress(D, 1, 1), name="horizontal stress σxx", unit="kPa", scale=1.0e-3, colormap=:viridis, centred=false),
               σzz = (; data=D -> stress(D, 2, 2), name="vertical stress σzz", unit="kPa", scale=1.0e-3, colormap=:viridis, centred=false),
               σxz = (; data=D -> stress(D, 1, 2), name="shear stress σxz", unit="kPa", scale=1.0e-3, colormap=:balance, centred=true),
-              ϵp  = (; data=D -> copy(D.ϵp), name="plastic strain ϵp", unit="-", scale=1.0, colormap=:inferno, centred=false),
-              J   = (; data=D -> copy(D.J), name="volume ratio J", unit="-", scale=1.0, colormap=:viridis, centred=false),
-              T   = (; data=D -> p1_at_points(D, D.T), name="temperature", unit="K", scale=1.0, colormap=:thermal, centred=false),
-              pw  = (; data=D -> p1_at_points(D, D.pw), name="pore pressure pw", unit="kPa", scale=1.0e-3, colormap=:Blues, centred=false),
+              ϵp  = (; data=D -> copy(D.state.ϵp), name="plastic strain ϵp", unit="-", scale=1.0, colormap=:inferno, centred=false),
+              J   = (; data=D -> copy(D.state.J), name="volume ratio J", unit="-", scale=1.0, colormap=:viridis, centred=false),
+              T   = (; data=D -> p1_at_points(D, D.unknowns.T.T), name="temperature", unit="K", scale=1.0, colormap=:thermal, centred=false),
+              pw  = (; data=D -> p1_at_points(D, D.unknowns.pw.pw), name="pore pressure pw", unit="kPa", scale=1.0e-3, colormap=:Blues, centred=false),
               u   = (; data=D -> norm.(displacement(D)), name="displacement", unit="m", scale=1.0, colormap=:viridis, centred=false),
               ux  = (; data=D -> getindex.(displacement(D), 1), name="horizontal displacement", unit="m", scale=1.0, colormap=:balance, centred=true),
               uz  = (; data=D -> getindex.(displacement(D), 2), name="vertical displacement", unit="m", scale=1.0, colormap=:balance, centred=true))
@@ -28,18 +29,18 @@ end
 
 # a component of the Cauchy stress at the quadrature points
 function stress(D, a::Int, b::Int)
-    return [get_tensor(D.τ[i], Val(2))[a, b] / D.J[i] for i ∈ CartesianIndices(D.τ)]
+    return [get_tensor(D.state.τ[i], Val(2))[a, b] / D.state.J[i] for i ∈ CartesianIndices(D.state.τ)]
 end
 # a vertex field (the temperature, the pore pressure) at the quadrature points, linear in each element (`point_value`)
 function p1_at_points(D, x)
     geo = FiniteElements(D.mesh)
-    return [point_value(x, D.mesh.e2n, geo, e, q) for q ∈ axes(D.J, 1), e ∈ axes(D.J, 2)]
+    return [point_value(x, D.mesh.e2n, geo, e, q) for q ∈ axes(D.state.J, 1), e ∈ axes(D.state.J, 2)]
 end
 # the nodes' total displacement interpolated to the quadrature points
 function displacement(D)
     geo = FiniteElements(D.mesh)
     e2n = D.mesh.e2n
-    return [sum(geo.N[q][a] * D.u[e2n[a, e]] for a ∈ axes(e2n, 1)) for q ∈ axes(geo.dΩ, 1), e ∈ axes(e2n, 2)]
+    return [sum(geo.N[q][a] * D.unknowns.u.u[e2n[a, e]] for a ∈ axes(e2n, 1)) for q ∈ axes(geo.dΩ, 1), e ∈ axes(e2n, 2)]
 end
 
 """
@@ -51,7 +52,22 @@ A quantity of `get_quantities()` at the quadrature points, `NQ × elements`, in 
 function quadrature_field(D::Union{Discretum,Frame}, name::Symbol)
     q = get_quantities()
     haskey(q, name) || throw(ArgumentError("quadrature_field: unknown field $name; use one of $(keys(q))"))
-    return q[name].data(as_frame(D))
+    name ∈ available_quantities(D) ||
+        throw(ArgumentError("quadrature_field: $name is not a quantity of this body (its fields: $(keys(D.unknowns)))"))
+    return q[name].data(D)
+end
+
+"""
+    available_quantities(D) -> Vector{Symbol}
+
+The quantities of `get_quantities()` a discretum or a recorded `Frame` has, in the table's order: the stress, the
+plastic strain and `J` always; the displacement's (`u`, `ux`, `uz`), the temperature, the pore pressure only for a body
+with that field (`D.unknowns`), so that a plot or the video window offers `T` only for a body that has it (until
+2026-11-19 a frame recorded a field the body had not as zeros, and offered it).
+"""
+function available_quantities(D::Union{Discretum,Frame})
+    needs = (; u=:u, ux=:u, uz=:u, T=:T, pw=:pw)
+    return [k for k ∈ keys(get_quantities()) if !haskey(needs, k) || haskey(D.unknowns, getfield(needs, k))]
 end
 
 """

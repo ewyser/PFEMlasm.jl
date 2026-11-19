@@ -7,11 +7,10 @@ How a period is solved: the iterative method's options, the dynamic relaxation's
 outer iterations, a step's predictor, the step-size control, the load steps' splitting and the remeshing. Plain values;
 a field not given is `nothing`, which is read as the default of the kind of step the period takes
 (`get_solver_defaults`), so one `Solver` serves any period. An option a kind of step does not use is ignored by it. What
-a period is (its duration, inertia, plasticity, load) is the continuum's (`Period`), its time or load steps, the
-θ-scheme and the mixed formulation the discretum's (`TimeSteps`, `LoadSteps`, given to `discretize`: `D.steps`, `D.mixed`), the fields that
-evolve the period's (`unknowns`, `period_unknowns`). A `Problem` takes one per period, or one for all (`Problem(D, solver)`), and
-`solve!` runs it: there is no other way to pass these
-options.
+a period is (its duration, inertia, plasticity, loading) is the evolution's (`Period`), its time or load steps and
+θ-scheme the sequence's (`TimeSteps`, `LoadSteps`, `sequence(E; steps)`), the mixed formulation the discretum's
+(`D.mixed`), the fields that evolve the period's (`evolves`, `period_unknowns`). A sequence takes one per period, or one
+for all (`sequence(E; solver)`), and `solve!(D, S)` runs it: there is no other way to pass these options.
 
 # Fields
 Each `nothing` (the kind of step's default, `get_solver_defaults`) or of its type (`Union{T,Nothing}`, the value given
@@ -49,7 +48,7 @@ What is reported:
 ```julia
 s = Solver(; tol=1.0e-8, remesh=true)
 s = with(s; split=10)                       # a copy, `split` changed
-solve!(Problem(D, s))
+solve!(D, sequence(E; steps, solver=s))
 ```
 
 See also `get_solver_defaults`, `solver_options`.

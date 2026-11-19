@@ -8,7 +8,7 @@
 The mechanical conditions of a domain's sides, as data: a node within `tol` of a side takes its condition, a
 `SideCondition`: `Roller()` (its normal component held), `Fixed()` (both) or `Free()` (none); the domain
 `[0, L₁] × [0, L₂]` (a side at `Inf` is never reached). Called on a position, it returns the node's held components
-(`SVector{2,Bool}`): a discretum's sides under the physics in force (`side_fixity`).
+(`SVector{2,Bool}`): a discretum's sides under the conditions in force (`side_fixity`).
 
 # Fields
 - `L ::SVector{2,Float64}`: the domain's size [m].

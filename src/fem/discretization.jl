@@ -88,23 +88,22 @@ struct GivenMesh{M}
 end
 
 """
-    discretization_plan(C; element=T7Element(), elements=nothing, h=nothing, min_angle=25.0, mixed=false, steps=nothing)
-    discretization_plan(C, mesh; spacing=nothing, mixed=false, steps=nothing) -> (; meshing, mixed, steps)
+    discretization_plan(C; element=T7Element(), elements=nothing, h=nothing, min_angle=25.0, mixed=false)
+    discretization_plan(C, mesh; spacing=nothing, mixed=false) -> (; meshing, mixed)
 
 What `discretize` does with the continuum `C`, checked, without meshing (`check_case` reads it so): in space a
 `Meshing` (the zones to be meshed into elements `element`, each zone asked for `elements`, a number for every zone, a
 `Dict` by zone name or a vector in the zones' order, or one element size `h` [m], each zone's count `2A/h²` from its
 area `A`; no angle below `min_angle`) or a `GivenMesh` (`mesh`, its particles' `spacing` or none); `mixed`, the
-P2+/P1disc mixed formulation; in time one entry of `steps` per period of `C.time` (`TimeSteps` for a period with a
-duration, `LoadSteps` for an equilibrium, `LoadSteps()` there by default).
+P2+/P1disc mixed formulation. The steps in time are the sequence's (`sequence`; until 2026-11-19 given here).
 
 # Throws
 - `ArgumentError`: both or neither of `elements` and `h`; meshing a domain not bounded, or without a zone; `h` not
-  positive; `min_angle` not in (0°, 60°); a given mesh's `spacing` not one per particle; not one entry of `steps` per
-  period, or one of the wrong kind; `mixed` without a P2+ element.
+  positive; `min_angle` not in (0°, 60°); a given mesh's `spacing` not one per particle;
+  `mixed` without a P2+ element.
 """
 function discretization_plan(C::Continuum; element=T7Element(), elements=nothing, h=nothing, min_angle::Real=25.0,
-                             mixed::Bool=false, steps=nothing)
+                             mixed::Bool=false)
     space = C.space
     (elements === nothing) == (h === nothing) &&
         throw(ArgumentError("discretize: the elements per zone, or one element size h (one of the two)"))
@@ -120,14 +119,14 @@ function discretization_plan(C::Continuum; element=T7Element(), elements=nothing
         max.(1.0, 2 .* area ./ Float64(h)^2)
     end
     check_mixed(element, mixed)
-    return (; meshing=Meshing(element, N, Float64(min_angle)), mixed, steps=time_steps(C.time, steps))
+    return (; meshing=Meshing(element, N, Float64(min_angle)), mixed)
 end
-function discretization_plan(C::Continuum, mesh::TriMesh; spacing=nothing, mixed::Bool=false, steps=nothing)
+function discretization_plan(C::Continuum, mesh::TriMesh; spacing=nothing, mixed::Bool=false)
     check_mixed(mesh.element, mixed)
     sp = spacing === nothing ? nothing : Float64.(collect(spacing))
     sp === nothing || length(sp) == mesh.nv ||
         throw(ArgumentError("discretize: $(length(sp)) spacings for the mesh's $(mesh.nv) particles"))
-    return (; meshing=GivenMesh(mesh, sp), mixed, steps=time_steps(C.time, steps))
+    return (; meshing=GivenMesh(mesh, sp), mixed)
 end
 
 # the mixed formulation needs a P2+ element (its pressure linear in each element)
@@ -135,25 +134,6 @@ function check_mixed(element, mixed::Bool; who="discretize")
     mixed && !has_pressure(element) &&
         throw(ArgumentError("$who: the mixed formulation needs a P2+ element (T7Element, T7StraightElement), not $element"))
     return nothing
-end
-
-# one time discretization per period, of the period's kind; an equilibrium's `LoadSteps()` by default
-function time_steps(time::Time, steps)
-    periods = time.periods
-    if steps === nothing
-        for (k, p) ∈ enumerate(periods)
-            p.duration === nothing ||
-                throw(ArgumentError("discretize: period $k lasts $(p.duration) s: its time steps (steps, a TimeSteps per period)"))
-        end
-        return Union{TimeSteps,LoadSteps}[LoadSteps() for _ ∈ periods]
-    end
-    length(steps) == length(periods) ||
-        throw(ArgumentError("discretize: $(length(steps)) entries of steps for $(length(periods)) period(s)"))
-    for (k, (p, s)) ∈ enumerate(zip(periods, steps))
-        want = p.duration === nothing ? LoadSteps : TimeSteps
-        s isa want || throw(ArgumentError("discretize: period $k is $(period_analysis(p)): its steps are a $want, not $(typeof(s))"))
-    end
-    return collect(Union{TimeSteps,LoadSteps}, steps)
 end
 
 """

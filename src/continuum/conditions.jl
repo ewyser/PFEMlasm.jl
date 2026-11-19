@@ -266,7 +266,7 @@ The condition a case names `kind` (`get_condition_kinds`) with its values by key
 numbers).
 
 # Throws
-- `ArgumentError`: an unknown kind, a value the kind does not take, or one it needs missing.
+- `ArgumentError`: an unknown kind, a value the kind does not take, one not a number, or one it needs missing.
 """
 function condition(kind::AbstractString, values::AbstractDict=Dict{String,Float64}())
     table = get_condition_kinds()
@@ -276,6 +276,9 @@ function condition(kind::AbstractString, values::AbstractDict=Dict{String,Float6
     odd = sort([String(k) for k ∈ keys(values) if String(k) ∉ t.keys])
     isempty(odd) || throw(ArgumentError("a $kind condition takes no value $(join(odd, ", "))" *
                                         (isempty(t.keys) ? "" : " (its values: $(join(t.keys, ", ")))")))
+    for (k, v) ∈ values
+        v isa Real || throw(ArgumentError("a $kind condition's $k is a number, not $(repr(v))"))
+    end
     return t.type(; (Symbol(k) => Float64(v) for (k, v) ∈ values)...)
 end
 

@@ -207,10 +207,6 @@ function run!(D::Discretum{T2}, r::PeriodRun; t0::Real=0, after=nothing) where {
     β      = something(o.β, limit === :strain ? 0.02 : 0.1)
     Δt_max, Δt_min = o.Δt_max, o.Δt_min
     monitor, verbose, progress = o.monitor, o.verbose, o.progress
-    limit ∈ (:displacement, :strain) || throw(ArgumentError("run!: limit is :displacement or :strain, not :$limit"))
-    o.remesh && kind !== :run &&
-        throw(ArgumentError("run!: remeshing a $(physics_name(r.unknowns)) period: not yet"))
-    can_remesh(D, o, "run!")
     hold_period_start!(D, r)                                  # the held values: the period's initial state there
     stepper = time_step(Val(kind), D, r, o)
     nearest(p) = argmin([norm(D.mesh.x[i] - p) for i ∈ 1:D.mesh.nv])

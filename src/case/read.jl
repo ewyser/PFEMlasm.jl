@@ -254,14 +254,12 @@ end
 The case's continuum discretized, `discretize(C, case_discretization_plan(case, C))`: its zones meshed with its element,
 each quadrature point's zone (so its material) recorded, each particle's groups; with the thermal physics, each
 vertex's initial temperature from the zones' `T0` (`initial_values!`). It stands, at rest, under the case's conditions
-(`stand_under!`, `case_conditions`: a roller group checked to have a direction), what the window's previews and a
+(`stand_under!`, `case_conditions`: checked as a period's are), what the window's previews and a
 script reading it before a run see; its sequence's first period gives the same (`case_sequence`).
 """
 function case_discretum(case::Case)
     C = case_continuum(case)
-    D = stand_under!(discretize(C, case_discretization_plan(case, C)), case_conditions(case))
-    has_field(D, :u) && mechanical_table(D)                  # a roller group has a direction
-    return D
+    return stand_under!(discretize(C, case_discretization_plan(case, C)), case_conditions(case))
 end
 
 # the case's freezing curve (`thermal.sfcc`)

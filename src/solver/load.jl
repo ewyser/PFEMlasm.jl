@@ -37,8 +37,8 @@ shows the load reached, the step, its DR iterations (`iteration: relax`) and tim
 a line per accepted step (its gravity, iterations, time, whether it was remeshed).
 
 A step that does not converge runs to its iteration cap before it is split. Without `itmax`, the cap is `stall` times
-the most iterations an accepted step has taken so far (1e6 before the first is accepted): a step too large often stalls
-rather than inverts an element (T6straight, `CLAUDE.md`), and at 200k iterations such stalls took 3/4 of the §4.3
+the most iterations an accepted step has taken so far (1e6 before one that iterated is accepted): a step too large
+often stalls rather than inverts an element (T6straight, `CLAUDE.md`), and at 200k iterations such stalls took 3/4 of the §4.3
 block's run. A stated choice, not from a reference. A given `itmax` is a fixed cap, as before. A step is also refused
 once its residual exceeds `diverge` times its initial one (`solve!`; `Inf` turns it off): on the §4.3 block an accepted
 step's residual stays below its start, a refused one's jumps to ~30 times it after ~3,000 iterations. Also a stated
@@ -54,7 +54,6 @@ function load!(D::Discretum{T2}, r::PeriodRun; after=nothing) where {T2}
     o = run_options(r, :load)
     n, split, stall, itmax, diverge, soften = o.load_steps, o.split, o.stall, o.itmax, o.diverge, o.soften
     verbose, progress = o.verbose, o.progress
-    can_remesh(D, o, "load!")
     targets = collect(T2, (1:n) ./ n)
     its     = Int[]
     Δ       = one(T2) / n                             # the nominal increment (a fraction of G)
@@ -110,12 +109,15 @@ function load!(D::Discretum{T2}, r::PeriodRun; after=nothing) where {T2}
 end
 
 # a step's iteration cap (`load!`, `run!`): `itmax` when given, else `stall` times the most iterations an accepted
-# step took so far (`its`), at least `least`; the kernel's `itmax` before the first is accepted (stated choices, in
-# their docstrings)
+# step took so far (`its`), at least `least`; the kernel's `itmax` before a step that iterated is accepted (stated
+# choices, in their docstrings). A step accepted in 0 iterations (the body already in balance: a second equilibrium
+# under the same load) tells nothing of the next one's cost; until 2026-11-19 it capped every later step at 0, each
+# then refused and halved down to a false limit load.
 function iteration_cap(itmax, its, stall; least::Int=0)
     itmax === nothing || return itmax
-    isempty(its) && return get_solver_defaults().relax.itmax
-    return max(least, ceil(Int, stall * maximum(its)))
+    most = maximum(its; init=0)
+    most == 0 && return get_solver_defaults().relax.itmax
+    return max(least, ceil(Int, stall * most))
 end
 
 # remesh the discretum before a step (`remesh!`, under the conditions `c` in force) when the options `o` ask for it
@@ -126,9 +128,3 @@ function maybe_remesh!(D::Discretum, o, c::Conditions)
     return true
 end
 
-# a discretum the options would remesh has the particles' spacing (`who` the driver, for the message)
-function can_remesh(D::Discretum, o, who::String)
-    o.remesh && !all(isfinite, D.particles.spacing) &&
-        throw(ArgumentError("$who: remeshing needs the particles' spacing: a discretum from discretize (the zones' element sizes, or a spacing given with the mesh)"))
-    return nothing
-end

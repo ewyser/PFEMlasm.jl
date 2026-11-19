@@ -44,8 +44,9 @@ end
     Ramp(duration)
 
 A load rising from zero to its value over `duration` [s] from a period's start, linearly, then held: the gravity, the
-groups' forces and held displacements, the held pore pressures. Only on an evolution's first period (the load is in
-full once a period has been gone through).
+groups' forces and held displacements, the held pore pressures. Only on the first period a body goes through (the
+load is in full once one has been gone through): `Evolution` refuses it on a later period, `solve!` on a discretum that
+has moved.
 
 # Fields
 - `duration ::Float64`: the time over which the load rises [s], positive.
@@ -141,7 +142,8 @@ period's conditions those the body stands under unless it gives others.
 - `periods ::Vector{Period}`: the periods, at least one.
 
 # Throws
-- `ArgumentError`: no period; a `Ramp` on a period after the first (the load is in full once one has been gone through).
+- `ArgumentError`: no period; a `Ramp` on a period after the first (the load is in full once one has been gone through;
+  `solve!` also refuses one on a discretum that has moved, a later sequence's first period).
 
 # Examples
 ```julia

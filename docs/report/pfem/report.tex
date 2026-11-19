@@ -2290,7 +2290,8 @@ left. A \code{Period} without a \code{duration} is an \emph{equilibrium}: no tim
 to equilibrium under its load. With one, the body evolves over that time, with its \code{inertia} (dynamic) or without
 (quasi-static); \code{period_analysis} names the three \code{"static"}, \code{"quasi-static"} and \code{"dynamic"}. A
 period also says whether the material yields (\code{plastic}, the one material switch of the evolution), how its load
-varies (\code{loading}: a \code{Ramp}, the load risen from zero over so many seconds, the first period only; a
+varies (\code{loading}: a \code{Ramp}, the load risen from zero over so many seconds, only on the first period a body
+goes through; a
 \code{History}, the groups' load factor over its time, linear between; or none, in full at once), and the conditions in
 force from it on (\code{conditions}: a drained boundary opened, a support removed, a load doubled, a held displacement
 changed, which is applied from the displacement the discretum stands at; or none, those before).
@@ -2529,7 +2530,11 @@ first by default), each with its index and its \code{PeriodRun}: the fields that
 period is run: a period whose unknowns and analysis cannot be solved yet (Table~\ref{tab:unknowns}), a field evolving
 that the body has not, a condition for a field the body has not or on a group or side its space has not
 (\code{check_conditions}), a roller group without a direction, no conditions at all (none given and none stood under),
-and a hydrostatic initial pore pressure under a first period's gravity other than its own. \code{solve!} refuses a
+a \code{Ramp} on a discretum that has moved (a load reached or time gone by: the ramp would unload it), options it
+cannot run with (a step-size limit unknown, remeshing a step other than the mechanics', or without the particles'
+spacing), and a hydrostatic initial pore pressure under a first period's gravity other than its own. One check needs
+the state the periods before leave, so waits for the period's first step: a held displacement that changes in a
+dynamic period. \code{solve!} refuses a
 discretum stopped part way by an error (\code{progress.interrupted}): it has moved past where a period starts.
 
 \begin{table}[!htbp]\centering\small
@@ -2585,11 +2590,12 @@ the rigid-body kinds take fixed steps whatever the option.}\label{tab:unknownmet
 \end{table}
 
 \paragraph{An equilibrium: \code{load!}.} The load goes in $n$ uniform steps from the load the discretum has reached
-(\code{progress.gravity}, \code{progress.factor}) to the full load: the first equilibrium applies the self-weight from zero, as
-ElastoPlasm's quasi-static solver; a later one, at full load already, only brings the discretum to equilibrium under what a
-period's physics changed: a force changed by the period's conditions is then applied in full in its first load step. (A
-held displacement changed by a later period is not applied yet: its increment is measured by the factor, already 1.)
-At each step \code{step_load} gives the body force, the groups' forces at the step's factor,
+(\code{progress.load}: its gravity and factor) to the full load: the first equilibrium applies the self-weight from
+zero, as ElastoPlasm's quasi-static solver; a later one, at full load already, only brings the discretum to equilibrium
+under what the period's conditions changed: a changed force is applied in full in its first load step, a changed or
+added held displacement over its steps, from the held displacements the discretum stands at (those of the conditions
+its load was reached under, \code{progress.load.conditions}, compared by value). A step accepted in no iteration (the
+body already in balance) leaves the next step's iteration cap at its default. At each step \code{step_load} gives the body force, the groups' forces at the step's factor,
 and the held displacements' increment from the discretum's factor (\code{held_increment}), which \code{relax!} takes as its
 start and which DR keeps on the held components; once accepted, the load reached is recorded (\code{reached!}). A
 refused step (an inverted element, no convergence within its cap, a residual grown \code{diverge} times) is discarded

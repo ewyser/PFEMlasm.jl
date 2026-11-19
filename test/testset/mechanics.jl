@@ -423,6 +423,23 @@
         @test only(solve!(B1, S2)).t ≈ [0.3, 0.4]                                               # the same again, from where it is
         @test only(solve!(B1, S1; from=2)).t ≈ [0.4, 0.5, 0.6]                                  # a sequence from a later period
         @test_throws ArgumentError solve!(B1, S1; from=3)
+        ramp = seq([Period(; duration=0.1, conditions=c0, loading=Ramp(0.1))], [TimeSteps(0.1)])   # a ramp: on a body
+        @test_throws ArgumentError solve!(B1, ramp)                                             # moved, refused (it would
+        @test !B1.progress.interrupted && B1.progress.t ≈ 0.6                                   # unload it), before a step
+        @test only(solve!(mk(), ramp)).t ≈ [0.0, 0.1]                                           # on one at rest, solved
+        B2 = mk()                                                                               # two equilibria: the second
+        r2 = solve!(B2, seq([Period(; conditions=c0), Period()], [LoadSteps(2), LoadSteps(2)]))   # in balance at once (its
+        @test r2[2] == [0, 0] && !B2.progress.interrupted                                      # steps not capped at 0)
+        nospace = seq([Period(; conditions=c0), Period(; duration=0.1)], [LoadSteps(2), TimeSteps(0.1)];
+                      solver=[Solver(), Solver(; remesh=true)])                                 # options it cannot run
+        B3 = mk()                                                                               # with: refused before the
+        @test_throws ArgumentError solve!(B3, nospace)                                          # first period runs
+        @test !P.has_moved(B3) && !B3.progress.interrupted
+        @test_throws ArgumentError Sequence(Evolution([Period(), Period()]), [LoadSteps()], [Solver()])   # checked however
+        @test_throws ArgumentError Sequence(Evolution([Period()]), [TimeSteps(1.0)], [Solver()])          # made
+        @test_throws ArgumentError stand_under!(mk(), Conditions(; sides=["top" => Fixed()]))   # no top: L = [1, Inf]
+        @test_throws ArgumentError stand_under!(mk(), Conditions(; sides=["left" => Drained()]))   # no pore water
+        @test_throws ArgumentError P.condition("traction", Dict("tz" => "x"))                  # a value not a number
         Bt  = mk(Fields(; u=0, T=270.0))                                                        # a field held:
         @test only(solve!(Bt, seq([Period(; duration=0.1, conditions=c0, evolves=(:u,))], [TimeSteps(0.1)]))).t ≈ [0.0, 0.1] &&
               all(==(270.0), Bt.unknowns.T.T)                                                   # the temperature as it was

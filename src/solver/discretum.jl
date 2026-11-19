@@ -261,13 +261,26 @@ The discretum, at rest, taken to stand under the conditions `c` (`D.progress.con
 script that drives the low-level functions (`relax!`, `step!`, `remesh!`, …) without a sequence, and for a sequence
 whose first period gives no conditions.
 
+Checked as `solve!` checks a period's (`check_under`).
+
 # Throws
-- `ArgumentError`: a discretum that has moved (its conditions are those of the periods it went through).
+- `ArgumentError`: a discretum that has moved (its conditions are those of the periods it went through); conditions it
+  cannot stand under (`check_under`).
 """
 function stand_under!(D, c::Conditions)
     has_moved(D) && throw(ArgumentError("stand_under!: the discretum has moved: its conditions are its periods'"))
+    check_under(D, c; who="stand_under!")
     D.progress.conditions = c
     return D
+end
+
+# the conditions `c` checked against the discretum `D`: each for a field it has, on a group or side its space has
+# (`check_conditions`), a roller group with a direction (`mechanical_table`); what `stand_under!` and `solve!`
+# (`period_plan`) check (`who`, for the messages)
+function check_under(D, c::Conditions; who::AbstractString)
+    check_conditions(D.continuum.space, keys(D.unknowns), c; who)
+    has_field(D, :u) && mechanical_table(D, c)
+    return nothing
 end
 
 

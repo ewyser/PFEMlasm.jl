@@ -18,12 +18,27 @@ a tighter tolerance), and going on from where a run stopped is another sequence.
 - `solvers ::Vector{Solver}`: one per period.
 
 # Constructors
-- `sequence(E; steps, solver)`.
+- `sequence(E; steps, solver)`; `Sequence(E, steps, solvers)`, checked the same.
+
+# Throws
+- `ArgumentError`: not one entry of `steps` or of `solvers` per period, or a step of the wrong kind.
 """
 struct Sequence
     evolution ::Evolution
     steps     ::Vector{Union{TimeSteps,LoadSteps}}
     solvers   ::Vector{Solver}
+    function Sequence(E::Evolution, steps::AbstractVector, solvers::AbstractVector)
+        n = length(E.periods)
+        length(solvers) == n || throw(ArgumentError("sequence: $(length(solvers)) solver(s) for $n period(s)"))
+        length(steps) == n ||
+            throw(ArgumentError("sequence: $(length(steps)) entries of steps for $n period(s)"))
+        for (k, (p, s)) ∈ enumerate(zip(E.periods, steps))
+            want = p.duration === nothing ? LoadSteps : TimeSteps
+            s isa want ||
+                throw(ArgumentError("sequence: period $k is $(period_analysis(p)): its steps are a $want, not $(typeof(s))"))
+        end
+        return new(E, collect(Union{TimeSteps,LoadSteps}, steps), collect(Solver, solvers))
+    end
 end
 
 """
@@ -44,29 +59,17 @@ solve!(D, S)
 ```
 """
 function sequence(E::Evolution; steps=nothing, solver=Solver())
-    n = length(E.periods)
-    solvers = solver isa Solver ? fill(solver, n) : collect(Solver, solver)
-    length(solvers) == n ||
-        throw(ArgumentError("sequence: $(length(solvers)) solver(s) for $n period(s)"))
-    return Sequence(E, time_steps(E.periods, steps), solvers)
+    solvers = solver isa Solver ? fill(solver, length(E.periods)) : solver
+    return Sequence(E, steps === nothing ? default_steps(E.periods) : steps, solvers)
 end
 
-# one time discretization per period, of the period's kind; an equilibrium's `LoadSteps()` by default
-function time_steps(periods::AbstractVector{Period}, steps)
-    if steps === nothing
-        for (k, p) ∈ enumerate(periods)
-            p.duration === nothing ||
-                throw(ArgumentError("sequence: period $k lasts $(p.duration) s: its time steps (steps, a TimeSteps per period)"))
-        end
-        return Union{TimeSteps,LoadSteps}[LoadSteps() for _ ∈ periods]
+# an equilibrium's `LoadSteps()` per period, when no steps are given; a period in time refused (its step not guessed)
+function default_steps(periods::AbstractVector{Period})
+    for (k, p) ∈ enumerate(periods)
+        p.duration === nothing ||
+            throw(ArgumentError("sequence: period $k lasts $(p.duration) s: its time steps (steps, a TimeSteps per period)"))
     end
-    length(steps) == length(periods) ||
-        throw(ArgumentError("sequence: $(length(steps)) entries of steps for $(length(periods)) period(s)"))
-    for (k, (p, s)) ∈ enumerate(zip(periods, steps))
-        want = p.duration === nothing ? LoadSteps : TimeSteps
-        s isa want || throw(ArgumentError("sequence: period $k is $(period_analysis(p)): its steps are a $want, not $(typeof(s))"))
-    end
-    return collect(Union{TimeSteps,LoadSteps}, steps)
+    return [LoadSteps() for _ ∈ periods]
 end
 
 """
@@ -173,8 +176,9 @@ end
 The periods of the sequence `S` from `from` on, as `solve!` runs them on `D`, each `(; index, run)`: its index in the
 evolution and its `PeriodRun` (the fields that evolve, `period_unknowns`; the solver, the period, its steps; the
 discretum's `mixed`; the conditions in force, `conditions_in_force`), each checked against the discretum: a period it
-can solve (`get_solvable_periods`), conditions for the fields it has on the targets its space has
-(`check_conditions`; a roller group with a direction, `mechanical_table`), and a hydrostatic initial pore pressure assuming the gravity of the conditions it starts under.
+can solve (`get_solvable_periods`), a ramp only on a discretum that has not moved, conditions for the fields it has on
+the targets its space has (`check_conditions`; a roller group with a direction, `mechanical_table`), and a hydrostatic
+initial pore pressure assuming the gravity of the conditions it starts under.
 """
 function period_plan(D::Discretum, S::Sequence; from::Int=1)
     E = S.evolution
@@ -187,14 +191,33 @@ function period_plan(D::Discretum, S::Sequence; from::Int=1)
         U = period_unknowns(p, names)
         (U, period_analysis(p)) ∈ get_solvable_periods() ||
             throw(ArgumentError("solve!: period $k, a $(period_analysis(p)) analysis of a $(physics_name(U)) problem: not yet"))
+        p.loading isa Ramp && has_moved(D) &&
+            throw(ArgumentError("solve!: period $k ramps the load from zero, but the discretum has moved (a load reached, " *
+                                "or time gone by): a ramp only on the first period a body goes through"))
         c = conditions_in_force(D, E, k)
-        check_conditions(D.continuum.space, names, c)
-        has_field(D, :u) && mechanical_table(D, c)          # a roller group has a direction (until 2026-11-19
-                                                             # checked by `discretize`, the conditions then the physics')
-        push!(plan, (; index=k, run=PeriodRun(U, S.solvers[k], p, S.steps[k], D.mixed, c)))
+        check_under(D, c; who="solve!")
+        run = PeriodRun(U, S.solvers[k], p, S.steps[k], D.mixed, c)
+        check_options(D, run, k)
+        push!(plan, (; index=k, run))
     end
     check_hydrostatic(D, first(plan).run.conditions)
     return plan
+end
+
+# a period run's options checked before any period is run (until 2026-11-19 by `load!` and `run!`, an error part way
+# through a sequence then marking the discretum interrupted though that period had not moved it): the step-size limit
+# a known one, remeshing only the mechanics' steps (`:load`, `:run`), and with the particles' spacing
+function check_options(D::Discretum, r::PeriodRun, k::Int)
+    kind = r.period.duration === nothing ? :load : time_kind(r.unknowns)
+    o = run_options(r, kind)
+    kind === :load || o.limit ∈ (:displacement, :strain) ||
+        throw(ArgumentError("solve!: period $k: limit is :displacement or :strain, not :$(o.limit)"))
+    o.remesh && kind ∉ (:load, :run) &&
+        throw(ArgumentError("solve!: period $k: remeshing a $(physics_name(r.unknowns)) period: not yet"))
+    o.remesh && !all(isfinite, D.particles.spacing) &&
+        throw(ArgumentError("solve!: period $k: remeshing needs the particles' spacing: a discretum from discretize (the " *
+                            "zones' element sizes, or a spacing given with the mesh)"))
+    return nothing
 end
 
 # a hydrostatic initial pore pressure assumes a gravity (`Hydrostatic`'s `g`): a discretum that has not moved refused
@@ -240,13 +263,15 @@ in its time steps, for the fields that evolve over it, under the conditions in f
 state the previous one left, time running on from the time the discretum has reached (`D.progress.t`, moved at each
 step; each period's steps and loading on its own time). `after(D, s)` is called on each period's initial state and
 after each step (`record_frames`), `s` the step reached (`LoadStepReached`, `TimeStepReached`), the time and the load
-the discretum's (`D.progress`). Returns each period's result
-(`load!`'s DR iterations per load step, `run!`'s time series): as many as it solved. A period stopped by an error marks
-the discretum `interrupted` (the error rethrown): its accepted steps have moved it part way through the period, so no
-`solve!` takes it again. Going on from where a run stopped is another call, `solve!(D, sequence(E2))`.
+the discretum's (`D.progress`). Returns each period's result (`load!`'s DR iterations per load step, `run!`'s time
+series). A period stopped by an error marks the discretum `interrupted` (the error rethrown): its accepted steps have
+moved it part way through the period, so no `solve!` takes it again. Going on from where a run stopped is another
+call, `solve!(D, sequence(E2))`, its first period without a `Ramp`.
 
 # Throws
-- `ArgumentError`: as `period_plan`; a discretum left part way by an error (`D.progress.interrupted`).
+- `ArgumentError`: as `period_plan`, before any period is run; a discretum left part way by an error
+  (`D.progress.interrupted`); at a dynamic period's first step, a held displacement that changes over it (it needs the
+  state the periods before leave).
 
 # Examples
 ```julia

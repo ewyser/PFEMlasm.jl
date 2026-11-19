@@ -200,6 +200,19 @@
         @test_throws ArgumentError Evolution([Period(), Period(; duration=1.0, loading=Ramp(0.5))])   # a ramp later
         @test_throws ArgumentError Fields(; u=1.0)                                # the displacement starts at rest
         @test_throws ArgumentError Fields(; T=-5.0)                               # not a temperature
+        @test_throws ArgumentError Fields(; T=0.0)
+        @test_throws ArgumentError Fields(; T=Dict("soil" => 270.0, "core" => -1.0))   # by zone too
+        @test_throws ArgumentError Fields(; T=[270.0, -1.0])
+        @test_throws ArgumentError Fields(; pw=NaN)                               # values finite
+        @test_throws ArgumentError Period(; duration=Inf)
+        @test_throws ArgumentError Ramp(Inf)
+        @test_throws ArgumentError History([0.0, NaN], [0.0, 1.0])
+        @test_throws ArgumentError Hydrostatic(; surface=1.0, g=Inf)
+        @test_throws ArgumentError Conditions(; G=NaN)
+        a, b = Conditions(; G=0.0), Conditions(; G=-0.0)                          # by value: == as numbers, isequal
+        @test a == b && !isequal(a, b) && length(Set([a, b])) == 2                # as hash (a Set's)
+        c1() = Conditions(; sides=["left" => Roller()], groups=[GroupCondition("t", Displacement(; uz=-0.01))])
+        @test c1() == c1() && isequal(c1(), c1()) && hash(c1()) == hash(c1()) && length(Set([c1(), c1()])) == 1
         @test_throws ArgumentError Fields(; T=Hydrostatic(; surface=1.0))
         sp  = Space(; L=[4.0, 2.0], zones=[Zone("soil", Block([0, 0], [4, 2])), Zone("core", Block([1, 0.5], [2, 1.5]))])
         sk  = Skeleton(; model=vm, ρs=2000.0, n=0.3, k=1e-8)
@@ -218,6 +231,15 @@
         @test Bh.unknowns.pw.pw == Bf.unknowns.pw.pw
         Bl  = discretize(wet(Linear(; at=2.0, value=0.0, gradient=-1.0e4)); h=0.5)            # and as a linear one
         @test Bl.unknowns.pw.pw ≈ Bf.unknowns.pw.pw
+        @test available_quantities(B) ⊇ [:u, :pw] && :T ∉ available_quantities(B)          # a wet body's quantities
+        @test_throws ArgumentError Discretum(B.mesh, B.state, B.properties, (; u=B.unknowns.u), B.particles, B.continuum,
+                                             B.mixed, B.progress)                              # its unknowns its fields'
+        skt = Skeleton(; model=vm, ρs=2000.0, cs=1000.0, κs=2.0)
+        hot(T; u=0) = Continuum(; space=sp, material=Material(; skeleton=skt), fields=Fields(; u, T))
+        @test available_quantities(discretize(hot(270.0); h=0.5)) ⊇ [:u, :T]                 # thermal; rigid: no u
+        @test :T ∈ available_quantities(discretize(hot(270.0; u=nothing); h=0.5)) &&
+              :u ∉ available_quantities(discretize(hot(270.0; u=nothing); h=0.5))
+        @test_throws ArgumentError discretize(hot(Linear(; at=0.0, value=10.0, gradient=-10.0)); h=0.5)   # −10 K on top
         c   = Conditions(; G=9.81, sides=["bottom" => Fixed()])                              # a hydrostatic start under
         S   = sequence(Evolution([Period(; duration=1.0, conditions=c)]); steps=[TimeSteps(1.0)])   # another gravity: refused
         @test_throws "hydrostatic under g = 10.0" solve!(Bh, S)

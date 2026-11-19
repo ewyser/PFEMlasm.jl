@@ -425,7 +425,7 @@ classDiagram
 
 | field | type | meaning |
 |---|---|---|
-| `periods` | `Vector~Period~` | the periods, at least one. |
+| `periods` | `Vector~Period~` | the periods, at least one |
 
 ### `Period`
 

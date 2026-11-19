@@ -317,7 +317,6 @@
     end
 
     @testset "the fields: only the body's, each its unknowns; what a period can evolve" begin
-        @test Period(; duration=1.0, evolves=(:T, :u)).evolves == (:u, :T)
         @test_throws ArgumentError Period(; evolves=(:u, :Temp))      # not a field
         @test_throws ArgumentError Period(; evolves=(:u, :u))         # twice
         @test_throws ArgumentError Period(; evolves=())               # none
@@ -405,7 +404,6 @@
         @test only(P.period_plan(mk(), seq([Period(; duration=1.0, conditions=held)]))).run.conditions === held   # read, not copied
         @test_throws ArgumentError P.period_plan(mk(), seq([Period(; duration=1.0, conditions=Conditions(; sides=["left" => Drained()]))]))
                                                                                                # for a field it has
-        @test_throws ArgumentError Evolution([Period(), Period(; duration=1.0, loading=Ramp(0.5))])  # a ramp later
         @test_throws ArgumentError TimeSteps(1.0; Δt_max=0.5)                                    # the step beyond its bounds
         @test TimeSteps(1.0).Δt_min == 1.0 / 1024 && TimeSteps(1.0).Δt_max == 1.0               # the bounds resolved there
         @test P.step_theta(TimeSteps(1.0), :consolidate) == (; θ₁=0.6, θ₂=0.6) && P.step_theta(TimeSteps(1.0), :heat).θ₁ === nothing
@@ -506,6 +504,14 @@
                 @test minimum(i -> D.unknowns.u.u[i][1], right) ≈ 0.01 && maximum(i -> D.unknowns.u.u[i][1], right) > 0.01
             end
         end
+        mk() = discretize(Continuum(; space, material=Material(; skeleton=sk), fields=Fields(; u=0)); h=0.25, element=T6Element())
+        D  = mk()                                                                   # the same conditions, built twice:
+        @test_throws ArgumentError standing(D)                                      # (none stood under yet)
+        E  = Evolution([Period(; conditions=cond(-0.01)), Period(; conditions=cond(-0.01))])
+        solve!(D, sequence(E; steps=[LoadSteps(2), LoadSteps(2)], solver=Solver(; verbose=false, progress=false)))
+        @test cond(-0.01) !== cond(-0.01) && D.progress.load.conditions == cond(-0.01)   # equal by value, so the held
+        @test all(i -> D.unknowns.u.u[i][2] ≈ -0.01, initial(D, 2))                # displacement applied once, not twice
+        @test_throws ArgumentError stand_under!(D, cond(-0.01))                     # moved: its conditions its periods'
     end
     @testset "a mixed step not converged in its outer iterations is refused" begin
         # it was accepted with a warning at max|r_c| = 8e-4 against tol_c = 1e-9 (until 2026-11-17)

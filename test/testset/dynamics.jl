@@ -85,6 +85,11 @@
               all(x -> x.step isa TimeStepReached, F[4:end])
         @test keys(F[end].unknowns) == (:u,) && available_quantities(F[end]) == [:p, :σxx, :σzz, :σxz, :ϵp, :J, :u, :ux, :uz]   # its fields only
         @test_throws ArgumentError quadrature_field(F[end], :T)
+        @test P.shown_quantities(F[end], ["p", :u], "plot_frame") == [:p, :u]                  # what a plot shows: the
+        @test_throws "T not a quantity of this body" P.shown_quantities(F[end], [:T], "plot_frame")   # body's, else refused
+        old = joinpath(dirname(f), "old.jld2")                                                  # a file of other frames
+        P.jldopen(io -> io["frames/1"] = (; u=zeros(2), t=0.0), old, "w")                       # (recorded before): refused
+        @test_throws ArgumentError load_frames(old)
         @test quadrature_field(F[end], :p) == quadrature_field(B, :p) && F[end].mesh.x == B.mesh.x   # the last: the body's
         @test size(recover(F[end], quadrature_field(F[end], :ϵp))) == (6, size(B.mesh.e2n, 2))
     end

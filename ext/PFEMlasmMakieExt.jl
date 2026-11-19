@@ -83,7 +83,7 @@ end
 
 function PFEMlasm.plot_frame(file::AbstractString, k::Integer; what=[:p, :ϵp])
     F = load_frames(file)[k]
-    return plot_fields(F, Symbol.(collect(what)); title=frame_title(F))
+    return plot_fields(F, PFEMlasm.shown_quantities(F, what, "plot_frame"); title=frame_title(F))
 end
 
 function PFEMlasm.animate_frames(file::AbstractString; what=[:p, :ϵp], out=replace(file, r"\.jld2$" => "") * ".mp4",
@@ -91,7 +91,7 @@ function PFEMlasm.animate_frames(file::AbstractString; what=[:p, :ϵp], out=repl
                                  logscale=Symbol[], raw=Symbol[], mean=Symbol[], edges::Bool=true)
     frames = load_frames(file)
     isempty(frames) && throw(ArgumentError("animate_frames: no frame in $file"))
-    what   = Symbol.(collect(what))
+    what   = PFEMlasm.shown_quantities(frames[1], what, "animate_frames")
     logscale = Symbol.(collect(logscale))
     raw    = Symbol.(collect(raw))
     mean   = Symbol.(collect(mean))
@@ -158,7 +158,7 @@ function PFEMlasm.video_window(file::AbstractString; what=[:p, :ϵp], framerate:
     auto(v) = autos[(v, v ∈ logs)]
     ranges = Dict(v => auto(v) for v ∈ names)                 # the colour ranges, by quantity, in its shown unit
     full   = frames_extent(frames)
-    sel    = Observable(Symbol.(collect(what)))               # the quantities shown, in the table's order
+    sel    = Observable(PFEMlasm.shown_quantities(frames[1], what, "video_window"))   # those shown, in the table's order
     ext    = Observable(full)                                 # the extent (x0, x1, z0, z1) [m]
     fig    = Figure(; size=(1600, 800))                       # fits a laptop's screen
     title  = Label(fig[1, 1], frame_title(frames[1]); fontsize=18, font=:bold, tellwidth=false)

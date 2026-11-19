@@ -70,6 +70,15 @@ function available_quantities(D::Union{Discretum,Frame})
     return [k for k ∈ keys(get_quantities()) if !haskey(needs, k) || haskey(D.unknowns, getfield(needs, k))]
 end
 
+# the quantities `what` asked of a body (`D`, a frame), as symbols, each one it has (`available_quantities`); `who`
+# names the caller in the message (`plot_frame`, `animate_frames`, `video_window`)
+function shown_quantities(D::Union{Discretum,Frame}, what, who::AbstractString)
+    w, have = Symbol.(collect(what)), available_quantities(D)
+    odd = setdiff(w, have)
+    isempty(odd) || throw(ArgumentError("$who: $(join(odd, ", ")) not a quantity of this body: one of $(join(have, ", "))"))
+    return w
+end
+
 """
     recover(D, v; smooth=true, mean=false) -> Matrix{T2}
 

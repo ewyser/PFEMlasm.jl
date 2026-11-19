@@ -64,7 +64,7 @@ struct Hydrostatic
     g       ::Float64
     function Hydrostatic(surface::Real, g::Real)
         isfinite(surface) || throw(ArgumentError("Hydrostatic: a water surface at $surface m"))
-        g ≥ 0 || throw(ArgumentError("Hydrostatic: a gravity of $g m/s²"))
+        0 ≤ g < Inf || throw(ArgumentError("Hydrostatic: a gravity of $g m/s²"))
         return new(Float64(surface), Float64(g))
     end
 end
@@ -140,8 +140,9 @@ discretum's unknowns (`D.unknowns`). Which fields evolve over a period is the pe
 - `pw ::Union{InitialValue,Nothing}`: the initial pore pressure [Pa], positive in compression, or `nothing` (dry).
 
 # Throws
-- `ArgumentError`: a displacement other than 0; a temperature not positive; a value neither a number, by zone, a
-  profile nor a function.
+- `ArgumentError`: a displacement other than 0; a temperature not positive (a number, by zone; a `Linear` profile
+  where the body is, checked by `discretize`; a function taken as given); a value neither a number, by zone, a profile
+  nor a function.
 
 # Examples
 ```julia
@@ -159,7 +160,8 @@ struct Fields
         u === nothing || u == 0 ||
             throw(ArgumentError("Fields: u is 0 (the body at rest; its initial stress an equilibrium's), not $u"))
         T isa Hydrostatic && throw(ArgumentError("Fields: a hydrostatic temperature"))
-        T isa Union{Hydrostatic,Linear,Function,Nothing} || in_range(T, "Fields T", >(0), "positive (in K)")
+        T isa Union{Hydrostatic,Linear,Function,Nothing} || in_range(T, "Fields T", x -> 0 < x < Inf, "positive (in K)")
+        pw isa Union{Hydrostatic,Linear,Function,Nothing} || in_range(pw, "Fields pw", isfinite, "finite")
         return new(u === nothing ? nothing : 0.0, initial_value(T, "Fields T"), initial_value(pw, "Fields pw"))
     end
 end

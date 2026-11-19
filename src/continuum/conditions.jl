@@ -365,7 +365,8 @@ struct Conditions
     groups ::Vector{GroupCondition}
     sides  ::Vector{Pair{String,AbstractCondition}}
     function Conditions(G::Real, groups::AbstractVector, sides)                  # checked however made (until
-        for g ∈ groups                                                          # 2026-11-18 the keyword form only)
+        isfinite(G) || throw(ArgumentError("Conditions: a gravity of $G m/s²"))   # 2026-11-18 the keyword form only)
+        for g ∈ groups
             g isa GroupCondition || throw(ArgumentError("Conditions: a group's is a GroupCondition, not $(typeof(g))"))
         end
         sd = Pair{String,AbstractCondition}[String(first(p)) => last(p) for p ∈ sides]
@@ -384,25 +385,19 @@ function Conditions(; G::Real=9.81, groups=GroupCondition[], sides=Pair{String,A
 end
 
 # conditions compared by value (`LoadReached`: the conditions a load was reached under, against those in force): the
-# same gravity, the same groups' and sides' conditions in the same order, each condition by its type and values (until
-# 2026-11-19 by identity, a reference to the physics' then)
-function Base.:(==)(a::Conditions, b::Conditions)
-    return a.G == b.G && a.groups == b.groups && a.sides == b.sides
+# same gravity, the same groups' and sides' conditions in the same order, each condition by its type and values. `==`
+# compares the values as numbers (0.0 == -0.0), `isequal` as `isequal` does, which `hash` agrees with (Julia's
+# contract: a `Set` or a `Dict` key). Not to be changed once given to a period: a load is reached under them.
+same_fields(eq, a::T, b::T) where {T} = all(f -> eq(getfield(a, f), getfield(b, f)), fieldnames(T))
+for T ∈ (:Conditions, :GroupCondition)
+    @eval Base.:(==)(a::$T, b::$T) = same_fields(==, a, b)
+    @eval Base.isequal(a::$T, b::$T) = same_fields(isequal, a, b)
 end
-function Base.hash(c::Conditions, h::UInt)
-    return hash(c.sides, hash(c.groups, hash(c.G, hash(:Conditions, h))))
-end
-function Base.:(==)(a::GroupCondition, b::GroupCondition)
-    return a.group == b.group && a.condition == b.condition
-end
-function Base.hash(g::GroupCondition, h::UInt)
-    return hash(g.condition, hash(g.group, hash(:GroupCondition, h)))
-end
-function Base.:(==)(a::C, b::C) where {C<:AbstractCondition}
-    return all(f -> getfield(a, f) == getfield(b, f), fieldnames(C))
-end
-function Base.hash(c::C, h::UInt) where {C<:AbstractCondition}
-    return foldl((h, f) -> hash(getfield(c, f), h), fieldnames(C); init=hash(nameof(C), h))
+Base.:(==)(a::C, b::C) where {C<:AbstractCondition} = same_fields(==, a, b)
+Base.isequal(a::C, b::C) where {C<:AbstractCondition} = same_fields(isequal, a, b)
+function Base.hash(c::Union{Conditions,GroupCondition,AbstractCondition}, h::UInt)
+    T = typeof(c)
+    return foldl((h, f) -> hash(getfield(c, f), h), fieldnames(T); init=hash(nameof(T), h))
 end
 
 # the conditions of one field's type, in order

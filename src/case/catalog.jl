@@ -65,7 +65,7 @@ function get_catalog()
                         "show_if" => merge(plastic, Dict("material.model" => ["DPC"]))),
                    Dict("key" => "sigma_t", "section" => "mechanical", "label" => "σₜ [kPa]", "scale" => 1.0e-3, "default" => 1.0e4, "min" => 0.0,
                         "show_if" => merge(plastic, Dict("material.model" => ["DPC"]))),
-                   Dict("key" => "T0", "section" => "thermal", "label" => "T₀ [K]", "default" => 273.15),
+                   Dict("key" => "T0", "section" => "thermal", "label" => "T₀ [K]", "default" => 273.15, "min" => 0.0),
                    Dict("key" => "n0", "label" => "porosity n₀", "default" => 0.0, "min" => 0.0),
                    Dict("key" => "rho_s", "label" => "ρₛ grains [kg/m³]", "default" => 2650.0, "min" => 0.0),   # the skeleton's (Skeleton)
                    Dict("key" => "cs", "section" => "thermal", "label" => "cₛ [J/(kg K)]", "default" => 835.0, "min" => 0.0),

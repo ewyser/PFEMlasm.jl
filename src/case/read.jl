@@ -210,6 +210,12 @@ function case_continuum(case::Case)
     water = Water(; ρw=opt("water.rho"), Kw=opt("water.Kw"), cw=opt("water.c"), κw=opt("water.kappa"), Tm=opt("water.Tm"))
     ice   = Ice(; ρc=opt("ice.rho"), cc=opt("ice.c"), κc=opt("ice.kappa"), Lf=opt("ice.Lf"))
     unknowns = case_unknowns(case)                            # the fields switched on (mechanical off: a rigid body)
+    if :T ∈ unknowns                                          # in K: named by zone, before `Fields` refuses it
+        for (k, z) ∈ enumerate(zones)
+            T0 = zone_value(case, k, "T0")
+            T0 > 0 || throw(ArgumentError("zone \"$(z.name)\": T0 = $T0 K, positive (in K)"))
+        end
+    end
     fields = Fields(; u=:u ∈ unknowns ? 0 : nothing, T=:T ∈ unknowns ? byzone("T0") : nothing,
                       pw=:pw ∈ unknowns ? 0.0 : nothing)
     return Continuum(; space=case_space(case), material=Material(; skeleton, water, ice), fields)

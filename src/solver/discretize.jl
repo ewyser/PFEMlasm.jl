@@ -141,6 +141,8 @@ function initial_values!(D::Discretum{T2}, C::Continuum, zq::AbstractMatrix{Int}
     if ini.T !== nothing
         if !(ini.T isa ByZone)
             D.unknowns.T.T[1:nv] .= [T2(value_at(ini.T, X[i], M.water.ρw)) for i ∈ 1:nv]
+            ini.T isa Linear && (Tmin = minimum(view(D.unknowns.T.T, 1:nv))) ≤ 0 &&   # a profile, where the body is
+                throw(ArgumentError("discretize: the initial temperature (Linear) falls to $Tmin K in the body: positive (in K)"))
         else                                                 # the material's curves at the points (no condition read)
             th = thermal_points(C.space, M, Conditions(; G=0.0), D.mesh, D.properties; u=nodal_displacement(D), D.state.J)
             Tz = zone_values(ini.T, C.space.zones, "Fields T")

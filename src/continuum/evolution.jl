@@ -28,6 +28,7 @@ struct History
     function History(t, f)
         length(t) == length(f) || throw(ArgumentError("History: $(length(t)) times, $(length(f)) factors"))
         isempty(t) && throw(ArgumentError("History: no time"))
+        all(isfinite, t) && all(isfinite, f) || throw(ArgumentError("History: a time or a factor not finite"))
         issorted(t; lt=≤) || throw(ArgumentError("History: the times increase"))
         return new(Float64.(collect(t)), Float64.(collect(f)))
     end
@@ -54,7 +55,7 @@ has moved.
 struct Ramp
     duration ::Float64
     function Ramp(duration::Real)
-        duration > 0 || throw(ArgumentError("Ramp: a duration of $duration s (none: no loading)"))
+        0 < duration < Inf || throw(ArgumentError("Ramp: a duration of $duration s (none: no loading)"))
         return new(Float64(duration))
     end
 end
@@ -116,7 +117,7 @@ struct Period
             inertia && throw(ArgumentError("Period: inertia in an equilibrium (no duration)"))
             loading === nothing || throw(ArgumentError("Period: a loading in an equilibrium (no duration)"))
         else
-            duration > 0 || throw(ArgumentError("Period: a duration of $duration s"))
+            0 < duration < Inf || throw(ArgumentError("Period: a duration of $duration s"))
         end
         loading isa Loading || throw(ArgumentError("Period: the loading is a Ramp or a History, not $(typeof(loading))"))
         conditions === nothing || conditions isa Conditions ||
@@ -139,7 +140,8 @@ solvers), `solve!(D, S)` runs it on a discretum. Going on from where a run stopp
 period's conditions those the body stands under unless it gives others.
 
 # Fields
-- `periods ::Vector{Period}`: the periods, at least one.
+- `periods ::Vector{Period}`: the periods, at least one; not to be changed once made (the checks are the
+  constructor's, and a sequence holds one step and one solver per period).
 
 # Throws
 - `ArgumentError`: no period; a `Ramp` on a period after the first (the load is in full once one has been gone through;

@@ -143,6 +143,12 @@
         @test any(occursin("steps.lstps not read", w) for w ∈ check_case(bad).warnings)
         bad = deepcopy(sl); bad.settings.sequence[2]["steps"]["load_steps"] = 3   # the other kind of period's steps
         @test any(occursin("steps.load_steps not read", w) for w ∈ check_case(bad).warnings)
+        bad = deepcopy(sl); bad.settings.sequence[1]["ramp"] = 1.0         # a ramp on an equilibrium: not read
+        @test any(occursin("ramp not read (static)", w) for w ∈ check_case(bad).warnings)
+        th = load_case(joinpath(@__DIR__, "..", "case", "th2", "th2_case1_case.toml"))
+        zn = first(th.layout.zones).name                                    # a temperature not in K: its zone named
+        th.settings.zones[zn]["T0"] = 0.0
+        @test_throws "zone \"$zn\": T0 = 0.0 K" case_continuum(th)
         for (k, v) ∈ (("elastic", "yes"), ("duration", "abc"))                          # a value not of its field's type:
             bad = deepcopy(sl); bad.settings.sequence[2][k] = v                           # listed, not thrown
             @test any(occursin("period 2: $k", e) for e ∈ check_case(bad).errors)

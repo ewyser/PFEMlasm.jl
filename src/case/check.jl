@@ -112,6 +112,7 @@ function check_periods!(out, case, physics)
             unread = setdiff(dotted_keys(p), [f.key for f ∈ fields])
             unused = analysis == "static" ? "steps.dt" : "steps.load_steps"    # the other kind of period's steps
             unused ∈ dotted_keys(p) && push!(unread, unused)
+            analysis == "static" && "ramp" ∈ dotted_keys(p) && push!(unread, "ramp")   # an equilibrium: in full
             isempty(unread) || push!(warnings, "period $k: $(join(sort(collect(unread)), ", ")) not read ($analysis)")
         catch err
             err isa ArgumentError || rethrow()

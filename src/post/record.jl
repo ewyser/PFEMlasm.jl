@@ -9,7 +9,8 @@ without its properties, particles, continuum or settings, made of its own types:
 quantities read a frame as they read a discretum (`F.state.τ`, `F.unknowns.T.T`), only those of the fields the body
 has (`available_quantities`). The mesh is the frame's own: a remesh changes it. Until 2026-11-19 a flat copy of the
 arrays (`u`, `τ`, `J`, `ϵp`, `T`, `pw`, `step`, `t`, `g`), a field the body has not recorded as zeros, the kind of step
-told by a `NaN` in `t` or `g`; files recorded before do not load (frames are scratch output, remade by a rerun).
+told by a `NaN` in `t` or `g`; `load_frames` refuses files recorded before (frames are scratch output, remade by a
+rerun).
 
 # Fields
 - `mesh ::M`: the mesh (`TriMesh`), its nodes where they are then.
@@ -80,12 +81,20 @@ end
     load_frames(file) -> Vector{Frame}
 
 The frames `record_frames` wrote into `file`, in order.
+
+# Throws
+- `ArgumentError`: a file whose frames are not `Frame`s (recorded before 2026-11-19, or by another version: JLD2 then
+  rebuilds them as other types): rerun the case.
 """
 function load_frames(file::AbstractString)
-    return jldopen(file, "r") do f
+    frames = jldopen(file, "r") do f
         g = f["frames"]
         [g[k] for k ∈ sort(collect(keys(g)))]
     end
+    all(F -> F isa Frame, frames) ||
+        throw(ArgumentError("load_frames: the frames in $file are not this version's Frame (recorded before " *
+                            "2026-11-19, or by another version): rerun to record them again"))
+    return frames
 end
 
 """

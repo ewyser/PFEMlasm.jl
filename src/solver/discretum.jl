@@ -285,7 +285,7 @@ end
 
 
 """
-    Discretum{T2,M,ST}
+    Discretum{T2,M,ST,U}
 
 A continuum discretized by triangles (`mesh.element`): the solution, never settings. Its state at the nodes and the
 quadrature points, updated Lagrangian (each step's configuration the reference of the next), and what it has gone
@@ -318,9 +318,8 @@ strain's, `U` the unknowns' `NamedTuple`.
 
 # Constructors
 - `discretize(C; element, elements | h, min_angle, mixed)`, `discretize(C, mesh; spacing, mixed)`: the
-  continuum `C` discretized (`discretize.jl`), the only way to make one (until 2026-11-17 `Body(Discretization(C, …))`,
-  and before that also `Body(mesh, model, ρ₀; law, fixed, groups)`, which kept copies of the model, the law and the
-  conditions).
+  continuum `C` discretized (`discretize.jl`). The positional constructor checks the unknowns against the continuum's
+  fields.
 """
 mutable struct Discretum{T2,M,ST,U<:NamedTuple}
     mesh           ::M
@@ -331,6 +330,13 @@ mutable struct Discretum{T2,M,ST,U<:NamedTuple}
     continuum      ::Continuum
     mixed          ::Bool
     progress       ::Progress
+    function Discretum(mesh::M, state::State{T2,ST}, properties::Properties{T2}, unknowns::U, particles::Particles{T2},
+                       continuum::Continuum, mixed::Bool, progress::Progress) where {T2,M,ST,U<:NamedTuple}
+        keys(unknowns) == field_names(continuum.fields) && all(u -> u isa AbstractUnknown, unknowns) ||
+            throw(ArgumentError("Discretum: the unknowns $(keys(unknowns)) are not the continuum's fields " *
+                                "$(field_names(continuum.fields)), one AbstractUnknown each"))
+        return new{T2,M,ST,U}(mesh, state, properties, unknowns, particles, continuum, mixed, progress)
+    end
 end
 
 # a discretum at rest on `mesh` with the state `state`, of the continuum `C` (`mixed`): the unknowns of its fields at

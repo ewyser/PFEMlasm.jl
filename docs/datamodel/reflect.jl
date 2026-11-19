@@ -121,7 +121,8 @@ function walk(roots, leaves)
         push!(seen, T); push!(order, T)
         (T ∈ leaves || isabstracttype(T)) && continue
         D = U(T)
-        for (n, t) ∈ zip(fieldnames(D), D.types), R ∈ referenced(t)
+        # by name: a Set's order follows the types' hashes, which change from session to session
+        for (n, t) ∈ zip(fieldnames(D), D.types), R ∈ sort!(collect(referenced(t)); by=mname)
             R === T && continue
             push!(edges, (T, R, string(n), multiplicity(t)))
             R ∈ seen || push!(queue, R)

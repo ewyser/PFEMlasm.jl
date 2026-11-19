@@ -28,18 +28,18 @@ boxes() = [
     (:space, P.Space,      :dat, 10.6,   -2.5, 22, nothing),
     (:cont,  P.Continuum,  :dat,  5.6,   -4.3, 36, nothing),
     # how: its evolution
-    (:cond,  P.Conditions, :dat, 13.9,    0.0, 24, nothing),
+    (:cond,  P.Conditions, :dat, 12.9,    0.0, 24, nothing),
     (:per,   P.Period,     :dat, 17.9,    0.0, 40, nothing),
     (:evo,   P.Evolution,  :dat, 17.9,   -4.3, 26, nothing),
     # made numerical
     (:disc,  nothing,      :fun,  5.6,   -6.0, 70, "\\code{discretize(C; element, elements | h, min_angle, mixed)}: in space; the zones meshed, the material to the points, the initial values"),
     (:seqf,  nothing,      :fun, 17.9,   -6.0, 50, "\\code{sequence(E; steps, solver)}: in time; one entry per period"),
-    (:D,     P.Discretum,  :mut,  5.6,   -7.8, 80, nothing),
-    (:seq,   P.Sequence,   :dat, 17.9,   -7.8, 40, nothing),
+    (:D,     P.Discretum,  :mut,  5.6,   -8.1, 110, nothing),
+    (:seq,   P.Sequence,   :dat, 17.9,   -8.1, 40, nothing),
     (:state, P.State,      :mut,  0.9,  -10.5, 20, nothing),
     (:props, P.Properties, :dat,  3.8,  -10.5, 28, nothing),
     (:unk,   nothing,      :mut,  7.6,  -10.5, 36, "\\textbf{\\code{AbstractUnknown}}, one per field\\\\ " * unknowns_text()),
-    (:part,  P.Particles,  :dat, 10.9,  -10.5, 20, nothing),
+    (:part,  P.Particles,  :dat, 10.85,  -10.5, 20, nothing),
     (:prog,  P.Progress,   :mut, 13.6,  -10.5, 24, nothing),
     (:lr,    P.LoadReached,:mut, 13.6,  -12.6, 30, nothing),
     (:solv,  nothing,      :dat, 17.9,  -10.5, 44, "\\textbf{\\code{Solver}}\\\\ $(nfields(P.Solver)) options: the iteration (\\code{tol}, \\code{itmax}, \\ldots), the step control, the remeshing; \\code{nothing}: the kind of step's default"),
@@ -66,13 +66,13 @@ edges() = [
 ]
 # the references (dashed): the discretum and the sequence refer, they copy nothing
 references() = [
-    (:D,   :cont, "continuum", P.Continuum, "(D.west) -- (-0.9,-7.8) |- (cont.west)", "continuum", "above, pos=0.75"),
-    (:seq, :evo,  "evolution", P.Evolution, "(seq.east) -- (21.2,-7.8) |- (evo.east)", "evolution", "above, pos=0.75"),
+    (:D,   :cont, "continuum", P.Continuum, "(D.west) -- (-0.9,-8.1) |- (cont.west)", "continuum", "above, pos=0.75"),
+    (:seq, :evo,  "evolution", P.Evolution, "(seq.east) -- (21.2,-8.1) |- (evo.east)", "evolution", "above, pos=0.75"),
 ]
 # the calls (solid, blue)
 calls() = [("(cont.south) -- (disc.north)", ""), ("(disc.south) -- (D.north)", "returns"),
            ("(evo.south) -- (seqf.north)", ""), ("(seqf.south) -- (seq.north)", "returns"),
-           ("(D.west) -- (-1.4,-7.8) |- (solve.west)", ""), ("(solv.east) -- (21.7,-10.5) |- (solve.east)", "")]
+           ("(D.west) -- (-1.4,-8.1) |- (solve.west)", ""), ("(solv.east) -- (21.7,-10.5) |- (solve.east)", "")]
 
 # a node put on a path's last segment: after its last operator (`--`, `-|`, `|-`)
 function labelled(path, node)

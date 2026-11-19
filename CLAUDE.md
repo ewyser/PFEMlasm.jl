@@ -36,29 +36,38 @@ This file holds the current state and the rules only. History is in git and in t
 
 Load order, a strict stack: `constitutive` → `continuum` → `fem` → `solver` → `pfem`, `post` → `case`.
 
-- `src/continuum/`: no mesh. `Continuum(space, time, physics)`.
+- What and how (`docs/design/simplify-data-model.md`): the body, `Continuum`, and how it evolves, `Evolution`, each
+  described, then made numerical (`discretize`: in space; `sequence`: in time); `solve!(D, S)` runs one on the other.
+- `src/continuum/`: no mesh. `Continuum(; space, material, fields)`, `Evolution(periods)`.
   - `Space(; L, zones, groups, tol)`: domain, named zones, named `Group`s (material targets); the sides are spatial.
-  - `Time(; initial=Initial(; T, pw), periods=[Period(; duration, inertia, plastic, ramp, load, conditions,
-    unknowns)…])`: no `duration` = an equilibrium. A period changes only the conditions.
-  - `Physics(; skeleton, water, ice, conditions, fields)`: material (`Skeleton` by zone via `ByZone`, `Water`, `Ice`),
-    `Conditions(; G, groups, sides)` with typed conditions (`conditions.jl`), `fields` ⊂ `(:u, :T, :pw)`.
+  - `Material(; skeleton, water, ice)`: `Skeleton` by zone via `ByZone`, `Water`, `Ice`.
+  - `Fields(; u=0, T, pw)`: the fields the body has, each its initial value (a number, by zone, `Hydrostatic`, `Linear`,
+    a function).
+  - `Period(; duration, inertia, plastic, loading=Ramp | History, conditions, evolves)`: no `duration` = an
+    equilibrium; `conditions` (`Conditions(; G, groups, sides)`, typed, `conditions.jl`) or `nothing`: those before.
 - `src/fem/`: elements (`T3`, `T6`, `T6straight`, `T7`, `T7straight`; traits `has_pressure`, `is_straight`),
   `TriMesh`, `FiniteElements` (∇N, dΩ, xq per quadrature point), `discretization.jl` (meshing the zones).
-- `src/solver/`: `discretize(C; element, elements | h, min_angle, mixed, steps)` → `Discretum`: `mesh`, `state`
-  (`ϵ, τ, ϵp, J` at points), `properties` (material per point; `set_properties!`), `mechanical`/`thermal`/`hydraulic`
-  unknowns (or `nothing`), `particles`, `physics` (in force), `progress`. `solve!(Problem(D, solvers))`: equilibria
-  by `load!`, periods in time by `run!` (one time loop; step kinds `run`, `consolidate`, `heat`, `darcy`,
-  `thermo_flow`). Each step relaxed by `dyrel!(fields)` (Duretz et al. DR, Jacobi diagonal, λmax by power iteration);
+- `src/solver/`: `discretize(C; element, elements | h, min_angle, mixed)` → `Discretum` (the solution, no settings):
+  `mesh`, `state` (`ϵ, τ, ϵp, J` at points), `properties` (material per point; `set_properties!`), `unknowns` (a
+  `NamedTuple` of the body's fields: `MechanicalUnknown`, `ThermalUnknown`, `HydraulicUnknown`), `particles`,
+  `continuum`, `mixed`, `progress` (`t`, `load::LoadReached`, `conditions` in force, `interrupted`).
+  `sequence(E; steps, solver)` → `Sequence`; `solve!(D, S; after, from)`: each period with its conditions in force
+  (`conditions_in_force`), equilibria by `load!`, periods in time by `run!` (one time loop; step kinds `run`,
+  `consolidate`, `heat`, `darcy`, `thermo_flow`); `after(D, LoadStepReached | TimeStepReached)`. The low-level
+  functions take the conditions (`conditions=`), by default those the body stands under (`standing`,
+  `stand_under!`). Each step relaxed by `dyrel!(fields)` (Duretz et al. DR, Jacobi diagonal, λmax by power iteration);
   mixed P2+/P1disc by Powell–Hestenes (Popov et al. 2025 trial pressure). Defaults: `get_solver_defaults()` only.
 - `src/pfem/remesh.jl`: smoothing, removal, insertion, alpha shape (α = 1.2, stated), state mapped by the UEM;
   properties to the nearest old point.
-- `src/case/`: case files (TOML, `test/case/`), `check_case`, `run_case`, `draw_case` (PFEMDraw window). Strings only
-  at this edge (`get_condition_kinds()`).
+- `src/case/`: case files (TOML, `test/case/`), `case_continuum`, `case_conditions`, `case_evolution`,
+  `case_sequence`, `check_case`, `run_case`, `draw_case` (PFEMDraw window). Strings only at this edge
+  (`get_condition_kinds()`).
 - Data-model diagrams, by reflection: `PFEMLASM_QUIET=1 julia --project docs/datamodel/make.jl` (`datamodel.md`,
   `datamodel.html`; `reflect.jl` shared with the `docs` tests); the report's data-model figure by
   `docs/datamodel/tikz.jl` (`fig/datamodel.tex`: layout placed there, fields read, every arrow checked to be a field;
   rerun after a data-model change). Report diagrams in the style of its Fig. 15 (`fig:sol-flow`).
-- `src/post/`: fields, `record_frames` (JLD2), Makie extension (`video_window`, `animate_frames`).
+- `src/post/`: quantities (`get_quantities`, `available_quantities`), `record_frames` (JLD2 `Frame`s: the discretum's
+  mesh, state, unknowns, progress, step), Makie extension (`video_window`, `animate_frames`).
 
 The method, every scheme and its source: `docs/report/pfem/report.tex` (`latexmk -lualatex -outdir=build`), with
 "How the equations are solved" in `solution.tex`. Keep its Part III and its variables section current when a
@@ -68,7 +77,9 @@ structure changes.
 
 - **Pending:** the full validation rerun at the final code on an idle machine (with cost per run), the report's
   implementation-environment section (needs: is the code public, licence?), figures redrawn (K on axes, Figs 10–11
-  legends); `solution.tex` read line by line against the code; then merge `audit-2026-11-16` into `dev`.
+  legends); `solution.tex` read line by line against the code.
+- **Data model:** branches 2–5 of `docs/design/simplify-data-model.md` (the `Solver`'s groups; the material by field;
+  places, `place => what`; case files by part). The digest's frame tuple to simplify (`test/validation/digest.jl`).
 - **Bugs:** `run_case(block_case())` inverts an element after a remesh near g ≈ 6 (fine without remeshing).
 - **Cost:** DR iterations ∝ 1/h; a better preconditioner than Jacobi is the main lever (find the published scheme
   first). Cheap levers: warm λmax start across load steps, tighter λmax/`c_damp`, threading the serial loops.
@@ -76,5 +87,4 @@ structure changes.
   unsaturated slope stops at 340 s (`docs/unsaturated/README.md`); out-of-balance after a remesh of straight elements
   (`straighten!` suspected); element-scale oscillations at a thaw front.
 - **Not implemented:** Perzyna viscosity / an internal length (shear bands mesh-dependent; the tension cap stops the
-  slump), THM step, remeshing in consolidation, random fields for `set_properties!`, frames recording which fields
-  exist.
+  slump), THM step, remeshing in consolidation, random fields for `set_properties!`.

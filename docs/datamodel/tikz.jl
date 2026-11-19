@@ -12,65 +12,67 @@ using .DataModel: typeinfo, referenced
 # ---- what is drawn: (name, type or nothing, role, x [cm], y [cm], width [mm], text or nothing: the type's fields)
 # roles: :dat data (orange), :mut data that evolves (deeper orange), :fun a function (blue, rounded)
 fields(T) = join(["\\code{$(n)}" for (n, _, _) ∈ typeinfo(T).fields], ", ")
-const UNKNOWNS = [P.MechanicalUnknowns, P.ThermalUnknowns, P.HydraulicUnknowns]   # in the fields' order
+const UNKNOWNS = [P.MechanicalUnknown, P.ThermalUnknown, P.HydraulicUnknown]   # in the fields' order
 function unknowns_text()
-    Set(subtypes(P.AbstractUnknowns)) == Set(UNKNOWNS) || error("the unknowns' types changed: $(subtypes(P.AbstractUnknowns))")
+    Set(subtypes(P.AbstractUnknown)) == Set(UNKNOWNS) || error("the unknowns' types changed: $(subtypes(P.AbstractUnknown))")
     return join(["\\code{$(nameof(S))}: " * fields(S) for S ∈ UNKNOWNS], "\\\\ ")
 end
 nfields(T) = length(fieldnames(T))
 
 boxes() = [
-    # the description: the material, the conditions, the history
+    # what: the body
     (:skel,  P.Skeleton,   :dat,  2.1,    0.0, 40, nothing),
     (:wi,    nothing,      :dat,  5.9,    0.0, 28, "\\textbf{\\code{Water}}\\\\ $(fields(P.Water))\\\\[2pt] \\textbf{\\code{Ice}}\\\\ $(fields(P.Ice))"),
-    (:cond,  P.Conditions, :dat,  9.0,    0.0, 24, nothing),
-    (:per,   P.Period,     :dat, 13.9,    0.0, 40, nothing),
-    (:phys,  P.Physics,    :dat,  5.6,   -2.3, 84, nothing),
-    (:time,  P.Time,       :dat, 12.6,   -2.3, 26, nothing),
-    (:init,  P.Initial,    :dat, 15.2,   -2.3, 16, nothing),
-    (:space, P.Space,      :dat,  2.0,   -4.0, 30, nothing),
-    (:cont,  P.Continuum,  :dat,  7.6,   -4.0, 44, nothing),
-    # how it is discretised
-    (:disc,  nothing,      :fun,  7.6,   -5.6, 92, "\\code{discretize(C; element, elements | h, min_angle, mixed, steps)}: the zones meshed, the material copied to the quadrature points, the initial state"),
-    # the solution
-    (:D,     P.Discretum,  :mut,  7.6,   -7.3, 86, nothing),
-    (:state, P.State,      :mut,  1.55,  -9.9, 24, nothing),
-    (:props, P.Properties, :dat,  4.6,   -9.9, 28, nothing),
-    (:unk,   nothing,      :mut,  8.4,   -9.9, 40, "\\textbf{\\code{AbstractUnknowns}}\\\\ " * unknowns_text()),
-    (:part,  P.Particles,  :dat, 11.75,  -9.9, 20, nothing),
-    (:prog,  P.Progress,   :mut, 14.6,   -9.9, 26, nothing),
-    (:prob,  P.Problem,    :dat,  4.6,  -12.3, 40, nothing),
-    (:solv,  nothing,      :dat, 11.6,  -12.3, 50, "\\textbf{\\code{Solver}}\\\\ $(nfields(P.Solver)) options: the iteration (\\code{tol}, \\code{itmax}, \\ldots), the step control, the remeshing; \\code{nothing}: the kind of step's default"),
-    (:solve, nothing,      :fun,  7.6,  -14.2, 110, "\\code{solve!(P)}: each period a \\textbf{\\code{PeriodRun}} ($(fields(P.PeriodRun))), solved by \\code{load!} (an equilibrium) or \\code{run!} (in time); the discretum moves, the description does not"),
+    (:mat,   P.Material,   :dat,  3.6,   -2.5, 40, nothing),
+    (:flds,  P.Fields,     :dat,  7.6,   -2.5, 22, nothing),
+    (:space, P.Space,      :dat, 10.6,   -2.5, 22, nothing),
+    (:cont,  P.Continuum,  :dat,  5.6,   -4.3, 36, nothing),
+    # how: its evolution
+    (:cond,  P.Conditions, :dat, 13.9,    0.0, 24, nothing),
+    (:per,   P.Period,     :dat, 17.9,    0.0, 40, nothing),
+    (:evo,   P.Evolution,  :dat, 17.9,   -4.3, 26, nothing),
+    # made numerical
+    (:disc,  nothing,      :fun,  5.6,   -6.0, 70, "\\code{discretize(C; element, elements | h, min_angle, mixed)}: in space; the zones meshed, the material to the points, the initial values"),
+    (:seqf,  nothing,      :fun, 17.9,   -6.0, 50, "\\code{sequence(E; steps, solver)}: in time; one entry per period"),
+    (:D,     P.Discretum,  :mut,  5.6,   -7.8, 80, nothing),
+    (:seq,   P.Sequence,   :dat, 17.9,   -7.8, 40, nothing),
+    (:state, P.State,      :mut,  0.9,  -10.5, 20, nothing),
+    (:props, P.Properties, :dat,  3.8,  -10.5, 28, nothing),
+    (:unk,   nothing,      :mut,  7.6,  -10.5, 36, "\\textbf{\\code{AbstractUnknown}}, one per field\\\\ " * unknowns_text()),
+    (:part,  P.Particles,  :dat, 10.9,  -10.5, 20, nothing),
+    (:prog,  P.Progress,   :mut, 13.6,  -10.5, 24, nothing),
+    (:lr,    P.LoadReached,:mut, 13.6,  -12.6, 30, nothing),
+    (:solv,  nothing,      :dat, 17.9,  -10.5, 44, "\\textbf{\\code{Solver}}\\\\ $(nfields(P.Solver)) options: the iteration (\\code{tol}, \\code{itmax}, \\ldots), the step control, the remeshing; \\code{nothing}: the kind of step's default"),
+    (:solve, nothing,      :fun,  9.6,  -14.4, 140, "\\code{solve!(D, S; after, from)}: each period a \\textbf{\\code{PeriodRun}} ($(fields(P.PeriodRun))) under its conditions in force, solved by \\code{load!} (an equilibrium) or \\code{run!} (in time); \\code{after(D, s)} at each step; the discretum moves, the descriptions and the sequence do not"),
 ]
 
-# ---- the arrows: (from, to, the field it is (from's type), the type it holds, the TikZ path, label, label options);
-# the label is put on the path's last segment
+# ---- the arrows: (from, to, the field it is (from's type), the type it holds or `nothing` (not checked: a type
+# parameter), the TikZ path, label, label options); the label is put on the path's last segment
 edges() = [
-    (:phys, :skel,  "skeleton",   P.Skeleton,   "(phys.north -| skel.south) -- (skel.south)",   "skeleton", "right"),
-    (:phys, :wi,    "water",      P.Water,      "(phys.north -| wi.south) -- (wi.south)",       "water, ice", "right"),
-    (:phys, :cond,  "conditions", P.Conditions, "(phys.north -| cond.south) -- (cond.south)",   "conditions", "right"),
+    (:mat,  :skel,  "skeleton",   P.Skeleton,   "(mat.north -| skel.south) -- (skel.south)",   "skeleton", "right"),
+    (:mat,  :wi,    "water",      P.Water,      "(mat.north -| wi.south) -- (wi.south)",       "water, ice", "right"),
+    (:cont, :mat,   "material",   P.Material,   "(cont.north -| mat.south) -- (mat.south)",    "material", "left"),
+    (:cont, :flds,  "fields",     P.Fields,     "(cont.north -| flds.south) -- (flds.south)",  "fields", "right"),
+    (:cont, :space, "space",      P.Space,      "(cont.east) -| (space.south)",                "space", "right, pos=0.75"),
     (:per,  :cond,  "conditions", P.Conditions, "(per.west) -- (per.west -| cond.east)",        "conditions", "above"),
-    (:time, :per,   "periods",    P.Period,     "(time.north) -- (time.north |- per.south)",    "periods", "left"),
-    (:time, :init,  "initial",    P.Initial,    "(time.east) -- (init.west)",                   "", "above"),
-    (:cont, :space, "space",      P.Space,      "(cont.west) -- (space.east)",                  "space", "above"),
-    (:cont, :phys,  "physics",    P.Physics,    "(cont.north) -- (cont.north |- phys.south)",   "physics", "right"),
-    (:cont, :time,  "time",       P.Time,       "(cont.east) -| (time.south)",                  "time", "right, pos=0.75"),
-    (:D,    :state, "state",      P.State,      "([yshift=-2.5mm]D.west) -| (state.north)",     "state", "left, pos=0.75"),
+    (:evo,  :per,   "periods",    P.Period,     "(evo.north) -- (evo.north |- per.south)",      "periods", "right"),
+    (:D,    :state, "state",      P.State,      "(D.south -| state.north) -- (state.north)",    "", "left"),
     (:D,    :props, "properties", P.Properties, "(D.south -| props.north) -- (props.north)",    "properties", "left"),
-    (:D,    :unk,   "mechanical", P.MechanicalUnknowns, "(D.south -| unk.north) -- (unk.north)", "mechanical,\\\\ thermal, hydraulic", "left, align=right"),
+    (:D,    :unk,   "unknowns",   nothing,      "(D.south -| unk.north) -- (unk.north)",        "unknowns", "left"),
     (:D,    :part,  "particles",  P.Particles,  "(D.south -| part.north) -- (part.north)",      "particles", "right"),
     (:D,    :prog,  "progress",   P.Progress,   "(D.east) -| (prog.north)",                     "progress", "right, pos=0.75"),
-    (:prob, :solv,  "solvers",    P.Solver,     "(prob.east) -- (solv.west)",                   "solvers: one per period", "above"),
+    (:prog, :lr,    "load",       P.LoadReached,"(prog.south) -- (lr.north)",                   "load", "right"),
+    (:seq,  :solv,  "solvers",    P.Solver,     "(seq.south) -- (seq.south |- solv.north)",     "solvers: one per period", "right"),
 ]
-# the references (dashed): the discretum and the problem refer, they copy nothing
+# the references (dashed): the discretum and the sequence refer, they copy nothing
 references() = [
-    (:D, :cont, "continuum", P.Continuum, "([yshift=2mm]D.east) -- (13.2,-7.1) |- ([yshift=-2.5mm]cont.east)", "continuum; its \\code{physics} in force", "right, pos=0.25, align=left, text width=24mm"),
-    (:prob, :D, "discretum", P.Discretum, "(prob.west) -- (0.0,-12.3) |- (D.west)", "discretum", "right, pos=0.08"),
+    (:D,   :cont, "continuum", P.Continuum, "(D.west) -- (-0.9,-7.8) |- (cont.west)", "continuum", "above, pos=0.75"),
+    (:seq, :evo,  "evolution", P.Evolution, "(seq.east) -- (21.2,-7.8) |- (evo.east)", "evolution", "above, pos=0.75"),
 ]
 # the calls (solid, blue)
 calls() = [("(cont.south) -- (disc.north)", ""), ("(disc.south) -- (D.north)", "returns"),
-           ("(prob.south) -- (prob.south |- solve.north)", "")]
+           ("(evo.south) -- (seqf.north)", ""), ("(seqf.south) -- (seq.north)", "returns"),
+           ("(D.west) -- (-1.4,-7.8) |- (solve.west)", ""), ("(solv.east) -- (21.7,-10.5) |- (solve.east)", "")]
 
 # a node put on a path's last segment: after its last operator (`--`, `-|`, `|-`)
 function labelled(path, node)
@@ -90,7 +92,7 @@ function check(edges, types)
         D = Base.unwrap_unionall(T)
         Symbol(f) ∈ fieldnames(D) || error("$(nameof(T)) has no field $f")
         t = fieldtype(D, Symbol(f))
-        R ∈ referenced(t) || error("$(nameof(T)).$f does not hold a $(nameof(R))")
+        R === nothing || R ∈ referenced(t) || error("$(nameof(T)).$f does not hold a $(nameof(R))")
         push!(drawn, (T, f))
     end
     return drawn
@@ -99,13 +101,12 @@ end
 function main()
     bs, es, rs = boxes(), edges(), references()
     types = Dict(b[1] => b[2] for b ∈ bs)
-    # the unknowns' box stands for the discretum's three fields; Water and Ice share one
+    # Water and Ice share one box; the conditions in force and those a load was reached under are held by value,
+    # listed in their boxes, not drawn as arrows
     drawn = check(vcat(es, rs), types)
-    union!(drawn, [(P.Discretum, "thermal"), (P.Discretum, "hydraulic"), (P.Physics, "ice"),   # in a shared box
-                   (P.Discretum, "physics"),       # named on the continuum's arrow
-                   (P.Progress, "conditions")])    # a reference to the physics' conditions it reached its load under
+    union!(drawn, [(P.Material, "ice"), (P.Progress, "conditions"), (P.LoadReached, "conditions")])
     placed = Set(filter(!isnothing, [b[2] for b ∈ bs]))
-    union!(placed, [P.Water, P.Ice, P.Solver, P.MechanicalUnknowns, P.ThermalUnknowns, P.HydraulicUnknowns])
+    union!(placed, [P.Water, P.Ice, P.Solver, P.MechanicalUnknown, P.ThermalUnknown, P.HydraulicUnknown])
     missing = String[]
     for T ∈ placed, (n, t) ∈ zip(fieldnames(Base.unwrap_unionall(T)), Base.unwrap_unionall(T).types)
         any(R -> R ∈ placed && R !== T, referenced(t)) && (T, string(n)) ∉ drawn && push!(missing, "$(nameof(T)).$n")

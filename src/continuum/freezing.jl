@@ -32,7 +32,7 @@ the piecewise reading is a stated one).
 # Fields
 - `Sres ::T2`: the residual liquid saturation.
 - `Tf ::T2`: the freezing point [K]: the water's melting temperature (`Water.Tm`), bound by `with_ice` (the
-  default water's until then); given once, by the water (until 2026-11-18 also here, `Tf`).
+  default water's until then); given once, by the water.
 - `M ::T2`: the curve's width [K].
 
 # Constructors
@@ -56,8 +56,8 @@ end
 
 The van Genuchten-type freezing curve of Yu et al. (2024, Eq 25) with no liquid pressure (`p_l = 0`, no fluid here):
 `S_l = [1 + X^{1/(1−λ)}]^{−λ}`, `X = −(ρ_c L_f/P₀) ln(T/T_m)`, below the water's melting temperature `T_m`, and 1
-above. The ice's density `ρ_c` and latent heat `L_f` are the physics' `Ice`, `T_m` its `Water`'s: `Physics` binds
-the skeleton's curve to them (`with_ice`), so they are given once (until 2026-11-16 the curve took them a second time).
+above. The ice's density `ρ_c` and latent heat `L_f` are the material's `Ice`, `T_m` its `Water`'s: `Material` binds
+the skeleton's curve to them (`with_ice`), so they are given once.
 
 # Fields
 - `λ ::T2`: the curve's shape (larger: steeper).
@@ -69,7 +69,7 @@ the skeleton's curve to them (`with_ice`), so they are given once (until 2026-11
 # Constructors
     VanGenuchtenSFCC(; λ=0.5, P0=1.0e5)
 
-The curve without the ice and the water: evaluated only once bound, `with_ice(c, ice, water)` (what `Physics` does).
+The curve without the ice and the water: evaluated only once bound, `with_ice(c, ice, water)` (what `Material` does).
 """
 struct VanGenuchtenSFCC{T2} <: AbstractSFCC
     λ  ::T2
@@ -112,7 +112,7 @@ end
 
 # a van Genuchten curve not yet bound to the ice (`with_ice`) cannot be evaluated
 @inline function bound(c::VanGenuchtenSFCC)
-    isnan(c.a) && throw(ArgumentError("VanGenuchtenSFCC: not bound to the ice and the water (with_ice; Physics does it)"))
+    isnan(c.a) && throw(ArgumentError("VanGenuchtenSFCC: not bound to the ice and the water (with_ice; Material does it)"))
     return c
 end
 

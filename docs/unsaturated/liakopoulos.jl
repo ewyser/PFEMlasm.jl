@@ -26,20 +26,20 @@ tprof = [300.0, 600.0, 1200.0, 1800.0, 3600.0, 7200.0]          # 5, 10, 20, 30,
 mesh = TriMesh(rectangle_triangles((0.1, H), (2, nz))...; element=T7Element())
 mech_sides = ["left" => Roller(), "right" => Roller(), "bottom" => PFEMlasm.Fixed()]   # (Makie exports Fixed too)
 space = Space(; L=[0.1, Inf], groups=[Group("all", Block([-1e3, -1e3], [1e3, 1e3]); boundary=false), Group("base", Block([-1e3, 0.0], [1e3, 0.0]))])
-function column(drained)                                     # the porosity from the volume change; drained: a group's name
-    return Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n=n0, deforming=true,
-                                            k, retention=ret),            # its density (1 − n0)ρs + n0ρw: ρ0, saturated
-                   water=Water(; Kw, ρw), fields=(:u, :pw),
-                   conditions=Conditions(; G=g, sides=mech_sides, groups=[GroupCondition(drained, Drained())]))
+material = Material(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n=n0, deforming=true,
+                                          k, retention=ret),    # the porosity from the volume change; its density
+                      water=Water(; Kw, ρw))                    # (1 − n0)ρs + n0ρw: ρ0, saturated
+function column(drained)                                     # the conditions; drained: a group's name
+    return Conditions(; G=g, sides=mech_sides, groups=[GroupCondition(drained, Drained())])
 end
 # the initial state: gravity on the saturated column over 1 s (one step), every vertex drained (pw = 0: the steady
 # downward flow)
-C    = Continuum(space, Time(; periods=[Period(; duration=1.0)]), column("all"))
-B    = discretize(C, mesh; steps=[TimeSteps(1.0)])
+C    = Continuum(; space, material, fields=Fields(; u=0, pw=x -> 0.0))
+B    = discretize(C, mesh)
 nv   = B.mesh.nv
-solve!(Problem(B))
+solve!(B, sequence(Evolution([Period(; duration=1.0, conditions=column("all"))]); steps=[TimeSteps(1.0)]))
 t1   = B.progress.t                                                     # the drainage's start: its time from there
-B.mechanical.u .= Ref(zero(SVector{2,Float64}))
+B.unknowns.u.u .= Ref(zero(SVector{2,Float64}))
 X    = copy(B.mesh.x[1:nv])
 col  = sort(filter(i -> X[i][1] < 1e-9, 1:nv), by=i -> X[i][2])
 top  = col[end]
@@ -47,17 +47,16 @@ hist = [0.0 0.0]
 prof = Dict{Float64,Vector{Float64}}()
 after = (B, s) -> begin
     s.step == 0 && return                                      # each segment's start: already recorded
-    t = s.t - t1
-    global hist = vcat(hist, [t B.mechanical.u[top][2]])
+    t = B.progress.t - t1
+    global hist = vcat(hist, [t B.unknowns.u.u[top][2]])
     for tp ∈ tprof
-        abs(t - tp) < 1e-6 && (prof[tp] = B.hydraulic.pw[col])
+        abs(t - tp) < 1e-6 && (prof[tp] = B.unknowns.pw.pw[col])
     end
 end
 starts = [0.0; first.(segs)[1:end-1]]                          # the segments as periods, time running on
 base   = column("base")                                         # then drained through its base only
-extend!(B, [Period(; duration=tend - t0, conditions=k == 1 ? base.conditions : nothing) for (k, ((tend, _), t0)) ∈ enumerate(zip(segs, starts))];
-        steps=[TimeSteps(Δt * scale) for (_, Δt) ∈ segs])
-wall = @elapsed r = solve!(Problem(B; after))
+drain  = Evolution([Period(; duration=tend - t0, conditions=k == 1 ? base : nothing) for (k, ((tend, _), t0)) ∈ enumerate(zip(segs, starts))])
+wall = @elapsed r = solve!(B, sequence(drain; steps=[TimeSteps(Δt * scale) for (_, Δt) ∈ segs]); after)
 its  = reduce(vcat, [x.iterations for x ∈ r])
 zp = [X[i][2] for i ∈ col]
 writedlm("liakopoulos_nz$(nz)_s$(scale)_prof.csv", hcat(zp, [prof[tp] for tp ∈ tprof]...), ',')

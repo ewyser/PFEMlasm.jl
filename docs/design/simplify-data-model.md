@@ -1,0 +1,333 @@
+# Simplifying the data model: a design note
+
+Branch `design-simplify-model`, from `dev` at `17a928e`. Decided with the user on 2026-11-18; nothing is changed in the
+code yet. The figures, in the report's Fig. 15 style, are in `data-model-before-after.pdf` (from
+`data-model-before-after.tex`: `latexmk -lualatex -outdir=build data-model-before-after.tex`):
+
+- **Fig. 1, before**: the report's data-model figure, generated from the code at `17a928e` (`tikz.jl`); what goes in red.
+- **Fig. 2, after, the schematic**: the idea. Drawn by hand, valid as long as the design is.
+- **Fig. 3, after, in detail**: the fields of Fig. 2's parts. Provisional ("The figures", below).
+
+## What is kept
+
+- Plain data, checked when made. The descriptions (geometry, material, fields, evolution) know no numerical method.
+- What is solved is strict: no field that does not exist.
+- The material is fixed for a run; a period changes only the conditions (Phase 3 of the 2026-11-17 audit).
+
+## Where the model stands
+
+28 types (`docs/datamodel/datamodel.md`), about 2,900 lines in `src/continuum/` and the solver's model files. Six
+problems, each answered by a part below:
+
+1. **The conditions are in four places**: `Physics.conditions` (at the start), `Period.conditions` (a change),
+   `D.physics` (a whole `Physics` rebuilt by `with_conditions` to hold those in force, read 33 times, every read
+   `.conditions` or something that never changes) and `Progress.conditions` (those the load was reached under,
+   compared by identity). Parts 1, 2.
+2. **The fields are three things kept apart**: which the body has (`Physics.fields::Unknowns`), their initial values
+   (`Time.initial::Initial`, which must agree with the former), which evolve in a period (`Period.unknowns`); their
+   values three slots `D.mechanical`, `D.thermal`, `D.hydraulic`, each `Union{…,Nothing}` (42 `=== nothing` tests in
+   `src/`). Part 3.
+3. **The frames are a second data model**: `Frame` copies the discretum's arrays into fields of its own, kept in step
+   by hand, a field the body has not recorded as zeros, the kind of step told by a `NaN`. Part 5.
+4. **The numerics are in three places**: the steps given to `discretize` and kept by the discretum, the `Solver`'s 25
+   options (each `nothing` until a kind of step resolves it), and the `Problem` pairing solvers to periods, with
+   nothing of its own. Part 6.
+5. **The material is mixed and in two places**: one `Skeleton` of 17 fields for the three fields' parameters, read
+   again after `discretize` (`initial_state!`, `discretize.jl:146–147`), beside the points' `Properties`, which
+   repeats ten of its names by hand. Part 7.
+6. **A condition on a place is written three times**, joined by a string: a `Group("top", Block(…))` in the `Space`, a
+   `GroupCondition("top", …)` in `Conditions.groups`, the sides in a list of their own (`Conditions.sides`); five
+   readers sort them back out. Part 8.
+
+A period also says how its load varies in two exclusive ways, `ramp` and `load` (part 4), and the case files mix the
+analysis with the numerics (part 9).
+
+## The proposal: what and how
+
+What (the body) and how (its evolution), each described, then made numerical by a function named for what it decides
+(Fig. 2):
+
+| | what (the body) | how (its evolution) |
+|---|---|---|
+| described by | `Continuum(; space, material, fields)` | `Evolution(periods)` |
+| it holds | where it is (`Space`), what it is made of (`Material`), the fields it has and their initial values (`Fields`) | the periods: duration, inertia, plastic, loading, conditions, the fields that evolve |
+| made numerical by | `discretize(C; element, h, mixed)`: in space | `sequence(E; steps, relaxation, control, remeshing)`: in time |
+| into | `Discretum` (refers to `C`): `mesh` ← `space`, `properties` ← `material`, `unknowns` ← `fields` | `Sequence` (refers to `E`): a `Solver` per period |
+
+`solve!(D, S)` runs the one on the other; a run is recorded as `Frame`s, by `after`.
+
+```julia
+C = Continuum(; space=Space(; L=[1.0, 1.0], zones=[…]),
+                material=Material(; skeleton), fields=Fields(; u=0, T=273.15))
+cond(uz) = Conditions(:bottom => Fixed(), :left => Roller(), :top => Displacement(; uz); G=0.0)
+E = Evolution([Period(; conditions=cond(-0.01)), Period(; duration=3600.0, conditions=cond(-0.02))])
+D = discretize(C; h=0.05, mixed=true)
+S = sequence(E; steps=[LoadSteps(10), TimeSteps(; Δt=10.0)])
+solve!(D, S; after=record_frames("dump/frames.jld2"))
+```
+
+- **The numerics in two places, by when a choice must be made.** The choices in space make the unknowns (`mixed` adds
+  the pressure's), so they are fixed with the discretum. Those in time change nothing of what the discretum is: the
+  same discretum can be run again with a smaller step or a tighter tolerance.
+- **The discretum holds the solution, never settings.** Going on from where a run stopped is another call,
+  `solve!(D, sequence(E2))`: no `extend!`, no evolution kept in the discretum (`D.continuum.time` today).
+- **Names.** `Discretum`, not `Discretization`: it pairs with `Continuum`, both name the thing (the act is
+  `discretize`). `solve!`, with the bang: it changes the discretum.
+- **Words.** The continuum has **fields** (what the body is described by); the discretum has **unknowns** (their
+  values at the nodes, what a step solves for); **state** is `D.state` only (`ϵ`, `τ`, `ϵp`, `J` at the points, its
+  history); the discretum as a whole holds **the solution**.
+
+## The parts, in the order of work
+
+Five branches, each from `dev` and merged before the next. Each is digest-identical ("The method", below).
+
+| branch | parts | what |
+|---|---|---|
+| 1 | 1–5, and 6's call | the body and its evolution: they rewrite the same constructors (`Physics` → `Material` + `Fields`, `Time` → `Fields` + `Evolution`); apart, every test and the case reader would be rewritten twice. With part 6's call (`sequence`, `Sequence`, `solve!(D, S)`, the steps out of `discretize`; the user, 2026-11-19): without `Time` in the continuum the periods reach the solve only through it |
+| 2 | 6, the solver | the `Solver`'s groups (`Relaxation`, `StepControl`, `Remeshing`), concrete; the steps into it; output with the call |
+| 3 | 7 | the material |
+| 4 | 8 | places: after part 1, the places resolved where the sequence meets the discretum |
+| 5 | 9 | case files: last, once the structure they mirror is in place |
+
+### 1. The conditions are the evolution's only
+
+- `Continuum(; space, material, fields)` holds nothing that changes. `Time` goes: its initial values into `Fields`
+  (part 3), its periods into the `Evolution`.
+- A period gives its conditions, or `nothing` (unchanged). An evolution's first period without any keeps those the
+  body stands under (part 2), so a later sequence starts where the last one stopped.
+- The conditions in force are `conditions_in_force(D, E, k)`, read, not copied.
+- The check that a condition is for a field the body has moves from the `Continuum`'s constructor to `solve!`, where
+  the sequence meets the discretum.
+- Removed: `Physics.conditions`, `Discretum.physics`, `with_conditions`, `physics_in_force`.
+
+### 2. The load the body stands under
+
+- `Progress(; t, load, interrupted)`, with `load = LoadReached(gravity, factor, conditions)`: what the body is in
+  equilibrium with, the conditions **by value**, read by the next sequence's ramp and held increments
+  (`hold_period_start!`, `held_increment`). It replaces `Progress.conditions`, compared by `===`.
+- Facts about the body only: no `solved`. A count of a sequence's periods means something only beside that sequence,
+  which the discretum does not hold. `solve!` returns how far it got; going on after an error is
+  `solve!(D, S; from=k)`; `interrupted` stays, to refuse a body an error left part way.
+
+### 3. The fields
+
+- The continuum in three parts, one job each:
+  - `Space`: where it is (the geometry, the zones).
+  - `Material(; skeleton, water, ice)`: what it is made of. `Physics` renamed: without the conditions (part 1) and
+    the fields it holds only the material, which its name should say.
+  - `Fields(; u=0, T=273.15, pw=Hydrostatic(; surface=5.0))`: the fields the body has, each with its initial value. A
+    type of its own, checked when made (only `u`, `T`, `pw`; each value valid). `Initial` goes, and with it the check
+    that an initial value is for a field the body has: the one cannot be without the other.
+- **Initial values: typed profiles first, a function as the escape** (decided). A number, or by zone, as today;
+  `Hydrostatic(; surface, g=9.81)`, `Linear(; at, value, gradient)`: plain data, checked when made, writable in a case
+  file, drawn in the figures; a function `x -> …` in scripts for anything else, used once by `discretize`, never kept.
+- **The gravity a hydrostatic start assumes.** `G` stays a condition (a load: ramped, can be off), so the continuum
+  does not see it. `Hydrostatic` carries its own `g` (the default, 9.81 m/s², a stated choice), and `solve!` refuses a
+  hydrostatic start under another first-period `G`.
+- The check across the continuum's parts (`pw` needs `Water`; freezing needs `Ice` and the skeleton's freezing curve)
+  is the `Continuum` constructor's, the one place that sees all three.
+- The fields that evolve over a period: `Period(; evolves=(:T,))`, by default all the body's; a subset of them,
+  checked by `solve!`.
+- Their values: one container, `D.unknowns`, a `NamedTuple` of the body's fields exactly
+  (`(; u=MechanicalUnknown(u, v), T=ThermalUnknown(T))`). No `nothing` slot: the strict rule by construction.
+  `haskey(D.unknowns, :pw)`, or dispatch, for the 42 tests.
+- **Dispatch on the three concrete types** (decided). They differ in where they live (every node for `u`, the
+  vertices for `T` and `pw`), how a remesh carries them, whether they have a rate: each a method beside its type, as
+  the elements' traits (`has_pressure`, `is_straight`). `AbstractUnknown` (singular: one each) owns the interface
+  (`lives_at`, `remap!`, …) and bounds `D.unknowns`; its constructor checks each key against its type.
+- `initial_state!` sets the unknowns' initial values, not `D.state`: renamed `initial_values!`.
+- Removed: `Unknowns`, `Initial`, `Physics`, `D.mechanical/thermal/hydraulic`. Cost: every reader of the three slots
+  (mechanical changes), the case reader, a type parameter on `Discretum` for its fields.
+
+### 4. One way to say how a load varies
+
+- A `Period` has `ramp` (the gravity and the forces rising over so many seconds) and `load` (a `LoadHistory` factor),
+  exclusive of each other: one field, `loading = Ramp(10.0) | History(t, f) | nothing`, says it once.
+- `Period.plastic` stays, documented as the one material switch of the evolution (a modelling step: the initial
+  stress found elastically, then let yield).
+
+### 5. Frames: a snapshot of the solution
+
+- `Frame(mesh, state, unknowns, progress, step)`: the discretum without its properties, particles, continuum or
+  settings, made of its own types (`State`, part 3's unknowns, part 2's `Progress`). A field is added once.
+- The quantities read `F.state.τ` and `F.unknowns.T` as `D.state.τ` and `D.unknowns.T`: `as_frame` goes.
+  `available_quantities(F)` follows `keys(F.unknowns)`, so a plot or the video window offers `T` only for a body that
+  has it (the open item "frames recording which fields exist").
+- The step typed, not `NaN`: `after(D, step)`, `step::LoadStepReached | TimeStepReached` (its number; not to be
+  confused with part 6's `LoadSteps`, `TimeSteps`, the settings). The time and the load reached come from
+  `D.progress`; a frame's title by dispatch on the step's type.
+- The unknowns stored whole (`v` and the mixed pressure with `u`): a stated choice, the simplest (one shape), and
+  smaller than the arrays at the points (`τ`). If size matters: each unknown's values only, a method per type
+  (`values(::MechanicalUnknown) = (; u)`).
+- The files depend on more struct layouts (`Progress`, the conditions in `LoadReached`): accepted, since frames are
+  scratch output (`dump/`), remade by a rerun; a new field already breaks old files today.
+- The digests hash each frame's arrays (`test/validation/digest.jl`: `u`, `τ`, `J`, `ϵp`, `T`, `pw`, `step`, `t`). The
+  digest rebuilds that tuple from the new frame (zeros for a field the body has not, `NaN` for a load step's `t`), so
+  the references hold; the tuple is simplified afterwards, the references saved again, and the commit says so.
+- Removed: `Frame`'s own fields, `as_frame`, the `(; step, t)` given to `after`. Cost: `record.jl`, `field.jl`'s
+  quantities, the Makie extension (`frame_title`, the window's quantity list), the digest, the tests and plotting
+  scripts that read frames.
+
+### 6. In time: `sequence`
+
+- `sequence(E; steps, relaxation, control, remeshing)` → `Sequence(evolution, solvers)`: one `Solver` per period,
+  each option given once (every period) or as a vector (one per period), every default resolved here by the period's
+  kind of step (`get_solver_defaults`). A `Solver` is concrete: no `Union{…,Nothing}`, no `solver_options` at run
+  time.
+- `Solver(; steps, relaxation, control, remeshing)`, four small types for today's 25 flat options:
+  - `Relaxation`: `tol`, `itmax`, `c_cfl`, `c_damp`, `ncheck`, `nλ`, `λmax_safety`, `diverge`; the mixed
+    formulation's `γ`, `tol_c`, `outer_max`;
+  - `StepControl`: `predict`, `adaptive`, `limit`, `β`, `stall`, `split`, `soften`;
+  - `Remeshing`: `on`, `angle`, `α`, `smooth`;
+  - the steps: `LoadSteps`, `TimeSteps`.
+- The grouping is for reading the code, not for writing a script: `sequence(E; tol=1e-8, remesh=true)` takes the
+  options flat (each name unique) and puts each in its group; `Relaxation(…)` and the others are written only to
+  share a group between calls.
+- **Output goes with the call** (decided). `monitor`, `verbose`, `progress` change nothing in the result:
+  `solve!(D, S; after, verbose, progress)`, and `monitor` becomes a ready-made `after` (`after=monitor(points)`).
+  The `Solver` holds only what decides the solution, what the digests depend on.
+- Remeshing stays in time: it acts while a period runs and differs between periods, though `α` and `smooth` are
+  spatial in kind.
+- Removed: `Problem`, `Discretum.steps`, `extend!`, `PeriodRun`'s copies of the steps and solver.
+
+### 7. The material by field, one source at the points
+
+- The model is split by field everywhere but in the material:
+
+  | | mechanical | thermal | hydraulic |
+  |---|---|---|---|
+  | the fields (part 3) | `u` | `T` | `pw` |
+  | their values (part 3) | `MechanicalUnknown` | `ThermalUnknown` | `HydraulicUnknown` |
+  | the conditions | `MechanicalCondition` | `ThermalCondition` | `HydraulicCondition` |
+  | the material | `MechanicalSkeleton` | `ThermalSkeleton` | `HydraulicSkeleton` |
+
+- `Skeleton(; mechanical, thermal, hydraulic, freezing)`, each a small type: `MechanicalSkeleton(; model, law, ρs, n,
+  deforming)`, `ThermalSkeleton(; cs, κs, β, χ)`, `HydraulicSkeleton(; k, kJ, retention)`, `Freezing(; curve, dc, dφ,
+  ηc, impedance)`; `nothing` for a part the body does not need. `Properties` grouped the same way at the points.
+- The check across the continuum's parts becomes one rule: each field needs its part of the material (`T` the
+  thermal, `pw` the hydraulic and `Water`, freezing `Ice`).
+- **One source at the points** (decided, the minimal form). After `discretize` the material is read only from
+  `D.properties` and the skeleton's zone-independent parts; `initial_values!` uses the points' `n` and heat capacity.
+  A `Skeleton{V}` shared by the zones and the points is deferred: its checks are per zone and `set_properties!` works
+  on `Properties`; worth it only if the two lists drift (the `docs` test would show it).
+- `set_properties!(D; c₀, k, …)` keeps its flat keywords (each name unique), as `sequence` does.
+- Cost: every reader of the skeleton and of `Properties`' fields, the case reader's material table.
+
+### 8. Conditions written where they apply: `place => what`
+
+- One list of pairs, the place given instead of a name: `Conditions(pairs…; G)` holds `G` and `on::Vector{Pair}`.
+
+  | the place | what it means |
+  |---|---|
+  | a side (`:bottom`, …) with `Free`, `Roller`, `Fixed` | a **wall**: holds what is on it now (today's mechanical side) |
+  | a side with any other condition | the material that **started** on it (today's drained side, a group along it) |
+  | a shape (`Block`, `Polygon`, `Spot`) | the material it picks at the start (today's `Group`) |
+  | a test `x -> …` on the initial position | the same, in scripts only |
+
+- **Walls by the condition's type** (decided). On a side each kind has one sensible meaning: a support is a wall (what
+  holds material sliding onto a base; the material that started on a side is a `Block` along it), `Drained` and the
+  others the material face (at the current positions, a settling column's top would stop draining). No `Wall(…)`: it
+  would add words without removing an ambiguity. `Displacement` on a side is the material, not a wall: surprising,
+  so each condition's docstring says what it means on a side, and a test checks one condition of each kind.
+- **Tests as places in scripts only** (decided): an escape route; a case file has shapes. A test is resolved once into
+  its bits; the discretum keeps a plain-data stand-in, `Nodes(mask; label)`, never the function (`LoadReached`
+  compares conditions by value, which a closure cannot be).
+- No names. The first time a place meets the discretum it is resolved into the particles' membership bits
+  (`Particles.member`, carried through every remesh as today; the T6/T7 nodes' rule and the walls unchanged). The same
+  place in a later period is the same target. At most 64 distinct places (one bit each).
+- `Particles(spacing, member, places)`: what the particles carry through a remesh besides their unknowns. `spacing`,
+  the target size `discretize` set, by zone; `member`, the places' bits (an added particle takes those both its
+  edge's ends have, as today); **`places`**, new: `places[g]` the place behind bit `g`. Today bit `g` is the space's
+  group `g` and the continuum keeps that table; with places written in the conditions, a place gets its bit when a
+  sequence first brings it, so the discretum keeps the table.
+- **A place first brought by a later sequence** is resolved against the particles' initial positions `x − u`; for a
+  particle a remesh added, that position is interpolated, so it may pick slightly other particles than had it been
+  named at the start. Accepted and documented (today's drained side uses the same `x − u` test), with a test
+  comparing a place resolved at the start and after remeshing. Requiring every place at `discretize` would bind the
+  discretum to its evolution again.
+- Removed: `Space.groups`, `Group`, `GroupCondition`, `Conditions.groups/sides`, the side check (the condition's type
+  says wall or material), the name-to-group check, the five readers (one filter by the condition's type). Kept: the
+  case files' named `[[group]]` tables (the drawing window names what it picks), mapped to shapes by the case reader.
+
+### 9. Case files that mirror the structure
+
+- Today a case's `[[settings.sequence]]` mixes the analysis and the numerics, its groups are joined by name
+  (`[[group]]`, `[settings.groups]`), its options one table.
+- After: one section per part, `[space]` (with the zones' shapes), `[material]` (by part, by zone), `[fields]`
+  (initial values), `[[evolution.period]]` (each its loading and its conditions as places: a side, or a named shape the
+  drawing window picked), `[sequence]` (steps and options, once or per period). The reader becomes a near-mechanical
+  mapping.
+- Old case files are rewritten once (`test/case/make_cases.jl` writes them), or read through a converter.
+
+## Branch 1, as done (`simplify-1-body-evolution`, 2026-11-19)
+
+Parts 1–5 and part 6's call, digest-identical at every stage (the unknowns as a `NamedTuple`; the continuum, the
+evolution and the sequence; the frames), the tests rewritten (607 checks). Where it departs from the parts above:
+
+- **Two conditions in `Progress`, not one.** `Progress(t, load::LoadReached, conditions, interrupted)`: the conditions
+  the load was reached under (`load.conditions`, which the held increments compare, by value) and those in force over
+  the last period gone through (`conditions`, what a later sequence's first period without any keeps). Part 2 had
+  them as one, but they differ after a period that changes the conditions without reaching a load under them (heat
+  alone, a rigid body): folding them would apply a changed held displacement no more, or leave a rigid body standing
+  under no conditions.
+- **The low-level functions take the conditions.** `node_fixed(D, c)`, `mechanical_table(D, c)`, `thermal_points(D, c)`,
+  `hydraulic_points(D, c; …)`, `relax!(D, g; conditions)`, `step!`, `Step`, `remesh!`, `internal_force`; by default
+  those the discretum stands under (`standing(D)`, an error when none). `stand_under!(D, c)` makes a discretum at
+  rest stand under conditions, for a script that drives them without a sequence (the tests' helpers).
+  `case_discretum(case)` stands under the case's conditions (the window's previews, and a misconfigured roller still
+  refused when the discretum is built); its sequence's first period gives the same.
+- **`Sequence(evolution, steps, solvers)`.** The steps stay in the sequence until branch 2 moves them into the
+  `Solver`; `sequence(E; steps, solver)` takes today's `Solver` (one, or one per period).
+- **`loading`: a capability dropped.** `ramp` and `load` were not exclusive in the code: a period could ramp the
+  gravity while its forces followed a history. No period, test or case did; `Ramp | History` no longer writes it.
+- **The step a frame records:** `LoadStepReached(step)`, `TimeStepReached(step)` (part 5's names), given to
+  `after(D, s)`; the time and the load reached are the discretum's, so `run!` now moves `D.progress.t` at every step
+  (and `solve!` sets the period's end exactly, `t0 + duration`, as before).
+- **`solve!(D, S; from=k)`** starts at period `k`; a discretum an error left part way is still refused.
+- **The checks where the evolution meets the discretum** (`period_plan`): the fields evolving, the conditions against
+  the body (`check_conditions`), a roller's direction (until then `discretize`'s), a hydrostatic start's gravity.
+- **Initial values:** `Fields(; T)` takes no temperature ≤ 0 as a number; the tests' bodies at 0 give it as a function
+  (`rest`). A field without an initial value is not given: every field present has one.
+- **Not done here:** `InitialValue`, `Loading` named and documented, but `reflect.jl`'s `FAMILIES` lists the abstract
+  types only (the named unions in branch 5's diagrams); the digest's frame tuple, to simplify in a commit of its own.
+
+## The method
+
+- **The digests through branches 1–4.** The digests run from the case files, which change only in branch 5. So each
+  of branches 1–4 changes `src/` and the case reader first, is checked digest-identical, and then rewrites the tests
+  and `test/validation/`. Branch 5 converts the case files, and the digests' references are checked against the
+  converted ones before they are saved again.
+- Each branch brings along the case reader, the tests and `test/validation/`, the report's Part III and variables
+  section, and the diagrams (`make.jl`, `tikz.jl`). Each breaks the scripting API (the case files are kept: strings
+  only at the edge), so the bulk of the work is in `test/` and `test/validation/`, not `src/`.
+
+## The figures
+
+- Fig. 2, the schematic, goes into the report's Part III, beside the generated figure.
+- Fig. 3 is drawn by hand, so provisional. Once the parts are in the code, `tikz.jl` draws it from the code, as it
+  draws Fig. 1, and the hand-drawn one goes. What changes is not marked on it: the table "What goes" lists it.
+- **The families named.** A family is drawn grey and named by the idea ("Unknown", "Condition", "Place", "Initial
+  value", "Loading", "Steps"), its members listed. In the code it is an abstract type (`AbstractUnknown`,
+  `AbstractCondition`) or a named union with a docstring (`Place`, `InitialValue`, `Loading`, `Steps`), so
+  `reflect.jl`'s `FAMILIES` lists it, the `docs` tests check it and `tikz.jl` draws it.
+
+## What goes
+
+| Gone | Replaced by | Part |
+|---|---|---|
+| `Time` | `Fields` (initial values), `Evolution(periods)` | 1, 3 |
+| `Physics.conditions`, `Discretum.physics`, `with_conditions`, `physics_in_force` | the periods' `conditions`, `conditions_in_force(D, E, k)` | 1 |
+| `Progress.conditions` (by identity), `Progress.solved` | `LoadReached(gravity, factor, conditions)`, by value; `solve!` returns how far it got | 2 |
+| `Physics`, `Unknowns`, `Initial`, `D.mechanical/thermal/hydraulic` | `Material`, `Fields`, `Period(; evolves)`, `D.unknowns` | 3 |
+| `initial_state!` | `initial_values!` | 3 |
+| `Period.ramp`, `Period.load` | `Period.loading` (`Ramp`, `History`) | 4 |
+| `Frame`'s own fields, `as_frame`, zeros for an absent field, `NaN` for the kind of step | `Frame(mesh, state, unknowns, progress, step)`, `after(D, step)` | 5 |
+| `Problem`, `extend!`, `Discretum.steps`, the 25 `Union{…,Nothing}` options | `sequence(E; …)` → `Sequence`, `solve!(D, S)` | 6 |
+| the 17 mixed fields of `Skeleton`; the zones read after `discretize` | `Skeleton(; mechanical, thermal, hydraulic, freezing)`; `D.properties` | 7 |
+| `Space.groups`, `Group`, `GroupCondition`, `Conditions.groups/sides` | `Conditions(place => what…; G)`, `Particles.places` | 8 |
+| a case's `settings.sequence`, groups joined by name | one section per part | 9 |
+
+## Not proposed
+
+- `ByZone`: the right form for a value given by zone.
+- The case layer derived from the types (a catalog from the docstrings): a real gain, its own project.

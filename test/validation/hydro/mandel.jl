@@ -5,7 +5,7 @@
 # (Verruijt's Fig 3.3), n = 0.3, k = 1e-5 m/s, q = 10 kPa; T7 elements.
 #
 # The plate is driven by its settlement: the top's vertical displacement held at h ε_zz(t), Mandel's (`mandel_strain`,
-# `verruijt.jl`), its horizontal one free, through a `displacement` group following the period's `LoadHistory`. The
+# `verruijt.jl`), its horizontal one free, through a `displacement` group following the period's `History`. The
 # problem's solution under that settlement is Mandel's (the same boundary values), so the pore pressure is compared
 # with Eq 3.36 at c t/a² = 0.01, 0.1, 0.5, 1 (the times of Fig 3.3) at every vertex (it does not depend on z).
 #
@@ -41,28 +41,30 @@ periods  = Period[]
 for ((Tend, dT), T0) ∈ zip(schedule, starts)
     span = (Tend - T0) * ta
     ts   = range(0, span, round(Int, (Tend - T0) / dT) * 4 + 1)
-    load = LoadHistory(ts, [T0 == 0 && s == 0 ? 0.0 : εz(T0 * ta + s) / εu for s ∈ ts])   # the plate's settlement
-    push!(periods, Period(; duration=span, load))
+    load = History(ts, [T0 == 0 && s == 0 ? 0.0 : εz(T0 * ta + s) / εu for s ∈ ts])   # the plate's settlement
+    push!(periods, Period(; duration=span, loading=load, conditions=isempty(periods) ? conds : nothing))
 end
-C     = Continuum(space, Time(; periods), Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs=2000.0, n, k), water=Water(; Kw=Inf), conditions=conds, fields=(:u, :pw)))
-B     = discretize(C, mesh; steps=[TimeSteps(dT * ta) for (_, dT) ∈ schedule])
+C     = Continuum(; space, material=Material(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs=2000.0, n, k), water=Water(; Kw=Inf)),
+                  fields=Fields(; u=0, pw=x -> 0.0))
+B     = discretize(C, mesh)
+S     = sequence(Evolution(periods); steps=[TimeSteps(dT * ta) for (_, dT) ∈ schedule])
 x     = getindex.(B.mesh.x[1:B.mesh.nv], 1)
 z0    = getindex.(B.mesh.x[1:B.mesh.nv], 2)
 itop  = findall(abs.(z0 .- h) .< 1e-9)
 Tsnap = [0.01, 0.1, 0.5, 1.0]
 snaps = Dict{Float64,Tuple{Float64,Vector{Float64}}}()
 plate_err = 0.0
-solve!(Problem(B; after=(B, s) -> begin
-           s.step == 0 && return
-           j  = B.progress.solved + 1                                   # the period being solved, from B.progress.t on
+j, tj = 0, 0.0                                                   # the period being solved, and its start's time
+solve!(B, S; after=(B, s) -> begin
+           s.step == 0 && (global j += 1; global tj = B.progress.t; return)
            T0 = starts[j]
            dT = schedule[j][2]
-           T  = T0 + (s.t - B.progress.t) / ta
-           global plate_err = max(plate_err, maximum(abs(B.mechanical.u[i][2] - h * εz(T * ta)) for i ∈ itop) / abs(h * εu))
+           T  = T0 + (B.progress.t - tj) / ta
+           global plate_err = max(plate_err, maximum(abs(B.unknowns.u.u[i][2] - h * εz(T * ta)) for i ∈ itop) / abs(h * εu))
            for Ts ∈ Tsnap
-               (!haskey(snaps, Ts) && abs(T - Ts) < 1e-9 + 0.5dT) && (snaps[Ts] = (T * ta, copy(B.hydraulic.pw)))
+               (!haskey(snaps, Ts) && abs(T - Ts) < 1e-9 + 0.5dT) && (snaps[Ts] = (T * ta, copy(B.unknowns.pw.pw)))
            end
-       end))
+       end)
 println("the plate's settlement against h ε_zz(t): max error $(round(plate_err, sigdigits=3)) of its undrained value")
 
 p0  = q / 2

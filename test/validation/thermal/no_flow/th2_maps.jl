@@ -20,19 +20,21 @@ file  = joinpath(d, "out", "th2_maps_h$(h).csv")
 if isfile(file)
     F = readdlm(file, ',')
 else
-    Pt = Continuum(Space(; groups=[Group("left", Block([0.0, -1e3], [0.0, 1e3]))]), Time(; periods=[Period(; duration=maximum(times))]),
-                   Physics(; skeleton=Skeleton(; n=0.37, ρs=2650.0, cs=835.0, κs=9.0, freezing=ExponentialSFCC(; Sres=0.05, M=0.5)),
-                             water=Water(; ρw=1000.0, cw=4182.0, κw=0.6), ice=Ice(; ρc=920.0, cc=2060.0, κc=2.14),
-                             fields=(:T,), conditions=Conditions(; groups=[GroupCondition("left", HeldTemperature(; T=278.15))])))
-    th = thermal_points(Pt.space, Pt.physics, m)
-    B  = discretize(Pt, m; steps=[TimeSteps(Δt)])          # rigid: no mechanics
+    Pt = Continuum(; space=Space(; groups=[Group("left", Block([0.0, -1e3], [0.0, 1e3]))]),
+                   material=Material(; skeleton=Skeleton(; n=0.37, ρs=2650.0, cs=835.0, κs=9.0, freezing=ExponentialSFCC(; Sres=0.05, M=0.5)),
+                                       water=Water(; ρw=1000.0, cw=4182.0, κw=0.6), ice=Ice(; ρc=920.0, cc=2060.0, κc=2.14)),
+                   fields=Fields(; T=x -> 0.0))                # rigid: no mechanics; the temperature set below
+    c  = Conditions(; groups=[GroupCondition("left", HeldTemperature(; T=278.15))])
+    th = thermal_points(Pt.space, Pt.material, c, m)
+    B  = discretize(Pt, m)
+    S  = sequence(Evolution([Period(; duration=maximum(times), conditions=c)]); steps=[TimeSteps(Δt)])
     inside(x) = all(lo .- 1e-9 .≤ x .≤ hi .+ 1e-9)
     onedge(x) = inside(x) && !all(lo .+ 1e-9 .< x .< hi .- 1e-9)
     Te = mean_enthalpy_temperature(th, 0.37, 2650 * 835.0, [268.15, 278.15])
     T  = [onedge(x) ? Te : inside(x) ? 268.15 : 278.15 for x ∈ m.x[1:m.nv]]
     F  = hcat(getindex.(m.x[1:m.nv], 1), getindex.(m.x[1:m.nv], 2), T)
-    B.thermal.T .= T
-    solve!(Problem(B; after=(B, s) -> s.step > 0 && any(abs.(s.t .- times[2:end]) .< Δt / 2) && (global F = hcat(F, B.thermal.T))))
+    B.unknowns.T.T .= T
+    solve!(B, S; after=(B, s) -> s.step > 0 && any(abs.(B.progress.t .- times[2:end]) .< Δt / 2) && (global F = hcat(F, B.unknowns.T.T)))
     writedlm(file, F, ',')
 end
 x, z = F[:, 1], F[:, 2]

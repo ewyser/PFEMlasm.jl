@@ -153,7 +153,7 @@ choice: in frozen soil the conductivity is 10⁶ times smaller, so the water's J
 ice's volume change (Eq 7's ζ term) moves its balance by orders of magnitude more per kelvin; each temperature update
 then threw the pressure by megapascals. Yu et al. stagger too (the temperature, then the pressure). `th`'s held
 temperatures and convective edges, `d`'s held pore pressures (`held`, at `value`) at every step; `Ω` the ice's
-impedance (`ice_conductivity`, the skeleton's `impedance`); `g` the body force [m/s²] (the physics' gravity; none
+impedance (`ice_conductivity`, the skeleton's `impedance`); `g` the body force [m/s²] (the conditions' gravity; none
 on a horizontal plane, as the Interfrost benchmarks). Scales: the energy's as `heat_step!` (`heat_scale`), the
 water's its start residual at least its unassembled flux (`th_flow_scale`). Returns the DR iterations (summed over its
 passes, at most `itmax` in all) and whether both balances hold within `outer_max` passes and `itmax` iterations (a
@@ -192,7 +192,7 @@ end
     ThermoFlowStep
 
 A time step of a period solving the temperature and the pore pressure, through the rigid body (`thermo_flow_step!`):
-the physics evaluated once, the pore pressure's again at each step when its held values change in time
+the material and conditions evaluated once, the pore pressure's again at each step when its held values change in time
 (`water_varies`).
 
 # Fields
@@ -204,7 +204,7 @@ the physics evaluated once, the pore pressure's again at each step when its held
 - `o ::O`: the period's options, resolved (`run_options`, its `thermo_flow` defaults): the relaxation's and
   `outer_max`, the passes' cap.
 
-The body force is the physics' gravity, ramped as the period says (`ramp_factor`).
+The body force is the conditions' gravity, ramped as the period says (`ramp_factor`).
 """
 mutable struct ThermoFlowStep{DT,R,TH,HP,G,T2,SR,W,O}
     discretum ::DT
@@ -218,20 +218,19 @@ mutable struct ThermoFlowStep{DT,R,TH,HP,G,T2,SR,W,O}
     o         ::O
 end
 function time_step(::Val{:thermo_flow}, D::Discretum{T2}, r::PeriodRun, o) where {T2}
-    P   = D.physics
     geo = FiniteElements(D.mesh)
-    Ω   = T2(P.skeleton.impedance)
-    return ThermoFlowStep(D, r, thermal_points(D), hydraulic_points(D), geo, Ω, similar(geo.dΩ), Vector{SVector{3,T2}}(undef, size(D.mesh.e2n, 2)), o)
+    Ω   = T2(D.continuum.material.skeleton.impedance)
+    return ThermoFlowStep(D, r, thermal_points(D, r.conditions), hydraulic_points(D, r.conditions), geo, Ω, similar(geo.dΩ), Vector{SVector{3,T2}}(undef, size(D.mesh.e2n, 2)), o)
 end
 function advance!(k::ThermoFlowStep{<:Discretum{T2}}, t, dt, cap, admissible, λv) where {T2}
     D, r = k.discretum, k.run
-    water_varies(D.physics, r.period) && (k.d = hydraulic_points(D, r.period, t + dt))   # at the step's end
-    g  = SVector(zero(T2), -T2(D.physics.conditions.G * ramp_factor(r.period, t + dt)))
-    T, pw  = copy(D.thermal.T), copy(D.hydraulic.pw)                           # the discretum's only once accepted (a refused step leaves them)
+    water_varies(D, r.conditions, r.period) && (k.d = hydraulic_points(D, r.conditions, r.period, t + dt))   # at its end
+    g  = SVector(zero(T2), -T2(r.conditions.G * ramp_factor(r.period, t + dt)))
+    T, pw  = copy(D.unknowns.T.T), copy(D.unknowns.pw.pw)                           # the discretum's only once accepted (a refused step leaves them)
     it, ok = thermo_flow_step!(T, pw, D.mesh, k.geo, k.th, k.d, k.Ω, dt, g; k.o.tol, itmax=cap, k.o.ncheck, k.o.c_cfl,
                                k.o.c_damp, k.o.outer_max, k.src, k.work)
     status = step_status(false, false, !ok)
-    status === :converged && (copyto!(D.thermal.T, T); copyto!(D.hydraulic.pw, pw))
+    status === :converged && (copyto!(D.unknowns.T.T, T); copyto!(D.unknowns.pw.pw, pw))
     return it, status, "relax $it"
 end
 

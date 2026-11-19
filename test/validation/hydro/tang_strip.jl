@@ -16,20 +16,22 @@ conds = Conditions(; G=0.0, sides=["left" => Roller(), "right" => Roller(), "bot
                    groups=[GroupCondition("strip", Traction(; tz=-q)),   # the strip, x ≤ 3 m, consistent forces
                            GroupCondition("top", Drained())])
 space = Space(; L=[L, Inf], groups=[Group("strip", Block([-1e3, L], [3.0, L])), Group("top", Block([-1e3, L], [1e3, L]))])
-C    = Continuum(space, Time(; periods=[Period(; duration=0.1, inertia=mode == "dynamic")]), Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n=n0, deforming=true, k), water=Water(; Kw=2.2e9, ρw), conditions=conds, fields=(:u, :pw)))
-B    = discretize(C, mesh; steps=[TimeSteps(Δt)])
+C    = Continuum(; space, material=Material(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n=n0, deforming=true, k), water=Water(; Kw=2.2e9, ρw)),
+                 fields=Fields(; u=0, pw=x -> 0.0))
+B    = discretize(C, mesh)
+S    = sequence(Evolution([Period(; duration=0.1, inertia=mode == "dynamic", conditions=conds)]); steps=[TimeSteps(Δt)])
 X    = copy(B.mesh.x)
-t = @elapsed its = only(solve!(Problem(B))).iterations
-um   = norm.(B.mechanical.u)
+t = @elapsed its = only(solve!(B, S)).iterations
+um   = norm.(B.unknowns.u.u)
 i    = argmax(um)
 println("$mode Δt = $Δt: $(length(its)) steps, $(round(t, digits=1)) s, mean DR its $(round(Int, sum(its) / length(its))); ",
         "max |u| $(round(1e3 * um[i], sigdigits=4)) mm at $(round.(X[i], digits=2)) (Tang: 6.737 mm, top-left corner); ",
-        "max pw $(round(maximum(B.hydraulic.pw) / 1e3, sigdigits=3)) kPa")
+        "max pw $(round(maximum(B.unknowns.pw.pw) / 1e3, sigdigits=3)) kPa")
 nv = B.mesh.nv
 x  = B.mesh.x[1:nv]
-pa = scatter(first.(x), last.(x); zcolor=B.hydraulic.pw ./ 1e3, ms=4, msw=0, c=cgrad(:RdYlBu, rev=true), clims=(0, 20), aspect_ratio=1,
+pa = scatter(first.(x), last.(x); zcolor=B.unknowns.pw.pw ./ 1e3, ms=4, msw=0, c=cgrad(:RdYlBu, rev=true), clims=(0, 20), aspect_ratio=1,
              label="", title="pore pressure [kPa], t = 0.1 s (Tang Fig 10a)", colorbar=true)
 pb = scatter(first.(x), last.(x); zcolor=1e3 .* um[1:nv], ms=4, msw=0, c=cgrad(:RdYlBu, rev=true), clims=(0, 7), aspect_ratio=1,
              label="", title="|u| [mm] (Tang Fig 11: max 6.737)", colorbar=true)
 savefig(plot(pa, pb; layout=(1, 2), size=(1150, 500)), joinpath(@__DIR__, "out", "strip_$(mode)_dt$(Δt).png"))
-writedlm(joinpath(@__DIR__, "out", "strip_$(mode)_dt$(Δt).csv"), hcat(first.(x), last.(x), B.hydraulic.pw, um[1:nv]), ',')
+writedlm(joinpath(@__DIR__, "out", "strip_$(mode)_dt$(Δt).csv"), hcat(first.(x), last.(x), B.unknowns.pw.pw, um[1:nv]), ',')

@@ -6,7 +6,7 @@ function PFEMlasm.plot_field!(ax, D::Union{PFEMlasm.Discretum,PFEMlasm.Frame}, v
                              log::Bool=false, kwargs...)
     if v isa Symbol                                          # a quantity: shown in its unit, with its colour map
         Q = get_quantities()[v]
-        q = Q.data(PFEMlasm.as_frame(D)) .* Q.scale
+        q = quadrature_field(D, v) .* Q.scale
         m = max(maximum(abs, q), eps())
         kwargs = Q.centred && !log ? (; colormap=Q.colormap, colorrange=(-m, m), kwargs...) : (; colormap=Q.colormap, kwargs...)
     else
@@ -70,15 +70,20 @@ function extent(D)
     x = D.mesh.x[1:D.mesh.nv]
     return (minimum(first, x), maximum(first, x), minimum(last, x), maximum(last, x))
 end
-# a frame's title: its load step and gravity, or its time
+# a frame's title, by the kind of step it was recorded at: its time, or its load step and gravity
 function frame_title(F::PFEMlasm.Frame)
-    isnan(F.t) || return "t = $(round(F.t; digits=3)) s"
-    return F.step == 0 ? "initial state" : "load step $(F.step), g = $(round(F.g; sigdigits=4)) m/s²"
+    return frame_title(F.step, F.progress)
+end
+function frame_title(::PFEMlasm.TimeStepReached, p)
+    return "t = $(round(p.t; digits=3)) s"
+end
+function frame_title(s::PFEMlasm.LoadStepReached, p)
+    return s.step == 0 ? "initial state" : "load step $(s.step), g = $(round(p.load.gravity; sigdigits=4)) m/s²"
 end
 
 function PFEMlasm.plot_frame(file::AbstractString, k::Integer; what=[:p, :ϵp])
     F = load_frames(file)[k]
-    return plot_fields(F, Symbol.(collect(what)); title=frame_title(F))
+    return plot_fields(F, PFEMlasm.shown_quantities(F, what, "plot_frame"); title=frame_title(F))
 end
 
 function PFEMlasm.animate_frames(file::AbstractString; what=[:p, :ϵp], out=replace(file, r"\.jld2$" => "") * ".mp4",
@@ -86,7 +91,7 @@ function PFEMlasm.animate_frames(file::AbstractString; what=[:p, :ϵp], out=repl
                                  logscale=Symbol[], raw=Symbol[], mean=Symbol[], edges::Bool=true)
     frames = load_frames(file)
     isempty(frames) && throw(ArgumentError("animate_frames: no frame in $file"))
-    what   = Symbol.(collect(what))
+    what   = PFEMlasm.shown_quantities(frames[1], what, "animate_frames")
     logscale = Symbol.(collect(logscale))
     raw    = Symbol.(collect(raw))
     mean   = Symbol.(collect(mean))
@@ -144,7 +149,7 @@ function PFEMlasm.video_window(file::AbstractString; what=[:p, :ϵp], framerate:
     frames = load_frames(file)
     isempty(frames) && throw(ArgumentError("video_window: no frame in $file"))
     n      = length(frames)
-    names  = collect(keys(get_quantities()))
+    names  = available_quantities(frames[1])                  # those of the fields the body has
     logs   = Set(Symbol.(collect(logscale)))                  # the quantities on a log scale
     raws   = Set(Symbol.(collect(raw)))                       # the quantities drawn per element (not smoothed)
     means  = Set(Symbol.(collect(mean)))                      # the quantities drawn one colour per element
@@ -153,7 +158,7 @@ function PFEMlasm.video_window(file::AbstractString; what=[:p, :ϵp], framerate:
     auto(v) = autos[(v, v ∈ logs)]
     ranges = Dict(v => auto(v) for v ∈ names)                 # the colour ranges, by quantity, in its shown unit
     full   = frames_extent(frames)
-    sel    = Observable(Symbol.(collect(what)))               # the quantities shown, in the table's order
+    sel    = Observable(PFEMlasm.shown_quantities(frames[1], what, "video_window"))   # those shown, in the table's order
     ext    = Observable(full)                                 # the extent (x0, x1, z0, z1) [m]
     fig    = Figure(; size=(1600, 800))                       # fits a laptop's screen
     title  = Label(fig[1, 1], frame_title(frames[1]); fontsize=18, font=:bold, tellwidth=false)

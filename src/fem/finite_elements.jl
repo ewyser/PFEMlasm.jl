@@ -74,7 +74,7 @@ end
     return element_values(mesh.x, mesh.e2n, e, Val(NN))
 end
 # the NN × 2 matrix of a nodal vector field `v` (positions, an increment, a velocity) on element `e`'s nodes (`e2n`):
-# the one gather (until 2026-11-17 written out at each use)
+# the one gather
 @inline function element_values(v::AbstractVector{SVector{2,T2}}, e2n, e::Int, ::Val{NN}) where {T2,NN}
     return SMatrix{NN,2,T2,2NN}(ntuple(k -> v[e2n[(k - 1) % NN + 1, e]][(k - 1) ÷ NN + 1], Val(2NN)))
 end

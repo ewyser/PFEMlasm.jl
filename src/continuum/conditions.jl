@@ -1,6 +1,5 @@
 # PFEM: new in PFEMlasm. The conditions put on a space's groups and sides, one type each, grouped by the physics they
-# belong to: what a `GroupCondition` holds or applies, as data (the audit of 2026-11-16, Phase 3.1: until then a kind
-# string and a `Dict` of values, read by string comparisons in three places).
+# belong to: what a `GroupCondition` holds or applies, as data.
 
 export AbstractCondition, MechanicalCondition, SideCondition, LoadCondition, ThermalCondition, HydraulicCondition
 export Free, Roller, Fixed, Displacement, Force, Traction, HeldTemperature, Convection, Drained, HeldPressure,
@@ -149,7 +148,7 @@ struct Drained <: HydraulicCondition end
 """
     HeldPressure(; p)
 
-The group's vertices' pore pressure held, scaled by a period's `load` (`LoadHistory`).
+The group's vertices' pore pressure held, scaled by a period's `History` (`Loading`).
 
 # Fields
 - `p ::Float64`: the pore pressure [Pa].
@@ -167,7 +166,7 @@ end
 
 Free water whose surface is at the height `surface` [m] against the group: its vertices below the surface held at the
 hydrostatic pore pressure `ρw G (surface − z)` (`z` their current height), those above it not held (no flux); the
-surface scaled by a period's `load` (a rising or falling water level). A pressure, as every hydraulic condition: the
+surface scaled by a period's `History` (a rising or falling water level). A pressure, as every hydraulic condition: the
 unknown is the pore pressure.
 
 # Fields
@@ -266,7 +265,7 @@ The condition a case names `kind` (`get_condition_kinds`) with its values by key
 numbers).
 
 # Throws
-- `ArgumentError`: an unknown kind, a value the kind does not take, or one it needs missing.
+- `ArgumentError`: an unknown kind, a value the kind does not take, one not a number, or one it needs missing.
 """
 function condition(kind::AbstractString, values::AbstractDict=Dict{String,Float64}())
     table = get_condition_kinds()
@@ -276,6 +275,9 @@ function condition(kind::AbstractString, values::AbstractDict=Dict{String,Float6
     odd = sort([String(k) for k ∈ keys(values) if String(k) ∉ t.keys])
     isempty(odd) || throw(ArgumentError("a $kind condition takes no value $(join(odd, ", "))" *
                                         (isempty(t.keys) ? "" : " (its values: $(join(t.keys, ", ")))")))
+    for (k, v) ∈ values
+        v isa Real || throw(ArgumentError("a $kind condition's $k is a number, not $(repr(v))"))
+    end
     return t.type(; (Symbol(k) => Float64(v) for (k, v) ∈ values)...)
 end
 
@@ -331,9 +333,10 @@ end
 
 What is held and what loads the continuum, as data, one place for every field: the gravity `G` [m/s², downwards along
 z], the conditions on the space's groups (`GroupCondition`s, typed by field: `MechanicalCondition`,
-`ThermalCondition`, `HydraulicCondition`) and on its sides (`"bottom" => Fixed()`, `"top" => Drained()`). How a load varies in time is the period's (`ramp`, `load`). Each field reads
+`ThermalCondition`, `HydraulicCondition`) and on its sides (`"bottom" => Fixed()`, `"top" => Drained()`). How a load varies in time is the period's (`loading`). Each field reads
 the conditions of its type (`mechanical_groups`, `thermal_groups`, `hydraulic_groups`, `mechanical_sides`,
-`drained_sides`); `Continuum` refuses one for a field the problem does not have.
+`drained_sides`); `solve!` refuses one for a field the body does not have. The conditions are the evolution's
+periods' (`Period(; conditions)`), compared by value.
 
 A side takes a `SideCondition` (`Free`, `Roller`, `Fixed`; one per side) and may be `Drained()`; other conditions on a
 side are not yet read, so refused. The two kinds read a side differently, each as its physics needs (the user's choice,
@@ -341,8 +344,7 @@ side are not yet read, so refused. The two kinds read a side differently, each a
 positions, every step: a body sliding along it, or pressed by its moving particles, `Sides`); a drained side is a
 **face of the material**, its vertices drained where they started (tested at their initial positions `x − u`: a
 settling column's top keeps draining, `hydraulic_points`; at the current ones it left its side after a step and stopped
-draining). Until 2026-11-16 the conditions were the parts' (`Mechanics.sides/groups`,
-`Thermal.groups`, `Hydraulic.sides/groups`) and the gravity the physics' (`Physics.G`).
+draining).
 
 # Fields
 - `G ::Float64`: the gravity [m/s²].
@@ -361,7 +363,8 @@ struct Conditions
     groups ::Vector{GroupCondition}
     sides  ::Vector{Pair{String,AbstractCondition}}
     function Conditions(G::Real, groups::AbstractVector, sides)                  # checked however made (until
-        for g ∈ groups                                                          # 2026-11-18 the keyword form only)
+        isfinite(G) || throw(ArgumentError("Conditions: a gravity of $G m/s²"))   # 2026-11-18 the keyword form only)
+        for g ∈ groups
             g isa GroupCondition || throw(ArgumentError("Conditions: a group's is a GroupCondition, not $(typeof(g))"))
         end
         sd = Pair{String,AbstractCondition}[String(first(p)) => last(p) for p ∈ sides]
@@ -377,6 +380,22 @@ struct Conditions
 end
 function Conditions(; G::Real=9.81, groups=GroupCondition[], sides=Pair{String,AbstractCondition}[])
     return Conditions(G, groups, sides)
+end
+
+# conditions compared by value (`LoadReached`: the conditions a load was reached under, against those in force): the
+# same gravity, the same groups' and sides' conditions in the same order, each condition by its type and values. `==`
+# compares the values as numbers (0.0 == -0.0), `isequal` as `isequal` does, which `hash` agrees with (Julia's
+# contract: a `Set` or a `Dict` key). Not to be changed once given to a period: a load is reached under them.
+same_fields(eq, a::T, b::T) where {T} = all(f -> eq(getfield(a, f), getfield(b, f)), fieldnames(T))
+for T ∈ (:Conditions, :GroupCondition)
+    @eval Base.:(==)(a::$T, b::$T) = same_fields(==, a, b)
+    @eval Base.isequal(a::$T, b::$T) = same_fields(isequal, a, b)
+end
+Base.:(==)(a::C, b::C) where {C<:AbstractCondition} = same_fields(==, a, b)
+Base.isequal(a::C, b::C) where {C<:AbstractCondition} = same_fields(isequal, a, b)
+function Base.hash(c::Union{Conditions,GroupCondition,AbstractCondition}, h::UInt)
+    T = typeof(c)
+    return foldl((h, f) -> hash(getfield(c, f), h), fieldnames(T); init=hash(nameof(T), h))
 end
 
 # the conditions of one field's type, in order

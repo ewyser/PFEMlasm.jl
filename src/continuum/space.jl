@@ -1,5 +1,5 @@
 # The continuum's space: the domain, its named zones and the named groups conditions are put on, the reference
-# configuration the physics refers to by name. Geometry only: no values, no mesh.
+# configuration the material and the conditions refer to by name. Geometry only: no values, no mesh.
 
 export Space, Group, get_side_names, Zone, Polygon, Block, Ball, Spot   # the shapes (PFEMDraw's)
 
@@ -8,10 +8,10 @@ export Space, Group, get_side_names, Zone, Polygon, Block, Ball, Spot   # the sh
 
 A named target of conditions: the material points a shape picks in the reference configuration, which then follow
 the material (a material target; the domain's sides are spatial ones, `get_side_names`). Geometry only: the
-conditions put on it are the physics' (`GroupCondition`, by the group's name).
+conditions put on it are the periods' (`GroupCondition`, by the group's name).
 
 # Fields
-- `name ::String`: the group's name, what the physics' conditions refer to.
+- `name ::String`: the group's name, what the conditions refer to.
 - `shape ::PFEMDraw.AbstractShape`: what picks the points: a `Spot` the nearest boundary point, a `Block` those within
   round-off, a `Polygon` those inside.
 - `boundary ::Bool`: the points picked among the boundary ones only (a boundary condition), or among all (a field
@@ -46,7 +46,7 @@ end
     Space(; L=[Inf, Inf], zones=Zone[], groups=Group[], tol=1e-9)
 
 Where the continuum is: the domain `[0, L₁] × [0, L₂]` (x–z, its lower corner at the origin; an infinite size has no
-side there), its zones and its groups, in the reference configuration. The physics gives values by zone name and
+side there), its zones and its groups, in the reference configuration. The material gives values by zone name, the periods'
 conditions by group or side name.
 
 # Fields

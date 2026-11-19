@@ -29,19 +29,19 @@ all_ = target("all", Block([-1e3, -1e3], [1e3, 1e3]), HeldTemperature(; T=ΔT); 
 B  = discretum(m, model, 1000.0; withT..., roll..., groups=[all_])
 it, ok, _ = P.relax!(B, g0; thermal=true, Δt=1.0)
 b  = β * ΔT
-ux = maximum(getindex.(B.mechanical.u, 1))
+ux = maximum(getindex.(B.unknowns.u.u, 1))
 τ1 = maximum(t -> maximum(abs, get_tensor(t)[[1, 2], [1, 2]]), B.state.τ)
 τy = sum(t -> get_tensor(t)[3, 3], B.state.τ) / length(B.state.τ)
 say("(1) free heating: accepted $ok in $it iterations; u_right ", ux, " exact ", exp((1 + ν) * b) - 1,
         " (rel. ", abs(ux / (exp((1 + ν) * b) - 1) - 1), "); max |τ in plane| ", τ1, " Pa; τyy ", τy, " exact ", -E * b,
-        " (rel. ", abs(τy / (-E * b) - 1), "); T ", extrema(B.thermal.T))
+        " (rel. ", abs(τy / (-E * b) - 1), "); T ", extrema(B.unknowns.T.T))
 record_result(@__DIR__, "tm_check"; free_heating=abs(ux / (exp((1 + ν) * b) - 1) - 1), plane_strain_tyy=abs(τy / (-E * b) - 1))
 # (2)
 B2 = discretum(m, model, 1000.0; withT..., domain((1, 1); left=Roller(), right=Roller(), bottom=Roller(), top=Roller())...,
                groups=[all_])
 it, ok, _ = P.relax!(B2, g0; thermal=true, Δt=1.0)
 p2 = extrema(t -> t.p, B2.state.τ)
-say("(2) all rollers: max |u| ", maximum(norm, B2.mechanical.u), " m; p in ", p2, " exact 3KβΔT = ", 3K * b, " (rel. ", maximum(abs.(p2 ./ (3K * b) .- 1)), ")")
+say("(2) all rollers: max |u| ", maximum(norm, B2.unknowns.u.u), " m; p in ", p2, " exact 3KβΔT = ", 3K * b, " (rel. ", maximum(abs.(p2 ./ (3K * b) .- 1)), ")")
 record_result(@__DIR__, "tm_check"; rollers=maximum(abs.(p2 ./ (3K * b) .- 1)))
 # (3)
 H, κ, C = 1.0, 2.0, 2.0e6
@@ -65,7 +65,7 @@ for (el, mixed, mk) ∈ ((T6Element(), false, :circle), (T7Element(), true, :utr
     for k ∈ 1:60
         it, ok, _ = P.relax!(Bc, g0; thermal=true, Δt, mixed)
         ok === :converged || error("(3) step $k not accepted ($ok)")
-        push!(ts, k * Δt * D / H^2); push!(us, Bc.mechanical.u[top][2]); push!(its, it)
+        push!(ts, k * Δt * D / H^2); push!(us, Bc.unknowns.u.u[top][2]); push!(its, it)
     end
     err = maximum(abs.(us .- utop.(ts))) / utop(0.3)
     say("(3) $(typeof(el)) mixed=$mixed: max |u_top − exact| / u_top(0.3) = ", round(err, sigdigits=3),
@@ -84,16 +84,16 @@ H4, rows = 1.0, []
 for k ∈ 1:30
     Hn = 1 - (k - 1) * 0.002
     guess = [SVector(0.0, x[2] > Hn - 1e-9 ? -0.002 : 0.0) for x ∈ B4.mesh.x]
-    Tn, Jn = copy(B4.thermal.T), sum(B4.state.J) / length(B4.state.J)
+    Tn, Jn = copy(B4.unknowns.T.T), sum(B4.state.J) / length(B4.state.J)
     it, ok, _ = P.relax!(B4, g0; thermal=true, Δt=1.0, plastic=true, guess)
     ok === :converged || error("(4) step $k not accepted ($ok)")
-    ΔT = sum(B4.thermal.T .- Tn) / length(Tn)
+    ΔT = sum(B4.unknowns.T.T .- Tn) / length(Tn)
     τz = sum(t -> get_tensor(t)[2, 2], B4.state.τ) / length(B4.state.τ)
-    push!(rows, (; k, ΔT, ΔTex=abs(τz) * log(Hn / (Hn - 0.002)) / Jn / 2.0e6, spread=maximum(B4.thermal.T) - minimum(B4.thermal.T), it))
+    push!(rows, (; k, ΔT, ΔTex=abs(τz) * log(Hn / (Hn - 0.002)) / Jn / 2.0e6, spread=maximum(B4.unknowns.T.T) - minimum(B4.unknowns.T.T), it))
 end
 r = rows[end]
 say("(4) adiabatic compression, last step: ΔT = ", r.ΔT, " K, |τzz| Δln λ/(Jₙ C) = ", r.ΔTex, " (rel. ", abs(r.ΔT / r.ΔTex - 1),
-        "); temperature spread ", r.spread, " K; ", r.it, " iterations; T now ", round(maximum(B4.thermal.T), sigdigits=4), " K")
+        "); temperature spread ", r.spread, " K; ", r.it, " iterations; T now ", round(maximum(B4.unknowns.T.T), sigdigits=4), " K")
 record_result(@__DIR__, "tm_check"; shear_heating=abs(r.ΔT / r.ΔTex - 1))
 ax4 = Axis(fig[1, 2]; xlabel="step", ylabel="ΔT per step [mK]", title="(4) adiabatic shear heating: steady-flow value (line)")
 scatter!(ax4, [x.k for x ∈ rows], 1e3 .* [x.ΔT for x ∈ rows]); lines!(ax4, [x.k for x ∈ rows], 1e3 .* [x.ΔTex for x ∈ rows]; color=:black)

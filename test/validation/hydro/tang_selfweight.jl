@@ -15,10 +15,10 @@ mesh = TriMesh(rectangle_triangles((2.0, 2.0), (16, 16))...; element=T7Element()
 conds = Conditions(; G=9.81, sides=["left" => Roller(), "bottom" => Roller()],
                    groups=[GroupCondition("top", Drained()), GroupCondition("right", Drained())])   # drained: the top and the right
 space = Space(; groups=[Group("top", Block([-1e3, 2.0], [1e3, 2.0])), Group("right", Block([2.0, -1e3], [2.0, 1e3]))])
-C    = Continuum(space, Time(; periods=[Period(; duration=0.5, inertia=mode == "dynamic", ramp=0.1)]),
-                 Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n=n0, deforming=true, k), water=Water(; Kw=2.2e9, ρw),
-                           conditions=conds, fields=(:u, :pw)))
-B    = discretize(C, mesh; steps=[TimeSteps(Δt)])
+C    = Continuum(; space, material=Material(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n=n0, deforming=true, k), water=Water(; Kw=2.2e9, ρw)),
+                 fields=Fields(; u=0, pw=x -> 0.0))
+B    = discretize(C, mesh)
+S    = sequence(Evolution([Period(; duration=0.5, inertia=mode == "dynamic", loading=Ramp(0.1), conditions=conds)]); steps=[TimeSteps(Δt)])
 X    = copy(B.mesh.x)
 i1, i2 = nearest_vertex(B.mesh, (1.0, 0.0)), nearest_vertex(B.mesh, (1.0, 1.0))
 out  = [0.0 0.0 0.0]
@@ -36,16 +36,16 @@ function qdev(B)
 end
 t0 = time()
 after = (B, s) -> s.step > 0 && begin
-    global out = vcat(out, [s.t B.hydraulic.pw[i1] B.hydraulic.pw[i2]])
+    global out = vcat(out, [B.progress.t B.unknowns.pw.pw[i1] B.unknowns.pw.pw[i2]])
     for ts ∈ (0.05, 0.1, 0.3, 0.5)
-        abs(s.t - ts) < Δt / 2 && (snaps[ts] = (x=copy(B.mesh.x), pw=copy(B.hydraulic.pw), u=copy(B.mechanical.u), q=qdev(B)))
+        abs(B.progress.t - ts) < Δt / 2 && (snaps[ts] = (x=copy(B.mesh.x), pw=copy(B.unknowns.pw.pw), u=copy(B.unknowns.u.u), q=qdev(B)))
     end
-    s.step % 10 == 0 && (println("t $(round(s.t, digits=3)) P1 $(round(B.hydraulic.pw[i1] / 1e3, sigdigits=4)) kPa P2 $(round(B.hydraulic.pw[i2] / 1e3, sigdigits=4)) kPa, max|u| $(round(maximum(norm.(B.mechanical.u)), sigdigits=3)) m, $(round(time() - t0)) s"); flush(stdout))
+    s.step % 10 == 0 && (println("t $(round(B.progress.t, digits=3)) P1 $(round(B.unknowns.pw.pw[i1] / 1e3, sigdigits=4)) kPa P2 $(round(B.unknowns.pw.pw[i2] / 1e3, sigdigits=4)) kPa, max|u| $(round(maximum(norm.(B.unknowns.u.u)), sigdigits=3)) m, $(round(time() - t0)) s"); flush(stdout))
     writedlm(joinpath(@__DIR__, "out", "selfweight_$(mode)_dt$(Δt).csv"), out, ',')
 end
-its = only(solve!(Problem(B; after))).iterations
+its = only(solve!(B, S; after)).iterations
 println("selfweight $mode Δt = $Δt: $(length(its)) steps, $(round(time() - t0)) s, mean DR its $(round(Int, sum(its) / length(its))); ",
-        "max |u| $(round(maximum(norm.(B.mechanical.u)), sigdigits=3)) m")
+        "max |u| $(round(maximum(norm.(B.unknowns.u.u)), sigdigits=3)) m")
 # fields: pore pressure (Fig 17) and deviatoric stress (Fig 18) at 0.1, 0.3, 0.5 s, displacement at 0.5 s (Fig 20)
 nv = B.mesh.nv
 cg = cgrad(:RdYlBu, rev=true)

@@ -22,11 +22,13 @@ conds = Conditions(; G=0.0, sides=["left" => Roller(), "right" => Roller(), "bot
                            GroupCondition("drain", Drained())])         # drained: the initial top
 space = Space(; L=[0.1, Inf], groups=[Group("load", Block([-1e3, H], [1e3, H])), Group("drain", Block([-1e3, H], [1e3, H]))])
 Δt   = ΔTv * H^2 / cv
-C    = Continuum(space, Time(; initial=Initial(; pw=q), periods=[Period(; duration=Tend * H^2 / cv)]),   # the load on the water
-                 Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n=n0, deforming=true, k, kJ=kλ2 ? 2 : 0,   # the porosity from the volume change
-                                                     law=lawn == "hypo" ? HypoelasticSolid() : HenckySolid()),
-                           water=Water(; Kw=2.2e9, ρw), conditions=conds, fields=(:u, :pw)))
-B    = discretize(C, mesh; steps=[TimeSteps(Δt)])
+C    = Continuum(; space,
+                 material=Material(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n=n0, deforming=true, k, kJ=kλ2 ? 2 : 0,   # the porosity from the volume change
+                                                       law=lawn == "hypo" ? HypoelasticSolid() : HenckySolid()),
+                                     water=Water(; Kw=2.2e9, ρw)),
+                 fields=Fields(; u=0, pw=q))                  # the load on the water
+B    = discretize(C, mesh)
+S    = sequence(Evolution([Period(; duration=Tend * H^2 / cv, conditions=conds)]); steps=[TimeSteps(Δt)])
 X    = copy(B.mesh.x[1:B.mesh.nv])
 col  = sort(filter(i -> X[i][1] < 1e-9, 1:B.mesh.nv), by=i -> X[i][2])
 top  = nearest_vertex(B.mesh, (0.05, H))
@@ -43,13 +45,13 @@ Tvs  = case == "small" ? [0.1, 0.3, 0.5, 0.7, 2.0] : T_of_U.([0.1, 0.3, 0.5, 0.7
 hist = [0.0 0.0]
 prof = Dict{Int,Vector{Float64}}()
 after = (B, s) -> begin
-    T = s.t * cv / H^2
-    global hist = vcat(hist, [T -B.mechanical.u[top][2]])
+    T = B.progress.t * cv / H^2
+    global hist = vcat(hist, [T -B.unknowns.u.u[top][2]])
     for (j, Tj) ∈ enumerate(Tvs)
-        abs(T - Tj) < ΔTv / 2 + 1e-12 && !haskey(prof, j) && (prof[j] = B.hydraulic.pw[col] ./ q)
+        abs(T - Tj) < ΔTv / 2 + 1e-12 && !haskey(prof, j) && (prof[j] = B.unknowns.pw.pw[col] ./ q)
     end
 end
-t = @elapsed its = only(solve!(Problem(B; after))).iterations
+t = @elapsed its = only(solve!(B, S; after)).iterations
 for (j, Tj) ∈ enumerate(Tvs)                                  # a profile time between two steps: take the nearest
     haskey(prof, j) || @warn "no profile at Tv = $Tj"
 end

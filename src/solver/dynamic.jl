@@ -28,15 +28,18 @@ struct Dynamic{T2}
 end
 
 """
-    internal_force(D; geo, pore=nothing, retention=Saturated()) -> Vector{SVector{2,T2}}
+    internal_force(D; conditions=standing(D), fixed=node_fixed(D, conditions), geo, pore=nothing, retention=Saturated())
+        -> Vector{SVector{2,T2}}
 
-Each node's internal force `fⁱⁿᵗ = ∫ σ ∇ₓN dΩ` in the discretum's current state, zero on fixed components: its stored
+Each node's internal force `fⁱⁿᵗ = ∫ σ ∇ₓN dΩ` in the discretum's current state, zero on fixed components (`fixed`,
+those of the conditions `conditions`; a caller that has them passes them): its stored
 (converged) stress `σ = τ/J` on its current mesh, with a pore pressure `pore` (per vertex) the total stress
 `σ' − S_w p_w I` (Bishop, `retention`). The stress is the stored one, not rebuilt by the law from the stored strain:
 under the mixed formulation the strain carries the step's trial pressure, not the element's pressure the step was in
 equilibrium with (until 2026-11-17 it was rebuilt, and a mixed discretum at rest started moving in a dynamic period).
 """
-function internal_force(D::Discretum{T2}; geo::FiniteElements{T2,NN,NQ,L}=FiniteElements(D.mesh), pore=nothing,
+function internal_force(D::Discretum{T2}; conditions::Conditions=standing(D), fixed=node_fixed(D, conditions),
+                        geo::FiniteElements{T2,NN,NQ,L}=FiniteElements(D.mesh), pore=nothing,
                         retention::Retention=Saturated()) where {T2,NN,NQ,L}
     e2n = D.mesh.e2n
     fe  = Matrix{SVector{2,T2}}(undef, NN, size(e2n, 2))
@@ -58,7 +61,6 @@ function internal_force(D::Discretum{T2}; geo::FiniteElements{T2,NN,NQ,L}=Finite
     for e ∈ axes(e2n, 2), a ∈ 1:NN
         r[e2n[a, e]] += fe[a, e]
     end
-    fixed = node_fixed(D)
     return [r[n] .* .!fixed[n] for n ∈ eachindex(r)]
 end
 
@@ -76,41 +78,43 @@ function kinetic_energy(D::Discretum{T2}) where {T2}
     for e ∈ axes(e2n, 2)
         M = element_mass(D, geo, e, ρ₀)
         for a ∈ 1:NN, b ∈ 1:NN
-            E += M[a, b] * dot(D.mechanical.v[e2n[a, e]], D.mechanical.v[e2n[b, e]])
+            E += M[a, b] * dot(D.unknowns.u.v[e2n[a, e]], D.unknowns.u.v[e2n[b, e]])
         end
     end
     return E / 2
 end
 
 """
-    step!(D, g, Δt; θ₁=0.5, θ₂=0.5, admissible=nothing, solver=Solver(), options, kwargs...) -> (iterations, status, outer)
+    step!(D, g, Δt; conditions=standing(D), θ₁=0.5, θ₂=0.5, admissible=nothing, solver=Solver(), options, kwargs...)
+        -> (iterations, status, outer)
 
 One implicit time step of length `Δt` under gravity `g` (`Dynamic`, `relax!`; `θ₁`, `θ₂` the θ-scheme's, the
 discretization's `TimeSteps`; `predict` and the step's options `solver`'s, its `step` defaults, or `options` resolved
 (`run!`'s); `status` as `relax!`'s; the keywords, the
 step's physics and state, passed on to `relax!`): what a
 dynamic period's steps call (`run!`); called directly, a unit of the tests. The state accepted,
-the nodes moved by `Δu`, `D.mechanical.v` updated; `D` unchanged if not accepted. With `predict`, the iteration starts from
+the nodes moved by `Δu`, `D.unknowns.u.v` updated; `D` unchanged if not accepted. With `predict`, the iteration starts from
 `Δu = vₙΔt` (the step at constant velocity) instead of 0: a starting iterate only, the solution is the same to the
 tolerance; it starts closer than 0 whenever the discretum moves (a stated choice; Newmark's predictor would add `Δt²aₙ/4`,
 `aₙ` not kept). One that inverts an element is not used (the iteration then starts from 0), and a step whose iteration
 from it fails before converging (`:inverted`, `:diverged`, `:capped`: which iterates invert an element depends on the
 start; seen on the plastic slump) is solved again from 0 before it is refused.
 """
-function step!(D::Discretum{T2}, g::SVector{2,T2}, Δt::Real; θ₁::Real=0.5, θ₂::Real=0.5, admissible=nothing, solver::Solver=Solver(),
-               options=solver_options(solver, :step), geo=FiniteElements(D.mesh), kwargs...) where {T2}
+function step!(D::Discretum{T2}, g::SVector{2,T2}, Δt::Real; conditions::Conditions=standing(D), θ₁::Real=0.5, θ₂::Real=0.5,
+               admissible=nothing, solver::Solver=Solver(), options=solver_options(solver, :step), geo=FiniteElements(D.mesh),
+               kwargs...) where {T2}
     predict = options.predict
-    fₙ  = θ₁ < 1 ? internal_force(D; geo) : SVector{2,T2}[]
-    dyn = Dynamic{T2}(T2(Δt), T2(θ₁), T2(θ₂), copy(D.mechanical.v), fₙ)
-    fixed = node_fixed(D)                                    # this step's: a node held from now on starts where it
+    fixed = node_fixed(D, conditions)                        # this step's: a node held from now on starts where it
+    fₙ  = θ₁ < 1 ? internal_force(D; conditions, fixed, geo) : SVector{2,T2}[]
+    dyn = Dynamic{T2}(T2(Δt), T2(θ₁), T2(θ₂), copy(D.unknowns.u.v), fₙ)
     guess = predict ? [dyn.v[n] * T2(Δt) .* .!fixed[n] for n ∈ eachindex(dyn.v)] : nothing   # is (its vₙ was
                                                              # masked by the last step's; until 2026-11-17 it moved vₙΔt)
     if guess !== nothing && strain_increment(geo, D.mesh.e2n, guess) === nothing
         guess = nothing                                      # the predictor inverts an element
     end
-    it, status, outer = relax!(D, g; dynamic=dyn, admissible, guess, options, geo, kwargs...)
+    it, status, outer = relax!(D, g; conditions, dynamic=dyn, admissible, guess, options, geo, kwargs...)
     if status ∉ (:converged, :inadmissible) && guess !== nothing && it < options.itmax   # failed from the predictor:
-        it₀, status, outer = relax!(D, g; dynamic=dyn, admissible, options=merge(options, (; itmax=options.itmax - it)),
+        it₀, status, outer = relax!(D, g; conditions, dynamic=dyn, admissible, options=merge(options, (; itmax=options.itmax - it)),
                                     geo, kwargs...)          # once more from 0, with what is left of the step's `itmax`
         it += it₀                                            # (until 2026-11-17 the whole of it again)
     end
@@ -157,10 +161,9 @@ for (`time_kind`, `get_solver_defaults`). One time loop for every physics; each 
   relaxed with the displacement;
 - the displacement and the pore pressure (`consolidate`, a `ConsolidationStep`, `hydro.jl`): a mixed element's three fields;
 - the temperature alone (`heat`, `heat_step!`), the pore pressure alone (`darcy`, `darcy_step!`), the two together
-  (`thermo_flow`, `thermo_flow_step!`): through the rigid body, its physics evaluated once.
-The load (the mechanics): the gravity `G` of the discretum's physics and the groups' forces (`node_force`), ramped
-linearly over the period's `ramp` [s] (0: at once), the forces scaled by its `load` (a `LoadHistory`) instead if it
-has one, the gravity still ramped (Tang et al.'s cyclic test: gravity over 0.1 s, then the cyclic load).
+  (`thermo_flow`, `thermo_flow_step!`): through the rigid body, its material evaluated once.
+The load (the mechanics): the gravity `G` of the conditions in force and the groups' forces (`node_force`), ramped
+linearly over the period's `Ramp` (none: at once), or the forces scaled by its `History`, the gravity then in full.
 
 The step size: with `adaptive` (the mechanics' default), a step whose increment exceeds `β` is refused and halved, as
 is one the solver does not accept (an element inverted, no convergence); after an accepted step with an increment
@@ -173,7 +176,7 @@ refused step an error. The increment:
   configuration, against which the step is solved); `β = 0.02`, a stated choice. Only the deformation, not a rigid
   translation, is limited; the accuracy in time is then `Δt_max`'s.
 
-The power iteration measuring `λmax` (`solve!`) starts from the previous step's last vector (anew after a remesh; a
+The power iteration measuring `λmax` (`iterate_step!`) starts from the previous step's last vector (anew after a remesh; a
 consolidation's every step). A step that does not converge runs to its iteration cap before it is refused: without
 `itmax`, `stall` times the most iterations an accepted step has taken so far, at least 20,000 (a discretum starting at rest
 takes a few iterations per step at first; 1e6 before the first step), as `load!` does. Both numbers are stated
@@ -185,13 +188,13 @@ error (on the plastic slump, `dump/cost/tol.jl`: 1e-9 → 1e-6 moved the surface
 halving Δt, and cut the iterations by 31%); 1e-9 for the others.
 
 Before each step of the mechanics, a remesh (`remesh!`) when the smallest element angle is below `remesh_angle`
-degrees, with `remesh`, as `load!` (not yet with the pore pressure). `after(D, (; step, t))` is called on the initial
-state and after each step, `t` the problem's time (`t0` the period's start; the period's own time, from 0, sets its
-steps, its ramp and its load). A progress bar shows the time reached, the step, `Δt`, its DR
+degrees, with `remesh`, as `load!` (not yet with the pore pressure). `after(D, TimeStepReached(k))` is called on the
+initial state and after each step, `D.progress.t` the sequence's time then (`t0` the period's start; the period's own time, from 0, sets its
+steps and its loading). A progress bar shows the time reached, the step, `Δt`, its DR
 iterations and wall time (`progress`, `show_progress()` by default). With `verbose`, also one line per step (the time
 reached, `Δt`, iterations, wall time, the largest node speed), per refused step and per remesh.
 
-Returns the time series `(; t, Δt, iterations, kinetic, vmax, u)`: the problem's time [s], step [s], DR
+Returns the time series `(; t, Δt, iterations, kinetic, vmax, u)`: the time [s] (the discretum's), step [s], DR
 iterations, kinetic energy [J/m], the largest node speed [m/s] (both zero when the displacement is not solved), and the
 displacement [m] of the vertex nearest each `monitor` point (one vector of `SVector{2}` per point, found at the start
 and again after a remesh).
@@ -206,25 +209,22 @@ function run!(D::Discretum{T2}, r::PeriodRun; t0::Real=0, after=nothing) where {
     β      = something(o.β, limit === :strain ? 0.02 : 0.1)
     Δt_max, Δt_min = o.Δt_max, o.Δt_min
     monitor, verbose, progress = o.monitor, o.verbose, o.progress
-    limit ∈ (:displacement, :strain) || throw(ArgumentError("run!: limit is :displacement or :strain, not :$limit"))
-    o.remesh && kind !== :run &&
-        throw(ArgumentError("run!: remeshing a $(physics_name(r.unknowns.names)) period: not yet"))
-    can_remesh(D, o, "run!")
     hold_period_start!(D, r)                                  # the held values: the period's initial state there
     stepper = time_step(Val(kind), D, r, o)
     nearest(p) = argmin([norm(D.mesh.x[i] - p) for i ∈ 1:D.mesh.nv])
     kinetic()  = moves ? kinetic_energy(D) : zero(T2)
-    fastest()  = moves ? maximum(norm, D.mechanical.v; init=zero(T2)) : zero(T2)
+    fastest()  = moves ? maximum(norm, D.unknowns.u.v; init=zero(T2)) : zero(T2)
     mon  = [nearest(p) for p ∈ monitor]
     pos  = [D.mesh.x[i] for i ∈ mon]                         # the monitored vertices' positions, to find them again
-    out  = (; t=T2[t0], Δt=T2[], iterations=Int[], kinetic=T2[kinetic()], vmax=T2[fastest()], u=[[D.mechanical.u[i]] for i ∈ mon])
+    out  = (; t=T2[t0], Δt=T2[], iterations=Int[], kinetic=T2[kinetic()], vmax=T2[fastest()], u=[[D.unknowns.u.u[i]] for i ∈ mon])
     t, dt = zero(T2), T2(Δt)
     hsize() = mesher_size(FiniteElements(D.mesh))            # the mesher's h, √2 `element_size`
     λv   = power_start(SVector{2,T2}, length(D.mesh.x))     # the power iteration's start, kept between steps
-    isnothing(after) || after(D, (; step=0, t=t0 + t))
+    D.progress.t = Float64(t0)                                # the time reached, at each step
+    isnothing(after) || after(D, TimeStepReached(0))
     bar  = progress_bar("run!", progress)
     while time_left(t, duration, Δt)
-        if maybe_remesh!(D, o)
+        if maybe_remesh!(D, o, r.conditions)
             verbose && @info "run!: remeshed at t = $(round(t, sigdigits=4)) s: $(D.mesh.nv) particles, $(size(D.mesh.e2n, 2)) elements"
             mon = [nearest(p) for p ∈ pos]
             λv  = power_start(SVector{2,T2}, length(D.mesh.x))     # anew: a vector interpolated through the remesh is
@@ -255,14 +255,15 @@ function run!(D::Discretum{T2}, r::PeriodRun; t0::Real=0, after=nothing) where {
         push!(out.t, t0 + t); push!(out.Δt, dt); push!(out.iterations, it)
         push!(out.kinetic, kinetic()); push!(out.vmax, fastest())
         for (k, i) ∈ enumerate(mon)
-            push!(out.u[k], D.mechanical.u[i]); pos[k] = D.mesh.x[i]
+            push!(out.u[k], D.unknowns.u.u[i]); pos[k] = D.mesh.x[i]
         end
         verbose && @info "run!: step $(length(out.Δt)) to t = $(round(t, sigdigits=4)) of $(duration) s, Δt = $(round(dt, sigdigits=3)) s: " *
                          "$it iterations, $(round(wall, digits=1)) s, vmax = $(round(out.vmax[end], sigdigits=3)) m/s"
         progress!(bar, t / T2(duration), ["iteration" => what, "step" => length(out.Δt),
                                        "t" => "$(round(t, sigdigits=4)) s", "Δt" => "$(round(dt, sigdigits=3)) s",
                                        "time" => "$(round(wall, digits=1)) s"])
-        isnothing(after) || after(D, (; step=length(out.Δt), t=t0 + t))
+        D.progress.t = Float64(t0 + t)
+        isnothing(after) || after(D, TimeStepReached(length(out.Δt)))
         adaptive && big[] < β / 2 && (dt = min(dt * T2(1.25), T2(Δt_max)))
     end
     progress_done!(bar)
@@ -283,12 +284,12 @@ start, as here).
 """
 function hold_period_start!(D::Discretum, r::PeriodRun)
     if :T ∈ r.unknowns
-        th = thermal_points(D)
-        hold!(D.thermal.T, th.held, th.value)
+        th = thermal_points(D, r.conditions)
+        hold!(D.unknowns.T.T, th.held, th.value)
     end
     if :pw ∈ r.unknowns
-        d = hydraulic_points(D, r.period, 0.0)
-        hold!(D.hydraulic.pw, d.held, d.value)
+        d = hydraulic_points(D, r.conditions, r.period, 0.0)
+        hold!(D.unknowns.pw.pw, d.held, d.value)
     end
     return D
 end
@@ -300,75 +301,69 @@ The kind of step a period in time takes, by the fields it solves: `:run` (the di
 not), `:consolidate` (with the pore pressure), `:heat`, `:darcy`, `:thermo_flow` (through the rigid body); the key of
 its defaults in `get_solver_defaults()` and of its step (`time_step`, `advance!`).
 """
-function time_kind(U::Unknowns)
-    k = findfirst(((n, a, _),) -> n == U.names && a != "static", get_period_kinds())   # the table's (`get_period_kinds`)
-    k === nothing && throw(ArgumentError("run!: a period of a $(physics_name(U.names)) problem: not yet"))
+function time_kind(U::Tuple)
+    k = findfirst(((n, a, _),) -> n == U && a != "static", get_period_kinds())   # the table's (`get_period_kinds`)
+    k === nothing && throw(ArgumentError("run!: a period of $(fields_name(U)): not yet"))
     return get_period_kinds()[k][3]
 end
 
-# the gravity's factor at the time `t` of a period (its `ramp`), and the groups' forces' (its `load`, else the gravity's)
-function ramp_factor(p::Period, t::T2) where {T2}
-    return p.ramp > 0 ? min(t / T2(p.ramp), one(T2)) : one(T2)
-end
-function load_factor(p::Period, t::T2) where {T2}
-    return p.load === nothing ? ramp_factor(p, t) : T2(p.load(t))
-end
 """
-    step_load(D, gravity, f; F=node_force(D)) -> (; g, force, held)
+    step_load(D, c, gravity, f; F=node_force(D, c)) -> (; g, force, held)
 
-The load a step applies to the discretum `D`, at the gravity `gravity` [m/s²] and the factor `f` of the groups' forces and
-held displacements: the body force `g`, the groups' forces `f F` (`F` their full value; `nothing` when there is none)
-and the held displacements' increment from the load the discretum has reached (`held_increment`). What `load!` and the
-mechanical steps in time apply; `reached!` records it once the step is accepted.
+The load a step applies to the discretum `D` under the conditions `c`, at the gravity `gravity` [m/s²] and the factor
+`f` of the groups' forces and held displacements: the body force `g`, the groups' forces `f F` (`F` their full value;
+`nothing` when there is none) and the held displacements' increment from the load the discretum has reached
+(`held_increment`). What `load!` and the mechanical steps in time apply; `reached!` records it once the step is
+accepted.
 """
-function step_load(D::Discretum{T2}, gravity::Real, f::Real; F=node_force(D)) where {T2}
+function step_load(D::Discretum{T2}, c::Conditions, gravity::Real, f::Real; F=node_force(D, c)) where {T2}
     g     = SVector(zero(T2), -T2(gravity))
     force = any(!iszero, F) ? (isone(f) ? F : T2(f) .* F) : nothing
-    return (; g, force, held=held_increment(D, f))
+    return (; g, force, held=held_increment(D, c, f))
 end
 
 """
-    held_increment(D, f) -> Vector{SVector{2,T2}} or nothing
+    held_increment(D, c, f) -> Vector{SVector{2,T2}} or nothing
 
-The held displacements' increment that brings the discretum `D` from the factor it has reached (`D.progress.factor`) to `f`: the
+The held displacements' increment that brings the discretum `D`, under the conditions `c`, from the factor it has
+reached (`D.progress.load.factor`) to `f`: the
 displacement groups' values at full load (`node_shift`) times the difference, given to `relax!` as its start (`guess`),
 which DR keeps on the held components; `nothing` when nothing moves. So a held displacement follows the period's load
-(its `ramp`, its `load`, or at once) and is applied once whatever the periods: a later equilibrium, at full load
+(its `loading`, or at once) and is applied once whatever the periods: a later equilibrium, at full load
 already, adds nothing (each added it again until the audit of 2026-11-16). Under conditions other than those the
-discretum reached its load under (`D.progress.conditions`: a later period's), the increment is from the held
+discretum reached its load under (`D.progress.load.conditions`, compared by value: a later period's), the increment is
+from the held
 displacements it stands at, `f U − factor U₀` (`U₀` those conditions' `node_shift`), so a changed or added held
 displacement is applied (until 2026-11-17 it was ignored once at full load). An added group's nodes are moved by its
 values from where they stand.
 """
-function held_increment(D::Discretum{T2}, f::Real) where {T2}
-    c = D.progress.conditions
-    if c === nothing || c === D.physics.conditions          # the same conditions: the factor's increment
-        df = T2(f) - T2(D.progress.factor)
+function held_increment(D::Discretum{T2}, c::Conditions, f::Real) where {T2}
+    L = D.progress.load
+    if L.conditions === nothing || L.conditions == c         # the same conditions: the factor's increment
+        df = T2(f) - T2(L.factor)
         iszero(df) && return nothing
-        U  = node_shift(D)
+        U  = node_shift(D, c)
         any(!iszero, U) || return nothing
         return df .* U
     end
-    H = T2(f) .* node_shift(D) .- T2(D.progress.factor) .* node_shift(D, mechanical_table(D, c))
+    H = T2(f) .* node_shift(D, c) .- T2(L.factor) .* node_shift(D, L.conditions)
     return any(!iszero, H) ? H : nothing
 end
 
 # the held displacements' increment of an equilibrium's load step from the fraction `s0` to `s` of its way, the
-# equilibrium having started at the factor `f0` under the conditions `c0` (`load!`): the factor's (`held_increment`)
-# under the same conditions; under changed ones the difference spread over the steps, `(s − s0)(U − f0 U₀)`, so that a
-# refused step's halving halves it too
-function load_held(D::Discretum{T2}, c0, f0::Real, s0::Real, s::Real) where {T2}
-    (c0 === nothing || c0 === D.physics.conditions) && return held_increment(D, f0 + (1 - f0) * s)
-    H = T2(s - s0) .* (node_shift(D) .- T2(f0) .* node_shift(D, mechanical_table(D, c0)))
+# equilibrium having started at the factor `f0` under the conditions `c0` (`load!`), now under `c`: the factor's
+# (`held_increment`) under the same conditions; under changed ones the difference spread over the steps,
+# `(s − s0)(U − f0 U₀)`, so that a refused step's halving halves it too
+function load_held(D::Discretum{T2}, c::Conditions, c0, f0::Real, s0::Real, s::Real) where {T2}
+    (c0 === nothing || c0 == c) && return held_increment(D, c, f0 + (1 - f0) * s)
+    H = T2(s - s0) .* (node_shift(D, c) .- T2(f0) .* node_shift(D, c0))
     return any(!iszero, H) ? H : nothing
 end
 
 # the load an accepted step brought the discretum to (`step_load`): its gravity, its groups' factor and the conditions
-# in force
-function reached!(D::Discretum, gravity::Real, f::Real)
-    D.progress.gravity    = Float64(gravity)
-    D.progress.factor     = Float64(f)
-    D.progress.conditions = D.physics.conditions
+# `c` in force, by value (`LoadReached`)
+function reached!(D::Discretum, c::Conditions, gravity::Real, f::Real)
+    D.progress.load = LoadReached(Float64(gravity), Float64(f), c)
     return D
 end
 
@@ -379,16 +374,11 @@ function no_held_change(held)
                             "equilibrium or a quasi-static period before)"))
     return nothing
 end
-# the heads' surface factor (`hydraulic_points`' `f`): the period's load, else 1 (held as given); the held pressures
-# follow `load_factor`, the heads the ramped gravity (`hydraulic_points(D, p, t)`)
-function water_factor(p::Period, t)
-    return p.load === nothing ? 1.0 : p.load(t)
-end
-# whether the pore pressure's held values change within a period (a load over time, a ramp, a seepage face): its points
-# then evaluated at each step of a rigid body's period, else once
-function water_varies(P, p::Period)
-    has_field(P, :pw) || return false
-    return p.load !== nothing || p.ramp > 0 || any(g -> g.condition isa Seepage, hydraulic_groups(P.conditions))
+# whether the pore pressure's held values change within a period (a loading over time, a seepage face among the
+# conditions `c`): its points then evaluated at each step of a rigid body's period, else once
+function water_varies(D::Discretum, c::Conditions, p::Period)
+    has_field(D, :pw) || return false
+    return p.loading !== nothing || any(g -> g.condition isa Seepage, hydraulic_groups(c))
 end
 
 """
@@ -410,11 +400,11 @@ period), `relax!` over `Δt` without it; the gravity ramped and the groups' forc
 `DT`, `R`, `O` are the fields' types.
 """
 struct MechanicsStep{DT,R,O}
-    discretum    ::DT
-    run     ::R
-    o       ::O
-    inertia ::Bool
-    thermal ::Bool
+    discretum ::DT
+    run       ::R
+    o         ::O
+    inertia   ::Bool
+    thermal   ::Bool
 end
 function time_step(::Val{:run}, D::Discretum, r::PeriodRun, o)
     return MechanicsStep(D, r, o, r.period.inertia, :T ∈ r.unknowns)
@@ -432,16 +422,17 @@ function advance!(k::MechanicsStep{<:Discretum{T2}}, t, dt, cap, admissible, λv
     D, r = k.discretum, k.run
     p  = r.period
     tn = t + dt
-    gravity, f = D.physics.conditions.G * ramp_factor(p, tn), load_factor(p, tn)
-    ld = step_load(D, gravity, f)
-    th = k.thermal ? thermal_points(D) : nothing
+    c  = r.conditions
+    gravity, f = c.G * ramp_factor(p, tn), load_factor(p, tn)
+    ld = step_load(D, c, gravity, f)
+    th = k.thermal ? thermal_points(D, c) : nothing
     options = merge(k.o, (; itmax=cap))
     geo = FiniteElements(D.mesh)                              # the step's start configuration, built once for it
     k.inertia && no_held_change(ld.held)
-    it, status = k.inertia ? step!(D, ld.g, dt; k.o.θ₁, k.o.θ₂, options, geo, admissible, λstart=λv, ld.force,
-                                   thermal=th, plastic=p.plastic, mixed=r.mixed) :
-                             relax!(D, ld.g; options, geo, admissible, λstart=λv, ld.force, thermal=th, Δt=dt,
-                                    plastic=p.plastic, mixed=r.mixed, guess=ld.held)
-    status === :converged && reached!(D, gravity, f)
+    it, status = k.inertia ? step!(D, ld.g, dt; conditions=c, k.o.θ₁, k.o.θ₂, options, geo, admissible, λstart=λv,
+                                   ld.force, thermal=th, plastic=p.plastic, mixed=r.mixed) :
+                             relax!(D, ld.g; conditions=c, options, geo, admissible, λstart=λv, ld.force, thermal=th,
+                                    Δt=dt, plastic=p.plastic, mixed=r.mixed, guess=ld.held)
+    status === :converged && reached!(D, c, gravity, f)
     return it, status, "relax $it"
 end

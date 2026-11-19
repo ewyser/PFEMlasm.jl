@@ -65,7 +65,7 @@ of it over the free vertices, `unit_floor`, or the field's unassembled flux); 1 
 The start residual alone is round-off for a step that changes little, against which the tolerance may not be reachable
 (one daily step of the footing's heat stalled at 2e-9 and ran to the cap; a steady flow's assembled residual). The
 floors are stated choices, each where it is computed (`heat_scale`, `darcy_step!`, `th_flow_scale`, the consolidation's
-`solve!`).
+`iterate_step!`).
 """
 function scalar_scale(r::AbstractVector{T2}, floor::Real) where {T2}
     n = max(field_norm(r), T2(floor))

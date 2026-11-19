@@ -64,7 +64,7 @@ function body_mass(D)
 end
 
 """
-    remesh!(D; α=1.2, h=D.particles.spacing, smooth=0.2, rmin=0.5, lmax=1.5) -> D
+    remesh!(D; conditions=standing(D), α=1.2, h=D.particles.spacing, smooth=0.2, rmin=0.5, lmax=1.5) -> D
 
 Rebuild `D`'s mesh from its particles (the vertices, `D.mesh.x[1:nv]`), with `h` their spacing: one value, or one per
 particle (`D.particles.spacing`, a zone's element size from `case_mesh`), where every threshold below takes the mean of the
@@ -79,7 +79,7 @@ takes the mean of its edge's):
    longer than `lmax·h`, and the triangulation redone;
 5. new edge and bubble nodes (`TriMesh`), the fixed components from their positions (the sides) and the particles'
    groups (`D.particles.member`, which follow the particles as the spacing does: an added one belongs to the groups both its edge's ends
-   are; `node_fixed`) and temperatures (`D.thermal.T`: an added one its edge's ends' mean), and the
+   are; `node_fixed`) and temperatures (`D.unknowns.T.T`: an added one its edge's ends' mean), and the
    quadrature-point state carried over.
 
 Steps 2 to 4 keep the particles' spacing near `h` as the discretum deforms: without them, Delaunay on the §4.3 block's
@@ -107,11 +107,12 @@ choice:
   the vertices (lumped L2) and interpolated linearly: on the §4.3 block at g = 7.5 a remesh that changed nothing left
   an out-of-balance force of 0.56‖fᵉˣᵗ‖.
 
-Carried: the elastic strain (`vol`, `dev`), the Kirchhoff stress (`p`, `dev`), the plastic strain, `J`, `ρ₀`, and the
-zone (the containing old element's). Particles the alpha shape leaves in no triangle are dropped (`detached!`): they
+Carried: the elastic strain (`vol`, `dev`), the Kirchhoff stress (`p`, `dev`), the plastic strain, `J`; the
+properties, those of the nearest old point. Particles the alpha shape leaves in no triangle are dropped (`detached!`): they
 carry no mass, and a node in no element has no stiffness.
 """
-function remesh!(D; α::Real=1.2, h=D.particles.spacing, smooth::Real=0.2, rmin::Real=0.5, lmax::Real=1.5)
+function remesh!(D; conditions::Conditions=standing(D), α::Real=1.2, h=D.particles.spacing, smooth::Real=0.2,
+                 rmin::Real=0.5, lmax::Real=1.5)
     T2   = eltype(eltype(D.mesh.x))
     old  = D.mesh
     geo  = FiniteElements(old)
@@ -120,7 +121,7 @@ function remesh!(D; α::Real=1.2, h=D.particles.spacing, smooth::Real=0.2, rmin:
     Threads.@threads for e ∈ axes(old.e2n, 2)                                            # the element's centroid
         fits[e] = p1_fit(geo, e, state_fields(D, geo, e))
     end
-    P, ids = resample_particles(D, h; smooth, rmin, lmax)   # steps 1–3
+    P, ids = resample_particles(D, h, conditions; smooth, rmin, lmax)   # steps 1–3
     P, ids, tri = retriangulate!(P, ids, α, lmax)           # step 4
     mesh, same, from = new_mesh(old, P.x, tri, ids, ix)     # step 5: the nodes
     state, src = map_state(D, geo, fits, mesh, same, ids, ix.around)
@@ -128,11 +129,10 @@ function remesh!(D; α::Real=1.2, h=D.particles.spacing, smooth::Real=0.2, rmin:
     v = remesh_velocity(D, old, mesh, ids, ix.around)
     D.mesh, D.state, D.properties = mesh, state, Properties(D.properties, src)
     D.particles  = Particles(P.h, P.member)
-    D.mechanical = MechanicalUnknowns(u, v)
-    D.thermal === nothing || (D.thermal = ThermalUnknowns(P.T))
-    D.hydraulic === nothing || (D.hydraulic = HydraulicUnknowns(P.pw))
-    fixed = node_fixed(D)
-    D.mechanical.v .= [v[n] .* .!fixed[n] for n ∈ eachindex(v)]
+    D.unknowns   = map((k, U) -> U isa MechanicalUnknown ? MechanicalUnknown(u, v) : with_values(U, getfield(P, k)),
+                       keys(D.unknowns), values(D.unknowns)) |> NamedTuple{keys(D.unknowns)}
+    fixed = node_fixed(D, conditions)
+    D.unknowns.u.v .= [v[n] .* .!fixed[n] for n ∈ eachindex(v)]
     return D
 end
 
@@ -155,9 +155,10 @@ end
 # what follows the particles through a remesh, one vector each: positions, displacement, spacing, groups, and the
 # temperature and pore pressure of a discretum that has them; the list a new particle field is added to
 function particle_fields(D, xv, hv)
-    f = (; x=xv, u=D.mechanical.u[1:D.mesh.nv], h=hv, member=D.particles.member)
-    D.thermal === nothing || (f = merge(f, (; T=D.thermal.T)))
-    D.hydraulic === nothing || (f = merge(f, (; pw=D.hydraulic.pw)))
+    f = (; x=xv, u=D.unknowns.u.u[1:D.mesh.nv], h=hv, member=D.particles.member)
+    for (k, U) ∈ pairs(D.unknowns)                        # the unknowns at the vertices, by their field's name
+        lives_at(U) === :vertices && (f = merge(f, NamedTuple{(k,)}((remesh_values(U),))))
+    end
     return f
 end
 
@@ -176,7 +177,7 @@ end
 
 # steps 1–3: the particles smoothed, those too close to another dropped, the old mesh's stretched edges split; the
 # particles' fields and `ids` (new particle k is old vertex ids[k], 0 for an added one)
-function resample_particles(D, h; smooth, rmin, lmax)
+function resample_particles(D, h, c::Conditions; smooth, rmin, lmax)
     T2  = eltype(eltype(D.mesh.x))
     old = D.mesh
     nv  = old.nv
@@ -184,10 +185,10 @@ function resample_particles(D, h; smooth, rmin, lmax)
     hv  = h isa Real ? fill(T2(h), nv) : T2.(h)
     length(hv) == nv && all(>(0), hv) || throw(ArgumentError("remesh!: h must be positive, one value or one per particle ($nv)"))
     if smooth > 0                                         # 1.
-        laplacian_smooth!(xv, old, T2(smooth) .* hv, vertex_held(D, xv))
+        laplacian_smooth!(xv, old, T2(smooth) .* hv, vertex_held(D, c, xv))
     end
     keep = trues(nv)                                      # 2. too close: drop one
-    pv   = vertex_held(D, xv)
+    pv   = vertex_held(D, c, xv)
     for e ∈ axes(old.e2n, 2), (i, j) ∈ ((1, 2), (2, 3), (3, 1))
         a, b = old.e2n[i, e], old.e2n[j, e]
         keep[a] && keep[b] && norm(xv[a] - xv[b]) < rmin * (hv[a] + hv[b]) / 2 || continue
@@ -319,11 +320,11 @@ end
 # nodes"); a rigid motion (a linear field) is carried exactly
 function remesh_velocity(D, old::TriMesh{T2}, mesh::TriMesh{T2}, ids, around) where {T2}
     v = zeros(SVector{2,T2}, length(mesh.x))
-    any(!iszero, D.mechanical.v) || return v
+    any(!iszero, D.unknowns.u.v) || return v
     for k ∈ 1:mesh.nv                                     # particles keep theirs
-        ids[k] > 0 && (v[k] = D.mechanical.v[ids[k]])
+        ids[k] > 0 && (v[k] = D.unknowns.u.v[ids[k]])
     end
-    return interpolate_nodes!(v, D.mechanical.v, old, mesh, ids, around, n -> n ≤ mesh.nv && ids[n] > 0)
+    return interpolate_nodes!(v, D.unknowns.u.v, old, mesh, ids, around, n -> n ≤ mesh.nv && ids[n] > 0)
 end
 
 # each new node's total displacement: a particle's (`P.u`, an added one its edge's ends' mean), an edge or bubble node
@@ -334,9 +335,9 @@ function remesh_displacement(D, old::TriMesh{T2}, mesh::TriMesh{T2}, ids, around
     u = zeros(SVector{2,T2}, length(mesh.x))
     u[1:mesh.nv] .= uv
     for n ∈ mesh.nv+1:length(mesh.x)
-        from[n] > 0 && (u[n] = D.mechanical.u[from[n]])
+        from[n] > 0 && (u[n] = D.unknowns.u.u[from[n]])
     end
-    return interpolate_nodes!(u, D.mechanical.u, old, mesh, ids, around, n -> n ≤ mesh.nv || from[n] > 0)
+    return interpolate_nodes!(u, D.unknowns.u.u, old, mesh, ids, around, n -> n ≤ mesh.nv || from[n] > 0)
 end
 
 # the new nodes not `given(n)` take the old nodal field `f` at their position, interpolated in the old element
@@ -364,7 +365,7 @@ function interpolate_nodes!(v, f, old::TriMesh{T2}, mesh::TriMesh{T2}, ids, arou
 end
 
 # an element's 16 quadrature-point fields, `NQ × 16`: the elastic strain (vol, dev), the Kirchhoff stress (p, dev), ϵp,
-# J; what a remesh fits (the density is derived, `reference_density`; until 2026-11-18 a 17th field, ρ₀, fitted too)
+# J; what a remesh fits (the density is derived, `reference_density`)
 function state_fields(D, ::FiniteElements{T2,NN,NQ}, e::Int) where {T2,NN,NQ}
     return hcat(ntuple(q -> vcat(SVector(D.state.ϵ[q, e].vol), D.state.ϵ[q, e].dev, SVector(D.state.τ[q, e].p), D.state.τ[q, e].dev,
                                  SVector(D.state.ϵp[q, e], D.state.J[q, e])), Val(NQ))...)'

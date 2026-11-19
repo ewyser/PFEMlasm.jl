@@ -30,19 +30,22 @@ function run_layers(k1, k2)
     # the steps: one undrained step of 1e-6 tslow, then 50 steps per decade from 1e-3 tslow to the last snapshot
     periods = [(1.0e-6, 1.0e-6), (1.0e-3, 2.0e-5), (1.0e-2, 2.0e-4), (0.1, 2.0e-3), (0.3, 4.0e-3)]
     starts = [0.0; [Tend for (Tend, _) ∈ periods[1:end-1]]]
-    history = Time(; periods=[Period(; duration=(Tend - T0) * tslow) for ((Tend, _), T0) ∈ zip(periods, starts)])
-    C      = Continuum(space, history, Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs=2000.0, n, k=Dict("upper" => k1, "lower" => k2)), water=Water(; Kw=Inf), conditions=conds, fields=(:u, :pw)))
-    B      = discretize(C, mesh; steps=[TimeSteps(dT * tslow) for (_, dT) ∈ periods])
+    history = Evolution([Period(; duration=(Tend - T0) * tslow, conditions=j == 1 ? conds : nothing)
+                         for (j, ((Tend, _), T0)) ∈ enumerate(zip(periods, starts))])
+    C      = Continuum(; space, material=Material(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs=2000.0, n, k=Dict("upper" => k1, "lower" => k2)), water=Water(; Kw=Inf)),
+                       fields=Fields(; u=0, pw=x -> 0.0))
+    B      = discretize(C, mesh)
+    S      = sequence(history; steps=[TimeSteps(dT * tslow) for (_, dT) ∈ periods])
     snaps  = Dict{Float64,Tuple{Float64,Vector{Float64}}}()
-    solve!(Problem(B; after=(B, s) -> begin
-               s.step == 0 && return
-               j  = B.progress.solved + 1                               # the period being solved, from B.progress.t on
+    j, tj  = 0, 0.0                                                     # the period being solved, and its start's time
+    solve!(B, S; after=(B, s) -> begin
+               s.step == 0 && (j += 1; tj = B.progress.t; return)
                dT = periods[j][2]
-               T  = starts[j] + (s.t - B.progress.t) / tslow
+               T  = starts[j] + (B.progress.t - tj) / tslow
                for f ∈ fractions
-                   (!haskey(snaps, f) && abs(T - f) < 1e-9 + 0.5dT) && (snaps[f] = (T * tslow, copy(B.hydraulic.pw)))
+                   (!haskey(snaps, f) && abs(T - f) < 1e-9 + 0.5dT) && (snaps[f] = (T * tslow, copy(B.unknowns.pw.pw)))
                end
-           end))
+           end)
     z = getindex.(B.mesh.x[1:B.mesh.nv], 2)
     return (; snaps, z, c1, c2, tslow)
 end

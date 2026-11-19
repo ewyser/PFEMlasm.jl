@@ -25,13 +25,14 @@ fig = Figure(; size=(1300, 520))
 ax = Axis(fig[1, 1]; xlabel="pw / p0", ylabel="z [m]", title="diffusion out of a drained top: series (lines), T6 (points)")
 for (nz, el, mk) ∈ ((10, T6Element(), :circle), (20, T6Element(), :rect), (20, T7Element(), :utriangle))
     m  = TriMesh(rectangle_triangles((1.0, H), (1, nz))...; element=el)
-    C  = Continuum(Space(; groups=[Group("top", Block([-1e3, H], [1e3, H]))]),
-                   Time(; initial=Initial(; pw=p0), periods=[Period(; duration=0.5H^2 / c)]),
-                   Physics(; skeleton=Skeleton(; n, k), water=Water(; Kw), fields=(:pw,), conditions=Conditions(; G=0.0, groups=[GroupCondition("top", Drained())])))   # rigid, no gravity
-    B  = discretize(C, m; steps=[TimeSteps(0.002H^2 / c)])
+    C  = Continuum(; space=Space(; groups=[Group("top", Block([-1e3, H], [1e3, H]))]),
+                   material=Material(; skeleton=Skeleton(; n, k), water=Water(; Kw)), fields=Fields(; pw=p0))   # rigid
+    E  = Evolution([Period(; duration=0.5H^2 / c, conditions=Conditions(; G=0.0, groups=[GroupCondition("top", Drained())]))])   # no gravity
+    B  = discretize(C, m)
     Ts = [0.05, 0.2, 0.5]
     snaps = Dict{Float64,Vector{Float64}}()
-    its = only(solve!(Problem(B; after=(B, s) -> for T ∈ Ts; abs(s.t - T * H^2 / c) < 1e-6 * H^2 / c && (snaps[T] = copy(B.hydraulic.pw)); end))).iterations
+    its = only(solve!(B, sequence(E; steps=[TimeSteps(0.002H^2 / c)]);
+                      after=(B, s) -> for T ∈ Ts; abs(B.progress.t - T * H^2 / c) < 1e-6 * H^2 / c && (snaps[T] = copy(B.unknowns.pw.pw)); end)).iterations
     z = getindex.(m.x[1:m.nv], 2)
     for T ∈ Ts
         e = maximum(abs.(snaps[T] .- series.(H .- z, T))) / p0
@@ -47,11 +48,11 @@ end
 axislegend(ax; position=:lb)
 # (c) hydrostatic: gravity, top drained, incompressible fluid: one step is the steady state
 m  = TriMesh(rectangle_triangles((1.0, H), (1, 10))...; element=T6Element())
-d  = Continuum(Space(; groups=[Group("top", Block([-1e3, H], [1e3, H]))]), Time(; periods=[Period(; duration=1.0)]),
-               Physics(; skeleton=Skeleton(; n, k), water=Water(; Kw=Inf), fields=(:pw,), conditions=Conditions(; groups=[GroupCondition("top", Drained())])))
-B  = discretize(d, m; steps=[TimeSteps(1.0)])           # rigid, under gravity (9.81)
-solve!(Problem(B))
-pw = B.hydraulic.pw
+d  = Continuum(; space=Space(; groups=[Group("top", Block([-1e3, H], [1e3, H]))]),
+               material=Material(; skeleton=Skeleton(; n, k), water=Water(; Kw=Inf)), fields=Fields(; pw=x -> 0.0))
+B  = discretize(d, m)                                   # rigid, under gravity (9.81)
+solve!(B, sequence(Evolution([Period(; duration=1.0, conditions=Conditions(; groups=[GroupCondition("top", Drained())]))]); steps=[TimeSteps(1.0)]))
+pw = B.unknowns.pw.pw
 z  = getindex.(m.x[1:m.nv], 2)
 println("hydrostatic: max |pw − ρw g (H − z)| = ", maximum(abs.(pw .- 1000 * 9.81 .* (H .- z))), " Pa (of ", 1000 * 9.81 * H, ")")
 record_result(@__DIR__, "darcy_check"; hydrostatic=maximum(abs.(pw .- 1000 * 9.81 .* (H .- z))) / (1000 * 9.81 * H))

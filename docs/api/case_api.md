@@ -5,6 +5,12 @@
 > The method-neutral note beside it, `problem_api.md`, stays a separate proposal, set aside.
 
 
+> **Superseded again (2026-11-19):** the data model was simplified (`docs/design/simplify-data-model.md`, branch 1):
+> `Continuum(; space, material, fields)` (`Material` for `Physics`, `Fields` for the initial values and the fields),
+> `Evolution(periods)` (the conditions the periods', `Period(; loading, evolves)`), `discretize(C; …)` without steps,
+> `sequence(E; steps, solver)` → `Sequence`, `solve!(D, S)` (no `Problem`, no `extend!`); the case's
+> `case_continuum`, `case_conditions`, `case_evolution`, `case_sequence`. The names below are the code's before.
+
 > **Superseded (2026-11-18):** the status block below was checked against the code of 2026-11-15/16; the restructures
 > since (`refactor-material`, `refactor-conditions-part`, `refactor-state`, `refactor-discretum`, the 2026-11-17 audit)
 > renamed what it and the proposal name. Read: `Discretization(C; …)` / `Discretization(C, mesh; …)` and `Body(…)` are

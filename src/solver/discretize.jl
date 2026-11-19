@@ -1,30 +1,27 @@
 # The continuum discretized: `discretize` meshes its space (`discretization_plan`, `mesh_space`) and makes the discretum
-# on it (`make_discretum`), its density, its initial state (moved from `evaluate.jl` and the `fem` layer's export,
-# 2026-11-18: a discretum is the solver's).
+# on it (`make_discretum`), its density, its initial state.
 
 export discretize, set_properties!, property_points
 
 """
-    make_discretum(mesh, C, steps, mixed; spacing=nothing) -> Discretum
+    make_discretum(mesh, C, mixed; spacing=nothing) -> Discretum
 
-What `discretize` builds through: a discretum of the mesh `mesh` made of the continuum `C` (its time discretization
-`steps`, `mixed`): each quadrature point's properties copied from its zone (`point_properties`: the zones are the
-continuum's from then on; a script may change a point's afterwards, `set_properties!`) and its density
-(`mixture_density`), each particle's groups
-(`space_membership`; the conditions on them are read from the physics in force, `mechanical_table`); `spacing`, the particles' (one per vertex, for the remesh); its physics in force `C.physics`, its
-initial state `C.time.initial` (`initial_state!`). Without mechanics the discretum is rigid: no density, nothing held; a `Problem` then refuses a period solving its displacement, and its temperature and
-pore pressure are solved through it.
+What `discretize` builds through: a discretum of the mesh `mesh` made of the continuum `C` (`mixed`): each quadrature
+point's properties copied from its zone (`point_properties`: the zones are the continuum's from then on; a script may
+change a point's afterwards, `set_properties!`), each particle's groups (`space_membership`; the conditions on them
+are the periods', read at each step, `mechanical_table`); `spacing`, the particles' (one per vertex, for the remesh);
+the unknowns of the continuum's fields at their initial values (`initial_values!`). Without the displacement the
+discretum is rigid: no density, nothing held; `solve!` then refuses a period solving its displacement, and its
+temperature and pore pressure are solved through it.
 """
-function make_discretum(mesh::TriMesh{T2}, C::Continuum, steps, mixed::Bool; spacing=nothing) where {T2}
-    space, sk = C.space, C.physics.skeleton
+function make_discretum(mesh::TriMesh{T2}, C::Continuum, mixed::Bool; spacing=nothing) where {T2}
+    space, sk = C.space, C.material.skeleton
     _, zq = initial_zones(space, mesh, nothing)              # each point's zone: translated into its properties here,
     member = space_membership(space, mesh.x[1:mesh.nv], mesh.e2n[1:3, :])   # once (`point_properties`)
     props = sk === nothing ? Properties{T2,Nothing}(ntuple(_ -> nothing, 10)...) : point_properties(space, sk, zq)
-    fields = physics_fields(C.physics)
     law = sk === nothing ? HenckySolid() : sk.law
-    D = new_discretum(mesh, State(T2, size(zq), law), props, C, steps, mixed, C.physics, fields; spacing, member)
-    mechanical_table(D)                                      # checked: a roller has a direction
-    initial_state!(D, C, zq)
+    D = new_discretum(mesh, State(T2, size(zq), law), props, C, mixed; spacing, member)
+    initial_values!(D, C, zq)
     return D
 end
 
@@ -56,7 +53,7 @@ points: a random field lives on the discretum only.
   `NQ × elements`; a value out of its range.
 """
 function set_properties!(D::Discretum{T2}; kw...) where {T2}
-    (D.progress.solved > 0 || D.progress.t > 0) &&
+    has_moved(D) &&
         throw(ArgumentError("set_properties!: the discretum has moved: its properties are fixed for a run (set them " *
                             "after discretize, before solve!)"))
     pr, dims = D.properties, size(D.state.J)
@@ -117,10 +114,12 @@ function with_parameters(m::T; kw...) where {T}
 end
 
 """
-    initial_state!(D, C, zq) -> D
+    initial_values!(D, C, zq) -> D
 
-The continuum's initial temperature and pore pressure (`C.time.initial`) set on the discretum's vertices, each one not
-given left as it is (0). Given as a function, its value at the vertex. Given by zone, each vertex takes the zones of
+The continuum's fields' initial values (`C.fields`: the temperature's and the pore pressure's; the displacement's is
+rest) set on the discretum's vertices. Given as a profile in height (`Hydrostatic`, `Linear`) or a function, its value
+at the vertex's initial position (`value_at`; a hydrostatic one with the material's water). Given by zone, each vertex
+takes the zones of
 its elements' points (`zq`, the points' zones `make_discretum` translated: it runs inside `discretize`, before any
 property is changed): one zone, its value; between zones, for the pore pressure the mean
 of theirs, for the temperature that of their mean heat content, one value per zone whatever the number of its
@@ -129,8 +128,8 @@ vertex on a frozen inclusion's edge then holds half its share of ice, so the inc
 `dump/thermal/th2.jl`). (In the case layer until the continuum had a time, with the mean of the grains' density times
 the mean of their specific heat; the same where the zones' grains agree, as in every case file.)
 """
-function initial_state!(D::Discretum{T2}, C::Continuum, zq::AbstractMatrix{Int}) where {T2}
-    ini = C.time.initial
+function initial_values!(D::Discretum{T2}, C::Continuum, zq::AbstractMatrix{Int}) where {T2}
+    ini, M = C.fields, C.material
     ini.T === nothing && ini.pw === nothing && return D
     nv, X = D.mesh.nv, initial_positions(D)
     zs = [Set{Int}() for _ ∈ 1:nv]                           # each vertex's zones: those of its elements' points
@@ -138,54 +137,56 @@ function initial_state!(D::Discretum{T2}, C::Continuum, zq::AbstractMatrix{Int})
         push!(zs[i], zq[q, e])
     end
     if ini.T !== nothing
-        if ini.T isa Function
-            D.thermal.T[1:nv] .= [T2(ini.T(X[i])) for i ∈ 1:nv]
-        else
-            th = thermal_points(C.space, C.physics, D.mesh, D.properties; u=nodal_displacement(D), D.state.J)
-            Tz = zone_values(ini.T, C.space.zones, "Initial T")
-            nz = zone_values(C.physics.skeleton.n, C.space.zones, "Skeleton n")
-            Cz = grains_capacity(C.physics.skeleton, C.space.zones)
+        if !(ini.T isa ByZone)
+            D.unknowns.T.T[1:nv] .= [T2(value_at(ini.T, X[i], M.water.ρw)) for i ∈ 1:nv]
+            ini.T isa Linear && (Tmin = minimum(view(D.unknowns.T.T, 1:nv))) ≤ 0 &&   # a profile, where the body is
+                throw(ArgumentError("discretize: the initial temperature (Linear) falls to $Tmin K in the body: positive (in K)"))
+        else                                                 # the material's curves at the points (no condition)
+            th = thermal_points(C.space, M, nothing, D.mesh, D.properties; u=nodal_displacement(D), D.state.J)
+            Tz = zone_values(ini.T, C.space.zones, "Fields T")
+            nz = zone_values(M.skeleton.n, C.space.zones, "Skeleton n")
+            Cz = grains_capacity(M.skeleton, C.space.zones)
             function vertex_temperature(z)
                 isempty(z) && return 0.0
                 length(z) == 1 && return Tz[first(z)]
                 mean(v) = sum(k -> v[k], z) / length(z)
                 return mean_enthalpy_temperature(th, mean(nz), mean(Cz), [Tz[k] for k ∈ z])
             end
-            D.thermal.T[1:nv] .= [vertex_temperature(z) for z ∈ zs]
+            D.unknowns.T.T[1:nv] .= [vertex_temperature(z) for z ∈ zs]
         end
     end
     if ini.pw !== nothing
-        if ini.pw isa Function
-            D.hydraulic.pw[1:nv] .= [T2(ini.pw(X[i])) for i ∈ 1:nv]
+        if !(ini.pw isa ByZone)
+            D.unknowns.pw.pw[1:nv] .= [T2(value_at(ini.pw, X[i], M.water.ρw)) for i ∈ 1:nv]
         else
-            pz = zone_values(ini.pw, C.space.zones, "Initial pw")
-            D.hydraulic.pw[1:nv] .= [isempty(z) ? 0.0 : sum(k -> pz[k], z) / length(z) for z ∈ zs]
+            pz = zone_values(ini.pw, C.space.zones, "Fields pw")
+            D.unknowns.pw.pw[1:nv] .= [isempty(z) ? 0.0 : sum(k -> pz[k], z) / length(z) for z ∈ zs]
         end
     end
     return D
 end
 
 """
-    discretize(C::Continuum; element=T7Element(), elements=nothing, h=nothing, min_angle=25.0, mixed=false, steps=nothing) -> Discretum
-    discretize(C::Continuum, mesh; spacing=nothing, mixed=false, steps=nothing) -> Discretum
+    discretize(C::Continuum; element=T7Element(), elements=nothing, h=nothing, min_angle=25.0, mixed=false) -> Discretum
+    discretize(C::Continuum, mesh; spacing=nothing, mixed=false) -> Discretum
 
-The continuum `C` discretized in space and in time: what the periods solve (`Problem`). In space, its zones meshed into
-elements `element` (each zone asked for `elements`, a number for every zone, a `Dict` by zone name or a vector in the
-zones' order, or one element size `h` [m], each zone's count `2A/h²` from its area `A`; no angle below `min_angle`,
-`triangulate_zones`), or the mesh given (`mesh`, a `TriMesh`, its particles' `spacing` given or none). With `mixed`,
-the P2+/P1disc mixed formulation for the mechanics' periods (a `T7Element`/`T7StraightElement`; a consolidation always
-takes it). In time, one entry of `steps` per period of `C.time`: `TimeSteps` for a period with a duration, `LoadSteps`
-for an equilibrium (`LoadSteps()` there by default). Everything is checked before meshing (`discretization_plan`); the discretum keeps the continuum, the steps and `mixed` (`D.continuum`, `D.steps`, `D.mixed`), its physics in force the
-continuum's until a period gives another (`D.physics`).
+The continuum `C` made numerical in space: its zones meshed into elements `element` (each zone asked for `elements`, a
+number for every zone, a `Dict` by zone name or a vector in the zones' order, or one element size `h` [m], each zone's
+count `2A/h²` from its area `A`; no angle below `min_angle`, `triangulate_zones`), or the mesh given (`mesh`, a
+`TriMesh`, its particles' `spacing` given or none). With `mixed`, the P2+/P1disc mixed formulation for the mechanics'
+periods (a `T7Element`/`T7StraightElement`; a consolidation always takes it): a choice in space, since it makes the
+pressure an unknown. Named for what it decides, as `sequence` is (in time). Everything is checked before meshing
+(`discretization_plan`); the discretum keeps the continuum and `mixed` (`D.continuum`, `D.mixed`), its unknowns at the
+fields' initial values.
 
 # Throws
-- `ArgumentError`: as `discretization_plan` (the sizes, the domain, the steps, `mixed` without a P2+ element).
+- `ArgumentError`: as `discretization_plan` (the sizes, the domain, `mixed` without a P2+ element).
 
 # Examples
 ```julia
-C = Continuum(Space(; L=[20, 10], zones=[Zone("soil", Block([0, 0], [20, 6]))]),
-              Time(; periods=[Period(), Period(; duration=1.0)]), P)          # P a Physics
-D = discretize(C; h=0.5, steps=[LoadSteps(10), TimeSteps(0.01)])
+C = Continuum(; space=Space(; L=[20, 10], zones=[Zone("soil", Block([0, 0], [20, 6]))]),
+                material=Material(; skeleton), fields=Fields(; u=0))
+D = discretize(C; h=0.5, mixed=true)
 ```
 """
 function discretize(C::Continuum; kwargs...)
@@ -197,5 +198,5 @@ end
 # the plan carried out: the space meshed, the discretum made on it
 function discretize(C::Continuum, plan::NamedTuple)
     m = mesh_space(C.space, plan.meshing)
-    return make_discretum(m.mesh, C, plan.steps, plan.mixed; spacing=m.spacing)
+    return make_discretum(m.mesh, C, plan.mixed; spacing=m.spacing)
 end

@@ -1,5 +1,5 @@
 # A layer under a periodic load (Verruijt 2015, §2.4): a column 1 × 1 m, E = 10 MPa, ν = 0 (M = E), n = 0.3,
-# incompressible fluid; the load q sin²(πt/t0), q = 10 kPa, on the drained top (a `LoadHistory`, sampled finely), base
+# incompressible fluid; the load q sin²(πt/t0), q = 10 kPa, on the drained top (a `History`, sampled finely), base
 # fixed and impermeable, sides rollers; t_c = h²/c = t0 (Verruijt's Fig 2.11), three periods. The pore pressure against
 # the complete solution (Eq 2.166: the steady oscillation and the consolidation terms, `verruijt.jl`), at every step
 # from t = 0.01 t0;
@@ -36,13 +36,15 @@ function run_periodic(steps)
                        groups=[GroupCondition("load", Traction(; tz=-q)), GroupCondition("drain", Drained())])
     space = Space(; L=[1.0, Inf], groups=[Group("load", top), Group("drain", top)])
     ts    = range(0, periods * t0, 40periods * steps + 1)
-    load  = LoadHistory(ts, qc / q .+ sin.(π .* ts ./ t0) .^ 2)   # Eq 2.88, on qc
-    first = Period(; duration=t1, load=LoadHistory([0.0], [qc / q]))
-    later = Period(; duration=periods * t0, load)
-    C     = Continuum(space, Time(; periods=[first, later]), Physics(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs=2000.0, n, k), water=Water(; Kw=Inf), conditions=conds, fields=(:u, :pw)))
-    B     = discretize(C, mesh; steps=[TimeSteps(t1), TimeSteps(t0 / steps)])
+    load  = History(ts, qc / q .+ sin.(π .* ts ./ t0) .^ 2)   # Eq 2.88, on qc
+    first = Period(; duration=t1, loading=History([0.0], [qc / q]), conditions=conds)
+    later = Period(; duration=periods * t0, loading=load)
+    C     = Continuum(; space, material=Material(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs=2000.0, n, k), water=Water(; Kw=Inf)),
+                      fields=Fields(; u=0, pw=x -> 0.0))
+    B     = discretize(C, mesh)
+    S     = sequence(Evolution([first, later]); steps=[TimeSteps(t1), TimeSteps(t0 / steps)])
     t, pw = Float64[], Vector{Float64}[]
-    solve!(Problem(B; after=(B, s) -> (push!(t, s.t); push!(pw, copy(B.hydraulic.pw)))))
+    solve!(B, S; after=(B, s) -> (push!(t, B.progress.t); push!(pw, copy(B.unknowns.pw.pw))))
     return (; t, pw, z=getindex.(B.mesh.x[1:B.mesh.nv], 2))
 end
 

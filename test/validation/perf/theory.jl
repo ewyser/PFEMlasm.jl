@@ -6,7 +6,7 @@ const PF = PFEMlasm
 function first_period(case)
     B = case_discretum(case); p = case_periods(case)[1]
     γ = Float64(case_option(case, "solver.gamma")) * maximum(c -> c.Gc, PFEMlasm.point_models(B))
-    ctx = (; γ, after=nothing,
+    ctx = (; γ,
            remesh=PFEMlasm.case_remesh(case),
            overrides=PF.Solver())
     return B, PF.case_solver(case, p, ctx), γ, PF.case_period(case, p), PF.case_time_steps(case, p)
@@ -65,7 +65,7 @@ for (name, cs) in (("column", [2.0, 1.0, 0.5, 0.25]), ("slump", [3.0, 2.0, 1.5, 
         try
             B, st, γ, period, steps = first_period(case)
             ne = size(B.mesh.e2n, 2)
-            g = SVector(0.0, -B.physics.conditions.G / steps.n)
+            g = SVector(0.0, -standing(B).G / steps.n)   # the case's conditions, which it stands under
             sp = spectrum(deepcopy(B), g; plastic=period.plastic)
             it, λ0, rec = step_run(deepcopy(B), g, period.plastic)
             κ = sp.λmax / sp.λmin; κu = sp.λused / sp.λmin

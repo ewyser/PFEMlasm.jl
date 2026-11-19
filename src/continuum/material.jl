@@ -1,4 +1,4 @@
-export Physics, Skeleton, Water, Ice, ByZone
+export Material, Skeleton, Water, Ice, ByZone
 
 """
     ByZone{V}
@@ -6,7 +6,6 @@ export Physics, Skeleton, Water, Ice, ByZone
 A property given by zone, as written: one value of type `V` for every zone, a `Dict` of them by zone name, or a vector
 of them in the zones' order (`by_zone` builds it, checking the form; `zone_values` resolves it against a space's zones,
 checking the names and the count). `V` is `Float64` for a number, a model's concrete type for a constitutive model.
-Until 2026-11-18 such fields were `::Any`.
 """
 struct ByZone{V}
     value ::Union{V,Dict{String,V},Vector{V}}
@@ -14,8 +13,7 @@ end
 
 # a value given per zone (a number: every zone; a `Dict`: by zone name; a vector: in the zones' order) as a vector in
 # the zones' order (one value when there are no zones: the whole body is one zone); `V` the value's type, a number
-# (`Real`, as `Float64`) or a constitutive model (`zone_models`): one rule for both (until 2026-11-17 two copies, which
-# had already diverged once)
+# (`Real`, as `Float64`) or a constitutive model (`zone_models`): one rule for both
 function zone_values(v::ByZone, zones::AbstractVector{Zone}, what::AbstractString, ::Type{V}=Real) where {V}
     return zone_values(v.value, zones, what, V)
 end
@@ -75,12 +73,11 @@ const MaybeByZone = Union{ByZone{Float64},Nothing}
              χ=0.0)
 
 The solid skeleton: the solid matrix together with its pore space (Coussy 2004, Poromechanics: the skeleton), what
-varies from zone to zone. Every property of it is given here once, whichever field's equation reads it (the
-`Physics`' parts hold only their conditions); what fills the pores is the physics' `Water` and `Ice`, the same
-everywhere. A value by zone is a number, a `Dict` by zone name or a vector in the zones' order. A property the fields
-solved do not read may be left out (`nothing`); one they read is required (`Continuum`: the mechanics `model` and `ρs`,
-the temperature `cs` and `κs`, the pore pressure `k`). A material describes itself whatever is solved, so a property
-given and not read is not refused.
+varies from zone to zone. Every property of it is given here once, whichever field's equation reads it; what fills
+the pores is the material's `Water` and `Ice`, the same everywhere. A value by zone is a number, a `Dict` by zone name
+or a vector in the zones' order. A property the fields solved do not read may be left out (`nothing`); one they read
+is required (`Continuum`: the mechanics `model` and `ρs`, the temperature `cs` and `κs`, the pore pressure `k`). A
+material describes itself whatever is solved, so a property given and not read is not refused.
 
 # Fields
 - `ρs`: the grains' density [kg/m³] by zone; the mixture's is derived, `(1 − n₀)ρs + n J S_w ρw` (`reference_density`,
@@ -95,8 +92,8 @@ given and not read is not refused.
 - `k`: the hydraulic conductivity [m/s] by zone, times `J^kJ`.
 - `kJ ::Int`: the exponent of `J` on the conductivity (0: constant; 2: Tang et al.'s `k ∝ λ²`).
 - `retention ::Retention`: the soil–water retention (`Saturated()` by default).
-- `freezing ::AbstractSFCC`: the freezing curve (`NoFreezing()` by default), bound to the physics' ice and water
-  (`with_ice`, by `Physics`).
+- `freezing ::AbstractSFCC`: the freezing curve (`NoFreezing()` by default), bound to the material's ice and water
+  (`with_ice`, by `Material`).
 - `dc`, `dφ`, `ηc`: the ice cementation's largest added cohesion [Pa] and friction angle [rad] and its shape factor,
   by zone (Yu et al. 2024, Eqs 34, 36).
 - `impedance`: the ice's impedance on the conductivity (`ice_conductivity`, Yu et al. 2024, Eq B16; 0: none).
@@ -226,51 +223,32 @@ end
 
 
 """
-    Physics(; skeleton=nothing, water=Water(), ice=Ice(), conditions=Conditions(), fields=nothing)
+    Material(; skeleton=nothing, water=Water(), ice=Ice())
 
-What a continuum is made of, what holds and loads it, and which fields it has, as descriptions (plain data): the
-material, the `skeleton` (by zone) and the `water` and `ice` filling its pores (the same everywhere), each property
-given once whichever equation reads it; the `conditions` (`Conditions`: the gravity, the groups' and sides'
-conditions, typed by field: those at the start, a period may give others); and the problem's fields, `fields`
-(`Unknowns`, or their names: `(:u, :T)`; without `:u` the body is rigid), each period evolving them all by default
-(the displacement alone in an equilibrium, `period_unknowns`). The material and the fields are the problem's, given
-once: a period changes only the conditions (`Period(; conditions)`). The couplings follow from the fields present (a thermal strain when the displacement and the
-temperature both are, `β` its size). Values by zone and conditions by group or side refer to a `Space` by name; the two
-make a `Continuum`, which checks that they agree, that the skeleton gives what the fields read, and that each condition
-is for a field the problem has. The skeleton's freezing curve is bound here to the ice and the water (`with_ice`).
+What a body is made of, as a description (plain data): the `skeleton` (the solid matrix and its pore space, by zone)
+and the `water` and `ice` filling its pores (the same everywhere), each property given once whichever field's equation
+reads it. A part of the `Continuum`, beside the `Space` (where it is) and the `Fields` (which it has); the conditions
+are the evolution's periods' (`Period(; conditions)`). The couplings follow from the fields present (a thermal strain
+when the displacement and the temperature both are, `β` its size). Values by zone refer to the `Space`'s zones by name;
+the `Continuum` checks that they agree and that the skeleton gives what the fields read. The skeleton's freezing curve
+is bound here to the ice and the water (`with_ice`).
 
 # Fields
 - `skeleton ::Union{Skeleton,Nothing}`: the solid matrix and its pore space, by zone (needed by any field).
 - `water ::Water`, `ice ::Ice`: what fills the pores (real water and ice by default).
-- `conditions ::Conditions`: the gravity and the conditions.
-- `fields ::Union{Unknowns,Nothing}`: the problem's fields (`nothing`: none; `unknowns` until 2026-11-18, a word
-  `Period(; unknowns)` keeps for what evolves over a period).
-
-The user's design (2026-11-16): material, conditions, unknowns and state, each value in one place. Until then the
-fields were the parts present (`Mechanics`, `Thermal`, `Hydraulic`), which held the conditions and, before that, the
-material (with `ThermoMechanics`, `ThermoHydraulic`, then `Pores`); the gravity `Physics.G`.
 """
-struct Physics
-    skeleton   ::Union{Skeleton,Nothing}
-    water      ::Water
-    ice        ::Ice
-    conditions ::Conditions
-    fields     ::Union{Unknowns,Nothing}
-    function Physics(skeleton, water::Water, ice::Ice, conditions::Conditions, fields)   # the freezing curve bound
-        skeleton === nothing || skeleton isa Skeleton ||                                   # however made (until
-            throw(ArgumentError("Physics: the skeleton is a Skeleton, not $(typeof(skeleton))"))   # 2026-11-18 in the
-        skeleton = skeleton === nothing ? nothing : with_ice(skeleton, ice, water)        # keyword form only)
-        fields isa Tuple && (fields = Unknowns(fields...))
-        return new(skeleton, water, ice, conditions, fields)
+struct Material
+    skeleton ::Union{Skeleton,Nothing}
+    water    ::Water
+    ice      ::Ice
+    function Material(skeleton, water::Water, ice::Ice)                  # the freezing curve bound however made
+        skeleton === nothing || skeleton isa Skeleton ||
+            throw(ArgumentError("Material: the skeleton is a Skeleton, not $(typeof(skeleton))"))
+        return new(skeleton === nothing ? nothing : with_ice(skeleton, ice, water), water, ice)
     end
 end
-function Physics(; skeleton=nothing, water::Water=Water(), ice::Ice=Ice(), conditions::Conditions=Conditions(),
-                 fields=nothing)
-    return Physics(skeleton, water, ice, conditions, fields)
-end
-# the physics with other conditions (a period's): the same material and fields, by construction
-function with_conditions(P::Physics, c::Conditions)
-    return Physics(P.skeleton, P.water, P.ice, c, P.fields)
+function Material(; skeleton=nothing, water::Water=Water(), ice::Ice=Ice())
+    return Material(skeleton, water, ice)
 end
 
 # the skeleton with its freezing curve bound to the ice and the water (`with_ice`)

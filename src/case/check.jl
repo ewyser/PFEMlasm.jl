@@ -7,12 +7,13 @@ What the drawing window's Create page lists, without meshing (the Mesh page mesh
 option, a run setting or a zone value its catalog field does not take (`case_option`, `zone_value`: then nothing
 else is checked, the rest reads them), for the mixed formulation on an element without a pressure (T3, T6), for a 3D layout, for nothing to mesh, for a group of nodes
 of an unknown kind and for a roller group picked by a click (one node: no direction; a box or lasso holding one node is
-found only once meshed, by `case_groups`); for no physics, for a period whose analysis the problem's physics cannot
+found only once meshed, by `case_groups`); for no physics, for a period whose analysis the case's physics cannot
 run yet (`get_solvable_periods`, for what evolves over it as the problem derives it, `derived_unknowns`; an equilibrium
 of heat or flow alone: nothing evolves; with pore water: not separated from the flow), for a period's value not of its
 field's type (`period_option`), `run.stage` or `run.steps` (older formats, `case_periods`), the old keys
 `run.analysis`, `options.hydro` and `options.mechanics` (now `hydraulic`, `mechanical`), and what the continuum and its
-discretization refuse (`case_discretization_plan`: a ramp after the first period, a step that is not positive, …); a warning
+discretization refuse (`case_discretization_plan`, `case_evolution`, `sequence`: a ramp after the first period, a step
+that is not positive, …); a warning
 for a period's settings nothing reads (a key the catalog does not have, the steps of the other kind of period); each
 zone's number of elements asked and its element size.
 """
@@ -103,7 +104,7 @@ function check_periods!(out, case, physics)
             U = derived_unknowns(physics, analysis != "static")    # what the problem derives (`period_unknowns`)
             if !isempty(physics) && (U, analysis) ∉ get_solvable_periods()
                 why = analysis == "static" && :u ∉ physics ? ": no time elapses in an equilibrium, so nothing evolves" : ""
-                push!(errors, "period $k: a $analysis analysis of a $(physics_name(U)) problem: not yet$why")
+                push!(errors, "period $k: a $analysis analysis of $(fields_name(U)): not yet$why")
             end
             for f ∈ fields                                    # each value of its field's type
                 period_option(case, p, f.key)
@@ -111,6 +112,7 @@ function check_periods!(out, case, physics)
             unread = setdiff(dotted_keys(p), [f.key for f ∈ fields])
             unused = analysis == "static" ? "steps.dt" : "steps.load_steps"    # the other kind of period's steps
             unused ∈ dotted_keys(p) && push!(unread, unused)
+            analysis == "static" && "ramp" ∈ dotted_keys(p) && push!(unread, "ramp")   # an equilibrium: in full
             isempty(unread) || push!(warnings, "period $k: $(join(sort(collect(unread)), ", ")) not read ($analysis)")
         catch err
             err isa ArgumentError || rethrow()
@@ -153,11 +155,16 @@ function check_sides!(out, case)
     return out
 end
 
-# the history as built (`case_discretization_plan`: what the constructors refuse), and remeshing a consolidation
+# the history as built (`case_discretization_plan`, `case_evolution`, `sequence`: what the constructors refuse), and
+# remeshing a consolidation
 function check_plan!(out, case, physics, periods)
     (; errors, warnings, info) = out
     if isempty(errors) && !isempty(physics) && !isempty(case.layout.zones) && length(case.layout.L) == 2   # the history as built
-        try case_discretization_plan(case) catch err
+        try                                                  # the discretization, the evolution and its steps
+            case_discretization_plan(case)
+            check_conditions(case_space(case), case_unknowns(case), case_conditions(case); who="check_case")
+            sequence(case_evolution(case); steps=[case_time_steps(case, p) for p ∈ case_periods(case)])
+        catch err
             err isa ArgumentError || rethrow()
             push!(errors, err.msg)
         end
@@ -175,7 +182,7 @@ end
 function check_unread!(out, case, cat)
     (; errors, warnings, info) = out
     f = get_unknown_fields()                                 # the groups of a physics switched off: kept by the
-    for k ∈ keys(f)                                          # window, not read (until 2026-11-18 said of the thermal ones only)
+    for k ∈ keys(f)                                          # window, not read
         word, type = getfield(f, k).word, getfield(f, k).condition
         case_option(case, "$word.status") == "on" && continue
         kinds = condition_kinds(type)

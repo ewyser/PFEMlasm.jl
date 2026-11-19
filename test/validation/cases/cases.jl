@@ -34,9 +34,15 @@ function read_labelled_ref(path::AbstractString, label::AbstractString)
     return x, y
 end
 
+# a frame's nodal displacement: zero for a rigid body (no `u` among its unknowns)
+function displacement(F)
+    return haskey(F.unknowns, :u) ? F.unknowns.u.u : zero.(F.mesh.x)
+end
+
 # a vertex field (T, pw) at a point of the initial configuration, linear on the corners of the element containing it
 function at_point(F, v::AbstractVector, p)
-    X = [F.mesh.x[i] - F.u[i] for i ∈ 1:F.mesh.nv]
+    u = displacement(F)
+    X = [F.mesh.x[i] - u[i] for i ∈ 1:F.mesh.nv]
     for e ∈ axes(F.mesh.e2n, 2)
         a, b, c = X[F.mesh.e2n[1, e]], X[F.mesh.e2n[2, e]], X[F.mesh.e2n[3, e]]
         ξ = hcat(b - a, c - a) \ (SVector{2}(p) - a)
@@ -48,19 +54,21 @@ end
 
 # the vertex nearest a point of the initial configuration
 function nearest_vertex(F, p)
-    return argmin([norm(F.mesh.x[i] - F.u[i] - SVector{2}(p)) for i ∈ 1:F.mesh.nv])
+    u = displacement(F)
+    return argmin([norm(F.mesh.x[i] - u[i] - SVector{2}(p)) for i ∈ 1:F.mesh.nv])
 end
 
 # the quadrature points' initial heights (each point's position less its interpolated displacement)
 function initial_heights(F)
     geo = FiniteElements(F.mesh)
-    U   = [sum(geo.N[q][a] * F.u[F.mesh.e2n[a, e]] for a ∈ axes(F.mesh.e2n, 1)) for q ∈ axes(geo.dΩ, 1), e ∈ axes(geo.dΩ, 2)]
+    u   = displacement(F)
+    U   = [sum(geo.N[q][a] * u[F.mesh.e2n[a, e]] for a ∈ axes(F.mesh.e2n, 1)) for q ∈ axes(geo.dΩ, 1), e ∈ axes(geo.dΩ, 2)]
     return [(geo.xq[i] - U[i])[2] for i ∈ CartesianIndices(geo.dΩ)]
 end
 
 # a time series of one value per frame
 function series(frames, f)
-    return [F.t for F ∈ frames], [f(F) for F ∈ frames]
+    return [F.progress.t for F ∈ frames], [f(F) for F ∈ frames]
 end
 
 """
@@ -149,8 +157,8 @@ end
 
 function compare_oedometer(ax, frames)
     F   = frames[end]
-    z   = [F.mesh.x[i][2] - F.u[i][2] for i ∈ 1:F.mesh.nv]
-    uz  = [F.u[i][2] for i ∈ 1:F.mesh.nv]
+    z   = [F.mesh.x[i][2] - F.unknowns.u.u[i][2] for i ∈ 1:F.mesh.nv]
+    uz  = [F.unknowns.u.u[i][2] for i ∈ 1:F.mesh.nv]
     q, M, H = 1.0e4, 1.0e7, 10.0
     scatter!(ax, -uz .* 1e3, z; markersize=5, label="PFEMlasm")
     lines!(ax, [0, q * H / M * 1e3], [0, H]; color=:black, label="small strain, qZ/M")
@@ -161,8 +169,8 @@ end
 function compare_cantilever(ax, frames)
     i   = nearest_vertex(frames[1], (10.0, 10.5))
     k   = 0:length(frames) - 1
-    u   = [-F.u[i][1] / 10 for F ∈ frames]
-    v   = [-F.u[i][2] / 10 for F ∈ frames]
+    u   = [-F.unknowns.u.u[i][1] / 10 for F ∈ frames]
+    v   = [-F.unknowns.u.u[i][2] / 10 for F ∈ frames]
     lines!(ax, k ./ k[end], u; label="u/l (tip)")
     lines!(ax, k ./ k[end], v; label="v/l (tip)")
     scatter!(ax, [1.0, 1.0], [0.555, 0.811]; color=:black, marker=:star5, markersize=14, label="elastica at fl²/EI = 10")
@@ -173,10 +181,10 @@ end
 function compare_hydrostatic(ax, frames)
     F   = frames[end]
     z   = [F.mesh.x[i][2] for i ∈ 1:F.mesh.nv]
-    scatter!(ax, F.pw[1:F.mesh.nv] ./ 1e3, z; markersize=5, label="PFEMlasm")
+    scatter!(ax, F.unknowns.pw.pw[1:F.mesh.nv] ./ 1e3, z; markersize=5, label="PFEMlasm")
     lines!(ax, [1000 * 9.81 * 10 / 1e3, 0], [0, 10]; color=:black, label="ρw g (H − z)")
     ax.xlabel, ax.ylabel = "pw [kPa]", "z [m]"
-    err = maximum(abs.(F.pw[1:F.mesh.nv] .- 1000 * 9.81 .* (10 .- z))) / (1000 * 9.81 * 10)
+    err = maximum(abs.(F.unknowns.pw.pw[1:F.mesh.nv] .- 1000 * 9.81 .* (10 .- z))) / (1000 * 9.81 * 10)
     return "max |pw − ρw g (H − z)| / ρw g H = $(round(err, sigdigits=3))"
 end
 
@@ -188,19 +196,19 @@ function compare_terzaghi(ax, frames)
     ex(ζ, T) = sum(2q0 / m * sin(m * ζ / H) * exp(-m^2 * T) for m ∈ ms)
     errs = Tuple{Float64,Float64}[]
     for F ∈ frames[[2, 4, 8, 16, end]]
-        T  = F.t * cv / H^2
-        Z  = [F.mesh.x[i][2] - F.u[i][2] for i ∈ 1:F.mesh.nv]
+        T  = F.progress.t * cv / H^2
+        Z  = [F.mesh.x[i][2] - F.unknowns.u.u[i][2] for i ∈ 1:F.mesh.nv]
         ζ  = H .- Z                                                  # depth below the drained top
         l  = lines!(ax, [ex(z, T) / 1e3 for z ∈ 0:0.1:H], H .- (0:0.1:H); color=:black, linewidth=1)
-        scatter!(ax, F.pw[1:F.mesh.nv] ./ 1e3, Z; markersize=5, label="T = $(round(T, digits=3))")
-        push!(errs, (T, maximum(abs.(F.pw[1:F.mesh.nv] .- ex.(ζ, T))) / q0))
+        scatter!(ax, F.unknowns.pw.pw[1:F.mesh.nv] ./ 1e3, Z; markersize=5, label="T = $(round(T, digits=3))")
+        push!(errs, (T, maximum(abs.(F.unknowns.pw.pw[1:F.mesh.nv] .- ex.(ζ, T))) / q0))
     end
     ax.xlabel, ax.ylabel = "pw [kPa] (lines: series)", "Z [m]"
     return "max |pw − series| / q₀ per isochrone: " * join(["T = $(round(T, digits=2)): $(round(e, sigdigits=2))" for (T, e) ∈ errs], ", ")
 end
 
 function compare_tang_strip(ax, frames)
-    t, u = series(frames, F -> maximum(norm, F.u) * 1e3)
+    t, u = series(frames, F -> maximum(norm, F.unknowns.u.u) * 1e3)
     lines!(ax, t, u; label="max |u|")
     hlines!(ax, [6.737]; color=:black, linestyle=:dash, label="Tang et al. (2025), 6.737 mm")
     ax.xlabel, ax.ylabel = "t [s]", "max |u| [mm]"
@@ -210,7 +218,7 @@ end
 function compare_tang_selfweight(ax, frames)
     out = String[]
     for (lab, p) ∈ (("P1", (1.0, 0.0)), ("P2", (1.0, 1.0)))
-        t, v = series(frames, F -> at_point(F, F.pw, p) / 1e3)
+        t, v = series(frames, F -> at_point(F, F.unknowns.pw.pw, p) / 1e3)
         l = lines!(ax, t, v; label="$lab, PFEMlasm")
         x, y = read_labelled_ref("hydro/ref/tang_fig19_digitized.csv", lab)
         scatter!(ax, x, y; color=l.color, marker=:circle, markersize=7, label="$lab, Tang et al. Fig 19")
@@ -222,15 +230,15 @@ end
 
 function compare_duretz(ax, frames)
     k  = 0:length(frames) - 1
-    τ  = [sum(sqrt.(PFEMlasm.get_J2.(F.τ) ./ F.J .^ 2)) / length(F.τ) / 1e6 for F ∈ frames]
+    τ  = [sum(sqrt.(PFEMlasm.get_J2.(F.state.τ) ./ F.state.J .^ 2)) / length(F.state.τ) / 1e6 for F ∈ frames]
     lines!(ax, k, τ; label="mean τII")
     ax.xlabel, ax.ylabel = "load step", "mean τII [MPa]"
-    return "mean τII $(round(τ[end], digits=2)) MPa, mean ϵp $(round(sum(frames[end].ϵp) / length(frames[end].ϵp), sigdigits=3)) at the end"
+    return "mean τII $(round(τ[end], digits=2)) MPa, mean ϵp $(round(sum(frames[end].state.ϵp) / length(frames[end].state.ϵp), sigdigits=3)) at the end"
 end
 
 function compare_motion(ax, frames)
-    t  = [isnan(F.t) ? 0.0 : F.t for F ∈ frames]
-    u  = [maximum(norm, F.u) for F ∈ frames]
+    t  = [F.step isa LoadStepReached ? 0.0 : F.progress.t for F ∈ frames]
+    u  = [maximum(norm, F.unknowns.u.u) for F ∈ frames]
     lines!(ax, t, u; label="max |u|")
     ax.xlabel, ax.ylabel = "t [s] (load steps at 0)", "max |u| [m]"
     return "max |u| $(round(u[end], digits=3)) m at the end"
@@ -240,7 +248,7 @@ end
 function compare_points(ax, frames, pts, labels, refs; exp=fill(nothing, length(pts)), tscale=1.0, tunit="s")
     out = String[]
     for (p, lab, ref, ex) ∈ zip(pts, labels, refs, exp)
-        t, v = series(frames, F -> at_point(F, F.T, p) - KELVIN)
+        t, v = series(frames, F -> at_point(F, F.unknowns.T.T, p) - KELVIN)
         l = lines!(ax, t ./ tscale, v; label="$lab, PFEMlasm")
         ref === nothing || scatter!(ax, ref[1], ref[2]; color=l.color, markersize=4, label="$lab, Yu et al. MPM")
         ex === nothing || scatter!(ax, ex[1], ex[2]; color=l.color, marker=:xcross, markersize=6, label="$lab, experiment")
@@ -252,7 +260,7 @@ end
 
 # the global minimum temperature, against the times Yu et al.'s MPM curve crosses 1 and 2 °C (Fig 10a)
 function compare_tmin(ax, frames, gradient)
-    t, v = series(frames, F -> minimum(F.T[1:F.mesh.nv]) - KELVIN)
+    t, v = series(frames, F -> minimum(F.unknowns.T.T[1:F.mesh.nv]) - KELVIN)
     lines!(ax, t, v; label="T_min, PFEMlasm")
     g, t1, t2 = read_ref("thermal/flow/ref/nag_fig10_readings.csv", 1, 2, 3)
     k = findfirst(≈(gradient), g)

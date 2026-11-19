@@ -23,7 +23,7 @@ struct Mixed{T2}
 end
 
 """
-    Step(D; g=0, force=nothing, dynamic=nothing, mixed=nothing, plastic=false, geo=FiniteElements(D.mesh))
+    Step(D; conditions=standing(D), g=0, force=nothing, dynamic=nothing, mixed=nothing, plastic=false, geo=FiniteElements(D.mesh))
 
 One load or time step of the discretum `D`: what its residual reads besides the iterate, and the trial state it writes.
 
@@ -35,9 +35,9 @@ One load or time step of the discretum `D`: what its residual reads besides the 
 - `mixed ::MX`: a `Mixed` (the mixed formulation's pressure), or `nothing`.
 - `plastic ::Bool`: whether the return map runs.
 - `law ::EL`: the skeleton's elastic law (`elastic_law`), and `models ::CM` the constitutive model at each quadrature
-  point (`point_models`): read from the physics in force once per step, so the element loops see concrete types.
+  point (`point_models`): read once per step, so the element loops see concrete types.
 - `fixed ::Vector{SVector{2,Bool}}`: per node, whether each displacement component is held over the step (`node_fixed`:
-  the physics in force's groups and sides), at its value at the step's start or moved by a held displacement's
+  the conditions in force's groups and sides), at its value at the step's start or moved by a held displacement's
   increment (`held_increment`).
 - `ϵ`, `τ`, `ϵp`, `J`: the trial state at the quadrature points, written by `residual!`, copied into `D` when the step
   is accepted (`accept_step!`).
@@ -62,10 +62,10 @@ struct Step{T2,G,F,DY,MX,EL,CM,ST,W}
     inverted ::Base.RefValue{Bool}
     work     ::W
 end
-function Step(D::Discretum{T2}; g=zero(SVector{2,T2}), force=nothing, dynamic=nothing, mixed=nothing, plastic::Bool=false,
-              geo=FiniteElements(D.mesh)) where {T2}
+function Step(D::Discretum{T2}; conditions::Conditions=standing(D), g=zero(SVector{2,T2}), force=nothing, dynamic=nothing,
+              mixed=nothing, plastic::Bool=false, geo=FiniteElements(D.mesh)) where {T2}
     work = residual_work(geo, size(D.mesh.e2n, 2))
-    return Step(geo, SVector{2,T2}(g), force, dynamic, mixed, plastic, elastic_law(D), point_models(D), node_fixed(D), copy(D.state.ϵ), copy(D.state.τ), copy(D.state.ϵp), copy(D.state.J),
+    return Step(geo, SVector{2,T2}(g), force, dynamic, mixed, plastic, elastic_law(D), point_models(D), node_fixed(D, conditions), copy(D.state.ϵ), copy(D.state.τ), copy(D.state.ϵp), copy(D.state.J),
                 reference_density(D), Ref(false), work)
 end
 

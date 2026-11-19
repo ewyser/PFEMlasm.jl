@@ -137,8 +137,7 @@ end
 
 # the boundary edges as `(e, k, a, b)`: the element `e` holding the edge, its edge `k` (1: corners 1–2, 2: 2–3, 3: 3–1;
 # its edge node `3 + k`), its corners `a`, `b` in the element's anticlockwise order; element by element. What
-# `boundary_edges` and the tractions' consistent forces (`traction_forces!`) read (until 2026-11-17 each counted the
-# edges itself)
+# `boundary_edges` and the tractions' consistent forces (`traction_forces!`) read
 function boundary_slots(mesh::TriMesh)
     cnt = Dict{NTuple{2,Int},Int}()
     for e ∈ axes(mesh.e2n, 2), (i, j) ∈ ((1, 2), (2, 3), (3, 1))

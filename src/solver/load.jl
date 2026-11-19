@@ -6,13 +6,13 @@
 An equilibrium period (`solve!` calls it for a `Period` without a duration), `r` a `PeriodRun`: its `n` load steps
 the discretization's (`LoadSteps`), the options (`split`, `stall`, `itmax`, `diverge`, `soften`, `remesh`,
 `remesh_angle`, `α`, `smooth`, `verbose`, `progress`, and the step's) the period's solver's (`Solver`, its `load`
-defaults in `get_solver_defaults`), the mixed formulation the discretization's; the gravity `G` the discretum's physics',
+defaults in `get_solver_defaults`), the mixed formulation the discretization's; the gravity `G` the period's conditions',
 plastic as the period says; the displacement solved, the temperature and the pore pressure held (and not read by the
 step: the skeleton's equilibrium at its strength without the temperature's softening, a dry or drained skeleton).
 
-The load in `n` uniform steps from the load the discretum has reached (`D.progress.gravity`, `D.progress.factor`; none at first) to the full
+The load in `n` uniform steps from the load the discretum has reached (`D.progress.load`; none at first) to the full
 load: the first equilibrium applies the self-weight as ElastoPlasm's `elastoquasistatic!`, `g = (k/n)·G` downwards
-along z; a later one, at full load already, only brings the discretum to equilibrium under what changed (a period's physics,
+along z; a later one, at full load already, only brings the discretum to equilibrium under what changed (a period's conditions,
 its gravity). The iterations of each accepted step (`relax!`). The groups' forces and held displacements follow the
 same fraction (`step_load`): the forces (`node_force`: a case's `force` groups) at that fraction of their full value
 (Coombs & Augarde's cantilever, `test/case/cantilever/`), the held displacements (`node_shift`: a case's
@@ -30,50 +30,51 @@ displacement gained, falls below `soften` (0.3) times the first step's: the disc
 each step costs more (the static plastic slump: 30% at g ≈ 3.4 m/s², where its steps went from ~3,000 to ~13,000
 iterations, `dump/limit/`). A stated choice, after Bergan et al.'s current stiffness parameter, not transcribed. Near the collapse load a small load increment can slide material by more than an element within one
 step on the step's start mesh. `mixed` (the discretization's), `γ`, `tol_c` and the
-solver's options pass on to `relax!`. `after(D, (; step, g, load))`, if given (`load`: the fraction of the way to the full load), is called on the initial state
-(`step = 0`) and after each accepted step, `g` the gravity reached (`record_frames` gives one that records). A progress bar
+solver's options pass on to `relax!`. `after(D, LoadStepReached(k))`, if given, is called on the initial state
+(`k = 0`) and after each accepted step, the load reached the discretum's (`D.progress.load`: its gravity, its factor;
+`record_frames` gives one that records). A progress bar
 shows the load reached, the step, its DR iterations (`iteration: relax`) and time (`progress`, `show_progress()` by default). With `verbose`, also
 a line per accepted step (its gravity, iterations, time, whether it was remeshed).
 
 A step that does not converge runs to its iteration cap before it is split. Without `itmax`, the cap is `stall` times
-the most iterations an accepted step has taken so far (1e6 before the first is accepted): a step too large often stalls
-rather than inverts an element (T6straight, `CLAUDE.md`), and at 200k iterations such stalls took 3/4 of the §4.3
+the most iterations an accepted step has taken so far (1e6 before one that iterated is accepted): a step too large
+often stalls rather than inverts an element (T6straight, `CLAUDE.md`), and at 200k iterations such stalls took 3/4 of the §4.3
 block's run. A stated choice, not from a reference. A given `itmax` is a fixed cap, as before. A step is also refused
-once its residual exceeds `diverge` times its initial one (`solve!`; `Inf` turns it off): on the §4.3 block an accepted
+once its residual exceeds `diverge` times its initial one (`iterate_step!`; `Inf` turns it off): on the §4.3 block an accepted
 step's residual stays below its start, a refused one's jumps to ~30 times it after ~3,000 iterations. Also a stated
 choice.
 """
 function load!(D::Discretum{T2}, r::PeriodRun; after=nothing) where {T2}
-    G, plastic = D.physics.conditions.G, r.period.plastic
-    g0, f0 = D.progress.gravity, D.progress.factor                             # the load reached: the steps go from there to the full load
-    c0     = D.progress.conditions                           # and the conditions it was reached under
+    c, plastic = r.conditions, r.period.plastic
+    G = c.G
+    g0, f0 = D.progress.load.gravity, D.progress.load.factor   # the load reached: the steps go from there to the full load
+    c0     = D.progress.load.conditions                      # and the conditions it was reached under
     gravity(f) = g0 + (G - g0) * f                           # at the fraction `f` of the way
     factor(f)  = f0 + (1 - f0) * f
     o = run_options(r, :load)
     n, split, stall, itmax, diverge, soften = o.load_steps, o.split, o.stall, o.itmax, o.diverge, o.soften
     verbose, progress = o.verbose, o.progress
-    can_remesh(D, o, "load!")
     targets = collect(T2, (1:n) ./ n)
     its     = Int[]
     Δ       = one(T2) / n                             # the nominal increment (a fraction of G)
     inc     = Δ                                              # the increment tried
     done    = zero(T2)
-    umax()  = maximum(u -> sqrt(sum(abs2, u)), D.mechanical.u; init=zero(T2))
+    umax()  = maximum(u -> sqrt(sum(abs2, u)), D.unknowns.u.u; init=zero(T2))
     u0, k1, warned = umax(), T2(NaN), false                   # the secant stiffness: its first step's, warned once
-    isnothing(after) || after(D, (; step=0, g=T2(gravity(0)), load=zero(T2)))   # the gravity it stands under (0
-                                                                                  # until 2026-11-16, at a later one too)
+    isnothing(after) || after(D, LoadStepReached(0))         # the load it stands under (g = 0 until 2026-11-16, at a
+                                                             # later equilibrium too)
     at(f) = iszero(G) ? "$(round(100f, sigdigits=4))% of the load" : "g = $(round(gravity(f), sigdigits=4))"   # for the messages
     bar     = progress_bar("load!", progress)
     while !isempty(targets)
         f  = done + inc ≥ first(targets) - T2(1.0e-9) ? first(targets) : done + inc
-        rm  = maybe_remesh!(D, o)
+        rm  = maybe_remesh!(D, o, c)
         cap = iteration_cap(itmax, its, stall)
-        ld = step_load(D, gravity(f), factor(f))
-        held = load_held(D, c0, f0, done, f)
-        t  = @elapsed (it, status) = relax!(D, ld.g; options=merge(o, (; itmax=cap)), mixed=r.mixed, guess=held,
-                                            ld.force, plastic)
+        ld = step_load(D, c, gravity(f), factor(f))
+        held = load_held(D, c, c0, f0, done, f)
+        t  = @elapsed (it, status) = relax!(D, ld.g; conditions=c, options=merge(o, (; itmax=cap)), mixed=r.mixed,
+                                            guess=held, ld.force, plastic)
         if status === :converged
-            reached!(D, gravity(f), factor(f))
+            reached!(D, c, gravity(f), factor(f))
             push!(its, it)
             f == first(targets) && popfirst!(targets)
             verbose && @info "load!: step $(length(its)) to $(at(f)): $it iterations, $(round(t, digits=1)) s" *
@@ -90,7 +91,7 @@ function load!(D::Discretum{T2}, r::PeriodRun; after=nothing) where {T2}
             done, inc, u0 = f, min(Δ, 2inc), u1
             progress!(bar, f, ["iteration" => "relax $it", "step" => length(its), "load" => at(f),
                                "time" => "$(round(t, digits=1)) s"])
-            isnothing(after) || after(D, (; step=length(its), g=T2(gravity(f)), load=f))
+            isnothing(after) || after(D, LoadStepReached(length(its)))
         else
             why = status_text(status, it, diverge)
             inc /= 2
@@ -108,25 +109,22 @@ function load!(D::Discretum{T2}, r::PeriodRun; after=nothing) where {T2}
 end
 
 # a step's iteration cap (`load!`, `run!`): `itmax` when given, else `stall` times the most iterations an accepted
-# step took so far (`its`), at least `least`; the kernel's `itmax` before the first is accepted (stated choices, in
-# their docstrings)
+# step took so far (`its`), at least `least`; the kernel's `itmax` before a step that iterated is accepted (stated
+# choices, in their docstrings). A step accepted in 0 iterations (the body already in balance: a second equilibrium
+# under the same load) tells nothing of the next one's cost; until 2026-11-19 it capped every later step at 0, each
+# then refused and halved down to a false limit load.
 function iteration_cap(itmax, its, stall; least::Int=0)
     itmax === nothing || return itmax
-    isempty(its) && return get_solver_defaults().relax.itmax
-    return max(least, ceil(Int, stall * maximum(its)))
+    most = maximum(its; init=0)
+    most == 0 && return get_solver_defaults().relax.itmax
+    return max(least, ceil(Int, stall * most))
 end
 
-# remesh the discretum before a step (`remesh!`) when the options `o` ask for it (`remesh`) and its smallest element angle is
-# below `remesh_angle`; whether it did
-function maybe_remesh!(D::Discretum, o)
+# remesh the discretum before a step (`remesh!`, under the conditions `c` in force) when the options `o` ask for it
+# (`remesh`) and its smallest element angle is below `remesh_angle`; whether it did
+function maybe_remesh!(D::Discretum, o, c::Conditions)
     (o.remesh && min_angle(D.mesh) < o.remesh_angle) || return false
-    remesh!(D; o.α, o.smooth)
+    remesh!(D; conditions=c, o.α, o.smooth)
     return true
 end
 
-# a discretum the options would remesh has the particles' spacing (`who` the driver, for the message)
-function can_remesh(D::Discretum, o, who::String)
-    o.remesh && !all(isfinite, D.particles.spacing) &&
-        throw(ArgumentError("$who: remeshing needs the particles' spacing: a discretum from discretize (the zones' element sizes, or a spacing given with the mesh)"))
-    return nothing
-end

@@ -28,7 +28,7 @@ What PFEMlasm's drawing window offers, as plain data shaped like PFEMDraw's cata
   be decided before the run: the frames hold the whole state, so what is shown (quantities, colour scales, extent,
   video format) is picked after it, in `video_window` (or `animate_frames`);
 - run settings: `G` [m/s²];
-- the sequence, the model's periods (`settings.sequence`, the continuum's `Time`; an entry is a `"period"`), each with
+- the sequence, the model's periods (`settings.sequence`, the case's `Evolution`; an entry is a `"period"`), each with
   how it is discretized in time in its table `steps`, edited on the Workflow page (`run_case`): a period's `analysis`
   (`static`: an equilibrium, load steps, no time; `quasi-static`: in time, without inertia; `dynamic`: in time, with
   inertia), `elastic` (plasticity off over it; shown when plastic), for a period in time its `duration` [s] and `ramp`
@@ -49,8 +49,8 @@ plastic work turned into heat), the water's and ice's constants (`water.rho`, `w
 """
 function get_catalog()
     els = get_elements()
-    wa, ic, ex, vg = Water(), Ice(), ExponentialSFCC(), VanGenuchtenSFCC()   # the defaults are the constructors' (until
-    rm  = get_solver_defaults().run                                         # 2026-11-17 written again here)
+    wa, ic, ex, vg = Water(), Ice(), ExponentialSFCC(), VanGenuchtenSFCC()   # the defaults are the constructors'
+    rm  = get_solver_defaults().run
     plastic = Dict("mechanical.status" => ["on"], "material.behaviour" => ["plastic"])
     wet     = Dict("hydraulic.status" => ["on"])
     intime  = Dict("analysis" => ["quasi-static", "dynamic"])
@@ -65,7 +65,7 @@ function get_catalog()
                         "show_if" => merge(plastic, Dict("material.model" => ["DPC"]))),
                    Dict("key" => "sigma_t", "section" => "mechanical", "label" => "σₜ [kPa]", "scale" => 1.0e-3, "default" => 1.0e4, "min" => 0.0,
                         "show_if" => merge(plastic, Dict("material.model" => ["DPC"]))),
-                   Dict("key" => "T0", "section" => "thermal", "label" => "T₀ [K]", "default" => 273.15),
+                   Dict("key" => "T0", "section" => "thermal", "label" => "T₀ [K]", "default" => 273.15, "min" => 0.0),
                    Dict("key" => "n0", "label" => "porosity n₀", "default" => 0.0, "min" => 0.0),
                    Dict("key" => "rho_s", "label" => "ρₛ grains [kg/m³]", "default" => 2650.0, "min" => 0.0),   # the skeleton's (Skeleton)
                    Dict("key" => "cs", "section" => "thermal", "label" => "cₛ [J/(kg K)]", "default" => 835.0, "min" => 0.0),

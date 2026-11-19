@@ -1,5 +1,6 @@
-# The continuum evaluated on a mesh: its physics' values at the quadrature points and the vertices, the nodes its
-# groups pick, and the discretum built from it. The numerics' reading of the continuum (`continuum/`), which knows no mesh.
+# The continuum evaluated on a mesh: its material's and conditions' values at the quadrature points and the vertices,
+# the nodes its groups pick, and the discretum built from it. The numerics' reading of the continuum (`continuum/`),
+# which knows no mesh.
 
 export thermal_points, hydraulic_points
 
@@ -33,7 +34,7 @@ max_groups() = 64
 The space's groups each particle (vertex `xv` of the triangles `tri`, 3 × triangles) belongs to, as bits (the space's
 group `g`: bit `g`): a group's vertices picked among the boundary vertices (`group_vertices`; or every vertex, for a group
 with `boundary = false`). What the discretum keeps (`D.particles.member`): the particles carry it through every remesh, so a group
-follows the material, whatever condition the physics in force puts on it.
+follows the material, whatever condition the conditions in force put on it.
 
 # Throws
 - `ArgumentError`: more than 64 groups.
@@ -58,7 +59,7 @@ a `Displacement`); `force`, the force [N/m] on its group at full load (zero but 
 `Traction`, flagged in `traction`): each condition's (`held_components`, `held_shift`, `group_load`). A `Free` group
 holds nothing, a `Fixed` one both components, a `Displacement` those it has a value for. A `Roller` group slides along
 the direction its particles spread over most at their initial positions `X` (one per particle): wider in x than in z, z
-is held; otherwise x is (a stated choice). Read from the physics in force at each step (`mechanical_table(D)`), so a
+is held; otherwise x is (a stated choice). Read from the conditions in force at each step (`mechanical_table(D, c)`), so a
 period may change them.
 
 # Throws
@@ -104,7 +105,7 @@ end
 
 # the nodes' initial positions (`x − u`; the current ones without `u`) and the zone of each quadrature point there:
 # what `discretize` translates the zones into the points' properties with (`point_properties`), and the mesh-only
-# evaluators. A discretum's points carry their properties (until 2026-11-18 a zone, `state.zone`, read again here)
+# evaluators. A discretum's points carry their properties
 function initial_zones(space::Space, mesh::TriMesh{T2}, u) where {T2}
     X   = u === nothing ? mesh.x : [mesh.x[i] - u[i] for i ∈ eachindex(mesh.x)]
     return X, [zone_index(space.zones, x) for x ∈ point_positions(mesh, X)]
@@ -119,7 +120,7 @@ function point_positions(mesh::TriMesh{T2}, X) where {T2}
     return [sum(N[q][a] * X[e2n[a, e]] for a ∈ 1:NN) for q ∈ 1:NQ, e ∈ axes(e2n, 2)]
 end
 
-# the grains' heat capacity per unit volume of grains `ρs·cs` [J/(m³ K)] by zone (`initial_state!`'s mean between zones)
+# the grains' heat capacity per unit volume of grains `ρs·cs` [J/(m³ K)] by zone (`initial_values!`' mean between zones)
 function grains_capacity(sk::Skeleton, zones)
     return zone_values(sk.ρs, zones, "Skeleton ρs") .* zone_values(sk.cs, zones, "Skeleton cs")
 end
@@ -146,26 +147,28 @@ function porosity(n0::AbstractMatrix, deforming::Bool, J, what)
 end
 
 """
-    thermal_points(space, P, mesh; u=nothing, J=nothing) -> ThermalPoints
-    thermal_points(D) -> ThermalPoints
+    thermal_points(space, M, c, mesh[, props]; u=nothing, J=nothing) -> ThermalPoints
+    thermal_points(D, c=standing(D)) -> ThermalPoints
 
-The temperature's physics `P` (its conditions; the water's and the ice's properties, the skeleton's curves) on the
-`space` evaluated on `mesh`, the points' properties `props` (`Properties`: their porosity, capacity, conductivity,
-expansion, cementation): the porosity from `J` when `deforming`, the held vertices and convective edges from the groups
-at the vertices' initial positions (`x − u`, the nodes' displacement `u`; the current ones without). `thermal_points(D)`:
-the discretum's physics in force (`D.physics`) on its space, its points' properties `D.properties`, the drivers' only
-form; `(space, P, mesh; u, J)` gives the points the zones' values (`point_properties`) at their initial positions
-(until 2026-11-18 also `(C, mesh)` and `(C, D)`, the latter reading another continuum's material). The arrays are the
-properties' own, not copied: nothing writes them.
+The temperature's material `M` (the water's and the ice's properties, the skeleton's curves) and conditions `c` (the
+thermal groups') on the `space` evaluated on `mesh`, the points' properties `props` (`Properties`: their porosity,
+capacity, conductivity, expansion, cementation): the porosity from `J` when `deforming`, the held vertices and
+convective edges from the groups at the vertices' initial positions (`x − u`, the nodes' displacement `u`; the current
+ones without). `thermal_points(D, c)`: the discretum's material on its space under the conditions `c`, its points'
+properties `D.properties`, the drivers' form (`c` the period's); without `props` the points take the zones' values
+(`point_properties`) at their initial positions; `c = nothing`, no condition: the material's curves alone (no vertex
+held, no convective edge). The arrays are the properties' own, not copied: nothing writes them.
 """
-function thermal_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing, J=nothing) where {T2}
+function thermal_points(space::Space, M::Material, c::Union{Conditions,Nothing}, mesh::TriMesh{T2}; u=nothing,
+                        J=nothing) where {T2}
     _, zq = initial_zones(space, mesh, u)
-    return thermal_points(space, P, mesh, point_properties(space, P.skeleton, zq); u, J)
+    return thermal_points(space, M, c, mesh, point_properties(space, M.skeleton, zq); u, J)
 end
-function thermal_points(space::Space, P::Physics, mesh::TriMesh{T2}, props::Properties; u=nothing, J=nothing) where {T2}
-    has_field(P, :T) || throw(ArgumentError("thermal_points: the problem has no temperature"))
-    tg = thermal_groups(P.conditions)
-    sk, wa, ic = P.skeleton, P.water, P.ice
+function thermal_points(space::Space, M::Material, c::Union{Conditions,Nothing}, mesh::TriMesh{T2}, props::Properties;
+                        u=nothing, J=nothing) where {T2}
+    M.skeleton === nothing && throw(ArgumentError("thermal_points: no skeleton"))
+    tg = c === nothing ? GroupCondition[] : thermal_groups(c)
+    sk, wa, ic = M.skeleton, M.water, M.ice
     X   = u === nothing ? mesh.x : [mesh.x[i] - u[i] for i ∈ eachindex(mesh.x)]
     nv  = mesh.nv
     e2n = mesh.e2n
@@ -183,37 +186,38 @@ function thermal_points(space::Space, P::Physics, mesh::TriMesh{T2}, props::Prop
                          ic.Lf, sk.freezing, collect(held), Tb, edges, [conv[a][1] for (a, _) ∈ edges],
                          [conv[a][2] for (a, _) ∈ edges], props.β, props.dc, props.dφ, props.ηc, sk.χ)
 end
-function thermal_points(D::Discretum)
-    return thermal_points(D.continuum.space, D.physics, D.mesh, D.properties; u=nodal_displacement(D), D.state.J)
+function thermal_points(D::Discretum, c::Conditions=standing(D))
+    has_field(D, :T) || throw(ArgumentError("thermal_points: the body has no temperature"))
+    return thermal_points(D.continuum.space, D.continuum.material, c, D.mesh, D.properties; u=nodal_displacement(D),
+                          D.state.J)
 end
 
 """
-    hydraulic_points(space, P, mesh[, props]; u=nothing, J=nothing, pw=nothing, f=1, held=f, gravity=1) -> HydraulicPoints
-    hydraulic_points(D; f=1, held=f, gravity=1), hydraulic_points(D, period, t) -> HydraulicPoints
+    hydraulic_points(space, M, c, mesh[, props]; u=nothing, J=nothing, pw=nothing, f=1, held=f, gravity=1) -> HydraulicPoints
+    hydraulic_points(D, c=standing(D); f=1, held=f, gravity=1), hydraulic_points(D, c, period, t) -> HydraulicPoints
 
-The pore water's physics `P` on the `space` evaluated on `mesh`: each quadrature point's porosity and conductivity from its
+The pore water's material `M` and conditions `c` on the `space` evaluated on `mesh`: each quadrature point's porosity and conductivity from its
 zone at its initial position (`x − u`), the porosity from `J` when `deforming`, the conductivity times `J^kJ`; the
 held vertices those on the drained sides and those the groups pick, at the vertices' initial positions, in order (a
 later group winning, `hydraulic_hold`): `Drained` at zero, `HeldPressure` at `held p`, `HydrostaticPressure` at
 `ρw G gravity (f s − z)` below the water's surface `s` (`z` the vertex's current height; above it, not held), `Seepage` at zero
 where `pw ≥ 0` (the pore pressure at the
-step's start, needed then). `f` scales the surface (a `LoadHistory`; 1 without), `held` the held pressures, `gravity`
-the gravity. `hydraulic_points(D; …)`: the discretum's physics in force (`D.physics`), its pore pressure and zones;
-`hydraulic_points(D, period, t)` with the period's factors at its time `t` (until 2026-11-18 also `(C, mesh)` and
-`(C, D)`).
+step's start, needed then). `f` scales the surface (a `History`; 1 without), `held` the held pressures, `gravity`
+the gravity. `hydraulic_points(D, c; …)`: the discretum's material under the conditions `c` (the period's), its pore
+pressure and zones; `hydraulic_points(D, c, period, t)` with the period's factors at its time `t`.
 """
-function hydraulic_points(space::Space, P::Physics, mesh::TriMesh{T2}; u=nothing, J=nothing, pw=nothing, f::Real=1,
-                          held::Real=f, gravity::Real=1) where {T2}
+function hydraulic_points(space::Space, M::Material, c::Conditions, mesh::TriMesh{T2}; u=nothing, J=nothing, pw=nothing,
+                          f::Real=1, held::Real=f, gravity::Real=1) where {T2}
     _, zq = initial_zones(space, mesh, u)
-    return hydraulic_points(space, P, mesh, point_properties(space, P.skeleton, zq); u, J, pw, f, held, gravity)
+    return hydraulic_points(space, M, c, mesh, point_properties(space, M.skeleton, zq); u, J, pw, f, held, gravity)
 end
-function hydraulic_points(space::Space, P::Physics, mesh::TriMesh{T2}, props::Properties; u=nothing, J=nothing,
-                          pw=nothing, f::Real=1, held::Real=f, gravity::Real=1) where {T2}
-    has_field(P, :pw) || throw(ArgumentError("hydraulic_points: the problem has no pore pressure"))
-    hg, ds = hydraulic_groups(P.conditions), drained_sides(P.conditions)
+function hydraulic_points(space::Space, M::Material, c::Conditions, mesh::TriMesh{T2}, props::Properties; u=nothing,
+                          J=nothing, pw=nothing, f::Real=1, held::Real=f, gravity::Real=1) where {T2}
+    M.skeleton === nothing && throw(ArgumentError("hydraulic_points: no skeleton"))
+    hg, ds = hydraulic_groups(c), drained_sides(c)
     X   = u === nothing ? mesh.x : [mesh.x[i] - u[i] for i ∈ eachindex(mesh.x)]
     nv  = mesh.nv
-    sk, wa = P.skeleton, P.water
+    sk, wa = M.skeleton, M.water
     n   = porosity(props.n, sk.deforming, J, "Skeleton")
     k   = props.k                                            # the points' own, not written: scaled into a new array
     if sk.kJ != 0
@@ -224,7 +228,7 @@ function hydraulic_points(space::Space, P::Physics, mesh::TriMesh{T2}, props::Pr
     hp  = zeros(T2, nv)
     if !isempty(hg)
         bnd = PFEMDraw.boundary_vertices(mesh.e2n[1:3, :], nv)
-        at  = (; f, held, ρwG=wa.ρw * P.conditions.G * gravity, pw)    # what a condition's value reads: the load, the water, pw
+        at  = (; f, held, ρwG=wa.ρw * c.G * gravity, pw)    # what a condition's value reads: the load, the water, pw
         for g ∈ hg, i ∈ group_vertices(g, space, X[1:nv], bnd)   # in order: a later group sets the vertex's
             dr[i], hp[i] = hydraulic_hold(g.condition, mesh.x[i], i, at, T2)   # whole condition, over the sides'
         end                                                  # (until 2026-11-16 a hydrostatic group above its surface or
@@ -261,16 +265,18 @@ function hydraulic_hold(::Seepage, x, i, at, ::Type{T2}) where {T2}   # held at 
     at.pw === nothing && throw(ArgumentError("hydraulic_points: a seepage face needs the pore pressure pw"))
     return at.pw[i] ≥ 0, zero(T2)
 end
-function hydraulic_points(D::Discretum; f::Real=1, held::Real=f, gravity::Real=1)
-    return hydraulic_points(D.continuum.space, D.physics, D.mesh, D.properties; u=nodal_displacement(D), D.state.J,
-                            D.hydraulic.pw, f, held, gravity)
+function hydraulic_points(D::Discretum, c::Conditions=standing(D); f::Real=1, held::Real=f, gravity::Real=1)
+    has_field(D, :pw) || throw(ArgumentError("hydraulic_points: the body has no pore pressure"))
+    return hydraulic_points(D.continuum.space, D.continuum.material, c, D.mesh, D.properties; u=nodal_displacement(D),
+                            D.state.J, D.unknowns.pw.pw, f, held, gravity)
 end
-# the pore pressure's physics on the discretum at the time `t` of the period `p`: its held pressures at the period's load
-# factor (`load_factor`: its `LoadHistory`, else its ramp), as every load and held value; a hydrostatic head under the
-# gravity in force (ramped) up to its surface, which a `LoadHistory` scales (`water_factor`). Until 2026-11-17 the held
-# pressures and heads ignored the ramp: a ramped first period held the full head on an unloaded skeleton
-function hydraulic_points(D::Discretum, p::Period, t::Real)
-    return hydraulic_points(D; f=water_factor(p, t), held=load_factor(p, t), gravity=ramp_factor(p, t))
+# the pore pressure's material and conditions `c` on the discretum at the time `t` of the period `p`: its held
+# pressures at the period's load factor (`load_factor`: its `History`, else its ramp), as every load and held value; a
+# hydrostatic head under the gravity in force (ramped) up to its surface, which a `History` scales (`water_factor`).
+# Until 2026-11-17 the held pressures and heads ignored the ramp: a ramped first period held the full head on an
+# unloaded skeleton
+function hydraulic_points(D::Discretum, c::Conditions, p::Period, t::Real)
+    return hydraulic_points(D, c; f=water_factor(p, t), held=load_factor(p, t), gravity=ramp_factor(p, t))
 end
 
 """
@@ -288,17 +294,17 @@ stated choice; Sanavia et al.'s is implicit, inside their Newton iteration). Unt
 (`gain_water!`), the volume's not.
 """
 function reference_density(D::Discretum{T2}) where {T2}
-    pr, P, J = D.properties, D.physics, D.state.J
-    sk  = P.skeleton
-    ρw  = any(∈(physics_fields(P)), (:T, :pw)) ? T2(P.water.ρw) : zero(T2)
+    pr, M, J = D.properties, D.continuum.material, D.state.J
+    sk  = M.skeleton
+    ρw  = (has_field(D, :T) || has_field(D, :pw)) ? T2(M.water.ρw) : zero(T2)
     n   = porosity(pr.n, sk.deforming, J, "Skeleton")
-    sat = D.hydraulic !== nothing && !(sk.retention isa Saturated)
+    sat = has_field(D, :pw) && !(sk.retention isa Saturated)
     e2n = D.mesh.e2n
     N   = quadrature_shapes(D.mesh.element, T2)
     W   = p1_weights(Val(size(e2n, 1)), T2)
     ρ₀  = similar(J)
     for e ∈ axes(J, 2), q ∈ axes(J, 1)
-        Sw = sat ? saturation(sk.retention, dot(W * N[q], corners(D.hydraulic.pw, e2n, e))) : one(T2)
+        Sw = sat ? saturation(sk.retention, dot(W * N[q], corners(D.unknowns.pw.pw, e2n, e))) : one(T2)
         ρ₀[q, e] = (1 - pr.n[q, e]) * pr.ρs[q, e] + n[q, e] * J[q, e] * Sw * ρw
     end
     return ρ₀

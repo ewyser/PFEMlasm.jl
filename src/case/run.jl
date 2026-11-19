@@ -1,11 +1,11 @@
-# A case's periods, and its run (`run_case`): the periods as the continuum's time, their steps as its time
-# discretization, each period's `Solver`, solved as a `Problem`.
+# A case's periods, and its run (`run_case`): the periods as its evolution, made numerical with their steps and each
+# period's `Solver` (`case_sequence`), solved on its discretum (`solve!(D, S)`).
 
 """
     run_case(case; kwargs...) -> (D, results)
 
 The case solved, period after period (`case_periods`, each with its steps), on one discretum (`case_discretum`),
-each from the state the previous one left: what evolves over a period is the problem's physics (`case_unknowns`:
+each from the state the previous one left: what evolves over a period is the case's physics (`case_unknowns`:
 mechanical, thermal, hydraulic; the displacement alone in an equilibrium, `derived_unknowns`) under its analysis, through
 `get_solvable_periods()`; `results` holds each period's, in order. Time runs on across the periods in time (an equilibrium
 takes none). `kwargs` are `Solver` options set over every period's own (`case_solver`; `run_case(case; verbose=true)`);
@@ -24,7 +24,7 @@ an option a period's driver does not use is ignored by it.
 Plastic as `material.behaviour` says, unless the period is `elastic` (the plastic slump's start: its static state found
 elastic, a stated choice, plastic flow then happening in time); displacement or mixed (`solver.formulation`, `γ =
 solver.gamma · G_max`); remeshed with `mesh.remesh` on, below the smallest angle `mesh.remesh_angle`, with the alpha shape's `mesh.alpha` and each
-particle's zone's element size as spacing. The initial temperature is each zone's `T0` (`initial_state!`).
+particle's zone's element size as spacing. The initial temperature is each zone's `T0` (`initial_values!`).
 
 With `plot.status` on, the run is recorded (`record_frames`) into `<folder>/frames.jld2`, `folder` the case's (its
 layout's folder, else `run` in the current directory): every load step, and the steps in time every `plot.every`
@@ -34,24 +34,19 @@ colour scales, extent, Save video) or with `animate_frames` from code (any Makie
 is shown during the run.
 
 # Throws
-- `ArgumentError`: when `check_case` finds an error (a period the problem's physics cannot run yet, …).
+- `ArgumentError`: when `check_case` finds an error (a period the case's physics cannot run yet, …).
 """
 function run_case(case::Case; kwargs...)
     errors = check_case(case).errors
     isempty(errors) || throw(ArgumentError("run_case: " * join(errors, "; ")))
     D      = case_discretum(case)
     flow   = case_periods(case)
-    γ      = !has_field(D.physics, :u) ? nothing :          # the mixed penalty; none for a rigid body
-             Float64(case_option(case, "solver.gamma")) * maximum(c -> c.Gc, PFEMlasm.point_models(D))
     record = case_option(case, "plot.status") == "on"
     folder = isempty(case.layout.folder) ? joinpath(pwd(), "run") : case.layout.folder
     frames = joinpath(folder, "frames.jld2")
     timed  = [Float64(period_option(case, p, "duration")) for p ∈ flow if period_in_time(case, p)]
     after  = record ? record_frames(frames; every=Float64(case_option(case, "plot.every")), until=isempty(timed) ? Inf : sum(timed)) : nothing
-    ctx    = (; γ, after,
-               remesh=case_remesh(case),
-               overrides=Solver(; kwargs...))
-    results = solve!(Problem(D, [case_solver(case, p, ctx) for p ∈ flow]; after))
+    results = solve!(D, case_sequence(case, D; kwargs...); after)
     if record
         @info "run_case: frames recorded in $frames; to look at them, using GLMakie and video_window(\"$frames\") " *
               "(quantities, colour scales, extent, Save video), or animate_frames(\"$frames\"; what, logscale) from code"
@@ -64,7 +59,7 @@ end
 
 The fields the case's physics solves, in `get_unknown_fields()`'s order: `:u` (mechanical, `mechanical.status`),
 `:T` (thermal, `thermal.status`), `:pw` (hydraulic, `hydraulic.status`); none, an empty tuple. They name the problem
-(`physics_name`): mechanical off, the discretum is rigid.
+(`fields_name`): mechanical off, the discretum is rigid.
 """
 function case_unknowns(case::Case)
     f = get_unknown_fields()                                 # each field's section, its word (`mechanical.status`, …)
@@ -137,8 +132,25 @@ is read as static (`check_case` reports it).
 function case_period(case::Case, p::AbstractDict)
     plastic = period_plastic(case, p)
     period_in_time(case, p) || return Period(; plastic)
+    ramp = Float64(period_option(case, p, "ramp"))
     return Period(; duration=Float64(period_option(case, p, "duration")), inertia=period_option(case, p, "analysis") == "dynamic",
-                  plastic, ramp=Float64(period_option(case, p, "ramp")))
+                  plastic, loading=ramp > 0 ? Ramp(ramp) : nothing)
+end
+
+"""
+    case_sequence(case, D=case_discretum(case); kwargs...) -> Sequence
+
+The case's evolution made numerical (`sequence(case_evolution(case); steps, solver)`): each period's time
+discretization (`case_time_steps`) and solver (`case_solver`: the mixed penalty `γ = solver.gamma · G_max`, `G_max`
+the largest shear modulus at the discretum `D`'s points, none for a rigid body; the remeshing; `kwargs` over them).
+"""
+function case_sequence(case::Case, D::Discretum=case_discretum(case); kwargs...)
+    flow = case_periods(case)
+    γ    = !has_field(D, :u) ? nothing :                      # the mixed penalty; none for a rigid body
+           Float64(case_option(case, "solver.gamma")) * maximum(c -> c.Gc, PFEMlasm.point_models(D))
+    ctx  = (; γ, remesh=case_remesh(case), overrides=Solver(; kwargs...))
+    return sequence(case_evolution(case); steps=[case_time_steps(case, p) for p ∈ flow],
+                    solver=[case_solver(case, p, ctx) for p ∈ flow])
 end
 
 # a period's time discretization (its `steps`): the load steps `load_steps` of an equilibrium, the step `dt` in time
@@ -159,7 +171,7 @@ end
 function case_solver(case::Case, p::AbstractDict, ctx)
     options = if !period_in_time(case, p)
         (; ctx.γ, ctx.remesh...)
-    elseif time_kind(Unknowns(case_unknowns(case)...)) === :run
+    elseif time_kind(case_unknowns(case)) === :run
         (; ctx.γ, ctx.remesh..., limit=:strain, β=0.05)
     else
         (;)

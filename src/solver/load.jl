@@ -40,7 +40,7 @@ A step that does not converge runs to its iteration cap before it is split. With
 the most iterations an accepted step has taken so far (1e6 before one that iterated is accepted): a step too large
 often stalls rather than inverts an element (T6straight, `CLAUDE.md`), and at 200k iterations such stalls took 3/4 of the §4.3
 block's run. A stated choice, not from a reference. A given `itmax` is a fixed cap, as before. A step is also refused
-once its residual exceeds `diverge` times its initial one (`solve!`; `Inf` turns it off): on the §4.3 block an accepted
+once its residual exceeds `diverge` times its initial one (`iterate_step!`; `Inf` turns it off): on the §4.3 block an accepted
 step's residual stays below its start, a refused one's jumps to ~30 times it after ~3,000 iterations. Also a stated
 choice.
 """

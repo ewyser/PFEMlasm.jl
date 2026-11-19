@@ -15,10 +15,6 @@ accepted step writes, mapped point by point through a remesh (`map_state`). What
 - `τ ::Matrix{KirchhoffStress{T2}}`: the Kirchhoff stress [Pa].
 - `ϵp ::Matrix{T2}`: the equivalent plastic strain.
 - `J ::Matrix{T2}`: `det F`, from the initial configuration.
-
-Until 2026-11-18 it also held each point's `zone`, which every reader of the material translated again
-(`models[zone[q, e]]`): the material is now at the points (`Properties`); and the reference density `ρ₀`, now derived
-from the properties and the state (`reference_density`, Sanavia et al. 2002, Eq 67).
 """
 struct State{T2,ST}
     ϵ    ::Matrix{ST}
@@ -80,8 +76,7 @@ displacement and the velocity at the nodes), `ThermalUnknown` (the temperature a
 (the pore pressure at the vertices). A discretum holds one for each field its continuum has (`D.unknowns`, a
 `NamedTuple` by the fields' names, `:u`, `:T`, `:pw`), and none for a field it has not: no `nothing` slot. The three
 differ in where they live (`lives_at`) and what a remesh carries (`remesh_values`, `with_values`), each a method beside
-its type. Until 2026-11-19 `AbstractUnknowns`, its three types plural, held in three slots of the discretum
-(`mechanical`, `thermal`, `hydraulic`), each `nothing` for a field the body has not.
+its type.
 """
 abstract type AbstractUnknown end
 
@@ -193,8 +188,7 @@ next period's ramp and held increments start from (`load!`, `held_increment`, `h
   from zero, and a held displacement is applied once, whatever the periods (`held_increment`).
 - `conditions ::Union{Conditions,Nothing}`: the conditions the load was reached under (`nothing` at first): the held
   displacements the body stands at are theirs times `factor`, so a period under other conditions applies the
-  difference (`held_increment`). Compared by value; until 2026-11-19 a reference to the physics' then, compared by
-  identity.
+  difference (`held_increment`). Compared by value.
 """
 struct LoadReached
     gravity    ::Float64
@@ -217,11 +211,7 @@ sequence, which the discretum does not hold (`solve!` returns how far it got).
   low-level functions read by default (`standing`). Not always the load's: a period of heat alone changes the
   conditions without reaching a load under them.
 - `interrupted ::Bool`: a period stopped by an error part way (`solve!`): the discretum has moved past where `t` says,
-  so no `solve!` takes it any more (until 2026-11-16 a new problem ran that period again from its start on the moved
-  discretum).
-
-Until 2026-11-19 it also counted the periods solved (`solved`), meaningful beside the continuum's time the discretum
-then held, and held the load's gravity, factor and conditions as fields of its own.
+  so no `solve!` takes it any more (until 2026-11-16 that period was run again from its start on the moved discretum).
 """
 mutable struct Progress
     t           ::Float64
@@ -249,8 +239,9 @@ through, or those `stand_under!` gave it): what the low-level functions (`node_f
 """
 function standing(D)
     c = D.progress.conditions
-    c === nothing && throw(ArgumentError("the discretum stands under no conditions yet: give them (conditions=…), " *
-                                         "or solve a sequence whose first period gives them"))
+    c === nothing && throw(ArgumentError("the discretum stands under no conditions yet: a first period gives them " *
+                                         "(Period(; conditions=Conditions(…))), or stand_under!(D, c), or conditions=… " *
+                                         "to a low-level function"))
     return c
 end
 
@@ -300,8 +291,7 @@ read, not copied. The same discretum can be run with another sequence (`solve!(D
   ice cementation's), copied from the zones by `discretize`, changed point by point by `set_properties!`.
 - `unknowns ::U`: the values of the continuum's fields, one `AbstractUnknown` by field name, exactly those it has
   (`(; u=MechanicalUnknown(u, v), T=ThermalUnknown(T))`): no displacement for a rigid body (its mesh never moves), no
-  pore pressure for a dry one. Until 2026-11-17 every discretum had `u`, `v`, `T` and `pw`, zero when unused; until
-  2026-11-19 three slots, `mechanical`, `thermal`, `hydraulic`, each `nothing` for a field the body has not.
+  pore pressure for a dry one.
 - `particles ::Particles{T2}`: what the particles carry of their own (`spacing`, `member`).
 - `continuum ::Continuum`: what it is a discretization of, a reference: its space (zones, groups, sides), its
   material and its fields.
@@ -309,9 +299,6 @@ read, not copied. The same discretum can be run with another sequence (`solve!(D
   pressure an unknown).
 - `progress ::Progress`: what it has gone through: the time, the load it stands under, the conditions in force, whether
   a period stopped part way (`interrupted`).
-
-Until 2026-11-19 it also held the physics in force (`physics`, a whole `Physics` rebuilt by `with_conditions`) and its
-time discretization (`steps`), now the sequence's.
 
 Mutable: a remesh (`remesh!`) replaces the mesh and the state. `T2` is the float type, `M` the mesh's type, `ST` the
 strain's, `U` the unknowns' `NamedTuple`.
@@ -377,9 +364,9 @@ end
 The mechanical group conditions of the conditions `c` on `D`'s particles (`mechanical_table(groups, space, member,
 X)`), the rollers' directions from the particles' initial positions `x − u`.
 """
-function mechanical_table(D::Discretum, C::Conditions=standing(D))
+function mechanical_table(D::Discretum, c::Conditions=standing(D))
     X  = initial_positions(D)[1:D.mesh.nv]
-    return mechanical_table(mechanical_groups(C), D.continuum.space, D.particles.member, X)
+    return mechanical_table(mechanical_groups(c), D.continuum.space, D.particles.member, X)
 end
 
 # the domain's sides under the conditions `c` (`Sides`): a node's held components from its position
@@ -396,8 +383,7 @@ end
 """
     point_models(D) -> Matrix
 
-The constitutive model at each quadrature point of `D` (`D.properties.model`, `m[q, e]`). Until 2026-11-18 a
-`PointModels` built at each step, `models[zone[q, e]]`.
+The constitutive model at each quadrature point of `D` (`D.properties.model`, `m[q, e]`).
 """
 function point_models(D::Discretum)
     return D.properties.model
@@ -422,14 +408,15 @@ function node_fixed(mesh::TriMesh, fixity, member, held; force=nothing)
 end
 # the rule, for points with the groups' bits `m` at the positions `x`: those its holding groups hold, else its sides'
 # (`fixity`); a load's group holds nothing of its own (`holding`). What `node_fixed`, `vertex_held` and the window's
-# `boundary_preview` read (until 2026-11-17 each wrote it out)
+# `boundary_preview` read
 function held_by(m::AbstractVector{UInt64}, x, held, force, fixity)
     hm = holding(held, force)
     return SVector{2,Bool}[m[k] & hm == 0 ? fixity(x[k]) : group_pin(m[k] & hm, held) for k ∈ eachindex(m)]
 end
 # the discretum's, under the conditions `c`: their mechanical group conditions (`mechanical_table`) and sides
 # (`side_fixity`), at the nodes' current positions; a `Step` reads it once (`S.fixed`)
-function node_fixed(D::Discretum, c::Conditions=standing(D), t=mechanical_table(D, c))
+function node_fixed(D::Discretum, c::Conditions=standing(D))
+    t = mechanical_table(D, c)
     return node_fixed(D.mesh, side_fixity(D, c), t.member, t.held; force=t.force)
 end
 
@@ -454,13 +441,14 @@ function node_members(mesh::TriMesh, member)
 end
 
 """
-    node_shift(D) -> Vector{SVector{2,T2}}
+    node_shift(D, c=standing(D)) -> Vector{SVector{2,T2}}
 
-The displacement [m] each node of `D` is held at, at full load: by its groups (`node_members`, `node_fixed`'s rule),
+The displacement [m] each node of `D` is held at, at full load, under the conditions `c`: by its groups (`node_members`, `node_fixed`'s rule),
 each held component the value of the last of its group conditions that holds it (`mechanical_table`'s `shift`); zero
 for the others. `load!` applies it in proportion to the load.
 """
-function node_shift(D::Discretum{T2}, t=mechanical_table(D)) where {T2}
+function node_shift(D::Discretum{T2}, c::Conditions=standing(D)) where {T2}
+    t  = mechanical_table(D, c)
     nm = node_members(D.mesh, t.member)
     function value(m)
         u = zero(SVector{2,T2})
@@ -496,9 +484,9 @@ function traction_forces!(F, D::Discretum{T2}, t) where {T2}
 end
 
 """
-    node_force(D) -> Vector{SVector{2,T2}}
+    node_force(D, c=standing(D)) -> Vector{SVector{2,T2}}
 
-The force [N/m] on each node of `D` at full load: each group condition's (`mechanical_table`'s `force`) shared equally by the nodes it has
+The force [N/m] on each node of `D` at full load under the conditions `c`: each group condition's (`mechanical_table`'s `force`) shared equally by the nodes it has
 (`node_members`, `node_fixed`'s rule: vertices, and edge and bubble nodes between them), a stated choice for a point
 load (the resultant is the group's); for a traction group (`traction`), its traction [Pa] times each boundary edge's
 length whose two vertices are in the group, as consistent nodal forces (`t L/6, 4t L/6, t L/6` on a quadratic edge,
@@ -506,7 +494,8 @@ length whose two vertices are in the group, as consistent nodal forces (`t L/6, 
 distributed load put q/3 on each corner of a quadratic edge instead of q/6: a column one element wide then settled
 2.3–3% too much at its corners (`dump/hydro/oedometer.jl`). Dead loads: their direction is fixed.
 """
-function node_force(D::Discretum{T2}, t=mechanical_table(D)) where {T2}
+function node_force(D::Discretum{T2}, c::Conditions=standing(D)) where {T2}
+    t  = mechanical_table(D, c)
     nm = node_members(D.mesh, t.member)
     F  = zeros(SVector{2,T2}, length(nm))
     any(t.traction) && traction_forces!(F, D, t)
@@ -554,7 +543,7 @@ end
 
 # each particle's (vertex's) held components under the conditions `c`: its groups', else its position's (`node_fixed`'s
 # rule)
-function vertex_held(D, c::Conditions, xv=D.mesh.x)
+function vertex_held(D, c::Conditions=standing(D), xv=D.mesh.x)
     t = mechanical_table(D, c)
     return held_by(t.member, xv, t.held, t.force, side_fixity(D, c))
 end

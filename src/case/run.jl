@@ -5,7 +5,7 @@
     run_case(case; kwargs...) -> (D, results)
 
 The case solved, period after period (`case_periods`, each with its steps), on one discretum (`case_discretum`),
-each from the state the previous one left: what evolves over a period is the problem's physics (`case_unknowns`:
+each from the state the previous one left: what evolves over a period is the case's physics (`case_unknowns`:
 mechanical, thermal, hydraulic; the displacement alone in an equilibrium, `derived_unknowns`) under its analysis, through
 `get_solvable_periods()`; `results` holds each period's, in order. Time runs on across the periods in time (an equilibrium
 takes none). `kwargs` are `Solver` options set over every period's own (`case_solver`; `run_case(case; verbose=true)`);
@@ -24,7 +24,7 @@ an option a period's driver does not use is ignored by it.
 Plastic as `material.behaviour` says, unless the period is `elastic` (the plastic slump's start: its static state found
 elastic, a stated choice, plastic flow then happening in time); displacement or mixed (`solver.formulation`, `γ =
 solver.gamma · G_max`); remeshed with `mesh.remesh` on, below the smallest angle `mesh.remesh_angle`, with the alpha shape's `mesh.alpha` and each
-particle's zone's element size as spacing. The initial temperature is each zone's `T0` (`initial_state!`).
+particle's zone's element size as spacing. The initial temperature is each zone's `T0` (`initial_values!`).
 
 With `plot.status` on, the run is recorded (`record_frames`) into `<folder>/frames.jld2`, `folder` the case's (its
 layout's folder, else `run` in the current directory): every load step, and the steps in time every `plot.every`
@@ -34,7 +34,7 @@ colour scales, extent, Save video) or with `animate_frames` from code (any Makie
 is shown during the run.
 
 # Throws
-- `ArgumentError`: when `check_case` finds an error (a period the problem's physics cannot run yet, …).
+- `ArgumentError`: when `check_case` finds an error (a period the case's physics cannot run yet, …).
 """
 function run_case(case::Case; kwargs...)
     errors = check_case(case).errors
@@ -59,7 +59,7 @@ end
 
 The fields the case's physics solves, in `get_unknown_fields()`'s order: `:u` (mechanical, `mechanical.status`),
 `:T` (thermal, `thermal.status`), `:pw` (hydraulic, `hydraulic.status`); none, an empty tuple. They name the problem
-(`physics_name`): mechanical off, the discretum is rigid.
+(`fields_name`): mechanical off, the discretum is rigid.
 """
 function case_unknowns(case::Case)
     f = get_unknown_fields()                                 # each field's section, its word (`mechanical.status`, …)

@@ -1,6 +1,5 @@
 # PFEM: new in PFEMlasm. The conditions put on a space's groups and sides, one type each, grouped by the physics they
-# belong to: what a `GroupCondition` holds or applies, as data (the audit of 2026-11-16, Phase 3.1: until then a kind
-# string and a `Dict` of values, read by string comparisons in three places).
+# belong to: what a `GroupCondition` holds or applies, as data.
 
 export AbstractCondition, MechanicalCondition, SideCondition, LoadCondition, ThermalCondition, HydraulicCondition
 export Free, Roller, Fixed, Displacement, Force, Traction, HeldTemperature, Convection, Drained, HeldPressure,
@@ -345,8 +344,7 @@ side are not yet read, so refused. The two kinds read a side differently, each a
 positions, every step: a body sliding along it, or pressed by its moving particles, `Sides`); a drained side is a
 **face of the material**, its vertices drained where they started (tested at their initial positions `x − u`: a
 settling column's top keeps draining, `hydraulic_points`; at the current ones it left its side after a step and stopped
-draining). Until 2026-11-16 the conditions were the parts' (`Mechanics.sides/groups`,
-`Thermal.groups`, `Hydraulic.sides/groups`) and the gravity the physics' (`Physics.G`).
+draining).
 
 # Fields
 - `G ::Float64`: the gravity [m/s²].

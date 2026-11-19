@@ -24,7 +24,7 @@ conductivity of the mixture are Yu et al.'s (2024, §2.4, an algebraic average):
 - `Lf ::T2`: the latent heat of fusion [J/kg].
 - `sfcc ::S`: the freezing curve (`AbstractSFCC`).
 - `held ::Vector{Bool}`: per vertex, whether its temperature is held.
-- `value ::Vector{T2}`: the temperature a held vertex is held at [K] (read only where `held`; `Tb` until 2026-11-16).
+- `value ::Vector{T2}`: the temperature a held vertex is held at [K] (read only where `held`).
 - `edges ::Vector{NTuple{2,Int}}`: the boundary edges (vertex pairs) exchanging heat with their surroundings by
   convection, `−q·n = h (T_a − T)` (Yu et al. 2024, Eq 24); the other boundaries are insulated (natural).
 - `h ::Vector{T2}`: each convective edge's heat transfer coefficient [W/(m² K)].
@@ -38,7 +38,8 @@ conductivity of the mixture are Yu et al.'s (2024, §2.4, an algebraic average):
 
 `T2` is the float type, `S` the freezing curve's.
 
-Built by `thermal_points` from a `Physics` (the thermal conditions; the skeleton's, the water's and the ice's properties), evaluated on a mesh.
+Built by `thermal_points` from the material (the skeleton's, the water's and the ice's properties) and the thermal
+conditions, evaluated on a mesh.
 """
 struct ThermalPoints{T2,S<:AbstractSFCC}
     n     ::Matrix{T2}
@@ -91,7 +92,7 @@ end
 
 The temperature [K] whose heat content is the mean of those of the temperatures `Ts` (a point of porosity `n` and
 grains' capacity `Cs`, `enthalpy` from the lowest of them; by bisection, the heat content rising with the temperature):
-the initial temperature of a vertex between zones (`initial_state!`), so that with the lumped heat content
+the initial temperature of a vertex between zones (`initial_values!`), so that with the lumped heat content
 (`heat_residual!`) it holds the mean of the zones' heat, latent heat included. Their mean temperature instead (273.15 K
 for 268.15 and 278.15 K) left the vertices on a frozen inclusion's edge without ice, the inclusion 14% short of its ice at
 h = 0.02 m, 25% at 0.04 m, and its thaw that much early (TH2, `dump/thermal/th2.jl`); at 268.15 K it was one element too
@@ -293,7 +294,7 @@ function operator_field(x, r, op, nf; ncheck::Int, c_cfl::Real)
     return Relaxing(x, r, dg, λ, nf; c_cfl=oftype(λ, c_cfl), refresh=Rebound(again, ncheck))
 end
 
-# ---- thermo-mechanics: the temperature relaxed with the displacement in each step (monolithic DR, `solve!(Δu, D, S, T)`),
+# ---- thermo-mechanics: the temperature relaxed with the displacement in each step (monolithic DR, `iterate_step!(Δu, D, S, T)`),
 # the step's thermal strain in the elastic step, the ice cementing the strength, the plastic work heating the discretum.
 
 export cemented, plastic_work, ice_measure
@@ -373,7 +374,7 @@ end
     Temperature(D, th, Δt)
 
 The temperature as an unknown of a thermo-mechanical step of the discretum `D` (a period solving `(:u, :T)`, built by `relax!` from its `thermal`), relaxed with the
-displacement increment (`solve!(Δu, D, S, T)`) and accepted into `D.unknowns.T.T` with it.
+displacement increment (`iterate_step!(Δu, D, S, T)`) and accepted into `D.unknowns.T.T` with it.
 
 # Fields
 - `th ::TH`: the thermal properties (`ThermalPoints`).
@@ -384,7 +385,7 @@ displacement increment (`solve!(Δu, D, S, T)`) and accepted into `D.unknowns.T.
 - `Δt ::T2`: the step's duration [s].
 - `wp ::Matrix{T2}`: the plastic work per unit volume at each quadrature point [J/m³], written by the momentum's
   residual (`residual!`'s `heat`), the energy balance's source.
-- `predicted ::Base.RefValue{Bool}`: whether the step's heat-only predictor has run (`solve!`: once per step, not again
+- `predicted ::Base.RefValue{Bool}`: whether the step's heat-only predictor has run (`iterate_step!`: once per step, not again
   in each Powell–Hestenes iteration, which starts from the coupled iterate).
 """
 struct Temperature{T2,TH}
@@ -429,9 +430,9 @@ function thermal_force(D, geo::FiniteElements{T2,NN,NQ}, th::ThermalPoints{T2}, 
 end
 
 """
-    solve!(Δu, D, S, T::Temperature; kwargs...) -> iterations
+    iterate_step!(Δu, D, S, T::Temperature; kwargs...) -> iterations
 
-`solve!` with the temperature (`T.T`, a `Temperature`) relaxed together with the displacement increment by `dyrel!`
+`iterate_step!` with the temperature (`T.T`, a `Temperature`) relaxed together with the displacement increment by `dyrel!`
 (monolithic: each field its own pseudo-time step and damping, as the pore pressure in a consolidation): the momentum
 with the step's thermal strain, the ice's strength and the plastic work (`residual!`'s `heat`), the energy balance
 (`heat_residual!`) with the plastic work `χ wᵖ` as its source, its preconditioner refreshed every `ncheck` iterations. The temperature starts from a heat-only solve (once per step) of the
@@ -440,9 +441,9 @@ step (`heat_step!`'s, the mechanics frozen, no source), which also gives the mec
 assembled, `‖∫ 3Kβ ΔT ∇N dΩ‖` over each element's nodes (`thermal_force`) for the predicted `ΔT` (a stated choice: a
 thermal load can be self-equilibrated, a discretum held on all sides, its assembled out-of-balance then round-off). The temperature's scale: its residual at the step's start, or the heat that warms every vertex by 1 K
 (`Σ C N̂ dΩ`), whichever is larger (stated). The energy balance's preconditioner is evaluated again at the iterate every
-`ncheck` iterations (the latent heat makes it nonlinear, `heat_operator`). `kwargs` as `solve!`'s.
+`ncheck` iterations (the latent heat makes it nonlinear, `heat_operator`). `kwargs` as `iterate_step!`'s.
 """
-function solve!(Δu::Vector{SVector{2,T2}}, D::Discretum{T2}, S::Step, hs::Temperature{T2}; tol::Real,
+function iterate_step!(Δu::Vector{SVector{2,T2}}, D::Discretum{T2}, S::Step, hs::Temperature{T2}; tol::Real,
                 itmax::Int, c_cfl::Real, c_damp::Real, ncheck::Int, nλ::Int,
                 λmax_safety::Real, diverge::Real, diverged::Base.RefValue{Bool}=Ref(false),
                 λstart=nothing) where {T2}

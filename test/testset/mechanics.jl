@@ -448,7 +448,7 @@
         mkd   = () -> discretum(TriMesh(rectangle_triangles((1.0, 2.0), (1, 2))...), vm, 1000.0; G=0.0, rollers(1.0)..., groups=[press])
         Bd    = mkd()
         itop  = findall(x -> x[2] > 2.0 - 1e-9, Bd.mesh.x)
-        solve_period!(Bd, (:u,), "quasi-static"; duration=1.0, Δt=0.25, load=History([0.0, 1.0], [0.0, 0.5]))
+        solve_period!(Bd, (:u,), "quasi-static"; duration=1.0, Δt=0.25, loading=History([0.0, 1.0], [0.0, 0.5]))
         @test all(i -> Bd.unknowns.u.u[i][2] ≈ -0.005, itop)                                                # follows the load: half
         Bd    = mkd()
         solve_period!(Bd, (:u,), "quasi-static"; duration=1.0, Δt=0.5)                           # at once: at the first step

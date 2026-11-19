@@ -66,5 +66,5 @@ end
 for f ∈ [joinpath(root, d, x) for d ∈ ("th2", "th3") for x ∈ readdir(joinpath(root, d))]
     c = load_case(f)
     ch = check_case(c)
-    println(basename(f), ": ", PFEMlasm.physics_name(case_unknowns(c)), ", errors ", ch.errors, ", warnings ", ch.warnings)
+    println(basename(f), ": ", PFEMlasm.fields_name(case_unknowns(c)), ", errors ", ch.errors, ", warnings ", ch.warnings)
 end

@@ -62,8 +62,7 @@ end
 
 The quantities of `get_quantities()` a discretum or a recorded `Frame` has, in the table's order: the stress, the
 plastic strain and `J` always; the displacement's (`u`, `ux`, `uz`), the temperature, the pore pressure only for a body
-with that field (`D.unknowns`), so that a plot or the video window offers `T` only for a body that has it (until
-2026-11-19 a frame recorded a field the body had not as zeros, and offered it).
+with that field (`D.unknowns`), so that a plot or the video window offers `T` only for a body that has it.
 """
 function available_quantities(D::Union{Discretum,Frame})
     needs = (; u=:u, ux=:u, uz=:u, T=:T, pw=:pw)

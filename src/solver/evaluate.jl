@@ -1,5 +1,6 @@
-# The continuum evaluated on a mesh: its physics' values at the quadrature points and the vertices, the nodes its
-# groups pick, and the discretum built from it. The numerics' reading of the continuum (`continuum/`), which knows no mesh.
+# The continuum evaluated on a mesh: its material's and conditions' values at the quadrature points and the vertices,
+# the nodes its groups pick, and the discretum built from it. The numerics' reading of the continuum (`continuum/`),
+# which knows no mesh.
 
 export thermal_points, hydraulic_points
 
@@ -104,7 +105,7 @@ end
 
 # the nodes' initial positions (`x − u`; the current ones without `u`) and the zone of each quadrature point there:
 # what `discretize` translates the zones into the points' properties with (`point_properties`), and the mesh-only
-# evaluators. A discretum's points carry their properties (until 2026-11-18 a zone, `state.zone`, read again here)
+# evaluators. A discretum's points carry their properties
 function initial_zones(space::Space, mesh::TriMesh{T2}, u) where {T2}
     X   = u === nothing ? mesh.x : [mesh.x[i] - u[i] for i ∈ eachindex(mesh.x)]
     return X, [zone_index(space.zones, x) for x ∈ point_positions(mesh, X)]
@@ -119,7 +120,7 @@ function point_positions(mesh::TriMesh{T2}, X) where {T2}
     return [sum(N[q][a] * X[e2n[a, e]] for a ∈ 1:NN) for q ∈ 1:NQ, e ∈ axes(e2n, 2)]
 end
 
-# the grains' heat capacity per unit volume of grains `ρs·cs` [J/(m³ K)] by zone (`initial_state!`'s mean between zones)
+# the grains' heat capacity per unit volume of grains `ρs·cs` [J/(m³ K)] by zone (`initial_values!`' mean between zones)
 function grains_capacity(sk::Skeleton, zones)
     return zone_values(sk.ρs, zones, "Skeleton ρs") .* zone_values(sk.cs, zones, "Skeleton cs")
 end
@@ -155,17 +156,18 @@ capacity, conductivity, expansion, cementation): the porosity from `J` when `def
 convective edges from the groups at the vertices' initial positions (`x − u`, the nodes' displacement `u`; the current
 ones without). `thermal_points(D, c)`: the discretum's material on its space under the conditions `c`, its points'
 properties `D.properties`, the drivers' form (`c` the period's); without `props` the points take the zones' values
-(`point_properties`) at their initial positions. The arrays are the properties' own, not copied: nothing writes them.
-Until 2026-11-19 `(space, P::Physics, mesh)`, the material and the conditions together.
+(`point_properties`) at their initial positions; `c = nothing`, no condition: the material's curves alone (no vertex
+held, no convective edge). The arrays are the properties' own, not copied: nothing writes them.
 """
-function thermal_points(space::Space, M::Material, c::Conditions, mesh::TriMesh{T2}; u=nothing, J=nothing) where {T2}
+function thermal_points(space::Space, M::Material, c::Union{Conditions,Nothing}, mesh::TriMesh{T2}; u=nothing,
+                        J=nothing) where {T2}
     _, zq = initial_zones(space, mesh, u)
     return thermal_points(space, M, c, mesh, point_properties(space, M.skeleton, zq); u, J)
 end
-function thermal_points(space::Space, M::Material, c::Conditions, mesh::TriMesh{T2}, props::Properties; u=nothing,
-                        J=nothing) where {T2}
+function thermal_points(space::Space, M::Material, c::Union{Conditions,Nothing}, mesh::TriMesh{T2}, props::Properties;
+                        u=nothing, J=nothing) where {T2}
     M.skeleton === nothing && throw(ArgumentError("thermal_points: no skeleton"))
-    tg = thermal_groups(c)
+    tg = c === nothing ? GroupCondition[] : thermal_groups(c)
     sk, wa, ic = M.skeleton, M.water, M.ice
     X   = u === nothing ? mesh.x : [mesh.x[i] - u[i] for i ∈ eachindex(mesh.x)]
     nv  = mesh.nv
@@ -202,8 +204,7 @@ later group winning, `hydraulic_hold`): `Drained` at zero, `HeldPressure` at `he
 where `pw ≥ 0` (the pore pressure at the
 step's start, needed then). `f` scales the surface (a `History`; 1 without), `held` the held pressures, `gravity`
 the gravity. `hydraulic_points(D, c; …)`: the discretum's material under the conditions `c` (the period's), its pore
-pressure and zones; `hydraulic_points(D, c, period, t)` with the period's factors at its time `t`. Until 2026-11-19
-`(space, P::Physics, mesh)`, the material and the conditions together.
+pressure and zones; `hydraulic_points(D, c, period, t)` with the period's factors at its time `t`.
 """
 function hydraulic_points(space::Space, M::Material, c::Conditions, mesh::TriMesh{T2}; u=nothing, J=nothing, pw=nothing,
                           f::Real=1, held::Real=f, gravity::Real=1) where {T2}

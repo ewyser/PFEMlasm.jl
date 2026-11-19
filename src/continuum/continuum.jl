@@ -10,9 +10,7 @@ A body, as a description (plain data): where it is (`Space`: the domain, its zon
 configuration), what it is made of (`Material`: the skeleton by zone, the water and the ice) and the fields it has with
 their initial values (`Fields`). Nothing in it changes: what happens to it is the `Evolution`'s (the periods, their
 conditions), and it knows no numerical method: `discretize` makes it numerical in space, a `Discretum`. The three
-parts are checked against each other when it is made, the one place that sees them all. Until 2026-11-19
-`Continuum(space, time, physics)`, its time now the fields' initial values and the evolution, its physics the material
-and the fields (the conditions the periods').
+parts are checked against each other when it is made, the one place that sees them all.
 
 # Fields
 - `space ::Space`: where it is.
@@ -63,7 +61,7 @@ function check_continuum(space::Space, M::Material, F::Fields)
     present = field_names(F)
     sk = M.skeleton
     if !isempty(present)
-        sk === nothing && throw(ArgumentError("Continuum: the body has $(physics_name(present)), but no skeleton " *
+        sk === nothing && throw(ArgumentError("Continuum: the body has $(fields_name(present)), but no skeleton " *
                                               "(Skeleton: the material its fields read)"))
         for n ∈ present, f ∈ getfield(get_skeleton_needs(), n)
             getfield(sk, f) === nothing &&
@@ -83,7 +81,7 @@ function check_continuum(space::Space, M::Material, F::Fields)
 end
 
 # conditions checked against a body: each for a field it has (else nothing reads it), on a group or side its space
-# has; what `solve!` checks of each period's conditions in force (until 2026-11-19 `Continuum`'s, of the physics')
+# has; what `solve!` checks of each period's conditions in force
 function check_conditions(space::Space, present::Tuple, C::Conditions; who::AbstractString="solve!")
     fields = get_unknown_fields()
     for c ∈ [[g.condition for g ∈ C.groups]; [c for (_, c) ∈ C.sides if !(c isa Free)]]

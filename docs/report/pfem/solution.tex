@@ -388,17 +388,20 @@ Jacobi diagonal of $\Delta\vec u$ (elastic, at rest); of saturated water & $\lam
 %----------------------------------------------------------------------------------------------------------------------
 \subsection{Algorithms}\label{sec:sol-algorithms}
 
-Algorithms~\ref{alg:period}--\ref{alg:coupled} follow the code's call order, from a problem down to one residual. Each
+Algorithms~\ref{alg:period}--\ref{alg:coupled} follow the code's call order, from a sequence down to one residual. Each
 line names the equation it evaluates and the function that does it; the options (in typewriter) are the
 \code{Solver}'s, with their defaults in Table~\ref{tab:sol-stability}.
 
 \begin{algorithm}[!htbp]\small
 \caption{A sequence run on a discretum: its periods in order (\code{solve!(D, S)}, \code{sequence.jl}).}\label{alg:period}
 \begin{algorithmic}[1]
-\Require a discretum $D$ (\code{discretize}), a sequence $S$ (\code{sequence}: each period's steps and solver), \code{after}
+\Require a discretum $D$ (\code{discretize}), a sequence $S$ (\code{sequence}: each period's steps and solver), \code{after},
+the first period \code{from} (1)
 \State refuse $D$ if it was left part way by an error
-\State plan: for each period $j$ of $S$, its unknowns $U$, its conditions in force $c_j$ (the last given, else those $D$
-stands under), its \code{PeriodRun} $r_j$; every period checked before the first is run \Comment{\code{period_plan}}
+\State plan: for each period $j \ge$ \code{from} of $S$, its unknowns $U$, its conditions in force $c_j$ (the last given up to
+$j$, else those $D$ stands under), its \code{PeriodRun} $r_j$; each checked before the first is run: solvable, no
+\code{Ramp} on a moved $D$, its conditions on $D$ (\code{check_under}), its options; then a hydrostatic start under
+$c_{\text{from}}$'s gravity \Comment{\code{period_plan}}
 \For{each $(j, r_j)$ of the plan}
   \State progress.\code{conditions} $\gets c_j$ \Comment{in force from now on}
   \If{$p_j$ has no duration} \State \code{load!}$(D, r_j)$ \Comment{Algorithm~\ref{alg:load}}
@@ -535,8 +538,8 @@ stands under), its \code{PeriodRun} $r_j$; every period checked before the first
 \end{algorithm}
 
 \begin{algorithm}[!htbp]\small
-\caption{The coupled solves: consolidation (\code{solve!(…, ::PorePressure)}, \code{hydro.jl}), thermo-mechanics
-(\code{solve!(…, ::Temperature)}, \code{thermal.jl}), thermo-hydraulics (\code{thermo_flow_step!},
+\caption{The coupled solves: consolidation (\code{iterate_step!(…, ::PorePressure)}, \code{hydro.jl}), thermo-mechanics
+(\code{iterate_step!(…, ::Temperature)}, \code{thermal.jl}), thermo-hydraulics (\code{thermo_flow_step!},
 \code{thermohydro.jl}).}\label{alg:coupled}
 \begin{algorithmic}[1]
 \Statex \textbf{(a) Consolidation}, inside each Powell--Hestenes iteration of Algorithm~\ref{alg:relax}

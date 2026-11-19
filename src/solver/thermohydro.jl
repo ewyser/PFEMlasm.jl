@@ -153,7 +153,7 @@ choice: in frozen soil the conductivity is 10⁶ times smaller, so the water's J
 ice's volume change (Eq 7's ζ term) moves its balance by orders of magnitude more per kelvin; each temperature update
 then threw the pressure by megapascals. Yu et al. stagger too (the temperature, then the pressure). `th`'s held
 temperatures and convective edges, `d`'s held pore pressures (`held`, at `value`) at every step; `Ω` the ice's
-impedance (`ice_conductivity`, the skeleton's `impedance`); `g` the body force [m/s²] (the physics' gravity; none
+impedance (`ice_conductivity`, the skeleton's `impedance`); `g` the body force [m/s²] (the conditions' gravity; none
 on a horizontal plane, as the Interfrost benchmarks). Scales: the energy's as `heat_step!` (`heat_scale`), the
 water's its start residual at least its unassembled flux (`th_flow_scale`). Returns the DR iterations (summed over its
 passes, at most `itmax` in all) and whether both balances hold within `outer_max` passes and `itmax` iterations (a
@@ -192,7 +192,7 @@ end
     ThermoFlowStep
 
 A time step of a period solving the temperature and the pore pressure, through the rigid body (`thermo_flow_step!`):
-the physics evaluated once, the pore pressure's again at each step when its held values change in time
+the material and conditions evaluated once, the pore pressure's again at each step when its held values change in time
 (`water_varies`).
 
 # Fields
@@ -204,7 +204,7 @@ the physics evaluated once, the pore pressure's again at each step when its held
 - `o ::O`: the period's options, resolved (`run_options`, its `thermo_flow` defaults): the relaxation's and
   `outer_max`, the passes' cap.
 
-The body force is the physics' gravity, ramped as the period says (`ramp_factor`).
+The body force is the conditions' gravity, ramped as the period says (`ramp_factor`).
 """
 mutable struct ThermoFlowStep{DT,R,TH,HP,G,T2,SR,W,O}
     discretum ::DT

@@ -95,7 +95,7 @@ Five branches, each from `dev` and merged before the next. Each is digest-identi
   (part 3), its periods into the `Evolution`.
 - A period gives its conditions, or `nothing` (unchanged). An evolution's first period without any keeps those the
   body stands under (part 2), so a later sequence starts where the last one stopped.
-- The conditions in force are `conditions(D, S)`, read, not copied.
+- The conditions in force are `conditions_in_force(D, E, k)`, read, not copied.
 - The check that a condition is for a field the body has moves from the `Continuum`'s constructor to `solve!`, where
   the sequence meets the discretum.
 - Removed: `Physics.conditions`, `Discretum.physics`, `with_conditions`, `physics_in_force`.
@@ -316,7 +316,7 @@ evolution and the sequence; the frames), the tests rewritten (607 checks). Where
 | Gone | Replaced by | Part |
 |---|---|---|
 | `Time` | `Fields` (initial values), `Evolution(periods)` | 1, 3 |
-| `Physics.conditions`, `Discretum.physics`, `with_conditions`, `physics_in_force` | the periods' `conditions`, `conditions(D, S)` | 1 |
+| `Physics.conditions`, `Discretum.physics`, `with_conditions`, `physics_in_force` | the periods' `conditions`, `conditions_in_force(D, E, k)` | 1 |
 | `Progress.conditions` (by identity), `Progress.solved` | `LoadReached(gravity, factor, conditions)`, by value; `solve!` returns how far it got | 2 |
 | `Physics`, `Unknowns`, `Initial`, `D.mechanical/thermal/hydraulic` | `Material`, `Fields`, `Period(; evolves)`, `D.unknowns` | 3 |
 | `initial_state!` | `initial_values!` | 3 |

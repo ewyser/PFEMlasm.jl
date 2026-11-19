@@ -1,7 +1,5 @@
 # The body's fields (`Fields`): which of the displacement, the temperature and the pore pressure it has, each with its
-# initial value, and the profiles an initial value may be given as (`Hydrostatic`, `Linear`). Until 2026-11-19 three
-# things kept apart: `Physics.fields::Unknowns` (which the body has), `Time.initial::Initial` (their initial values)
-# and `Period.unknowns` (which evolve, now `Period(; evolves)`).
+# initial value, and the profiles an initial value may be given as (`Hydrostatic`, `Linear`).
 
 export Fields, Hydrostatic, Linear, InitialValue, get_unknown_fields
 
@@ -9,7 +7,7 @@ export Fields, Hydrostatic, Linear, InitialValue, get_unknown_fields
     get_unknown_fields() -> NamedTuple
 
 The fields a body may have, in the order they are solved, each with the type of the conditions it reads
-(`Conditions`) and how a problem of it is named (`physics_name`): `u` the displacement (the discretum's
+(`Conditions`) and how a set of them is named (`fields_name`): `u` the displacement (the discretum's
 `D.unknowns.u`, a `MechanicalUnknown`, the mesh moving with it; `MechanicalCondition`), `T` the temperature
 (`D.unknowns.T`, a `ThermalUnknown`; `ThermalCondition`), `pw` the pore pressure (`D.unknowns.pw`, a
 `HydraulicUnknown`; `HydraulicCondition`). The one table of the fields: the checks, the derived unknowns and the names
@@ -22,13 +20,13 @@ function get_unknown_fields()
 end
 
 """
-    physics_name(names) -> String
+    fields_name(names) -> String
 
-A problem's physics in words, from the fields it solves: `"M (mechanical)"`, `"M + T (mechanical, thermal)"`,
+Fields in words, from their names: `"M (mechanical)"`, `"M + T (mechanical, thermal)"`,
 `"T + H (thermal, hydraulic)"`, …, `"THM (thermo-hydro-mechanical)"` (`get_unknown_fields`' letters and words).
 """
-function physics_name(names)
-    isempty(names) && return "no physics"
+function fields_name(names)
+    isempty(names) && return "no field"
     length(names) == 3 && return "THM (thermo-hydro-mechanical)"
     f = get_unknown_fields()
     return join([getfield(f, n).letter for n ∈ names], " + ") * " (" * join([getfield(f, n).word for n ∈ names], ", ") * ")"

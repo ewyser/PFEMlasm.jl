@@ -479,7 +479,7 @@ classDiagram
 <tr><td><code>t</code></td><td><code>Float64</code></td><td>the time it has reached [s](the periods in time gone through).</td></tr>
 <tr><td><code>load</code></td><td><code>LoadReached</code></td><td>the load it stands under, and the conditions it was reached under.</td></tr>
 <tr><td><code>conditions</code></td><td><code>Conditions?</code></td><td>the conditions in force over the last period it went through (<code>nothing</code> before any): what a later sequence's first period without conditions keeps (<code>conditions_in_force</code>), and what the low-level functions read by default (<code>standing</code>). Not always the load's: a period of heat alone changes the conditions without reaching a load under them.</td></tr>
-<tr><td><code>interrupted</code></td><td><code>Bool</code></td><td>a period stopped by an error part way (<code>solve!</code>): the discretum has moved past where <code>t</code> says, so no <code>solve!</code> takes it any more (until 2026-11-16 a new problem ran that period again from its start on the moved discretum).</td></tr>
+<tr><td><code>interrupted</code></td><td><code>Bool</code></td><td>a period stopped by an error part way (<code>solve!</code>): the discretum has moved past where <code>t</code> says, so no <code>solve!</code> takes it any more (until 2026-11-16 that period was run again from its start on the moved discretum).</td></tr>
 </tbody></table></div></article>
 <article id="t-LoadSteps"><h3>LoadSteps</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>n</code></td><td><code>Int64</code></td><td>the number of load steps (at least 1).</td></tr>
@@ -525,7 +525,7 @@ classDiagram
 <article id="t-LoadReached"><h3>LoadReached</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>gravity</code></td><td><code>Float64</code></td><td>the gravity reached [m/s²].</td></tr>
 <tr><td><code>factor</code></td><td><code>Float64</code></td><td>the factor of its groups' forces and held displacements (<code>node_force</code>, <code>node_shift</code>), 0 at first. Each step applies the load from there (<code>load!</code>, <code>run!</code>): a later equilibrium starts from the full load, not from zero, and a held displacement is applied once, whatever the periods (<code>held_increment</code>).</td></tr>
-<tr><td><code>conditions</code></td><td><code>Conditions?</code></td><td>the conditions the load was reached under (<code>nothing</code> at first): the held displacements the body stands at are theirs times <code>factor</code>, so a period under other conditions applies the difference (<code>held_increment</code>). Compared by value</td></tr>
+<tr><td><code>conditions</code></td><td><code>Conditions?</code></td><td>the conditions the load was reached under (<code>nothing</code> at first): the held displacements the body stands at are theirs times <code>factor</code>, so a period under other conditions applies the difference (<code>held_increment</code>). Compared by value.</td></tr>
 </tbody></table></div></article>
 </div></section><section id="drift"><h2>Docstrings against fields</h2>
 <p>Every field of every type shown is described in its docstring, and no docstring describes a field that does not exist.</p>

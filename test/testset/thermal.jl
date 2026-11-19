@@ -200,8 +200,7 @@
         end
     end
     @testset "a field that evolves from a later period on starts from its initial value" begin
-        # a temperature brought by period 2 started at 0 K (until 2026-11-17); since 2026-11-18 the fields are the
-        # problem's from the start, a period choosing which evolve
+        # a temperature brought by period 2 started at 0 K (until 2026-11-17)
         vm1   = VonMises{Float64,2}(5e6, 1e7, 0.0, 1e12, 1e12)
         space = Space(; L=[1.0, 1.0], zones=[Zone("s", Block([0.0, 0.0], [1.0, 1.0]))])
         sk    = Skeleton(; model=vm1, ρs=2000.0, cs=1000.0, κs=2.0)

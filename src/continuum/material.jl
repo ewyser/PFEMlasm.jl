@@ -6,7 +6,6 @@ export Material, Skeleton, Water, Ice, ByZone
 A property given by zone, as written: one value of type `V` for every zone, a `Dict` of them by zone name, or a vector
 of them in the zones' order (`by_zone` builds it, checking the form; `zone_values` resolves it against a space's zones,
 checking the names and the count). `V` is `Float64` for a number, a model's concrete type for a constitutive model.
-Until 2026-11-18 such fields were `::Any`.
 """
 struct ByZone{V}
     value ::Union{V,Dict{String,V},Vector{V}}
@@ -14,8 +13,7 @@ end
 
 # a value given per zone (a number: every zone; a `Dict`: by zone name; a vector: in the zones' order) as a vector in
 # the zones' order (one value when there are no zones: the whole body is one zone); `V` the value's type, a number
-# (`Real`, as `Float64`) or a constitutive model (`zone_models`): one rule for both (until 2026-11-17 two copies, which
-# had already diverged once)
+# (`Real`, as `Float64`) or a constitutive model (`zone_models`): one rule for both
 function zone_values(v::ByZone, zones::AbstractVector{Zone}, what::AbstractString, ::Type{V}=Real) where {V}
     return zone_values(v.value, zones, what, V)
 end
@@ -75,12 +73,11 @@ const MaybeByZone = Union{ByZone{Float64},Nothing}
              χ=0.0)
 
 The solid skeleton: the solid matrix together with its pore space (Coussy 2004, Poromechanics: the skeleton), what
-varies from zone to zone. Every property of it is given here once, whichever field's equation reads it
-(until 2026-11-16 the physics' parts held it); what fills the pores is the material's `Water` and `Ice`, the same
-everywhere. A value by zone is a number, a `Dict` by zone name or a vector in the zones' order. A property the fields
-solved do not read may be left out (`nothing`); one they read is required (`Continuum`: the mechanics `model` and `ρs`,
-the temperature `cs` and `κs`, the pore pressure `k`). A material describes itself whatever is solved, so a property
-given and not read is not refused.
+varies from zone to zone. Every property of it is given here once, whichever field's equation reads it; what fills
+the pores is the material's `Water` and `Ice`, the same everywhere. A value by zone is a number, a `Dict` by zone name
+or a vector in the zones' order. A property the fields solved do not read may be left out (`nothing`); one they read
+is required (`Continuum`: the mechanics `model` and `ρs`, the temperature `cs` and `κs`, the pore pressure `k`). A
+material describes itself whatever is solved, so a property given and not read is not refused.
 
 # Fields
 - `ρs`: the grains' density [kg/m³] by zone; the mixture's is derived, `(1 − n₀)ρs + n J S_w ρw` (`reference_density`,
@@ -234,9 +231,7 @@ reads it. A part of the `Continuum`, beside the `Space` (where it is) and the `F
 are the evolution's periods' (`Period(; conditions)`). The couplings follow from the fields present (a thermal strain
 when the displacement and the temperature both are, `β` its size). Values by zone refer to the `Space`'s zones by name;
 the `Continuum` checks that they agree and that the skeleton gives what the fields read. The skeleton's freezing curve
-is bound here to the ice and the water (`with_ice`). `Physics` until 2026-11-19, which also held the conditions and the
-fields (the user's design of 2026-11-16 had put the material, the conditions and the fields there, each value in one
-place; the conditions are now the evolution's, the fields the continuum's own part).
+is bound here to the ice and the water (`with_ice`).
 
 # Fields
 - `skeleton ::Union{Skeleton,Nothing}`: the solid matrix and its pore space, by zone (needed by any field).

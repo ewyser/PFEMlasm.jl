@@ -1,6 +1,5 @@
 # The continuum discretized: `discretize` meshes its space (`discretization_plan`, `mesh_space`) and makes the discretum
-# on it (`make_discretum`), its density, its initial state (moved from `evaluate.jl` and the `fem` layer's export,
-# 2026-11-18: a discretum is the solver's).
+# on it (`make_discretum`), its density, its initial state.
 
 export discretize, set_properties!, property_points
 
@@ -127,8 +126,7 @@ of theirs, for the temperature that of their mean heat content, one value per zo
 elements, with the zones' mean porosity and grains' heat capacity (`mean_enthalpy_temperature`, a stated choice: a
 vertex on a frozen inclusion's edge then holds half its share of ice, so the inclusion holds its own ice,
 `dump/thermal/th2.jl`). (In the case layer until the continuum had a time, with the mean of the grains' density times
-the mean of their specific heat; the same where the zones' grains agree, as in every case file.) `initial_state!`
-until 2026-11-19: it sets the unknowns, not `D.state`.
+the mean of their specific heat; the same where the zones' grains agree, as in every case file.)
 """
 function initial_values!(D::Discretum{T2}, C::Continuum, zq::AbstractMatrix{Int}) where {T2}
     ini, M = C.fields, C.material
@@ -143,8 +141,8 @@ function initial_values!(D::Discretum{T2}, C::Continuum, zq::AbstractMatrix{Int}
             D.unknowns.T.T[1:nv] .= [T2(value_at(ini.T, X[i], M.water.ρw)) for i ∈ 1:nv]
             ini.T isa Linear && (Tmin = minimum(view(D.unknowns.T.T, 1:nv))) ≤ 0 &&   # a profile, where the body is
                 throw(ArgumentError("discretize: the initial temperature (Linear) falls to $Tmin K in the body: positive (in K)"))
-        else                                                 # the material's curves at the points (no condition read)
-            th = thermal_points(C.space, M, Conditions(; G=0.0), D.mesh, D.properties; u=nodal_displacement(D), D.state.J)
+        else                                                 # the material's curves at the points (no condition)
+            th = thermal_points(C.space, M, nothing, D.mesh, D.properties; u=nodal_displacement(D), D.state.J)
             Tz = zone_values(ini.T, C.space.zones, "Fields T")
             nz = zone_values(M.skeleton.n, C.space.zones, "Skeleton n")
             Cz = grains_capacity(M.skeleton, C.space.zones)
@@ -179,7 +177,7 @@ count `2A/h²` from its area `A`; no angle below `min_angle`, `triangulate_zones
 periods (a `T7Element`/`T7StraightElement`; a consolidation always takes it): a choice in space, since it makes the
 pressure an unknown. Named for what it decides, as `sequence` is (in time). Everything is checked before meshing
 (`discretization_plan`); the discretum keeps the continuum and `mixed` (`D.continuum`, `D.mixed`), its unknowns at the
-fields' initial values. Until 2026-11-19 it also took the steps in time (`steps`), now the sequence's.
+fields' initial values.
 
 # Throws
 - `ArgumentError`: as `discretization_plan` (the sizes, the domain, `mixed` without a P2+ element).

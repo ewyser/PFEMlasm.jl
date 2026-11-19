@@ -64,7 +64,7 @@ function body_mass(D)
 end
 
 """
-    remesh!(D; α=1.2, h=D.particles.spacing, smooth=0.2, rmin=0.5, lmax=1.5) -> D
+    remesh!(D; conditions=standing(D), α=1.2, h=D.particles.spacing, smooth=0.2, rmin=0.5, lmax=1.5) -> D
 
 Rebuild `D`'s mesh from its particles (the vertices, `D.mesh.x[1:nv]`), with `h` their spacing: one value, or one per
 particle (`D.particles.spacing`, a zone's element size from `case_mesh`), where every threshold below takes the mean of the
@@ -107,8 +107,8 @@ choice:
   the vertices (lumped L2) and interpolated linearly: on the §4.3 block at g = 7.5 a remesh that changed nothing left
   an out-of-balance force of 0.56‖fᵉˣᵗ‖.
 
-Carried: the elastic strain (`vol`, `dev`), the Kirchhoff stress (`p`, `dev`), the plastic strain, `J`, `ρ₀`, and the
-zone (the containing old element's). Particles the alpha shape leaves in no triangle are dropped (`detached!`): they
+Carried: the elastic strain (`vol`, `dev`), the Kirchhoff stress (`p`, `dev`), the plastic strain, `J`; the
+properties, those of the nearest old point. Particles the alpha shape leaves in no triangle are dropped (`detached!`): they
 carry no mass, and a node in no element has no stiffness.
 """
 function remesh!(D; conditions::Conditions=standing(D), α::Real=1.2, h=D.particles.spacing, smooth::Real=0.2,
@@ -365,7 +365,7 @@ function interpolate_nodes!(v, f, old::TriMesh{T2}, mesh::TriMesh{T2}, ids, arou
 end
 
 # an element's 16 quadrature-point fields, `NQ × 16`: the elastic strain (vol, dev), the Kirchhoff stress (p, dev), ϵp,
-# J; what a remesh fits (the density is derived, `reference_density`; until 2026-11-18 a 17th field, ρ₀, fitted too)
+# J; what a remesh fits (the density is derived, `reference_density`)
 function state_fields(D, ::FiniteElements{T2,NN,NQ}, e::Int) where {T2,NN,NQ}
     return hcat(ntuple(q -> vcat(SVector(D.state.ϵ[q, e].vol), D.state.ϵ[q, e].dev, SVector(D.state.τ[q, e].p), D.state.τ[q, e].dev,
                                  SVector(D.state.ϵp[q, e], D.state.J[q, e])), Val(NQ))...)'

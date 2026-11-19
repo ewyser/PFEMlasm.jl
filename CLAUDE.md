@@ -79,7 +79,8 @@ structure changes.
   implementation-environment section (needs: is the code public, licence?), figures redrawn (K on axes, Figs 10–11
   legends); `solution.tex` read line by line against the code.
 - **Data model:** branches 2–5 of `docs/design/simplify-data-model.md` (the `Solver`'s groups; the material by field;
-  places, `place => what`; case files by part). The digest's frame tuple to simplify (`test/validation/digest.jl`).
+  places, `place => what`; case files by part). The digest's frame tuple to simplify (`test/validation/digest.jl`),
+  with the `Frame`'s progress (a whole `Progress` per frame, two `Conditions`; plots read `t` and the gravity).
 - **Bugs:** `run_case(block_case())` inverts an element after a remesh near g ≈ 6 (fine without remeshing).
 - **Cost:** DR iterations ∝ 1/h; a better preconditioner than Jacobi is the main lever (find the published scheme
   first). Cheap levers: warm λmax start across load steps, tighter λmax/`c_damp`, threading the serial loops.

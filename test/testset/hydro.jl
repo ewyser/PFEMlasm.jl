@@ -113,7 +113,7 @@
         @test maximum(abs.(pw .- series.(H .- z, 0.2 + 1e-4))) < 0.02q   # coarse in space and time; ~0.15% at 20 elements, ΔT = 0.002
         pl = copy(pw)                                                 # the load removed in one undrained step: with no
         solve_period!(Bt, (:u, :pw), "quasi-static"; duration=1e-4 * H^2 / cv, Δt=1e-4 * H^2 / cv, itmax=50_000,
-                     load=History([0.0], [0.0]))                  # load, the pore pressure's force is the step's scale
+                     loading=History([0.0], [0.0]))                  # load, the pore pressure's force is the step's scale
         low = z .≤ H / 2                                              # below the drained top's boundary layer, the
         @test maximum(abs.(pw[low] .- (pl[low] .- q))) < 0.01q        # water gives the load back (B = 1)
         test_figure("terzaghi", "Terzaghi's consolidation (T7, 10 elements, ΔT = 0.02): undrained loading, the water takes " *
@@ -154,7 +154,7 @@
         x   = getindex.(Bm.mesh.x[1:Bm.mesh.nv], 1)
         top = findall(y -> y[2] ≈ h, Bm.mesh.x)
         dt  = 1.0                                                    # 0.01 a²/c: drained near x = a only
-        solve_period!(Bm, (:u, :pw), "quasi-static"; duration=dt, Δt=dt, load=History([0.0, dt], [0.0, 1.0]))
+        solve_period!(Bm, (:u, :pw), "quasi-static"; duration=dt, Δt=dt, loading=History([0.0, dt], [0.0, 1.0]))
         @test all(u -> isapprox(u[2], h * εu; rtol=1e-6), Bm.unknowns.u.u[top])   # the plate followed its load
         @test maximum(abs.(Bm.unknowns.pw.pw[x .≤ 0.4a] ./ (q / 2) .- 1)) < 0.005   # p0 = q/2 inside (Mandel's undrained value)
     end
@@ -171,7 +171,7 @@
         ts = 0:1.0e-4:0.1                                             # ramped, then cyclic: the load as data, sampled
         f1 = History(ts, [t ≤ 0.02 ? t / 0.02 : 1 + 0.25 * sin(20π * (t - 0.02)) for t ∈ ts])
         hist = Tuple{Float64,Float64}[]
-        solve_period!(Bl, (:u, :pw), "dynamic"; duration=0.1, Δt=0.002, load=f1, after=(B, s) -> push!(hist, (B.progress.t, B.unknowns.u.u[iA][2])))
+        solve_period!(Bl, (:u, :pw), "dynamic"; duration=0.1, Δt=0.002, loading=f1, after=(B, s) -> push!(hist, (B.progress.t, B.unknowns.u.u[iA][2])))
         @test isapprox(1e3 * Bl.unknowns.u.u[iA][2], -0.098; rtol=0.03)          # their Fig 4a at 0.1 s (PFEMlasm: −0.0983 mm)
         test_figure("liu_dynamic", "Dynamic consolidation, Liu et al. (2024) §4.1, to 0.1 s: the top's displacement under " *
                                    "the ramped, then oscillating load, and their Fig 4a's value at 0.1 s (within 3 %; the full " *
@@ -204,11 +204,11 @@
         bad = deepcopy(tz); bad.settings.options["hydro"] = pop!(bad.settings.options, "hydraulic")   # the old key: refused
         @test any(occursin("options.hydro is now options.hydraulic", e) for e ∈ check_case(bad).errors)
         bad = deepcopy(tz); bad.settings.sequence[1]["analysis"] = "static"            # load steps with pore water: not yet
-        @test any(occursin("static analysis of a M + H (mechanical, hydraulic) problem", e) for e ∈ check_case(bad).errors)
+        @test any(occursin("static analysis of M + H (mechanical, hydraulic)", e) for e ∈ check_case(bad).errors)
         bad = deepcopy(tz); pushfirst!(bad.settings.sequence, Dict{String,Any}("analysis" => "dynamic"))
         @test isempty(check_case(bad).errors)                                         # a consolidation after another period
         bad = deepcopy(tz); bad.settings.options["thermal"] = Dict{String,Any}("status" => "on")   # no THM coupling yet
-        @test any(occursin("THM (thermo-hydro-mechanical) problem", e) && occursin("not yet", e) for e ∈ check_case(bad).errors)
+        @test any(occursin("THM (thermo-hydro-mechanical)", e) && occursin("not yet", e) for e ∈ check_case(bad).errors)
         bad = deepcopy(tz); bad.settings.run["analysis"] = "consolidation"           # the old form: refused, not ignored
         @test any(occursin("run.analysis", e) for e ∈ check_case(bad).errors)
         Bd = discretum(TriMesh(rectangle_triangles((1.0, 10.0), (1, 4))...; element=T7Element()), vm, 1000.0;   # a dry
@@ -308,7 +308,7 @@
         itop = [i for i ∈ 1:B.mesh.nv if B.mesh.x[i][2] > 1 - 1e-9]
         seen = Dict{Float64,Float64}()
         after(D, s) = (seen[round(D.progress.t; digits=6)] = D.unknowns.pw.pw[itop[1]])
-        solve_period!(B, (:pw,), "quasi-static"; duration=3.0, Δt=1.0, ramp=2.0, after, adaptive=false)
+        solve_period!(B, (:pw,), "quasi-static"; duration=3.0, Δt=1.0, loading=Ramp(2.0), after, adaptive=false)
         @test seen[1.0] ≈ 5.0e3 && seen[2.0] ≈ 1.0e4 && seen[3.0] ≈ 1.0e4
     end
     @testset "a per-point conductivity: two layers in series" begin

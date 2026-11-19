@@ -56,7 +56,7 @@ Setup (`hidano_slope.jl`, figures by `hidano_plot.jl`):
   Sw = 0.12, pw = −4.31 kPa.
 - **Inflow:** through the lowest 50 mm of the back face, with the head rising to 0.62 m over 120 s: a
   `HydrostaticPressure(0.62)` group (kind `hydrostatic`, `surface = 0.62` m; was the `head` kind with `hw`), scaled
-  over time by the period's `load` (a `LoadHistory`).
+  over time by the period's `loading` (a `History`).
 - **Free surface:** a `Seepage()` group: held at zero where saturated, impermeable where not.
 - **Mesh:** h = 0.02 m, 593 T7 elements.
 - **Experiment:** failure starts at the toe around 2,400 s.

@@ -1,6 +1,5 @@
 # The evolution made numerical (`sequence`: a `Sequence`, its steps and solvers by period) and run on a discretum
-# (`solve!(D, S)`). Until 2026-11-19 a `Problem` paired a discretum with its solvers, the steps given to `discretize`
-# and kept by the discretum, and `extend!` appended periods to the continuum's time.
+# (`solve!(D, S)`).
 
 export Sequence, sequence, solve!, get_solvable_periods, LoadStepReached, TimeStepReached, StepReached
 
@@ -78,8 +77,7 @@ end
 The step a period's driver has just reached, what `after(D, s)` is given (`solve!`, `load!`, `run!`; `record_frames`): a
 load step of an equilibrium (`load!`) or a step in time (`run!`), by its number in the period (0: the period's
 initial state). What the body reached there is the discretum's own: the time `D.progress.t`, the load
-`D.progress.load` (its gravity, its factor). Until 2026-11-19 `after` was given `(; step, t)` or `(; step, g, load)`,
-and a frame told the kind of step by a `NaN` in its time or its gravity.
+`D.progress.load` (its gravity, its factor).
 
 # Fields
 - `step ::Int`: the step's number in its period (0: the initial state).
@@ -143,24 +141,19 @@ end
     conditions_in_force(D, E, k) -> Conditions
 
 The conditions in force over period `k` of the evolution `E` on the discretum `D`: the last period's up to `k` that
-gives some, else those the discretum stands under (`D.progress.conditions`, those in force over the last period it
-went through), so a later sequence starts where the last one stopped. Read, not copied (until 2026-11-19 a whole `Physics` rebuilt by `with_conditions`,
-held by the discretum).
+gives some, else those the discretum stands under (`standing`: those in force over the last period it went through),
+so a later sequence starts where the last one stopped. Read, not copied. With `solve!`'s `from`, the periods before
+`from` count though not solved on `D`: starting at period `k` means under the conditions in force there.
 
 # Throws
-- `ArgumentError`: none given up to `k` and the discretum stands under none (a first sequence's first period gives
-  them).
+- `ArgumentError`: none given up to `k` and the discretum stands under none (`standing`).
 """
 function conditions_in_force(D::Discretum, E::Evolution, k::Int)
     for j ∈ k:-1:1
         c = E.periods[j].conditions
         c === nothing || return c
     end
-    c = D.progress.conditions
-    c === nothing && throw(ArgumentError("solve!: period $k gives no conditions, nor does one before it, and the " *
-                                         "discretum stands under none yet (a first sequence's first period gives them: " *
-                                         "Period(; conditions=Conditions(…)))"))
-    return c
+    return standing(D)
 end
 
 # a discretum a period left part way (`D.progress.interrupted`) refused: its state is past what its time says
@@ -188,9 +181,9 @@ function period_plan(D::Discretum, S::Sequence; from::Int=1)
     plan = NamedTuple[]
     for k ∈ from:n
         p = E.periods[k]
-        U = period_unknowns(p, names)
+        U = period_unknowns(p, names; who="solve!: period $k")
         (U, period_analysis(p)) ∈ get_solvable_periods() ||
-            throw(ArgumentError("solve!: period $k, a $(period_analysis(p)) analysis of a $(physics_name(U)) problem: not yet"))
+            throw(ArgumentError("solve!: period $k, a $(period_analysis(p)) analysis of $(fields_name(U)): not yet"))
         p.loading isa Ramp && has_moved(D) &&
             throw(ArgumentError("solve!: period $k ramps the load from zero, but the discretum has moved (a load reached, " *
                                 "or time gone by): a ramp only on the first period a body goes through"))
@@ -213,7 +206,7 @@ function check_options(D::Discretum, r::PeriodRun, k::Int)
     kind === :load || o.limit ∈ (:displacement, :strain) ||
         throw(ArgumentError("solve!: period $k: limit is :displacement or :strain, not :$(o.limit)"))
     o.remesh && kind ∉ (:load, :run) &&
-        throw(ArgumentError("solve!: period $k: remeshing a $(physics_name(r.unknowns)) period: not yet"))
+        throw(ArgumentError("solve!: period $k: remeshing a period of $(fields_name(r.unknowns)): not yet"))
     o.remesh && !all(isfinite, D.particles.spacing) &&
         throw(ArgumentError("solve!: period $k: remeshing needs the particles' spacing: a discretum from discretize (the " *
                             "zones' element sizes, or a spacing given with the mesh)"))
@@ -221,7 +214,8 @@ function check_options(D::Discretum, r::PeriodRun, k::Int)
 end
 
 # a hydrostatic initial pore pressure assumes a gravity (`Hydrostatic`'s `g`): a discretum that has not moved refused
-# under conditions whose gravity is another (the continuum does not see the gravity, a condition)
+# under conditions whose gravity is another (the continuum does not see the gravity, a condition); "another" beyond a
+# relative 1e-12, a stated choice (the same number written twice, not two gravities)
 function check_hydrostatic(D::Discretum, c::Conditions)
     h = D.continuum.fields.pw
     (h isa Hydrostatic && !has_moved(D)) || return nothing
@@ -245,8 +239,7 @@ function get_solvable_periods()
 end
 
 # the one table of what can be solved: per period, the fields that evolve, its analysis and its kind of step (`:load`,
-# `load!`; in time `run!`'s, `time_kind`): what `get_solvable_periods` and `time_kind` read (until 2026-11-17 two
-# tables, which agreed only by care)
+# `load!`; in time `run!`'s, `time_kind`): what `get_solvable_periods` and `time_kind` read
 function get_period_kinds()
     M, MT, T, MH, H, TH = (:u,), (:u, :T), (:T,), (:u, :pw), (:pw,), (:T, :pw)
     return [(M, "static", :load), (M, "quasi-static", :run), (M, "dynamic", :run), (MT, "quasi-static", :run),
@@ -286,7 +279,7 @@ function solve!(D::Discretum, S::Sequence; after=nothing, from::Int=1)
     for q ∈ plan
         r, j = q.run, q.index
         p = r.period
-        @info "solve!: period $j of $n, $(period_analysis(p)) ($(physics_name(r.unknowns)))"
+        @info "solve!: period $j of $n, $(period_analysis(p)) ($(fields_name(r.unknowns)))"
         D.progress.conditions = r.conditions                 # in force from now on
         try
             if p.duration === nothing

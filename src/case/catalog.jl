@@ -49,8 +49,8 @@ plastic work turned into heat), the water's and ice's constants (`water.rho`, `w
 """
 function get_catalog()
     els = get_elements()
-    wa, ic, ex, vg = Water(), Ice(), ExponentialSFCC(), VanGenuchtenSFCC()   # the defaults are the constructors' (until
-    rm  = get_solver_defaults().run                                         # 2026-11-17 written again here)
+    wa, ic, ex, vg = Water(), Ice(), ExponentialSFCC(), VanGenuchtenSFCC()   # the defaults are the constructors'
+    rm  = get_solver_defaults().run
     plastic = Dict("mechanical.status" => ["on"], "material.behaviour" => ["plastic"])
     wet     = Dict("hydraulic.status" => ["on"])
     intime  = Dict("analysis" => ["quasi-static", "dynamic"])

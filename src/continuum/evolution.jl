@@ -1,6 +1,5 @@
 # How the body evolves (`Evolution`): the periods it goes through, each its duration, how its load varies (`Ramp`,
-# `History`), its conditions and the fields that evolve, as data (no time step: the sequence's). Until 2026-11-19 the
-# continuum's `Time` (its initial state now the `Fields`').
+# `History`), its conditions and the fields that evolve, as data (no time step: the sequence's).
 
 export History, Ramp, Loading, Period, Evolution
 
@@ -10,7 +9,7 @@ export History, Ramp, Loading, Period, Evolution
 A load's factor over a period's time, as data: the factors `f` at the times `t` [s] (increasing, from the period's
 start), linear in between and held beyond the last (before the first, its value). Callable: `h(t)`. A `Period` whose
 `loading` it is scales the groups' forces and held displacements by it, and the held pore pressures' heads (Liu et
-al.'s ramped, then cyclic load, sampled finely); the gravity is not scaled. `LoadHistory` until 2026-11-19.
+al.'s ramped, then cyclic load, sampled finely); the gravity is not scaled.
 
 # Fields
 - `t ::Vector{Float64}`: the times [s], increasing.
@@ -64,9 +63,7 @@ end
     Loading
 
 How a period's load varies in time: `Ramp` (risen from zero over so many seconds), `History` (the groups' forces'
-factor over time), or `nothing` (in full from the start). One field says it once. Until 2026-11-19 a period had a
-`ramp` and a `load` (a `LoadHistory`), which could be given together, the gravity then ramped while the forces followed
-the history; no period did, and that combination is no longer written.
+factor over time), or `nothing` (in full from the start). One field says it once.
 """
 const Loading = Union{Ramp,History,Nothing}
 
@@ -90,7 +87,7 @@ finely it is followed (the time steps, the load steps) is the sequence's (`seque
   them, `LoadReached`). The conditions are the evolution's only: the material and the fields are the continuum's.
 - `evolves ::Union{Tuple{Vararg{Symbol}},Nothing}`: the fields that evolve over it, the others held (a modelling
   assumption: the skeleton held still while heat diffuses), in `get_unknown_fields()`'s order; `nothing`: derived
-  from the body's fields (`period_unknowns`). `unknowns` until 2026-11-19.
+  from the body's fields (`period_unknowns`).
 
 # Throws
 - `ArgumentError`: a duration that is not positive; inertia or a loading in an equilibrium; `evolves` naming something
@@ -167,7 +164,7 @@ struct Evolution
 end
 
 """
-    period_unknowns(p, names) -> Tuple{Vararg{Symbol}}
+    period_unknowns(p, names; who="period_unknowns") -> Tuple{Vararg{Symbol}}
 
 The fields that evolve over period `p` of a body whose fields are `names`: its `evolves` if given (each one of
 `names`), else derived (`derived_unknowns`).
@@ -175,15 +172,15 @@ The fields that evolve over period `p` of a body whose fields are `names`: its `
 # Throws
 - `ArgumentError`: a field evolving that the body has not; a body with no field.
 """
-function period_unknowns(p::Period, names::Tuple)
+function period_unknowns(p::Period, names::Tuple; who::AbstractString="period_unknowns")
     if p.evolves !== nothing
         for n ∈ p.evolves
-            n ∈ names || throw(ArgumentError("a period evolves $n, but the body does not have that field"))
+            n ∈ names || throw(ArgumentError("$who: it evolves $n, but the body does not have that field"))
         end
         return p.evolves
     end
     U = derived_unknowns(names, p.duration !== nothing)
-    isempty(U) && throw(ArgumentError("a period with nothing to evolve: the body has no field"))
+    isempty(U) && throw(ArgumentError("$who: nothing to evolve, the body has no field"))
     return U
 end
 

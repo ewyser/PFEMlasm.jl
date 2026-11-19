@@ -7,7 +7,7 @@ What the drawing window's Create page lists, without meshing (the Mesh page mesh
 option, a run setting or a zone value its catalog field does not take (`case_option`, `zone_value`: then nothing
 else is checked, the rest reads them), for the mixed formulation on an element without a pressure (T3, T6), for a 3D layout, for nothing to mesh, for a group of nodes
 of an unknown kind and for a roller group picked by a click (one node: no direction; a box or lasso holding one node is
-found only once meshed, by `case_groups`); for no physics, for a period whose analysis the problem's physics cannot
+found only once meshed, by `case_groups`); for no physics, for a period whose analysis the case's physics cannot
 run yet (`get_solvable_periods`, for what evolves over it as the problem derives it, `derived_unknowns`; an equilibrium
 of heat or flow alone: nothing evolves; with pore water: not separated from the flow), for a period's value not of its
 field's type (`period_option`), `run.stage` or `run.steps` (older formats, `case_periods`), the old keys
@@ -104,7 +104,7 @@ function check_periods!(out, case, physics)
             U = derived_unknowns(physics, analysis != "static")    # what the problem derives (`period_unknowns`)
             if !isempty(physics) && (U, analysis) ∉ get_solvable_periods()
                 why = analysis == "static" && :u ∉ physics ? ": no time elapses in an equilibrium, so nothing evolves" : ""
-                push!(errors, "period $k: a $analysis analysis of a $(physics_name(U)) problem: not yet$why")
+                push!(errors, "period $k: a $analysis analysis of $(fields_name(U)): not yet$why")
             end
             for f ∈ fields                                    # each value of its field's type
                 period_option(case, p, f.key)
@@ -182,7 +182,7 @@ end
 function check_unread!(out, case, cat)
     (; errors, warnings, info) = out
     f = get_unknown_fields()                                 # the groups of a physics switched off: kept by the
-    for k ∈ keys(f)                                          # window, not read (until 2026-11-18 said of the thermal ones only)
+    for k ∈ keys(f)                                          # window, not read
         word, type = getfield(f, k).word, getfield(f, k).condition
         case_option(case, "$word.status") == "on" && continue
         kinds = condition_kinds(type)

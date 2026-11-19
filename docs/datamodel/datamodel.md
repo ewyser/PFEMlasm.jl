@@ -525,7 +525,7 @@ classDiagram
 | `t` | `Float64` | the time it has reached [s](the periods in time gone through). |
 | `load` | `LoadReached` | the load it stands under, and the conditions it was reached under. |
 | `conditions` | `Conditions?` | the conditions in force over the last period it went through (`nothing` before any): what a later sequence's first period without conditions keeps (`conditions_in_force`), and what the low-level functions read by default (`standing`). Not always the load's: a period of heat alone changes the conditions without reaching a load under them. |
-| `interrupted` | `Bool` | a period stopped by an error part way (`solve!`): the discretum has moved past where `t` says, so no `solve!` takes it any more (until 2026-11-16 a new problem ran that period again from its start on the moved discretum). |
+| `interrupted` | `Bool` | a period stopped by an error part way (`solve!`): the discretum has moved past where `t` says, so no `solve!` takes it any more (until 2026-11-16 that period was run again from its start on the moved discretum). |
 
 ### `LoadSteps`
 
@@ -586,5 +586,5 @@ classDiagram
 |---|---|---|
 | `gravity` | `Float64` | the gravity reached [m/s²]. |
 | `factor` | `Float64` | the factor of its groups' forces and held displacements (`node_force`, `node_shift`), 0 at first. Each step applies the load from there (`load!`, `run!`): a later equilibrium starts from the full load, not from zero, and a held displacement is applied once, whatever the periods (`held_increment`). |
-| `conditions` | `Conditions?` | the conditions the load was reached under (`nothing` at first): the held displacements the body stands at are theirs times `factor`, so a period under other conditions applies the difference (`held_increment`). Compared by value |
+| `conditions` | `Conditions?` | the conditions the load was reached under (`nothing` at first): the held displacements the body stands at are theirs times `factor`, so a period under other conditions applies the difference (`held_increment`). Compared by value. |
 

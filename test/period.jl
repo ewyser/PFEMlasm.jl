@@ -10,8 +10,7 @@ function discretum(mesh, model, ρs; G=10.0, sides=Dict{String,SideCondition}(),
     conditions = Conditions(; G, sides=Pair{String,AbstractCondition}[collect(sides); [d => Drained() for d ∈ drained]],
                             groups=[t.condition for t ∈ active])
     material = Material(; skeleton=Skeleton(; model, ρs, law, skeleton...), water, ice)
-    C = Continuum(; space=Space(; L, groups=[t.group for t ∈ groups]), material, fields=rest(fields))
-    return stand_under!(discretize(C, mesh; spacing, mixed), conditions)
+    return mesh_discretum(mesh, continuum(material, fields; L, groups), conditions; spacing, mixed)
 end
 
 # the fields named (`(:u, :T)`) at rest: the displacement at rest, the temperature and the pore pressure at 0 (as
@@ -21,7 +20,7 @@ function rest(names)
     return Fields(; u=:u ∈ names ? 0 : nothing, T=:T ∈ names ? zero_at : nothing, pw=:pw ∈ names ? zero_at : nothing)
 end
 
-# a domain of size `L` and its sides' conditions, as `body` takes them (`discretum(…; domain((1, 1); left=Roller())...)`)
+# a domain of size `L` and its sides' conditions, as `discretum` takes them (`discretum(…; domain((1, 1); left=Roller())...)`)
 function domain(L=(Inf, Inf); kinds...)
     return (; L=collect(Float64, L), sides=Dict{String,SideCondition}(string(k) => v for (k, v) ∈ kinds))
 end
@@ -44,15 +43,14 @@ end
 
 # one period solved on `B`: a sequence of one period, an equilibrium (`analysis = "static"`, `load_steps`) or one in
 # time (`duration`, the steps `Δt` and their bounds `Δt_min`, `Δt_max`, θ-scheme `θ₁`, `θ₂`; with inertia when
-# `"dynamic"`), the fields `U` evolving over it (`evolves`), `plastic`, its loading (`ramp` [s], a `Ramp`, or `load`, a
-# `History`) and `conditions` (those in force from it on; by default those the body stands under); then solved with
+# `"dynamic"`), the fields `U` evolving over it (`evolves`), `plastic`, its `loading` (a `Ramp`, a `History`) and
+# `conditions` (those in force from it on; by default those the body stands under); then solved with
 # the other options the solver's (`solve!(B, sequence(…; solver=Solver(; options…)))`); its result
-function solve_period!(B, U, analysis; plastic=false, ramp=0.0, load=nothing, conditions=nothing, after=nothing, load_steps=10,
+function solve_period!(B, U, analysis; plastic=false, loading=nothing, conditions=nothing, after=nothing, load_steps=10,
                       duration=nothing, Δt=nothing, Δt_min=nothing, Δt_max=nothing, θ₁=nothing, θ₂=nothing, options...)
     if analysis == "static"
         period, steps = Period(; plastic, conditions, evolves=U), LoadSteps(load_steps)
     else
-        loading = ramp > 0 ? Ramp(ramp) : load
         period = Period(; duration, inertia=analysis == "dynamic", plastic, loading, conditions, evolves=U)
         steps  = TimeSteps(Δt; Δt_min, Δt_max, θ₁, θ₂)
     end

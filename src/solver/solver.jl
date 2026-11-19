@@ -14,7 +14,7 @@ for all (`sequence(E; solver)`), and `solve!(D, S)` runs it: there is no other w
 
 # Fields
 Each `nothing` (the kind of step's default, `get_solver_defaults`) or of its type (`Union{T,Nothing}`, the value given
-converted; untyped until 2026-11-18). The dynamic relaxation (`dyrel!`, `solve!`):
+converted). The dynamic relaxation (`dyrel!`, `solve!`):
 - `tol`: the residual's tolerance, relative to its scale.
 - `itmax`: the iteration cap of a solve; `nothing` in `load!`/`run!`: `stall` times the most an accepted step took.
 - `c_cfl`, `c_damp`: the pseudo-time step's safety factor and the damping's.

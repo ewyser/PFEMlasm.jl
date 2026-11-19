@@ -95,7 +95,7 @@ What `discretize` does with the continuum `C`, checked, without meshing (`check_
 `Meshing` (the zones to be meshed into elements `element`, each zone asked for `elements`, a number for every zone, a
 `Dict` by zone name or a vector in the zones' order, or one element size `h` [m], each zone's count `2A/h²` from its
 area `A`; no angle below `min_angle`) or a `GivenMesh` (`mesh`, its particles' `spacing` or none); `mixed`, the
-P2+/P1disc mixed formulation. The steps in time are the sequence's (`sequence`; until 2026-11-19 given here).
+P2+/P1disc mixed formulation. The steps in time are the sequence's (`sequence`).
 
 # Throws
 - `ArgumentError`: both or neither of `elements` and `h`; meshing a domain not bounded, or without a zone; `h` not

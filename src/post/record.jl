@@ -7,10 +7,8 @@ A snapshot of a discretum's solution at one step of a run, what its plots need: 
 `load_frames`, drawn as a discretum is (`plot_fields`, `quadrature_field`, `recover`, `animate_frames`). The discretum
 without its properties, particles, continuum or settings, made of its own types: a field is added once, and the
 quantities read a frame as they read a discretum (`F.state.τ`, `F.unknowns.T.T`), only those of the fields the body
-has (`available_quantities`). The mesh is the frame's own: a remesh changes it. Until 2026-11-19 a flat copy of the
-arrays (`u`, `τ`, `J`, `ϵp`, `T`, `pw`, `step`, `t`, `g`), a field the body has not recorded as zeros, the kind of step
-told by a `NaN` in `t` or `g`; `load_frames` refuses files recorded before (frames are scratch output, remade by a
-rerun).
+has (`available_quantities`). The mesh is the frame's own: a remesh changes it. `load_frames` refuses files of an
+older layout (frames are scratch output, remade by a rerun).
 
 # Fields
 - `mesh ::M`: the mesh (`TriMesh`), its nodes where they are then.

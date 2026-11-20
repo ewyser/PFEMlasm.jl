@@ -4,86 +4,97 @@
 # Δc_max = 200 kPa, Δφ_max = 15°, η_c = 0.05; conductivities ×86,400 (their scaling: 1 s is a day). Gravity in elastic
 # load steps, then 20 s of implicit dynamics (dump/thermal/slump.jl, Fig 20). SI, angles in radians.
 
-[domain]
+[space]
 L = [7.0, 2.6]
 nel = [70, 26]
 ni = 1
 
-[[group]]
-name = "surface"
-shape = "polygon"
-vertices = [[-0.02, 2.52], [0.5, 2.52], [6.5, 0.77], [7.02, 0.77], [7.02, 0.73], [6.5, 0.73], [0.5, 2.48], [-0.02, 2.48]]
-[[group]]
-name = "base"
-shape = "polygon"
-vertices = [[-0.02, 1.82], [0.5, 1.82], [6.5, 0.07000000000000005], [7.02, 0.07000000000000005], [7.02, 0.030000000000000044], [6.5, 0.030000000000000044], [0.5, 1.78], [-0.02, 1.78]]
+    [[space.group]]
+    name = "surface"
+    shape = "polygon"
+    vertices = [[-0.02, 2.52], [0.5, 2.52], [6.5, 0.77], [7.02, 0.77], [7.02, 0.73], [6.5, 0.73], [0.5, 2.48], [-0.02, 2.48]]
+    [[space.group]]
+    name = "base"
+    shape = "polygon"
+    vertices = [[-0.02, 1.82], [0.5, 1.82], [6.5, 0.07000000000000005], [7.02, 0.07000000000000005], [7.02, 0.030000000000000044], [6.5, 0.030000000000000044], [0.5, 1.78], [-0.02, 1.78]]
 
-[settings.group_values.surface]
-T = 283.15
+    [[space.zone]]
+    name = "soil"
+    shape = "polygon"
+    vertices = [[0.0, 2.5], [0.5, 2.5], [6.5, 0.75], [7.0, 0.75], [7.0, 0.050000000000000044], [6.5, 0.050000000000000044], [0.5, 1.8], [0.0, 1.8]]
 
-[settings.groups]
-base = "fixed"
-surface = "temperature"
+[material.freezing]
+lambda = 0.4
+sfcc = "vanGenuchten"
 
-[settings.options.ice]
+[material.ice]
 kappa = 190080.00000000003
 
-[settings.options.material]
+[material.mechanical]
 behaviour = "plastic"
 model = "DP"
 
-[settings.options.mesh]
-element = "T6straight"
-h = 0.1
-remesh = "on"
-sizing = "h"
-
-[settings.options.plot]
-status = "off"
-
-[settings.options.thermal]
-lambda = 0.4
-sfcc = "vanGenuchten"
-status = "on"
-
-[settings.options.water]
+[material.water]
 kappa = 51840.0
 
-[settings.run]
-G = 98.1
-
-[[settings.sequence]]
-analysis = "static"
-elastic = true
-
-    [settings.sequence.steps]
-    load_steps = 10
-[[settings.sequence]]
-analysis = "dynamic"
-duration = 20.0
-
-    [settings.sequence.steps]
-    dt = 0.05
-
-[settings.sides]
-left = "roller"
-right = "roller"
-
-[settings.zones.soil]
-E = 2.0e7
-T0 = 263.15
-c0 = 2000.0
-cs = 837.0
-dc_max = 200000.0
-dphi_max = 0.2617993877991494
-eta_c = 0.05
-kappa_s = 86400.0
+[material.zone.soil]
 n0 = 0.4
-nu = 0.3
-phi = 0.3490658503988659
 rho_s = 2650.0
 
-[[zone]]
-name = "soil"
-shape = "polygon"
-vertices = [[0.0, 2.5], [0.5, 2.5], [6.5, 0.75], [7.0, 0.75], [7.0, 0.050000000000000044], [6.5, 0.050000000000000044], [0.5, 1.8], [0.0, 1.8]]
+    [material.zone.soil.freezing]
+    dc_max = 200000.0
+    dphi_max = 0.2617993877991494
+    eta_c = 0.05
+
+    [material.zone.soil.mechanical]
+    E = 2.0e7
+    c0 = 2000.0
+    nu = 0.3
+    phi = 0.3490658503988659
+
+    [material.zone.soil.thermal]
+    cs = 837.0
+    kappa_s = 86400.0
+
+[fields]
+T = "on"
+
+    [fields.zone.soil]
+    T0 = 263.15
+
+[evolution]
+G = 98.1
+
+    [evolution.group.base]
+    kind = "fixed"
+
+    [evolution.group.surface]
+    T = 283.15
+    kind = "temperature"
+
+    [[evolution.period]]
+    analysis = "static"
+    elastic = true
+    [[evolution.period]]
+    analysis = "dynamic"
+    duration = 20.0
+
+    [evolution.sides]
+    left = "roller"
+    right = "roller"
+
+[discretization]
+element = "T6straight"
+h = 0.1
+sizing = "h"
+
+[sequence]
+remesh = "on"
+
+    [[sequence.period]]
+    load_steps = 10
+    [[sequence.period]]
+    dt = 0.05
+
+[output]
+status = "off"

@@ -12,7 +12,7 @@ h  = length(ARGS) ≥ 1 ? parse(Float64, ARGS[1]) : 0.02
 lo, hi = SVector(0.835, 0.335), SVector(1.165, 0.665)
 layout = Layout(; L=[3.0, 1.0], nel=[30, 10], ni=1,
                   zones=[Zone("soil", Block([0.0, 0.0], [3.0, 1.0])), Zone("inclusion", Block(collect(lo), collect(hi)))])
-case = Case(layout, Settings(; options=Dict("mesh" => Dict("sizing" => "h", "h" => h, "element" => "T3"))))
+case = Case(layout, Settings(; options=Dict("discretization.sizing" => "h", "discretization.h" => h, "discretization.element" => "T3")))
 xv, tri, _, _ = case_mesh(case)
 m  = TriMesh(xv, tri; element=T3Element())
 times = 100 .* [0, 20, 200, 400, 600, 800, 1000, 1200, 1320, 1500, 1700, 1900]      # Fig 4a's times [s]

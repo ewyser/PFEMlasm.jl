@@ -131,7 +131,8 @@ several layouts whose zones have the same names, and one layout several sets of 
     Settings(; zones=Dict(), defaults=Dict(), sides=Dict(), options=Dict(), run=Dict(), groups=Dict(), group_values=Dict(),
                sequence=[])
 
-A zone's values may be given as a `Dict` or a `NamedTuple`: `zones=Dict("rock" => (; E=5e7))`.
+A zone's values may be given as a `Dict` or a `NamedTuple`: `zones=Dict("rock" => (; E=5e7))`. PFEM: the options and
+an entry's values may be given flat, by dotted key (`options=Dict("solver.method" => "dr")`): they are nested.
 
 # Throws
 - `ArgumentError`: when a side is not one of the six names.
@@ -163,8 +164,24 @@ function Settings(; zones=Dict(), defaults=Dict(), sides=Dict(), options=Dict(),
     z = Dict{String,Dict{String,Any}}(String(name) => zone_values(v) for (name, v) ∈ pairs(zones))
     g = Dict{String,String}(String(k) => String(v) for (k, v) ∈ pairs(groups))
     gv = Dict{String,Dict{String,Any}}(String(name) => zone_values(v) for (name, v) ∈ pairs(group_values))
-    return Settings(z, string_keys(defaults), s, string_keys(options), string_keys(run), g, gv,
-                    Dict{String,Any}[string_keys(e) for e ∈ sequence])
+    return Settings(z, string_keys(defaults), s, nest_keys(string_keys(options)), string_keys(run), g, gv,
+                    Dict{String,Any}[nest_keys(string_keys(e)) for e ∈ sequence])
+end
+# PFEM: a dotted key of the options or of an entry nested by its parts (`"mesh.element" => "T7"` as
+# `"mesh" => Dict("element" => "T7")`), as they are stored, so that settings written in code may give them flat
+function nest_keys(d::AbstractDict)
+    out = Dict{String,Any}()
+    for (k, v) ∈ d
+        v = v isa AbstractDict ? nest_keys(v) : v
+        path = split(k, '.')
+        t = out
+        for p ∈ path[1:end-1]
+            t = get!(t, p, Dict{String,Any}())
+        end
+        last = String(path[end])
+        get(t, last, nothing) isa AbstractDict && v isa AbstractDict ? merge!(t[last], v) : (t[last] = v)
+    end
+    return out
 end
 
 # a zone's values: numbers as Float64, lists of numbers as Vector{Float64}, anything else as given
@@ -213,27 +230,95 @@ function check_settings(l::Layout, s::Settings)
     return nothing
 end
 
-# ---- files: the geometry at the top level ([domain], [[zone]]), the settings under [settings]
+# ---- files (PFEM: by part since 2026-11-20): the geometry in `[space]`, each value in the table of its key's part, the
+# key's first part (`"material.mechanical.E"`: the part `material`); a key without a dot in the part `settings`
 
+# the part a key belongs to (`case` for a key without a dot) and the rest of its path: `"material.mechanical.E"` → ("material", ["mechanical", "E"])
+function key_part(key::AbstractString)
+    parts = split(key, '.')
+    length(parts) == 1 && return "case", [String(key)]
+    return String(parts[1]), String.(parts[2:end])
+end
+# the reserved tables of a part (PFEM): its zones' values, their defaults, the sequence's entries; and the conditions'
+# part's sides and groups
+const PART_TABLES = ("zone", "defaults", "period")
+const CONDITIONS_PART = "evolution"
+# `value` put at the key path `path` of the nested Dict `d`
+function put!(d, path, value)
+    for k ∈ path[1:end-1]
+        d = get!(d, k, Dict{String,Any}())
+    end
+    d[path[end]] = value
+    return nothing
+end
+# a nested Dict's leaves as dotted keys under `prefix`
+function leaves(d::AbstractDict, prefix::AbstractString)
+    out = Dict{String,Any}()
+    for (k, v) ∈ d
+        key = isempty(prefix) ? k : prefix * "." * k
+        v isa AbstractDict ? merge!(out, leaves(v, key)) : (out[key] = v)
+    end
+    return out
+end
+# a key read back from its part and path: the part `case` holds the keys without a dot
+function part_key(part, path)
+    return part == "case" ? join(path, ".") : join([part; path], ".")
+end
 
 function layout_dict(l::Layout)
-    zones = map(l.zones) do z
-        d = shape_dict(z.shape)
-        d["name"] = z.name
-        d
-    end
-    d = Dict{String,Any}("domain" => Dict{String,Any}("L" => l.L, "nel" => l.nel, "ni" => l.ni), "zone" => zones)
-    isempty(l.groups) || (d["group"] = [merge(shape_dict(g.shape), Dict{String,Any}("name" => g.name)) for g ∈ l.groups])
-    return d
+    shapes(zs) = [merge(shape_dict(z.shape), Dict{String,Any}("name" => z.name)) for z ∈ zs]
+    d = Dict{String,Any}("L" => l.L, "nel" => l.nel, "ni" => l.ni, "zone" => shapes(l.zones))
+    isempty(l.groups) || (d["group"] = shapes(l.groups))
+    return Dict{String,Any}("space" => d)
 end
 function settings_dict(s::Settings)
-    d = Dict{String,Any}("zones" => s.zones, "defaults" => s.defaults, "sides" => s.sides, "options" => s.options,
-                         "run" => s.run, "groups" => s.groups, "group_values" => s.group_values, "sequence" => s.sequence)
-    return Dict{String,Any}("settings" => filter(((_, v),) -> !isempty(v), d))
+    d = Dict{String,Any}()
+    for (name, vals) ∈ s.zones, (k, v) ∈ vals                # a zone's values: [<part>.zone.<name>]
+        part, path = key_part(k)
+        put!(d, [part; "zone"; name; path], v)
+    end
+    for (k, v) ∈ s.defaults                                  # their defaults: [<part>.defaults]
+        part, path = key_part(k)
+        put!(d, [part; "defaults"; path], v)
+    end
+    for (part, t) ∈ s.options                                # the options, nested by their keys' parts already
+        t isa AbstractDict || (put!(d, ["case", part], t); continue)
+        merge!(get!(d, part, Dict{String,Any}()), deepcopy(t))
+    end
+    isempty(s.run) || (d["run"] = copy(s.run))
+    cond = Dict{String,Any}()                                # the sides, the groups' kinds and values: [evolution]
+    isempty(s.sides) || (cond["sides"] = copy(s.sides))
+    for name ∈ union(keys(s.groups), keys(s.group_values))
+        g = Dict{String,Any}(get(s.group_values, name, Dict{String,Any}()))
+        haskey(s.groups, name) && (g["kind"] = s.groups[name])
+        put!(cond, ["group", name], g)
+    end
+    isempty(cond) || merge!(get!(d, CONDITIONS_PART, Dict{String,Any}()), cond)
+    if !isempty(s.sequence)                                  # each entry split by part: [[<part>.period]], one per entry
+        parts = unique([first(key_part(k)) for e ∈ s.sequence for k ∈ keys(leaves(e, ""))])
+        for part ∈ parts
+            get!(d, part, Dict{String,Any}())["period"] = map(s.sequence) do e
+                t = Dict{String,Any}()
+                for (k, v) ∈ leaves(e, "")
+                    p, path = key_part(k)
+                    p == part && put!(t, path, v)
+                end
+                t
+            end
+        end
+    end
+    return d
+end
+# the parts in the order a case file lists them (PFEM): the body, its evolution, how both are made numerical, the output;
+# any other part after them, by name; the tables inside a part by name
+const PART_ORDER = ("space", "material", "fields", "evolution", "discretization", "sequence", "output")
+function part_rank(k)
+    i = findfirst(==(k), PART_ORDER)
+    return (isnothing(i) ? length(PART_ORDER) + 1 : i, k)
 end
 function write_toml(file, d)
     mkpath(dirname(abspath(file)))
-    open(io -> TOML.print(io, d; sorted=true), file, "w")
+    open(io -> TOML.print(io, d; sorted=true, by=part_rank), file, "w")
     return file
 end
 
@@ -241,13 +326,14 @@ end
     save_layout(file, layout::Layout) -> file
     save_layout(file, layout::Layout, settings::Settings) -> file
 
-Write `layout` to `file` as TOML, with its `settings` when given (one model per file), making its folder if needed:
+Write `layout` to `file` as TOML, with its `settings` when given (one model per file), making its folder if needed
+(PFEM: by part since 2026-11-20; until then `[domain]`, `[[zone]]`, `[[group]]` and `[settings.*]`, still read):
 
-- `[domain]`: `L`, `nel` and `ni`;
-- one `[[zone]]` table per zone: its `name` and its shape (`shape = "polygon"` with `vertices`, or `rings` for several
-  outlines; `"block"` with `lo` and `hi`; `"ball"` with `centre` and `radius`);
-- one `[[group]]` table per group of nodes (PFEM): its `name` and its shape (as a zone's, or `shape = "spot"` with
-  `at`);
+- `[space]`: `L`, `nel` and `ni`;
+- one `[[space.zone]]` table per zone: its `name` and its shape (`shape = "polygon"` with `vertices`, or `rings` for
+  several outlines; `"block"` with `lo` and `hi`; `"ball"` with `centre` and `radius`);
+- one `[[space.group]]` table per group of nodes (PFEM): its `name` and its shape (as a zone's, or `shape = "spot"`
+  with `at`);
 - with settings, the tables [`save_settings`](@ref) writes.
 
 The folder is not written: it is where the file is.
@@ -280,8 +366,18 @@ end
     save_settings(file, settings::Settings) -> file
 
 Write `settings` alone to `file` as TOML, making its folder if needed, so that one geometry can be used with several
-settings: `[settings.zones.<name>]` (each zone's values), `[settings.defaults]`, `[settings.sides]`,
-`[settings.options]` (nested tables) and `[settings.run]`; an empty table is left out.
+settings. PFEM: each value in the table of its key's part, the key's first part (`"material.mechanical.E"`: the part
+`material`, the rest a path in it; a key without a dot in the part `case`), so a file reads by part:
+
+- `[<part>.zone.<name>]`: each zone's values of that part (`[material.zone.soil.mechanical]` holds `E`);
+- `[<part>.defaults]`: their defaults;
+- `[<part>]`: the options, nested by their keys' parts (`[material.water]` holds `Kw`);
+- `[[<part>.period]]`: the sequence's entries, each split by part, one table per entry in every part an entry has;
+- `[evolution.sides]`, `[evolution.group.<name>]` (a group's `kind` and its values): the conditions' part;
+- `[run]`: the run settings.
+
+`zone`, `defaults` and `period` in a part, `sides` and `group` in `evolution`, and the parts `space` and `run` are
+reserved. An empty table is left out.
 
 # Examples
 ```jldoctest
@@ -297,29 +393,42 @@ function save_settings(file::AbstractString, s::Settings)
     return write_toml(file, settings_dict(s))
 end
 
-# the top-level tables of a layout file: the geometry, the settings, and an older file's settings at the top level
+# the top-level tables of a layout file in the format before 2026-11-20 (PFEM): the geometry, the settings, and an
+# older file's settings at the top level
 function layout_tables()
     return ("domain", "zone", "group", "settings", "sides", "defaults", "options", "run")
+end
+# whether a file's tables are in the format before 2026-11-20 (`[domain]`, `[settings]`, or older)
+function legacy_file(d::AbstractDict)
+    return !haskey(d, "space") && any(k -> haskey(d, k), ("domain", "settings", "sides", "defaults", "options"))
 end
 """
     load_layout(file) -> Layout
 
-Read the geometry of a layout file, with or without settings ([`save_layout`](@ref) writes it). Its `folder` is the
-file's folder.
+Read the geometry of a layout file, with or without settings ([`save_layout`](@ref) writes it): its `[space]` (PFEM:
+since 2026-11-20; a file before has `[domain]`, `[[zone]]` and `[[group]]`, still read). Its `folder` is the file's
+folder.
 
-The settings are not read here ([`load_settings`](@ref) reads them). Tables neither has, from another program's file,
-are ignored with a warning. A zone without a name is called `"zone i"`, by its position. An older file's `width` and
-`nely` (a 2D layout extruded along y) are read as a 3D domain.
+The settings are not read here ([`load_settings`](@ref) reads them). In a file before 2026-11-20, tables neither has,
+from another program's file, are ignored with a warning. A zone without a name is called `"zone i"`, by its position.
+An older file's `width` and `nely` (a 2D layout extruded along y) are read as a 3D domain.
 
 # Throws
-- `ArgumentError`: when the file has no `[domain]` table, a zone's `shape` is not `"polygon"`, `"block"` or `"ball"`,
-  or two zones have the same name.
+- `ArgumentError`: when the file has no `[space]` (nor `[domain]`) table, a zone's `shape` is not `"polygon"`,
+  `"block"` or `"ball"`, or two zones have the same name.
 
 See also [`draw`](@ref), which also takes a layout file.
 """
 function load_layout(file::AbstractString)
     d = TOML.parsefile(file)
-    haskey(d, "domain") || throw(ArgumentError("$(basename(file)) has no [domain] table (L, nel): not a layout's geometry"))
+    named(t, what) = [Zone(String(get(z, "name", "$what $i")), parse_shape(z, String(get(z, "name", "$what $i"))))
+                      for (i, z) ∈ enumerate(get(t, what, []))]
+    if haskey(d, "space")
+        sp = d["space"]
+        return Layout(; L=sp["L"], nel=sp["nel"], ni=get(sp, "ni", 2), zones=named(sp, "zone"), groups=named(sp, "group"),
+                        folder=dirname(abspath(file)))
+    end
+    haskey(d, "domain") || throw(ArgumentError("$(basename(file)) has no [space] table (L, nel): not a layout's geometry"))
     other = setdiff(keys(d), layout_tables())                # another program's file?
     isempty(other) || @warn "$(basename(file)): not part of a layout, ignored: $(join(sort(collect(other)), ", "))."
     dom = d["domain"]
@@ -327,31 +436,27 @@ function load_layout(file::AbstractString)
     if haskey(dom, "width")                                  # an older file: a 2D layout extruded along y
         L, nel = [L[1], dom["width"], L[2]], [nel[1], dom["nely"], nel[2]]
     end
-    zones = map(enumerate(get(d, "zone", []))) do (i, z)
-        name = String(get(z, "name", "zone $i"))
-        Zone(name, parse_shape(z, name))
-    end
-    groups = map(enumerate(get(d, "group", []))) do (i, g)
-        name = String(get(g, "name", "group $i"))
-        Zone(name, parse_shape(g, name))
-    end
-    return Layout(; L, nel, ni=get(dom, "ni", 2), zones, groups, folder=dirname(abspath(file)))
+    return Layout(; L, nel, ni=get(dom, "ni", 2), zones=named(d, "zone"), groups=named(d, "group"),
+                    folder=dirname(abspath(file)))
 end
 
 """
     load_settings(file) -> Settings
 
 Read the settings of a settings file ([`save_settings`](@ref)) or of a layout file holding them
-([`save_layout`](@ref)); a file without any gives empty settings.
+([`save_layout`](@ref)); a file without any gives empty settings. PFEM: by part since 2026-11-20 (every table but
+`[space]` and `[run]` a part); a file before, its `[settings.*]` tables, is still read.
 
 An older layout file kept its settings at the top level (`[sides]`, `[defaults]`, `[options]`, `[run]`) and each
 zone's values in its `[[zone]]` table: they are read into the settings.
 
 # Throws
-- `ArgumentError`: `[settings.time]`, the sequence's older format (PFEM).
+- `ArgumentError`: `[settings.time]`, the sequence's older format (PFEM); a part's sequence entries not one table
+  per entry.
 """
 function load_settings(file::AbstractString)
     d = TOML.parsefile(file)
+    legacy_file(d) || return parts_settings(d, file)
     if haskey(d, "settings")
         t = d["settings"]
         haskey(t, "time") && throw(ArgumentError("$file: [settings.time] is an older format: the entries the model goes " *
@@ -369,3 +474,44 @@ function load_settings(file::AbstractString)
     return Settings(; zones, defaults=get(d, "defaults", Dict()), sides=get(d, "sides", Dict()),
                       options=get(d, "options", Dict()), run=get(d, "run", Dict()))
 end
+# the settings of a file by part (`save_settings`): each part's reserved tables taken out, the rest its options
+function parts_settings(d::AbstractDict, file)
+    zones, defaults, options = Dict{String,Dict{String,Any}}(), Dict{String,Any}(), Dict{String,Any}()
+    sides, groups, gvalues = Dict{String,String}(), Dict{String,String}(), Dict{String,Dict{String,Any}}()
+    entries = Dict{String,Vector{Any}}()
+    for (part, t) ∈ d
+        part ∈ ("space", "run") && continue
+        t isa AbstractDict || continue
+        t = copy(t)
+        for (name, z) ∈ pop!(t, "zone", Dict{String,Any}())
+            merge!(get!(zones, name, Dict{String,Any}()), Dict(part_key(part, split(k, '.')) => v for (k, v) ∈ leaves(z, "")))
+        end
+        merge!(defaults, Dict(part_key(part, split(k, '.')) => v for (k, v) ∈ leaves(pop!(t, "defaults", Dict{String,Any}()), "")))
+        haskey(t, "period") && (entries[part] = pop!(t, "period"))
+        if part == CONDITIONS_PART
+            merge!(sides, Dict{String,String}(String(k) => String(v) for (k, v) ∈ pop!(t, "sides", Dict{String,Any}())))
+            for (name, g) ∈ pop!(t, "group", Dict{String,Any}())
+                g = copy(g)
+                haskey(g, "kind") && (groups[name] = String(pop!(g, "kind")))
+                isempty(g) || (gvalues[name] = g)
+            end
+        end
+        if part == "case"                                    # the keys without a dot
+            merge!(options, t)
+        elseif !isempty(t)
+            options[part] = t
+        end
+    end
+    n = isempty(entries) ? 0 : maximum(length, values(entries))
+    all(e -> length(e) == n, values(entries)) ||
+        throw(ArgumentError("$file: the parts' [[period]] tables are not one per entry ($(join(["$p: $(length(e))" for (p, e) ∈ entries], ", ")))"))
+    sequence = [begin
+                    e = Dict{String,Any}()
+                    for (part, es) ∈ entries, (k, v) ∈ leaves(es[i], "")
+                        part == "case" ? put!(e, split(k, '.'), v) : put!(e, [part; split(k, '.')], v)
+                    end
+                    e
+                end for i ∈ 1:n]
+    return Settings(; zones, defaults, sides, options, run=get(d, "run", Dict()), groups, group_values=gvalues, sequence)
+end
+

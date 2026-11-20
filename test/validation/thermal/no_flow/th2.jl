@@ -12,7 +12,7 @@ const P = PFEMlasm
 h  = length(ARGS) ≥ 1 ? parse(Float64, ARGS[1]) : 0.04
 Δt = length(ARGS) ≥ 2 ? parse(Float64, ARGS[2]) : 200.0
 case = load_case(joinpath(@__DIR__, "..", "..", "..", "case", "th2", "th2_case1_case.toml"))   # the case file (audit: run from it)
-case.settings.options["mesh"]["h"] = h
+set_option!(case, "discretization.h", h)
 only(case_periods(case))["duration"] = 2.0e5; get!(only(case_periods(case)), "steps", Dict{String,Any}())["dt"] = Δt   # the run: 2e5 s in steps Δt
 B   = case_discretum(case)                                         # its mesh, its thermal properties, its initial temperature:
 m   = B.mesh                                                  # 268.15 K in the inclusion, 278.15 K outside, the edge at the mean

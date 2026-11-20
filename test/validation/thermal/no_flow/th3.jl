@@ -10,7 +10,7 @@ include(joinpath(@__DIR__, "..", "..", "common", "sample.jl"))
 h  = length(ARGS) ≥ 1 ? parse(Float64, ARGS[1]) : 0.02
 Δt = length(ARGS) ≥ 2 ? parse(Float64, ARGS[2]) : 100.0
 case = load_case(joinpath(@__DIR__, "..", "..", "..", "case", "th3", "th3_case1_case.toml"))   # the case file (audit: run from it)
-case.settings.options["mesh"]["h"] = h
+set_option!(case, "discretization.h", h)
 only(case_periods(case))["duration"] = 3.6e5; get!(only(case_periods(case)), "steps", Dict{String,Any}())["dt"] = Δt   # the run: 3.6e5 s in steps Δt
 B   = case_discretum(case)                                         # the mesh, the thermal properties (top and base held at
 m   = B.mesh                                                  # 268.15 K, corners too; the left at 278.15 K), the initial field

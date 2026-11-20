@@ -14,13 +14,13 @@
         @test B.mesh.element isa T7Element && PFEMlasm.point_models(B)[1] isa VonMises && PFEMlasm.point_models(B)[1].Gc ≈ get_elastic_moduli(1.0e6, 0.3)[2]
         @test isempty(check_case(c).errors)
         bad = Case(c.layout, Settings(; zones=c.settings.zones, sides=c.settings.sides,
-                                        options=Dict("mesh" => Dict("element" => "T6"), "solver" => Dict("formulation" => "mixed"))))
+                                        options=Dict("discretization.element" => "T6", "discretization.formulation" => "mixed")))
         @test length(check_case(bad).errors) == 1                          # mixed needs a P2+ element
-        for (section, key, value) ∈ (("material", "model", "MC"), ("mesh", "element", "Q4"), ("thermal", "sfcc", "linear"))
+        for (key, value) ∈ (("material.mechanical.model", "MC"), ("discretization.element", "Q4"), ("material.freezing.sfcc", "linear"))
             odd = Case(c.layout, Settings(; zones=c.settings.zones, sides=c.settings.sides,   # a value the catalog does not offer:
-                                            options=Dict(section => Dict(key => value))))    # listed, not read as a default
-            @test occursin("$section.$key = $value is not one of", only(check_case(odd).errors))
-            @test_throws ArgumentError case_option(odd, "$section.$key")
+                                            options=Dict(key => value)))                     # listed, not read as a default
+            @test occursin("$key = $value is not one of", only(check_case(odd).errors))
+            @test_throws ArgumentError case_option(odd, key)
         end
         PD = P.PFEMDraw                                                     # the window's Mesh page, as a user drives it
         e  = PD.Editor(c; pages=[PD.LayoutPage(), PD.PhysicsPage(), PD.MeshPage(), PD.OptionsPage(), PD.CreatePage()],
@@ -30,9 +30,9 @@
         d = PD.page_json(PD.MeshPage(), e)
         @test d.error == "" && length(d.element.nodes) == 7 && length(d.element.points) == 7
         @test length(d.element.pressure) == 3 && !d.element.mixed                                   # T7's pressure, unused (faded)
-        PD.set_option!(e.values, "mesh.element", findfirst(==("T7straight"), collect(string.(keys(get_elements())))))
+        PD.set_option!(e.values, "discretization.element", findfirst(==("T7straight"), collect(string.(keys(get_elements())))))
         PD.page_calls(PD.MeshPage()).set_formulation                       # (registered for QML) mixed: its pressure used
-        PD.set_option!(e.values, "solver.formulation", 2); PD.type_option!(e.values, "solver.gamma", "30")
+        PD.set_option!(e.values, "discretization.formulation", 2); PD.type_option!(e.values, "sequence.gamma", "30")
         d = PD.page_json(PD.MeshPage(), e)
         @test d.formulation.mixed && d.formulation.gamma == "30.0" && d.formulation.names == ["displacement", "mixed"]
         @test all(r -> r.key ∉ PD.mesh_page_options(), [r for g ∈ PD.page_json(PD.OptionsPage(), e).groups for r ∈ g.rows])   # the Mesh page's
@@ -40,11 +40,11 @@
         @test d.choices == [P.element_label(get_elements()[k]) for k ∈ (:T7, :T7straight)]           # mixed: those with a pressure
         PD.set_formulation!(e, 1)                                                                  # displacement: all offered
         @test length(PD.page_json(PD.MeshPage(), e).choices) == length(get_elements())
-        PD.set_option!(e.values, "mesh.element", findfirst(==("T6"), collect(string.(keys(get_elements())))))
+        PD.set_option!(e.values, "discretization.element", findfirst(==("T6"), collect(string.(keys(get_elements())))))
         @test isempty(P.element_preview(PD.current_case(e)).pressure)                              # T6 has none
         PD.set_formulation!(e, 2)                                                                  # mixed: T6 becomes T7
-        @test PD.current(e.values, "mesh.element") == "T7" && occursin("T6", e.status[])
-        PD.set_option!(e.values, "mesh.element", findfirst(==("T7straight"), collect(string.(keys(get_elements())))))
+        @test PD.current(e.values, "discretization.element") == "T7" && occursin("T6", e.status[])
+        PD.set_option!(e.values, "discretization.element", findfirst(==("T7straight"), collect(string.(keys(get_elements())))))
         @test P.case_element(PD.current_case(e)) isa T7StraightElement
         @test d.state == "none" && isnothing(PD.page_background(PD.MeshPage(), e, PD.transform(e, 800.0, 600.0)))   # meshed on request only
         PD.page_calls(PD.MeshPage()).generate_mesh                          # (registered for QML)
@@ -64,25 +64,25 @@
         d = PD.page_json(PD.MeshPage(), e)                                  # each zone's number of elements, set there
         @test length(d.zones) == 1 && d.zones[1].value == "128"
         PD.page_calls(PD.MeshPage()).set_elements                           # (registered for QML)
-        PD.set_prop!(e.values, e.geometry.regions[1].id, "mesh.elements", "300")
+        PD.set_prop!(e.values, e.geometry.regions[1].id, "discretization.elements", "300")
         @test PD.page_json(PD.MeshPage(), e).state == "stale" && isnothing(PD.page_background(PD.MeshPage(), e, PD.transform(e, 800.0, 600.0)))
         n = size(case_mesh(PD.current_case(e))[2], 2)
         @test 0.9 * 300 ≤ n ≤ 1.15 * 300
-        @test all(f -> !startswith(f.key, "mesh."), [PD.field(e.values.catalog.zone, r.key) for r ∈ PD.page_json(PD.PhysicsPage(), e).props])
+        @test all(f -> !startswith(f.key, "discretization."), [PD.field(e.values.catalog.zone, r.key) for r ∈ PD.page_json(PD.PhysicsPage(), e).props])
         # sized by one element size h instead: every zone's count from its area, the typed counts kept for going back
         calls = PD.page_calls(PD.MeshPage()); calls.set_sizing; calls.set_size        # (registered for QML)
-        PD.set_option!(e.values, "mesh.sizing", 2); PD.type_option!(e.values, "mesh.h", "0.5")
+        PD.set_option!(e.values, "discretization.sizing", 2); PD.type_option!(e.values, "discretization.h", "0.5")
         d = PD.page_json(PD.MeshPage(), e)
         @test d.sizing.uniform && d.sizing.h == "0.5" && d.zones[1].derived == "≈ 512 elements"   # 2 · 64 m² / 0.5²
         zs = P.zone_sizes(PD.current_case(e))
         @test zs.N ≈ [512.0] && zs.h ≈ [0.5]
-        @test all(r -> r.key ∉ ("mesh.sizing", "mesh.h"), [r for g ∈ PD.page_json(PD.OptionsPage(), e).groups for r ∈ g.rows])   # the Mesh page's
-        PD.set_option!(e.values, "mesh.sizing", 1)
+        @test all(r -> r.key ∉ ("discretization.sizing", "discretization.h"), [r for g ∈ PD.page_json(PD.OptionsPage(), e).groups for r ∈ g.rows])   # the Mesh page's
+        PD.set_option!(e.values, "discretization.sizing", 1)
         @test !PD.page_json(PD.MeshPage(), e).sizing.uniform && P.zone_sizes(PD.current_case(e)).N ≈ [300.0]
         # two zones meshed at different sizes keep them through a remesh (each particle's spacing)
         two = Case(Layout(; L=[8.0, 4.0], nel=[8, 4], ni=1, zones=[Zone("coarse", Block([0.0, 0.0], [4.0, 4.0])),
                                                                      Zone("fine", Block([4.0, 0.0], [8.0, 4.0]))]),
-                   Settings(; zones=Dict("coarse" => Dict("mesh.elements" => 32), "fine" => Dict("mesh.elements" => 200)),
+                   Settings(; zones=Dict("coarse" => Dict("discretization.elements" => 32), "fine" => Dict("discretization.elements" => 200)),
                               sides=Dict("bottom" => "fixed")))
         xv, tri, zone, sp = case_mesh(two)
         @test 0.85 * 32 ≤ count(==(1), zone) ≤ 1.15 * 32 && 0.9 * 200 ≤ count(==(2), zone) ≤ 1.15 * 200
@@ -123,37 +123,37 @@
         sl = load_case(joinpath(cases, "slump", "slump_case.toml"))
         Bs = case_discretum(sl)
         x  = Bs.mesh.x
-        @test [z.name for z ∈ sl.layout.zones] == ["slope", "base"] && case_option(sl, "material.behaviour") == "plastic" && case_option(sl, "material.model") == "DP"
+        @test [z.name for z ∈ sl.layout.zones] == ["slope", "base"] && case_option(sl, "material.mechanical.behaviour") == "plastic" && case_option(sl, "material.mechanical.model") == "DP"
         ps = case_periods(sl)                                       # plastic, no static equilibrium: loaded elastic, then flowing
-        @test ps == slump_case().settings.sequence && [period_option(sl, x, "analysis") for x ∈ ps] == ["static", "dynamic"]
-        @test period_option(sl, ps[1], "elastic") && period_option(sl, ps[2], "duration") == 5.0 && period_option(sl, ps[2], "steps.dt") == 0.05
-        @test period_option(sl, ps[1], "steps.load_steps") == 10 && period_option(sl, Dict{String,Any}(), "steps.dt") == 0.05   # a default
+        @test ps == slump_case().settings.sequence && [period_option(sl, x, "evolution.analysis") for x ∈ ps] == ["static", "dynamic"]
+        @test period_option(sl, ps[1], "evolution.elastic") && period_option(sl, ps[2], "evolution.duration") == 5.0 && period_option(sl, ps[2], "sequence.dt") == 0.05
+        @test period_option(sl, ps[1], "sequence.load_steps") == 10 && period_option(sl, Dict{String,Any}(), "sequence.dt") == 0.05   # a default
         for key ∈ ("stage", "steps")                                # the older formats: refused
             old = deepcopy(sl); old.settings.run[key] = [Dict{String,Any}("lstps" => 10)]
             @test_throws ArgumentError case_periods(old)
-            @test any(occursin("older case format", e) for e ∈ check_case(old).errors)
+            @test any(occursin("before 2026-11-20 (run.$key)", e) for e ∈ check_case(old).errors)
         end
         f = joinpath(mktempdir(), "old.toml"); write(f, "[settings.time]\nperiod = [{analysis = \"static\"}]\n")
         @test_throws ArgumentError P.PFEMDraw.load_settings(f)      # PFEMDraw's own older format
-        bad = deepcopy(sl); bad.settings.sequence[2]["steps"]["dt"] = 0.0   # what the constructors refuse, check_case lists
+        bad = deepcopy(sl); bad.settings.sequence[2]["sequence"]["dt"] = 0.0   # what the constructors refuse, check_case lists
         @test any(occursin("TimeSteps", e) for e ∈ check_case(bad).errors)
-        bad = deepcopy(sl); bad.settings.sequence[2]["ramp"] = 1.0         # a ramp after the first period
+        bad = deepcopy(sl); bad.settings.sequence[2]["evolution"]["ramp"] = 1.0         # a ramp after the first period
         @test any(occursin("ramp", e) for e ∈ check_case(bad).errors)
-        bad = deepcopy(sl); bad.settings.sequence[2]["steps"]["lstps"] = 3     # a key nothing reads: a warning
-        @test any(occursin("steps.lstps not read", w) for w ∈ check_case(bad).warnings)
-        bad = deepcopy(sl); bad.settings.sequence[2]["steps"]["load_steps"] = 3   # the other kind of period's steps
-        @test any(occursin("steps.load_steps not read", w) for w ∈ check_case(bad).warnings)
-        bad = deepcopy(sl); bad.settings.sequence[1]["ramp"] = 1.0         # a ramp on an equilibrium: not read
-        @test any(occursin("ramp not read (static)", w) for w ∈ check_case(bad).warnings)
+        bad = deepcopy(sl); bad.settings.sequence[2]["sequence"]["lstps"] = 3     # a key nothing reads: a warning
+        @test any(occursin("sequence.lstps not read", w) for w ∈ check_case(bad).warnings)
+        bad = deepcopy(sl); bad.settings.sequence[2]["sequence"]["load_steps"] = 3   # the other kind of period's steps
+        @test any(occursin("sequence.load_steps not read", w) for w ∈ check_case(bad).warnings)
+        bad = deepcopy(sl); bad.settings.sequence[1]["evolution"]["ramp"] = 1.0         # a ramp on an equilibrium: not read
+        @test any(occursin("evolution.ramp not read (static)", w) for w ∈ check_case(bad).warnings)
         th = load_case(joinpath(@__DIR__, "..", "case", "th2", "th2_case1_case.toml"))
         zn = first(th.layout.zones).name                                    # a temperature not in K: its zone named
-        th.settings.zones[zn]["T0"] = 0.0
+        th.settings.zones[zn]["fields.T0"] = 0.0
         @test_throws "zone \"$zn\": T0 = 0.0 K" case_continuum(th)
         for (k, v) ∈ (("elastic", "yes"), ("duration", "abc"))                          # a value not of its field's type:
-            bad = deepcopy(sl); bad.settings.sequence[2][k] = v                           # listed, not thrown
-            @test any(occursin("period 2: $k", e) for e ∈ check_case(bad).errors)
+            bad = deepcopy(sl); bad.settings.sequence[2]["evolution"][k] = v              # listed, not thrown
+            @test any(occursin("period 2: evolution.$k", e) for e ∈ check_case(bad).errors)
         end
-        bad = deepcopy(sl); get!(bad.settings.sequence[1], "steps", Dict{String,Any}())["load_steps"] = 10.5
+        bad = deepcopy(sl); get!(bad.settings.sequence[1], "sequence", Dict{String,Any}())["load_steps"] = 10.5
         @test any(occursin("not an integer", e) for e ∈ check_case(bad).errors)
         @test sl.settings.options == slump_case().settings.options                    # the file is slump_case()'s
         fixed_Bs = PFEMlasm.node_fixed(Bs)
@@ -167,7 +167,7 @@
             Z, V = vec(getindex.(geo.xq, 2)), vec(geo.dΩ)
             solve!(B, plain_sequence(c))                                        # the case's one period: G, its load steps
             σzz = [get_tensor(B.state.τ[i], Val(2))[2, 2] / B.state.J[i] for i ∈ eachindex(B.state.τ)]
-            ρg, l0 = case_option(c, "G") * 80.0, c.layout.L[2]
+            ρg, l0 = case_option(c, "evolution.G") * 80.0, c.layout.L[2]
             return B, sum(abs.(σzz .+ ρg .* (l0 .- Z)) .* V) / (ρg * l0 * prod(c.layout.L))
         end
         (B1, e1), (B2, e2) = column("column_case.toml"), column("column_groups_case.toml")
@@ -177,8 +177,8 @@
         # values, and far from the inclusion the stress is the homogeneous pure shear's, √J₂ = 2Gε
         dz = load_case(joinpath(cases, "duretz", "duretz_case.toml"))
         @test dz.settings.groups == Dict(n => "displacement" for n ∈ ("left", "right", "bottom", "top"))
-        dz.settings.zones["matrix"]["mesh.elements"], dz.settings.zones["inclusion"]["mesh.elements"] = 400.0, 40.0
-        only(dz.settings.sequence)["steps"]["load_steps"] = 2; only(dz.settings.sequence)["elastic"] = true   # its period: elastic, two load steps
+        dz.settings.zones["matrix"]["discretization.elements"], dz.settings.zones["inclusion"]["discretization.elements"] = 400.0, 40.0
+        only(dz.settings.sequence)["sequence"]["load_steps"] = 2; only(dz.settings.sequence)["evolution"]["elastic"] = true   # its period: elastic, two load steps
         Bd = case_discretum(dz)
         Lx, Lz = dz.layout.L
         U, xd = PFEMlasm.node_shift(Bd), Bd.mesh.x
@@ -197,9 +197,9 @@
         # its nodes, holding nothing), the root a roller side and a fixed node at mid-depth; under 1/100 of its load
         # (linear) on a coarse mesh, the tip deflects as a Timoshenko beam in plane strain: PL³/3EI + PL/κGA
         cb = load_case(joinpath(cases, "cantilever", "cantilever_case.toml"))
-        cb.settings.zones["beam"]["mesh.elements"] = 80.0
+        cb.settings.zones["beam"]["discretization.elements"] = 80.0
         cb.settings.group_values["tip"]["fz"] = -1.0e3
-        only(cb.settings.sequence)["steps"]["load_steps"] = 1; only(cb.settings.sequence)["elastic"] = true   # its period: elastic, one load step
+        only(cb.settings.sequence)["sequence"]["load_steps"] = 1; only(cb.settings.sequence)["evolution"]["elastic"] = true   # its period: elastic, one load step
         Bc = case_discretum(cb)
         xc, Fc = Bc.mesh.x, PFEMlasm.node_force(Bc)
         fixed_Bc = PFEMlasm.node_fixed(Bc)
@@ -243,7 +243,7 @@
         # the elastic §4.3 block: its top centre particle fixed (a click), a roller along its free face (a box: nodes on a
         # vertical line, so x held) and a roller along part of its top (nodes on a horizontal line, so z held)
         c  = block_case(; h=1.0, plastic=false)
-        only(c.settings.sequence)["steps"]["load_steps"] = 2        # its period in two load steps
+        only(c.settings.sequence)["sequence"]["load_steps"] = 2        # its period in two load steps
         l, s = c.layout, c.settings
         withgroups(groups, kinds) = Case(Layout(; L=l.L, nel=l.nel, ni=l.ni, zones=l.zones, groups),
                                          Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides, options=s.options, run=s.run, sequence=s.sequence, groups=kinds))
@@ -334,12 +334,11 @@
     @testset "run_case: periods, each from the state the previous one left" begin
         c = block_case(; h=2.0, element="T3", plastic=false)
         l, s = c.layout, c.settings
-        period(a; kw...) = Dict{String,Any}("analysis" => a, (String(k) => v for (k, v) ∈ kw)...)
-        steps(; kw...) = Dict{String,Any}((String(k) => v for (k, v) ∈ kw)...)
-        three = [period("static"; steps=steps(; load_steps=2)), period("dynamic"; duration=0.1, steps=steps(; dt=0.05)),
-                 period("quasi-static"; duration=0.1, steps=steps(; dt=0.05))]
+        period(a; kw...) = Dict{String,Any}("evolution.analysis" => a, ((k ∈ (:load_steps, :dt) ? "sequence.$k" : "evolution.$k") => v
+                                                                       for (k, v) ∈ kw)...)
+        three = [period("static"; load_steps=2), period("dynamic"; duration=0.1, dt=0.05), period("quasi-static"; duration=0.1, dt=0.05)]
         dc = Case(l, Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides,
-                                options=merge(s.options, Dict("plot" => Dict("status" => "off"))), run=s.run, sequence=three))
+                                options=merge(s.options, Dict("output.status" => "off")), run=s.run, sequence=three))
         B, r = run_case(dc)
         @test length(r) == 3 && length(r[1]) == 2 && r[2].t[end] ≈ 0.1 && all(isfinite, r[2].kinetic)
         @test r[3].t[1] ≈ 0.1 && r[3].t[end] ≈ 0.2 && all(iszero, r[3].kinetic)    # time runs on; no inertia: at rest
@@ -362,13 +361,13 @@
         Bm.unknowns.u.v .= [SVector(1.0, 0.0) .* .!fixed_Bm[n] for n ∈ eachindex(Bm.unknowns.u.v)]
         P.relax!(Bm, SVector(0.0, -10.0))
         @test all(iszero, Bm.unknowns.u.v)                              # a load step: at rest
-        one = [period("static"; steps=steps(; load_steps=2))]
+        one = [period("static"; load_steps=2)]
         sc = Case(l, Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides, options=dc.settings.options, run=s.run, sequence=one))
         Bs, rs = run_case(sc)
         @test only(rs) isa AbstractVector && length(only(rs)) == 2
         # recorded: the frames only, no video (what is shown is chosen after the run, video_window); the case asks
         # only what must be decided before it
-        @test [f["key"] for f ∈ get_catalog()["options"] if startswith(f["key"], "plot.")] == ["plot.status", "plot.every"]
+        @test [f["key"] for f ∈ get_catalog()["options"] if startswith(f["key"], "output.")] == ["output.status", "output.every"]
         rc = Case(l, Settings(; zones=s.zones, defaults=s.defaults, sides=s.sides, options=s.options, run=s.run, sequence=one))
         dir = mktempdir()
         cd(() -> run_case(rc), dir)
@@ -390,8 +389,8 @@
         end
         c = load_case(joinpath(@__DIR__, "..", "case", "th2", "th2_case3_case.toml"))      # TH: two steps on a coarse mesh
         @test case_unknowns(c) == (:T, :pw) && "pressure" ∈ values(c.settings.groups)
-        c.settings.options["mesh"]["h"] = 0.04                # cell Péclet ≈ 0.9: plain Galerkin overshoots a little
-        c.settings.sequence[1]["duration"], c.settings.sequence[1]["steps"]["dt"] = 400.0, 200.0   # (278.4 K at h = 0.1 m)
+        set_option!(c, "discretization.h", 0.04)              # cell Péclet ≈ 0.9: plain Galerkin overshoots a little
+        c.settings.sequence[1]["evolution"]["duration"], c.settings.sequence[1]["sequence"]["dt"] = 400.0, 200.0   # (278.4 K at h = 0.1 m)
         B, r = run_case(c)
         left = [i for i ∈ 1:B.mesh.nv if B.mesh.x[i][1] < 1e-9]
         @test length(only(r).iterations) == 2 && all(B.unknowns.pw.pw[left] .== 2648.7) && 268.15 ≤ minimum(B.unknowns.T.T) < 273.15 && maximum(B.unknowns.T.T) ≤ 278.2
@@ -417,23 +416,23 @@
         c.settings.sides["left"] = "drained"
         c.settings.sides["Top"]  = "fixed"
         chk = check_case(c)
-        @test any(e -> occursin("side left", e) && occursin("hydraulic.drained", e), chk.errors)
+        @test any(e -> occursin("side left", e) && occursin("evolution.drained", e), chk.errors)
         @test any(w -> occursin("side \"Top\" not read", w), chk.warnings)
         @test_throws ArgumentError case_conditions(c)
         t = load_case(joinpath(@__DIR__, "..", "case", "terzaghi", "terzaghi_case.toml"))   # remeshing a consolidation:
-        t.settings.options["mesh"]["remesh"] = "on"                                          # ignored, now said
+        set_option!(t, "sequence.remesh", "on")                                              # ignored, now said
         @test any(w -> occursin("consolidation does not remesh", w), check_case(t).warnings)
     end
     @testset "check_case: keys nothing reads, groups of a physics switched off" begin
         # a misspelt option or zone value gave the default silently (until 2026-11-18)
         c = block_case(; h=2.0, element="T3", plastic=false)
-        c.settings.options["mesh"]["alfa"] = 1.3
-        c.settings.zones[c.layout.zones[1].name]["rho"] = 2000.0
-        c.settings.zones["nozone"] = Dict{String,Any}("E" => 1.0e6)
+        set_option!(c, "sequence.alfa", 1.3)
+        c.settings.zones[c.layout.zones[1].name]["material.rho"] = 2000.0
+        c.settings.zones["nozone"] = Dict{String,Any}("material.mechanical.E" => 1.0e6)
         push!(c.layout.groups, Zone("wet", Block([0.0, 0.0], [8.0, 0.0])))
         c.settings.groups["wet"] = "drained"
         w = check_case(c).warnings
-        @test any(occursin("mesh.alfa not read", x) for x ∈ w) && any(occursin("rho not read", x) for x ∈ w)
+        @test any(occursin("sequence.alfa not read", x) for x ∈ w) && any(occursin("material.rho not read", x) for x ∈ w)
         @test any(occursin("zone nozone: no such zone", x) for x ∈ w)
         @test any(occursin("hydraulic groups (wet)", x) for x ∈ w)
     end

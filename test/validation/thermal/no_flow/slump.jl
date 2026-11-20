@@ -17,8 +17,9 @@ c0   = load_case(joinpath(@__DIR__, "..", "..", "..", "case", "thaw_slump", "tha
 l    = c0.layout                                             # its geometry, recorded into out/slump_h<h>/
 case = Case(Layout(; L=l.L, nel=l.nel, ni=l.ni, zones=l.zones, groups=l.groups, folder=joinpath(@__DIR__, "out", "slump_h$(h)")),
             c0.settings)
-case.settings.options["mesh"]["h"] = h
-case.settings.options["plot"] = Dict{String,Any}("status" => "on", "every" => 1.0)
+set_option!(case, "discretization.h", h)
+set_option!(case, "output.status", "on")
+set_option!(case, "output.every", 1.0)
 case.settings.sequence[2]["duration"] = duration              # static (elastic) load steps, then the dynamics
 case.settings.sequence[2]["steps"]["dt"] = dt
 println(check_case(case))

@@ -23,14 +23,13 @@ tag   = @sprintf("h%.3f_dt%g%s", h, Δt, dyn ? "" : "_qs")
 
 sand  = [[0.0, 0.0], [0.6, 0.0], [0.6, 0.07], [0.4, 0.07], [0.25, 0.30], [0.0, 0.30]]
 area(p) = abs(sum(p[i][1] * p[mod1(i + 1, end)][2] - p[mod1(i + 1, end)][1] * p[i][2] for i ∈ eachindex(p))) / 2
-vals(A, c) = Dict{String,Any}("mesh.elements" => round(Int, 2A / h^2), "E" => 3.0e6, "nu" => 0.3, "rho_s" => ρs, "n0" => n0,
-                              "c0" => c, "phi" => 35π / 180)
+vals(A, c) = Dict{String,Any}("discretization.elements" => round(Int, 2A / h^2), "material.mechanical.E" => 3.0e6, "material.mechanical.nu" => 0.3, "material.rho_s" => ρs, "material.n0" => n0,
+                              "material.mechanical.c0" => c, "material.mechanical.phi" => 35π / 180)
 layout   = Layout(; L=[0.6, 0.34], nel=[60, 34], ni=2,
                   zones=[Zone("sand", Polygon(sand)), Zone("inflow", Block([0.0, 0.0], [0.1, 0.1]))])
 settings = Settings(; zones=Dict("sand" => vals(area(sand) - 0.01, 0.0), "inflow" => vals(0.01, 1.0e4)),
                       sides=Dict("left" => "roller", "right" => "roller", "bottom" => "roller", "top" => "free"),
-                      options=Dict("mesh" => Dict("element" => "T7straight"),
-                                   "material" => Dict("behaviour" => "plastic", "model" => "DP")))
+                      options=Dict("discretization.element" => "T7straight", "material.mechanical.behaviour" => "plastic", "material.mechanical.model" => "DP"))
 case = Case(layout, settings)
 Pc   = case_continuum(case)                            # the sand's mechanics, by zone; its water described below
 Pcc  = case_conditions(case)                           # and what holds it

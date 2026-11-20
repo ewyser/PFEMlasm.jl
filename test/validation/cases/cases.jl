@@ -125,16 +125,17 @@ into `out/<name>/`.
 function coarse_case(spec)
     c = load_case(joinpath(ROOT, spec.dir, "$(spec.name)_case.toml"))
     s = c.settings
-    if case_option(c, "mesh.sizing") == "h"
-        s.options["mesh"]["h"] = case_option(c, "mesh.h") * spec.coarsen
+    if case_option(c, "discretization.sizing") == "h"
+        set_option!(c, "discretization.h", case_option(c, "discretization.h") * spec.coarsen)
     else
         for (k, z) ∈ enumerate(c.layout.zones)
             zv = get!(s.zones, z.name, Dict{String,Any}())
-            zv["mesh.elements"] = max(1, round(Int, PFEMlasm.zone_value(c, k, "mesh.elements") / spec.coarsen^2))
+            zv["discretization.elements"] = max(1, round(Int, PFEMlasm.zone_value(c, k, "discretization.elements") / spec.coarsen^2))
         end
     end
-    timed = sum((Float64(period_option(c, p, "duration")) for p ∈ case_periods(c) if period_option(c, p, "analysis") != "static"); init=0.0)
-    s.options["plot"] = Dict{String,Any}("status" => "on", "every" => timed > 0 ? timed / 120 : 0.0)
+    timed = sum((Float64(period_option(c, p, "evolution.duration")) for p ∈ case_periods(c) if period_option(c, p, "evolution.analysis") != "static"); init=0.0)
+    set_option!(c, "output.status", "on")
+    set_option!(c, "output.every", timed > 0 ? timed / 120 : 0.0)
     l = c.layout
     folder = joinpath(OUT, spec.name)
     return Case(Layout(; L=l.L, nel=l.nel, ni=l.ni, zones=l.zones, groups=l.groups, folder), s)

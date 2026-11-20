@@ -16,7 +16,7 @@
                 PD.background_json(e, 900.0, 800.0)
                 PD.overlay_json(e, 900.0, 800.0)
             end
-            PD.set_option!(e.values, "solver.formulation", 2)            # mixed
+            PD.set_option!(e.values, "discretization.formulation", 2)            # mixed
             PD.panel_json(e)
             PD.background_json(e, 900.0, 800.0)
         end

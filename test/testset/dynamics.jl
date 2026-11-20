@@ -72,8 +72,8 @@
     @testset "a run recorded: frames for a video" begin
         c   = block_case(; h=2.0, element="T3", plastic=false)
         empty!(c.settings.sequence)                                                              # its periods, their steps
-        push!(c.settings.sequence, Dict{String,Any}("analysis" => "static", "steps" => Dict{String,Any}("load_steps" => 2)),
-              Dict{String,Any}("analysis" => "dynamic", "duration" => 0.3, "steps" => Dict{String,Any}("dt" => 0.05)))
+        push!(c.settings.sequence, Dict{String,Any}("evolution" => Dict{String,Any}("analysis" => "static"), "sequence" => Dict{String,Any}("load_steps" => 2)),
+              Dict{String,Any}("evolution" => Dict{String,Any}("analysis" => "dynamic", "duration" => 0.3), "sequence" => Dict{String,Any}("dt" => 0.05)))
         B   = case_discretum(c)
         f   = joinpath(mktempdir(), "rec", "frames.jld2")
         rec = record_frames(f; every=0.1, until=0.3)

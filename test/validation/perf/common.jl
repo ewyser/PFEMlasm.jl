@@ -7,7 +7,7 @@ function perf_case(name; coarsen=nothing, folder=joinpath(@__DIR__, "out"))
     spec = first(s for s in get_validation_cases() if s.name == name)
     coarsen === nothing || (spec = merge(spec, (; coarsen)))
     c = coarse_case(spec)
-    c.settings.options["plot"] = Dict{String,Any}("status" => "off")
+    set_option!(c, "output.status", "off")
     l = c.layout
     return Case(Layout(; L=l.L, nel=l.nel, ni=l.ni, zones=l.zones, groups=l.groups, folder=joinpath(folder, name)), c.settings)
 end

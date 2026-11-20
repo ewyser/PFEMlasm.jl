@@ -176,7 +176,6 @@ classDiagram
   }
   class Sequence{
     evolution : Evolution
-    steps : Vector~LoadSteps | TimeSteps~
     solvers : Vector~Solver~
   }
   class State{
@@ -209,42 +208,11 @@ classDiagram
     interrupted : Bool
   }
   class Evolution
-  class LoadSteps{
-    n : Int64
-  }
-  class TimeSteps{
-    Δt : Float64
-    Δt_min : Float64
-    Δt_max : Float64
-    θ₁ : Float64?
-    θ₂ : Float64?
-  }
   class Solver{
-    tol : Float64?
-    itmax : Int64?
-    c_cfl : Float64?
-    c_damp : Float64?
-    ncheck : Int64?
-    nλ : Int64?
-    λmax_safety : Float64?
-    diverge : Float64?
-    γ : Float64?
-    tol_c : Float64?
-    outer_max : Int64?
-    predict : Bool?
-    adaptive : Bool?
-    limit : Symbol?
-    β : Float64?
-    stall : Float64?
-    split : Int64?
-    soften : Float64?
-    remesh : Bool?
-    remesh_angle : Float64?
-    α : Float64?
-    smooth : Float64?
-    monitor : Vector~SVector~?
-    verbose : Bool?
-    progress : Bool?
+    steps : LoadSteps | TimeSteps?
+    relaxation : Relaxation
+    control : StepControl
+    remeshing : Remeshing
   }
   class KirchhoffStress{
     p : T2
@@ -256,18 +224,59 @@ classDiagram
     conditions : Conditions?
   }
   class Conditions
+  class LoadSteps{
+    n : Int64
+  }
+  class TimeSteps{
+    Δt : Float64
+    Δt_min : Float64
+    Δt_max : Float64
+    θ₁ : Float64?
+    θ₂ : Float64?
+  }
+  class Relaxation{
+    tol : Float64?
+    itmax : Int64?
+    c_cfl : Float64?
+    c_damp : Float64?
+    ncheck : Int64?
+    nλ : Int64?
+    λmax_safety : Float64?
+    diverge : Float64?
+    γ : Float64?
+    tol_c : Float64?
+    outer_max : Int64?
+  }
+  class StepControl{
+    predict : Bool?
+    adaptive : Bool?
+    limit : Symbol?
+    β : Float64?
+    stall : Float64?
+    split : Int64?
+    soften : Float64?
+  }
+  class Remeshing{
+    on : Bool?
+    angle : Float64?
+    α : Float64?
+    smooth : Float64?
+  }
   Discretum --> "1" State : state
   Discretum --> "1" Properties : properties
   Discretum --> "1" Particles : particles
   Discretum --> "1" Continuum : continuum
   Discretum --> "1" Progress : progress
   Sequence --> "1" Evolution : evolution
-  Sequence --> "*" LoadSteps : steps
-  Sequence --> "*" TimeSteps : steps
   Sequence --> "*" Solver : solvers
   State --> "*" KirchhoffStress : τ
   Progress --> "1" LoadReached : load
   Progress --> "0..1" Conditions : conditions
+  Solver --> "0..1" LoadSteps : steps
+  Solver --> "0..1" TimeSteps : steps
+  Solver --> "1" Relaxation : relaxation
+  Solver --> "1" StepControl : control
+  Solver --> "1" Remeshing : remeshing
   LoadReached --> "0..1" Conditions : conditions
 ```
 
@@ -484,8 +493,7 @@ classDiagram
 | field | type | meaning |
 |---|---|---|
 | `evolution` | `Evolution` | what it makes numerical, a reference. |
-| `steps` | `Vector~LoadSteps | TimeSteps~` | one per period: `TimeSteps` for a period with a duration, `LoadSteps` for an equilibrium. |
-| `solvers` | `Vector~Solver~` | one per period. |
+| `solvers` | `Vector~Solver~` | one per period, its steps `TimeSteps` for a period with a duration, `LoadSteps` for an equilibrium. |
 
 ### `State`
 
@@ -527,6 +535,30 @@ classDiagram
 | `conditions` | `Conditions?` | the conditions in force over the last period it went through (`nothing` before any): what a later sequence's first period without conditions keeps (`conditions_in_force`), and what the low-level functions read by default (`standing`). Not always the load's: a period of heat alone changes the conditions without reaching a load under them. |
 | `interrupted` | `Bool` | a period stopped by an error part way (`solve!`): the discretum has moved past where `t` says, so no `solve!` takes it any more (until 2026-11-16 that period was run again from its start on the moved discretum). |
 
+### `Solver`
+
+| field | type | meaning |
+|---|---|---|
+| `steps` | `LoadSteps | TimeSteps?` | the period's time discretization (`nothing`: not yet given, a `Solver` for the low-level functions, `relax!`, `step!`). |
+| `relaxation` | `Relaxation` | how a step's equations are relaxed. |
+| `control` | `StepControl` | how the steps are controlled. |
+| `remeshing` | `Remeshing` | the remeshing between steps. |
+
+### `KirchhoffStress`
+
+| field | type | meaning |
+|---|---|---|
+| `p` | `T2` | the pressure, `−tr/3`, positive in compression [Pa]. |
+| `dev` | `SVector` | the trace-free deviator, `(xx, yy, zz, yz, xz, xy)` [Pa]. |
+
+### `LoadReached`
+
+| field | type | meaning |
+|---|---|---|
+| `gravity` | `Float64` | the gravity reached [m/s²]. |
+| `factor` | `Float64` | the factor of its groups' forces and held displacements (`node_force`, `node_shift`), 0 at first. Each step applies the load from there (`load!`, `run!`): a later equilibrium starts from the full load, not from zero, and a held displacement is applied once, whatever the periods (`held_increment`). |
+| `conditions` | `Conditions?` | the conditions the load was reached under (`nothing` at first): the held displacements the body stands at are theirs times `factor`, so a period under other conditions applies the difference (`held_increment`). Compared by value. |
+
 ### `LoadSteps`
 
 | field | type | meaning |
@@ -543,7 +575,7 @@ classDiagram
 | `θ₁` | `Float64?` | the θ-scheme's parameters, or `nothing`. |
 | `θ₂` | `Float64?` | the θ-scheme's parameters, or `nothing`. |
 
-### `Solver`
+### `Relaxation`
 
 | field | type | meaning |
 |---|---|---|
@@ -555,36 +587,28 @@ classDiagram
 | `nλ` | `Int64?` | the iterations between two power iterations measuring `λmax`, and its factor. |
 | `λmax_safety` | `Float64?` | the iterations between two power iterations measuring `λmax`, and its factor. |
 | `diverge` | `Float64?` | a step refused once its residual exceeds this times its start (`Inf`: never). |
-| `γ` | `Float64?` | its penalty [Pa](`nothing`: `10 G_max` |
+| `γ` | `Float64?` | the mixed formulation's penalty [Pa](`nothing`: `10 G_max` |
 | `tol_c` | `Float64?` | its continuity tolerance and its outer iteration cap. |
 | `outer_max` | `Int64?` | its continuity tolerance and its outer iteration cap. |
-| `predict` | `Bool?` | a dynamic step's iteration starts from `vₙΔt`. |
-| `adaptive` | `Bool?` | the step-size control (within the time steps' bounds, `TimeSteps`) and the iteration cap's factor (`run!`, `load!`). |
-| `limit` | `Symbol?` | the step-size control (within the time steps' bounds, `TimeSteps`) and the iteration cap's factor (`run!`, `load!`). |
-| `β` | `Float64?` | the step-size control (within the time steps' bounds, `TimeSteps`) and the iteration cap's factor (`run!`, `load!`). |
-| `stall` | `Float64?` | the step-size control (within the time steps' bounds, `TimeSteps`) and the iteration cap's factor (`run!`, `load!`). |
-| `split` | `Int64?` | how many times a refused step may be halved below its nominal size |
-| `soften` | `Float64?` | the secant stiffness, relative to the first step's, below which a warning says a limit load nears. |
-| `remesh` | `Bool?` | remesh before a step when the smallest element angle is below `remesh_angle`. Off by default in a `Solver` (scripts and tests remesh only when asked) |
-| `remesh_angle` | `Float64?` | that angle [°], in (0°, 90°] |
+
+### `StepControl`
+
+| field | type | meaning |
+|---|---|---|
+| `predict` | `Bool?` | a dynamic step's iteration starts from `vₙΔt` (`step!`). |
+| `adaptive` | `Bool?` | the step-size control in time (within the time steps' bounds, `TimeSteps` |
+| `limit` | `Symbol?` | the step-size control in time (within the time steps' bounds, `TimeSteps` |
+| `β` | `Float64?` | the step-size control in time (within the time steps' bounds, `TimeSteps` |
+| `stall` | `Float64?` | the iteration cap's factor (`run!`, `load!`). |
+| `split` | `Int64?` | how many times a refused load step may be halved below its nominal size (`load!`). |
+| `soften` | `Float64?` | the secant stiffness, relative to the first load step's, below which a warning says a limit load nears (`load!`). |
+
+### `Remeshing`
+
+| field | type | meaning |
+|---|---|---|
+| `on` | `Bool?` | remesh before a step when the smallest element angle is below `angle` (flat: `remesh`). Off by default (scripts and tests remesh only when asked) |
+| `angle` | `Float64?` | that angle [°], in (0°, 90°] (flat: `remesh_angle`) |
 | `α` | `Float64?` | the alpha shape's factor and the smoothing. The particles' spacing is the discretum's (`D.particles.spacing`, from `discretize`). |
 | `smooth` | `Float64?` | the alpha shape's factor and the smoothing. The particles' spacing is the discretum's (`D.particles.spacing`, from `discretize`). |
-| `monitor` | `Vector~SVector~?` | points whose nearest vertex's displacement `run!` records. |
-| `verbose` | `Bool?` | a line per step |
-| `progress` | `Bool?` | a line per step |
-
-### `KirchhoffStress`
-
-| field | type | meaning |
-|---|---|---|
-| `p` | `T2` | the pressure, `−tr/3`, positive in compression [Pa]. |
-| `dev` | `SVector` | the trace-free deviator, `(xx, yy, zz, yz, xz, xy)` [Pa]. |
-
-### `LoadReached`
-
-| field | type | meaning |
-|---|---|---|
-| `gravity` | `Float64` | the gravity reached [m/s²]. |
-| `factor` | `Float64` | the factor of its groups' forces and held displacements (`node_force`, `node_shift`), 0 at first. Each step applies the load from there (`load!`, `run!`): a later equilibrium starts from the full load, not from zero, and a held displacement is applied once, whatever the periods (`held_increment`). |
-| `conditions` | `Conditions?` | the conditions the load was reached under (`nothing` at first): the held displacements the body stands at are theirs times `factor`, so a period under other conditions applies the difference (`held_increment`). Compared by value. |
 

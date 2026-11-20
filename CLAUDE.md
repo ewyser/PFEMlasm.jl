@@ -51,7 +51,9 @@ Load order, a strict stack: `constitutive` → `continuum` → `fem` → `solver
   `mesh`, `state` (`ϵ, τ, ϵp, J` at points), `properties` (material per point; `set_properties!`), `unknowns` (a
   `NamedTuple` of the body's fields: `MechanicalUnknown`, `ThermalUnknown`, `HydraulicUnknown`), `particles`,
   `continuum`, `mixed`, `progress` (`t`, `load::LoadReached`, `conditions` in force, `interrupted`).
-  `sequence(E; steps, solver)` → `Sequence`; `solve!(D, S; after, from)`: each period with its conditions in force
+  `sequence(E; steps, options…)` → `Sequence` (a `Solver` per period: its steps, `Relaxation`, `StepControl`,
+  `Remeshing`; options flat or grouped, the kind of step's defaults resolved by `solve!`, `period_plan`);
+  `solve!(D, S; after, from, verbose, progress)` (`monitor(points)`, an `after`): each period with its conditions in force
   (`conditions_in_force`), equilibria by `load!`, periods in time by `run!` (one time loop; step kinds `run`,
   `consolidate`, `heat`, `darcy`, `thermo_flow`); `after(D, LoadStepReached | TimeStepReached)`. The low-level
   functions take the conditions (`conditions=`), by default those the body stands under (`standing`,
@@ -78,8 +80,8 @@ structure changes.
 - **Pending:** the full validation rerun at the final code on an idle machine (with cost per run), the report's
   implementation-environment section (needs: is the code public, licence?), figures redrawn (K on axes, Figs 10–11
   legends); `solution.tex` read line by line against the code.
-- **Data model:** branches 2–5 of `docs/design/simplify-data-model.md` (the `Solver`'s groups; the material by field;
-  places, `place => what`; case files by part). The digest's frame tuple to simplify (`test/validation/digest.jl`),
+- **Data model:** branches 3–5 of `docs/design/simplify-data-model.md` (the material by field; places,
+  `place => what`; case files by part). The digest's frame tuple to simplify (`test/validation/digest.jl`),
   with the `Frame`'s progress (a whole `Progress` per frame, two `Conditions`; plots read `t` and the gravity).
 - **Bugs:** `run_case(block_case())` inverts an element after a remesh near g ≈ 6 (fine without remeshing).
 - **Cost:** DR iterations ∝ 1/h; a better preconditioner than Jacobi is the main lever (find the published scheme

@@ -74,8 +74,10 @@ end
 Read a case from its file ([`save_case`](@ref)), or from a geometry file and a settings file, so that one geometry
 serves several settings ([`save_layout`](@ref), [`save_settings`](@ref)). The layout's folder is the geometry file's.
 
-A case file holds a layout and its settings only: a file with other top-level tables (another program's, or a format
-whose values another program read differently) is refused rather than read in part.
+A case file holds a layout and its settings only. PFEM: by part since 2026-11-20 (`save_layout`, `save_settings`):
+every table a part. A file before, `[domain]` and `[settings]`, is still read; one of those with other top-level
+tables (another program's, or a format whose values another program read differently) is refused rather than read in
+part.
 
 # Throws
 - `ArgumentError`: when a file has tables a case file does not, is not a layout's geometry ([`load_layout`](@ref)), or
@@ -88,7 +90,9 @@ function load_case(file::AbstractString)
 end
 function load_case(geometry::AbstractString, settings::AbstractString)
     for file ∈ unique([geometry, settings])
-        other = setdiff(keys(TOML.parsefile(file)), layout_tables())
+        d = TOML.parsefile(file)
+        legacy_file(d) || continue                           # PFEM: by part, every table a part
+        other = setdiff(keys(d), layout_tables())
         isempty(other) || throw(ArgumentError("$(basename(file)) is not a case file: it has $(join(sort(collect(other)), ", ")), " *
                                               "which a layout and its settings do not"))
     end

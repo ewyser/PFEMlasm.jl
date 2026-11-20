@@ -2,52 +2,52 @@
 # top traction q = 10 kPa, no gravity: settlement qH/M = 1 cm (M = E), Hencky with Kirchhoff stress giving ε(1 − 1.5ε)
 # (dump/hydro/oedometer.jl; dump/cases/exact.jl: 0.99850 qH/M). SI.
 
-[domain]
+[space]
 L = [1.0, 10.0]
 nel = [1, 10]
 ni = 1
 
-[[group]]
-hi = [1.01, 10.01]
-lo = [-0.01, 9.99]
-name = "load"
-shape = "block"
+    [[space.group]]
+    hi = [1.01, 10.01]
+    lo = [-0.01, 9.99]
+    name = "load"
+    shape = "block"
 
-[settings.group_values.load]
-tz = -10000.0
+    [[space.zone]]
+    hi = [1.0, 10.0]
+    lo = [0.0, 0.0]
+    name = "soil"
+    shape = "block"
 
-[settings.groups]
-load = "traction"
+[material.zone.soil]
+rho_s = 2000.0
 
-[settings.options.mesh]
+    [material.zone.soil.mechanical]
+    E = 1.0e7
+    nu = 0.0
+
+[evolution]
+G = 0.0
+
+    [evolution.group.load]
+    kind = "traction"
+    tz = -10000.0
+
+    [[evolution.period]]
+    analysis = "static"
+
+    [evolution.sides]
+    bottom = "roller"
+    left = "roller"
+    right = "roller"
+
+[discretization]
 element = "T6"
 h = 0.5
 sizing = "h"
 
-[settings.options.plot]
+[[sequence.period]]
+load_steps = 1
+
+[output]
 status = "off"
-
-[settings.run]
-G = 0.0
-
-[[settings.sequence]]
-analysis = "static"
-
-    [settings.sequence.steps]
-    load_steps = 1
-
-[settings.sides]
-bottom = "roller"
-left = "roller"
-right = "roller"
-
-[settings.zones.soil]
-E = 1.0e7
-nu = 0.0
-rho_s = 2000.0
-
-[[zone]]
-hi = [1.0, 10.0]
-lo = [0.0, 0.0]
-name = "soil"
-shape = "block"

@@ -30,17 +30,19 @@ needs_values(::MeshPage) = true
 page_part(::MeshPage, e) = e.values                          # the element is an option: the values' undo
 page_points(::MeshPage)  = false                             # the mesh's vertices are the particles
 
-# the catalog option the page picks the element with, and the zone property it sets the number of elements with
-element_option() = "mesh.element"
-elements_field() = "mesh.elements"
-# PFEM: the catalog options choosing how the zones are sized: `elements` (each zone's `mesh.elements`) or `h` (one
-# element size, `mesh.h` [m], each zone's count following from its area); the page shows both, the Options page neither
-sizing_option() = "mesh.sizing"
-size_option()   = "mesh.h"
+# the catalog option the page picks the element with, and the zone property it sets the number of elements with (PFEM:
+# by part since 2026-11-20, the discretization's; until then `mesh.element`, `mesh.elements`)
+element_option() = "discretization.element"
+elements_field() = "discretization.elements"
+# PFEM: the catalog options choosing how the zones are sized: `elements` (each zone's `discretization.elements`) or `h`
+# (one element size, `discretization.h` [m], each zone's count following from its area); the page shows both, the
+# Options page neither
+sizing_option() = "discretization.sizing"
+size_option()   = "discretization.h"
 # PFEM: the formulation (it decides whether the element's pressure is used) and the mixed one's penalty, chosen with the
 # element on this page rather than on the Options page
-formulation_option() = "solver.formulation"
-penalty_option()     = "solver.gamma"
+formulation_option() = "discretization.formulation"
+penalty_option()     = "sequence.gamma"
 # the options this page shows, left out of the Options page
 mesh_page_options() = [element_option(), sizing_option(), size_option(), formulation_option(), penalty_option()]
 function sizing_field(v::Values, key)
@@ -52,8 +54,8 @@ function uniform_size(v::Values)
     return !isnothing(sizing_field(v, sizing_option())) && !isnothing(sizing_field(v, size_option())) &&
            string(current(v, sizing_option())) == "h"
 end
-# a zone property the Mesh page shows rather than the Physics page: its key starts with "mesh."
-mesh_field(f::Field) = startswith(f.key, "mesh.")
+# a zone property the Mesh page shows rather than the Physics page: its key starts with "discretization." (PFEM)
+mesh_field(f::Field) = startswith(f.key, "discretization.")
 
 function page_json(::MeshPage, e)
     v = e.values
@@ -149,7 +151,7 @@ function mesh_ready(e)
     return !(isnothing(m) || haskey(m, :stale) || haskey(m, :error))
 end
 
-# each zone's number of elements (the zone property `mesh.elements`): its name, colour, value (blank: the default) and
+# each zone's number of elements (the zone property `discretization.elements`): its name, colour, value (blank: the default) and
 # the default; PFEM: with one element size h, the count it gives instead (`derived`, about 2A/h², not editable)
 function zone_counts(e)
     v, g = e.values, e.geometry

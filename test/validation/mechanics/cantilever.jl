@@ -9,7 +9,7 @@ using PFEMlasm, CairoMakie, LinearAlgebra, StaticArrays
 const P = PFEMlasm
 h = parse(Float64, get(ARGS, 1, "0.25"))
 case = load_case(joinpath(@__DIR__, "..", "..", "case", "cantilever", "cantilever_case.toml"))
-case.settings.zones["beam"]["mesh.elements"] = round(Int, 2 * 10 / h^2)
+case.settings.zones["beam"]["discretization.elements"] = round(Int, 2 * 10 / h^2)
 B = case_discretum(case)
 tip = argmin([norm(x - SVector(10.0, 10.5)) for x ∈ B.mesh.x[1:B.mesh.nv]])
 println("h = $h: $(size(B.mesh.e2n, 2)) elements, tip vertex at $(B.mesh.x[tip]), load on $(count(!iszero, PFEMlasm.node_force(B))) nodes")

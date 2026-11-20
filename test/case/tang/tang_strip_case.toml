@@ -4,63 +4,67 @@
 # 0.1 s. Theirs: max displacement 6.737 mm at the top-left corner (Fig 11); this file 6.60 mm (dump/cases/tang.jl; the
 # script's structured mesh 6.85 mm, dump/tang/strip.jl). SI.
 
-[domain]
+[space]
 L = [10.0, 10.0]
 nel = [20, 20]
 ni = 1
 
-[[group]]
-hi = [3.0, 10.01]
-lo = [-0.01, 9.99]
-name = "strip"
-shape = "block"
+    [[space.group]]
+    hi = [3.0, 10.01]
+    lo = [-0.01, 9.99]
+    name = "strip"
+    shape = "block"
 
-[settings.group_values.strip]
-tz = -20000.0
+    [[space.zone]]
+    hi = [10.0, 10.0]
+    lo = [0.0, 0.0]
+    name = "soil"
+    shape = "block"
 
-[settings.groups]
-strip = "traction"
-
-[settings.options.hydraulic]
-drained = ["top"]
-status = "on"
-
-[settings.options.mesh]
-element = "T7"
-h = 0.5
-remesh = "off"
-sizing = "h"
-
-[settings.options.plot]
-status = "off"
-
-[settings.options.water]
+[material.water]
 Kw = 2.2e9
 
-[settings.run]
-G = 0.0
-
-[[settings.sequence]]
-analysis = "dynamic"
-duration = 0.1
-
-    [settings.sequence.steps]
-    dt = 0.001
-
-[settings.sides]
-bottom = "roller"
-left = "roller"
-right = "roller"
-
-[settings.zones.soil]
-E = 1.0e7
-kw = 0.0001
+[material.zone.soil]
 n0 = 0.3
-nu = 0.3
 rho_s = 2700.0
 
-[[zone]]
-hi = [10.0, 10.0]
-lo = [0.0, 0.0]
-name = "soil"
-shape = "block"
+    [material.zone.soil.hydraulic]
+    kw = 0.0001
+
+    [material.zone.soil.mechanical]
+    E = 1.0e7
+    nu = 0.3
+
+[fields]
+pw = "on"
+
+[evolution]
+G = 0.0
+drained = ["top"]
+
+    [evolution.group.strip]
+    kind = "traction"
+    tz = -20000.0
+
+    [[evolution.period]]
+    analysis = "dynamic"
+    duration = 0.1
+
+    [evolution.sides]
+    bottom = "roller"
+    left = "roller"
+    right = "roller"
+
+[discretization]
+element = "T7"
+h = 0.5
+sizing = "h"
+
+[sequence]
+remesh = "off"
+
+    [[sequence.period]]
+    dt = 0.001
+
+[output]
+status = "off"

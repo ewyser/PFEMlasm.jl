@@ -4,130 +4,144 @@
 # value; their Table 2 repeats TH2's), the right drained, top and base impermeable, no gravity. Material as TH2.
 # Measured: T at A (0.5, 0.5), the axis profiles (Fig 8), the fields (Fig 9), the outflow (Fig 11b): dump/th/. SI.
 
-[domain]
+[space]
 L = [1.0, 1.0]
 nel = [10, 10]
 ni = 1
 
-[[group]]
-hi = [0.01, 1.01]
-lo = [-0.01, -0.01]
-name = "left_T"
-shape = "block"
-[[group]]
-hi = [0.01, 1.01]
-lo = [-0.01, -0.01]
-name = "left_p"
-shape = "block"
-[[group]]
-hi = [1.01, 1.01]
-lo = [-0.01, 0.99]
-name = "top"
-shape = "block"
-[[group]]
-hi = [1.01, 0.01]
-lo = [-0.01, -0.01]
-name = "bottom"
-shape = "block"
+    [[space.group]]
+    hi = [0.01, 1.01]
+    lo = [-0.01, -0.01]
+    name = "left_T"
+    shape = "block"
+    [[space.group]]
+    hi = [0.01, 1.01]
+    lo = [-0.01, -0.01]
+    name = "left_p"
+    shape = "block"
+    [[space.group]]
+    hi = [1.01, 1.01]
+    lo = [-0.01, 0.99]
+    name = "top"
+    shape = "block"
+    [[space.group]]
+    hi = [1.01, 0.01]
+    lo = [-0.01, -0.01]
+    name = "bottom"
+    shape = "block"
 
-[settings.group_values.bottom]
-T = 268.15
+    [[space.zone]]
+    hi = [1.0, 1.0]
+    lo = [0.0, 0.0]
+    name = "talik"
+    shape = "block"
+    [[space.zone]]
+    centre = [0.5, 1.1]
+    name = "top"
+    radius = 0.51
+    shape = "ball"
+    [[space.zone]]
+    centre = [0.5, -0.1]
+    name = "bottom"
+    radius = 0.51
+    shape = "ball"
 
-[settings.group_values.left_T]
-T = 278.15
-
-[settings.group_values.left_p]
-p = 882.9
-
-[settings.group_values.top]
-T = 268.15
-
-[settings.groups]
-bottom = "temperature"
-left_T = "temperature"
-left_p = "pressure"
-top = "temperature"
-
-[settings.options.hydraulic]
-drained = ["right"]
+[material.freezing]
+M = 0.5
+Sres = 0.05
 impedance = 50.0
-status = "on"
+sfcc = "exponential"
 
-[settings.options.ice]
+[material.ice]
 Lf = 334000.0
 c = 2060.0
 kappa = 2.14
 rho = 920.0
 
-[settings.options.mechanical]
-status = "off"
-
-[settings.options.mesh]
-element = "T3"
-h = 0.02
-sizing = "h"
-
-[settings.options.plot]
-status = "off"
-
-[settings.options.thermal]
-M = 0.5
-Sres = 0.05
-sfcc = "exponential"
-status = "on"
-
-[settings.options.water]
+[material.water]
 Kw = 1.0e8
 c = 4182.0
 kappa = 0.6
 rho = 1000.0
 
-[settings.run]
+[material.zone.bottom]
+n0 = 0.37
+rho_s = 2650.0
+
+    [material.zone.bottom.hydraulic]
+    kw = 0.0007112660345789181
+
+    [material.zone.bottom.thermal]
+    cs = 835.0
+    kappa_s = 9.0
+
+[material.zone.talik]
+n0 = 0.37
+rho_s = 2650.0
+
+    [material.zone.talik.hydraulic]
+    kw = 0.0007112660345789181
+
+    [material.zone.talik.thermal]
+    cs = 835.0
+    kappa_s = 9.0
+
+[material.zone.top]
+n0 = 0.37
+rho_s = 2650.0
+
+    [material.zone.top.hydraulic]
+    kw = 0.0007112660345789181
+
+    [material.zone.top.thermal]
+    cs = 835.0
+    kappa_s = 9.0
+
+[fields]
+T = "on"
+pw = "on"
+u = "off"
+
+    [fields.zone.bottom]
+    T0 = 268.15
+
+    [fields.zone.talik]
+    T0 = 278.15
+
+    [fields.zone.top]
+    T0 = 268.15
+
+[evolution]
 G = 0.0
+drained = ["right"]
 
-[[settings.sequence]]
-analysis = "quasi-static"
-duration = 300000.0
+    [evolution.group.bottom]
+    T = 268.15
+    kind = "temperature"
 
-    [settings.sequence.steps]
-    dt = 100.0
+    [evolution.group.left_T]
+    T = 278.15
+    kind = "temperature"
 
-[settings.zones.bottom]
-T0 = 268.15
-cs = 835.0
-kappa_s = 9.0
-kw = 0.0007112660345789181
-n0 = 0.37
-rho_s = 2650.0
+    [evolution.group.left_p]
+    kind = "pressure"
+    p = 882.9
 
-[settings.zones.talik]
-T0 = 278.15
-cs = 835.0
-kappa_s = 9.0
-kw = 0.0007112660345789181
-n0 = 0.37
-rho_s = 2650.0
+    [evolution.group.top]
+    T = 268.15
+    kind = "temperature"
 
-[settings.zones.top]
-T0 = 268.15
-cs = 835.0
-kappa_s = 9.0
-kw = 0.0007112660345789181
-n0 = 0.37
-rho_s = 2650.0
+    [[evolution.period]]
+    analysis = "quasi-static"
+    duration = 300000.0
 
-[[zone]]
-hi = [1.0, 1.0]
-lo = [0.0, 0.0]
-name = "talik"
-shape = "block"
-[[zone]]
-centre = [0.5, 1.1]
-name = "top"
-radius = 0.51
-shape = "ball"
-[[zone]]
-centre = [0.5, -0.1]
-name = "bottom"
-radius = 0.51
-shape = "ball"
+[discretization]
+element = "T3"
+h = 0.02
+sizing = "h"
+
+[[sequence.period]]
+dt = 100.0
+
+[output]
+status = "off"

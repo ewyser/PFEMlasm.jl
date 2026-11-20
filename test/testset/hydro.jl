@@ -192,21 +192,21 @@
         Fz = PFEMlasm.node_force(Bz)                                        # a traction: consistent forces, the resultant t·width
         @test sum(Fz) ≈ SVector(0.0, -1.0e4) && all(n -> iszero(Fz[n]) || Bz.mesh.x[n][2] ≈ 10.0, eachindex(Fz))
         @test PFEMlasm.reference_density(Bz)[1] ≈ 0.7 * 2650 + 0.3 * 1000                    # the mixture's density, rho0 the grains'
-        bad = deepcopy(tz); bad.settings.options["mesh"]["element"] = "T6"
+        bad = deepcopy(tz); set_option!(bad, "discretization.element", "T6")
         @test any(occursin("P2+ element", e) for e ∈ check_case(bad).errors)
         mp = mesh_preview(tz)                                       # the Boundaries page: the top drained and loaded
         bp = boundary_preview(tz, mp)
         top = [v[2] > 10 - 1e-9 for v ∈ mp.vertices]
         @test all(k -> ("drained" ∈ bp.kinds[k]) == top[k] && ("traction" ∈ bp.kinds[k]) == top[k], eachindex(top))
-        @test [f["key"] for f ∈ get_catalog()["options"] if get(f, "page", "options") == "boundaries"] == ["hydraulic.drained"]
+        @test [f["key"] for f ∈ get_catalog()["options"] if get(f, "page", "options") == "boundaries"] == ["evolution.drained", "evolution.G"]
         @test PFEMlasm.physics_combinations() == [["hydraulic"], ["hydraulic", "mechanical"], ["hydraulic", "thermal"], ["mechanical"], ["mechanical", "thermal"], ["thermal"]]
-        bad = deepcopy(tz); bad.settings.options["hydro"] = pop!(bad.settings.options, "hydraulic")   # the old key: refused
-        @test any(occursin("options.hydro is now options.hydraulic", e) for e ∈ check_case(bad).errors)
-        bad = deepcopy(tz); bad.settings.sequence[1]["analysis"] = "static"            # load steps with pore water: not yet
+        bad = deepcopy(tz); bad.settings.options["hydraulic"] = Dict{String,Any}("status" => "on")   # a key before 2026-11-20:
+        @test any(occursin("before 2026-11-20 (hydraulic)", e) for e ∈ check_case(bad).errors)          # refused, named
+        bad = deepcopy(tz); bad.settings.sequence[1]["evolution"]["analysis"] = "static"            # load steps with pore water: not yet
         @test any(occursin("static analysis of M + H (mechanical, hydraulic)", e) for e ∈ check_case(bad).errors)
-        bad = deepcopy(tz); pushfirst!(bad.settings.sequence, Dict{String,Any}("analysis" => "dynamic"))
+        bad = deepcopy(tz); pushfirst!(bad.settings.sequence, Dict{String,Any}("evolution" => Dict{String,Any}("analysis" => "dynamic")))
         @test isempty(check_case(bad).errors)                                         # a consolidation after another period
-        bad = deepcopy(tz); bad.settings.options["thermal"] = Dict{String,Any}("status" => "on")   # no THM coupling yet
+        bad = deepcopy(tz); set_option!(bad, "fields.T", "on")                    # no THM coupling yet
         @test any(occursin("THM (thermo-hydro-mechanical)", e) && occursin("not yet", e) for e ∈ check_case(bad).errors)
         bad = deepcopy(tz); bad.settings.run["analysis"] = "consolidation"           # the old form: refused, not ignored
         @test any(occursin("run.analysis", e) for e ∈ check_case(bad).errors)
@@ -225,8 +225,8 @@
         Br.unknowns.pw.pw .= [1.0e3 * x[2] for x ∈ Br.mesh.x[1:Br.mesh.nv]]
         remesh!(Br; smooth=0.0)
         @test maximum(abs(Br.unknowns.pw.pw[i] - 1.0e3 * Br.mesh.x[i][2]) for i ∈ 1:Br.mesh.nv) < 1e-9
-        tz.settings.sequence[1]["duration"], tz.settings.sequence[1]["steps"]["dt"] = 982.0, 98.2   # T = 0.1 in 10 steps, against the series
-        tz.settings.options["plot"]["status"] = "off"
+        tz.settings.sequence[1]["evolution"]["duration"], tz.settings.sequence[1]["sequence"]["dt"] = 982.0, 98.2   # T = 0.1 in 10 steps, against the series
+        set_option!(tz, "output.status", "off")
         Bt, r = run_case(tz)
         its = only(r).iterations
         cv = 1.0e-5 / 9810 / (0.3 / 2.2e9 + 1 / 1.0e7)

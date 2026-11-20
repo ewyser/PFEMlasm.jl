@@ -7,59 +7,65 @@
 # gravity (G = 0); f l²/EI = 10 with EI = E d³/12. Their Fig 12 compares the tip's displacements with the elastica
 # (Molstad); dump/cantilever/run.jl does the same. SI units. PFEMlasm's tests read this file (test/runtests.jl).
 
-[domain]
+[space]
 L = [12.0, 12.0]
 nel = [48, 48]
 ni = 1
 
-[[group]]
-at = [0.0, 10.5]
-name = "pin"
-shape = "spot"
-[[group]]
-hi = [10.000012, 11.000012]
-lo = [9.999988, 9.999988]
-name = "tip"
-shape = "block"
+    [[space.group]]
+    at = [0.0, 10.5]
+    name = "pin"
+    shape = "spot"
+    [[space.group]]
+    hi = [10.000012, 11.000012]
+    lo = [9.999988, 9.999988]
+    name = "tip"
+    shape = "block"
 
-[settings.group_values.tip]
-fz = -100000.0
+    [[space.zone]]
+    name = "beam"
+    shape = "polygon"
+    vertices = [[0.0, 10.0], [10.0, 10.0], [10.0, 10.5], [10.0, 11.0], [0.0, 11.0], [0.0, 10.5]]
 
-[settings.groups]
-pin = "fixed"
-tip = "force"
-
-[settings.options.material]
+[material.mechanical]
 behaviour = "elastic"
 law = "hencky"
 
-[settings.options.mesh]
-element = "T6"
-remesh = "off"
-sizing = "elements"
-
-[settings.run]
-G = 0.0
-
-[[settings.sequence]]
-analysis = "static"
-
-    [settings.sequence.steps]
-    load_steps = 50
-
-[settings.sides]
-bottom = "free"
-left = "roller"
-right = "free"
-top = "free"
-
-[settings.zones.beam]
-E = 1.2e7
-"mesh.elements" = 320.0
-nu = 0.2
+[material.zone.beam]
 rho_s = 1.0
 
-[[zone]]
-name = "beam"
-shape = "polygon"
-vertices = [[0.0, 10.0], [10.0, 10.0], [10.0, 10.5], [10.0, 11.0], [0.0, 11.0], [0.0, 10.5]]
+    [material.zone.beam.mechanical]
+    E = 1.2e7
+    nu = 0.2
+
+[evolution]
+G = 0.0
+
+    [evolution.group.pin]
+    kind = "fixed"
+
+    [evolution.group.tip]
+    fz = -100000.0
+    kind = "force"
+
+    [[evolution.period]]
+    analysis = "static"
+
+    [evolution.sides]
+    bottom = "free"
+    left = "roller"
+    right = "free"
+    top = "free"
+
+[discretization]
+element = "T6"
+sizing = "elements"
+
+    [discretization.zone.beam]
+    elements = 320.0
+
+[sequence]
+remesh = "off"
+
+    [[sequence.period]]
+    load_steps = 50

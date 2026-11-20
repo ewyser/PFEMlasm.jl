@@ -9,10 +9,10 @@ using PFEMlasm, StaticArrays, DelimitedFiles, LinearAlgebra
 include(joinpath(@__DIR__, "..", "..", "common", "sample.jl"))
 k    = parse(Int, ARGS[1])
 case = load_case(joinpath(@__DIR__, "..", "..", "..", "case", "th3", "th3_case$(k)_case.toml"))
-length(ARGS) ≥ 2 && (case.settings.options["mesh"]["h"] = parse(Float64, ARGS[2]))
+length(ARGS) ≥ 2 && set_option!(case, "discretization.h", parse(Float64, ARGS[2]))
 per  = only(case_periods(case))
 length(ARGS) ≥ 3 && (get!(per, "steps", Dict{String,Any}())["dt"] = parse(Float64, ARGS[3]))
-h, Δt, t_end = case_option(case, "mesh.h"), period_option(case, per, "steps.dt"), period_option(case, per, "duration")
+h, Δt, t_end = case_option(case, "discretization.h"), period_option(case, per, "sequence.dt"), period_option(case, per, "evolution.duration")
 B    = case_discretum(case)
 m    = B.mesh
 th   = thermal_points(B)
@@ -35,7 +35,7 @@ if k == 1
     end
 else
     d  = hydraulic_points(B)
-    Ω  = case_option(case, "hydraulic.impedance")
+    Ω  = case_option(case, "material.freezing.impedance")
     p1 = maximum(d.value)
     ∇h = p1 / (1000 * 9.81 * 1.0)
     prev = (copy(B.unknowns.T.T), copy(B.unknowns.pw.pw))

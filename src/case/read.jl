@@ -41,11 +41,11 @@ end
 """
     case_option(case, key) -> value
 
-An option (`"mesh.element"`, …) or a run setting (`"G"`) of the case: its value, else the catalog's default; a value
+An option (`"discretization.element"`, `"evolution.G"`, …) or a run setting of the case: its value, else the catalog's default; a value
 given read through its catalog field (`PFEMDraw.field_value`, as a period's, `period_option`).
 
 # Throws
-- `ArgumentError`: a value its field does not take (a menu's value not offered, `material.model = "MC"`; a number
+- `ArgumentError`: a value its field does not take (a menu's value not offered, `material.mechanical.model = "MC"`; a number
   not a number or below its minimum). Until 2026-11-16 the raw value was returned, and the readers fell through to a
   default (`"MC"` read as `CappedDruckerPrager`, an unknown law as Hencky, an unknown freezing curve as none).
 """
@@ -62,6 +62,18 @@ function case_option(case::Case, key::AbstractString)
     return isnothing(x) ? f.default : PFEMDraw.field_value(f, x)
 end
 
+"""
+    set_option!(case, key, value) -> case
+
+The case's option `key` (`"discretization.h"`, …: by part, `get_catalog`) set to `value`, in its settings, nested by
+the key's parts as a case file holds it: what a script changes before a run (a finer mesh, no recording). Not checked
+here: `check_case` and the readers read it through its catalog field (`case_option`).
+"""
+function set_option!(case::Case, key::AbstractString, value)
+    PFEMDraw.setoption!(case.settings.options, PFEMDraw.key_path(key)..., value)
+    return case
+end
+
 # a zone property of zone `k`: the zone's value, else the case's default, else the catalog's; a value given read through
 # its catalog field (`case_option`'s rule)
 function zone_value(case::Case, k::Int, key::String)
@@ -75,27 +87,27 @@ end
 
 # the case's element
 function case_element(case::Case)
-    return getfield(get_elements(), Symbol(case_option(case, "mesh.element")))
+    return getfield(get_elements(), Symbol(case_option(case, "discretization.element")))
 end
 
 """
     case_discretization_plan(case, C=case_continuum(case)) -> (; meshing, mixed)
 
 How the case's continuum `C` is to be discretized in space, checked without meshing (`discretization_plan`;
-`discretize(C, plan)` carries it out, `case_discretum`): its space's zones, its element (`mesh.element`), and each
-zone's number of elements by the option `mesh.sizing`: `elements`, the zone value `mesh.elements`; `h`, from one
-element size `mesh.h` (each zone's count from its area); the mixed formulation with `solver.formulation = "mixed"` (on
+`discretize(C, plan)` carries it out, `case_discretum`): its space's zones, its element (`discretization.element`), and each
+zone's number of elements by the option `discretization.sizing`: `elements`, the zone value `discretization.elements`; `h`, from one
+element size `discretization.h` (each zone's count from its area); the mixed formulation with `discretization.formulation = "mixed"` (on
 a P2+ element; on another, `check_case` reports it). The steps in time are the sequence's (`case_sequence`). Meshing
 reads the space only: `case_mesh` and `zone_sizes` give it the case's space with no material and no fields, so that
 a case whose physics is not complete yet (in the window) meshes.
 """
 function case_discretization_plan(case::Case, C::Continuum=case_continuum(case))
     el    = case_element(case)
-    mixed = case_option(case, "solver.formulation") == "mixed"   # checked by the plan (`check_mixed`)
-    if case_option(case, "mesh.sizing") == "h"
-        return discretization_plan(C; element=el, h=Float64(case_option(case, "mesh.h")), mixed)
+    mixed = case_option(case, "discretization.formulation") == "mixed"   # checked by the plan (`check_mixed`)
+    if case_option(case, "discretization.sizing") == "h"
+        return discretization_plan(C; element=el, h=Float64(case_option(case, "discretization.h")), mixed)
     end
-    N = [zone_value(case, k, "mesh.elements") for k ∈ eachindex(case.layout.zones)]
+    N = [zone_value(case, k, "discretization.elements") for k ∈ eachindex(case.layout.zones)]
     return discretization_plan(C; element=el, elements=N, mixed)
 end
 
@@ -162,7 +174,7 @@ function case_sides(case::Case)
 end
 function side_kind_error(sd, kind)
     return "side $sd: \"$kind\" is not a side's kind ($(join(get_side_kinds(), ", ")))" *
-           (kind == "drained" ? "; a drained side is set under hydraulic.drained" : "")
+           (kind == "drained" ? "; a drained side is set under evolution.drained" : "")
 end
 
 
@@ -180,46 +192,46 @@ end
     case_continuum(case) -> Continuum
 
 The case's continuum, a body: its space (`case_space`), its material as a description (`Material`, plain data: the
-skeleton by zone, `Skeleton`: the grains' density `rho_s`, the porosity `n0` following the volume change; its
-mechanical part, the model from `E`, `nu`, `c0`, `phi`, `psi`, `sigma_t` and `material.model`, the elastic law
-`material.law`; its thermal part, `cs`, `kappa_s`, `beta_s`, `thermal.chi`; its hydraulic part, `kw`; its freezing, the
-curve `thermal.sfcc`, the ice cementation `dc_max`, `dphi_max`, `eta_c`, `hydraulic.impedance`; the water and ice,
-`Water`, `Ice`: `water.*`, `ice.*`), every part read whatever the fields (a material describes itself); and its fields (`Fields`), those switched on (`case_unknowns`:
-`mechanical.status`, `thermal.status`, `hydraulic.status`), the temperature from each zone's `T0`, the pore pressure
+skeleton by zone, `Skeleton`: the grains' density `material.rho_s`, the porosity `material.n0` following the volume change; its
+mechanical part, the model from `material.mechanical.E`, `material.mechanical.nu`, `material.mechanical.c0`, `material.mechanical.phi`, `material.mechanical.psi`, `material.mechanical.sigma_t` and `material.mechanical.model`, the elastic law
+`material.mechanical.law`; its thermal part, `material.thermal.cs`, `material.thermal.kappa_s`, `material.thermal.beta_s`, `material.thermal.chi`; its hydraulic part, `material.hydraulic.kw`; its freezing, the
+curve `material.freezing.sfcc`, the ice cementation `material.freezing.dc_max`, `material.freezing.dphi_max`, `material.freezing.eta_c`, `material.freezing.impedance`; the water and ice,
+`Water`, `Ice`: `material.water.*`, `material.ice.*`), every part read whatever the fields (a material describes itself); and its fields (`Fields`), those switched on (`case_unknowns`:
+`fields.u`, `fields.T`, `fields.pw`), the temperature from each zone's `fields.T0`, the pore pressure
 from zero. Its conditions are its evolution's (`case_conditions`, `case_evolution`).
 """
 function case_continuum(case::Case)
     zones  = case.layout.zones
     isempty(zones) && throw(ArgumentError("no zone"))
     byzone(key) = [zone_value(case, k, key) for k ∈ eachindex(zones)]
-    law   = case_option(case, "material.law") == "hypoelastic" ? HypoelasticSolid() : HenckySolid()
-    kind  = case_option(case, "material.model")
+    law   = case_option(case, "material.mechanical.law") == "hypoelastic" ? HypoelasticSolid() : HenckySolid()
+    kind  = case_option(case, "material.mechanical.model")
     function model(k)
-        K, G = get_elastic_moduli(zone_value(case, k, "E"), zone_value(case, k, "nu"))
-        c = zone_value(case, k, "c0")
+        K, G = get_elastic_moduli(zone_value(case, k, "material.mechanical.E"), zone_value(case, k, "material.mechanical.nu"))
+        c = zone_value(case, k, "material.mechanical.c0")
         kind == "VM" && return VonMises{Float64,2}(G, K, 0.0, c, c)
-        φ = zone_value(case, k, "phi")
+        φ = zone_value(case, k, "material.mechanical.phi")
         kind == "DP" && return DruckerPrager{Float64,2}(G, K, 0.0, c, c, φ)
-        return CappedDruckerPrager{Float64,2}(G, K, 0.0, c, c, φ, zone_value(case, k, "psi"), -zone_value(case, k, "sigma_t"))
+        return CappedDruckerPrager{Float64,2}(G, K, 0.0, c, c, φ, zone_value(case, k, "material.mechanical.psi"), -zone_value(case, k, "material.mechanical.sigma_t"))
     end
     opt(k) = Float64(case_option(case, k))
-    skeleton = Skeleton(; ρs=byzone("rho_s"), n=byzone("n0"), deforming=true,
+    skeleton = Skeleton(; ρs=byzone("material.rho_s"), n=byzone("material.n0"), deforming=true,
                         mechanical=MechanicalSkeleton(; model=[model(k) for k ∈ eachindex(zones)], law),
-                        thermal=ThermalSkeleton(; cs=byzone("cs"), κs=byzone("kappa_s"), β=byzone("beta_s"),
-                                                  χ=opt("thermal.chi")),
-                        hydraulic=HydraulicSkeleton(; k=byzone("kw")),
-                        freezing=Freezing(; curve=case_sfcc(case), dc=byzone("dc_max"), dφ=byzone("dphi_max"),
-                                            ηc=byzone("eta_c"), impedance=opt("hydraulic.impedance")))
-    water = Water(; ρw=opt("water.rho"), Kw=opt("water.Kw"), cw=opt("water.c"), κw=opt("water.kappa"), Tm=opt("water.Tm"))
-    ice   = Ice(; ρc=opt("ice.rho"), cc=opt("ice.c"), κc=opt("ice.kappa"), Lf=opt("ice.Lf"))
+                        thermal=ThermalSkeleton(; cs=byzone("material.thermal.cs"), κs=byzone("material.thermal.kappa_s"), β=byzone("material.thermal.beta_s"),
+                                                  χ=opt("material.thermal.chi")),
+                        hydraulic=HydraulicSkeleton(; k=byzone("material.hydraulic.kw")),
+                        freezing=Freezing(; curve=case_sfcc(case), dc=byzone("material.freezing.dc_max"), dφ=byzone("material.freezing.dphi_max"),
+                                            ηc=byzone("material.freezing.eta_c"), impedance=opt("material.freezing.impedance")))
+    water = Water(; ρw=opt("material.water.rho"), Kw=opt("material.water.Kw"), cw=opt("material.water.c"), κw=opt("material.water.kappa"), Tm=opt("material.water.Tm"))
+    ice   = Ice(; ρc=opt("material.ice.rho"), cc=opt("material.ice.c"), κc=opt("material.ice.kappa"), Lf=opt("material.ice.Lf"))
     unknowns = case_unknowns(case)                            # the fields switched on (mechanical off: a rigid body)
     if :T ∈ unknowns                                          # in K: named by zone, before `Fields` refuses it
         for (k, z) ∈ enumerate(zones)
-            T0 = zone_value(case, k, "T0")
+            T0 = zone_value(case, k, "fields.T0")
             T0 > 0 || throw(ArgumentError("zone \"$(z.name)\": T0 = $T0 K, positive (in K)"))
         end
     end
-    fields = Fields(; u=:u ∈ unknowns ? 0 : nothing, T=:T ∈ unknowns ? byzone("T0") : nothing,
+    fields = Fields(; u=:u ∈ unknowns ? 0 : nothing, T=:T ∈ unknowns ? byzone("fields.T0") : nothing,
                       pw=:pw ∈ unknowns ? 0.0 : nothing)
     return Continuum(; space=case_space(case), material=Material(; skeleton, water, ice), fields)
 end
@@ -228,7 +240,7 @@ end
     case_conditions(case) -> Conditions
 
 The case's conditions, those of the fields switched on (`case_unknowns`; the window keeps the others, `check_case`
-warns): the gravity `G`; in order, the walls (`case_sides`), the drained sides (`hydraulic.drained`), each group's
+warns): the gravity `evolution.G`; in order, the walls (`case_sides`), the drained sides (`evolution.drained`), each group's
 condition by its kind on its shape (`group_condition`). The drained sides, the groups and the zones are found at each
 point's initial position, `x − u` (the
 material's, as the case describes it): at the current one, a column that settled 1 cm had no vertex left on its
@@ -242,10 +254,10 @@ function case_conditions(case::Case)
         w = case_sides(case)
         append!(on, [Symbol(sd) => w[sd] for sd ∈ get_side_names()])
     end
-    :pw ∈ unknowns && append!(on, [Symbol(sd) => Drained() for sd ∈ String.(case_option(case, "hydraulic.drained"))])
+    :pw ∈ unknowns && append!(on, [Symbol(sd) => Drained() for sd ∈ String.(case_option(case, "evolution.drained"))])
     kept(p) = any(n -> last(p) isa getfield(get_unknown_fields(), n).condition, unknowns)
     append!(on, filter(kept, [group_condition(case, g) for g ∈ case.layout.groups]))
-    return Conditions(on; G=Float64(case_option(case, "G")))
+    return Conditions(on; G=Float64(case_option(case, "evolution.G")))
 end
 
 """
@@ -266,7 +278,7 @@ end
 
 The case's continuum discretized, `discretize(C, case_discretization_plan(case, C))`: its zones meshed with its element,
 each quadrature point's zone (so its material) recorded; with the thermal physics, each
-vertex's initial temperature from the zones' `T0` (`initial_values!`). It stands, at rest, under the case's conditions
+vertex's initial temperature from the zones' `fields.T0` (`initial_values!`). It stands, at rest, under the case's conditions
 (`stand_under!`, `case_conditions`: checked as a period's are), what the window's previews and a
 script reading it before a run see; its sequence's first period gives the same (`case_sequence`).
 """
@@ -275,10 +287,10 @@ function case_discretum(case::Case)
     return stand_under!(discretize(C, case_discretization_plan(case, C)), case_conditions(case))
 end
 
-# the case's freezing curve (`thermal.sfcc`)
+# the case's freezing curve (`material.freezing.sfcc`)
 function case_sfcc(case::Case)
-    kind = case_option(case, "thermal.sfcc")
-    opt(k) = Float64(case_option(case, "thermal.$k"))
+    kind = case_option(case, "material.freezing.sfcc")
+    opt(k) = Float64(case_option(case, "material.freezing.$k"))
     kind == "exponential" && return ExponentialSFCC(; Sres=opt("Sres"), M=opt("M"))   # its T_f the water's T_m
     kind == "vanGenuchten" && return VanGenuchtenSFCC(; λ=opt("lambda"), P0=opt("P0"))
     return NoFreezing()

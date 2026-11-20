@@ -3,15 +3,15 @@
 """
     check_case(case) -> (; errors, warnings, info)
 
-What the drawing window's Create page lists, without meshing (the Mesh page meshes on request): an error for an
+What the drawing window's Create page lists, without meshing (the Mesh page meshes on request): an error for keys of
+a case file before 2026-11-20, not by part (then nothing else is checked: `test/case/convert.jl` converts it), for an
 option, a run setting or a zone value its catalog field does not take (`case_option`, `zone_value`: then nothing
 else is checked, the rest reads them), for the mixed formulation on an element without a pressure (T3, T6), for a 3D layout, for nothing to mesh, for a group of nodes
 of an unknown kind and for a roller group picked by a click (one node: no direction; a box or lasso holding one node is
 found only once meshed, by `case_groups`); for no physics, for a period whose analysis the case's physics cannot
 run yet (`get_solvable_periods`, for what evolves over it as the problem derives it, `derived_unknowns`; an equilibrium
 of heat or flow alone: nothing evolves; with pore water: not separated from the flow), for a period's value not of its
-field's type (`period_option`), `run.stage` or `run.steps` (older formats, `case_periods`), the old keys
-`run.analysis`, `options.hydro` and `options.mechanics` (now `hydraulic`, `mechanical`), and what the continuum and its
+field's type (`period_option`), and what the continuum and its
 discretization refuse (`case_discretization_plan`, `case_evolution`, `sequence`: a ramp after the first period, a step
 that is not positive, …); a warning
 for a period's settings nothing reads (a key the catalog does not have, the steps of the other kind of period); each
@@ -20,11 +20,12 @@ zone's number of elements asked and its element size.
 function check_case(case::Case)
     out = (; errors=String[], warnings=String[], info=String[])
     cat = case_catalog()
+    check_legacy!(out, case)                                 # keys not by part: every value would be a default
+    isempty(out.errors) || return out
     check_values!(out, case, cat)                            # every value of its field's type first: the rest reads them
     isempty(out.errors) || return out
     el, physics = case_element(case), case_unknowns(case)
     check_setup!(out, case, el, physics)
-    check_legacy!(out, case)
     periods = check_periods!(out, case, physics)
     check_groups!(out, case)
     check_sides!(out, case)
@@ -50,43 +51,33 @@ function check_values!(out, case, cat)
             push!(errors, "zone $(case.layout.zones[k].name): $(err.msg)")
         end
     end
-    remesh = get(get(case.settings.options, "mesh", Dict()), "remesh", "on")
-    remesh isa Real && pushfirst!(errors, "mesh.remesh is now on or off, and the angle below which it remeshes " *
-                                          "mesh.remesh_angle (20° by default): $(remesh)° was " *
-                                          (remesh > 0 ? "mesh.remesh = \"on\", mesh.remesh_angle = $remesh" : "mesh.remesh = \"off\""))
     return out
 end
 
 # the remesh angle, the element the physics needs, some physics
 function check_setup!(out, case, el, physics)
     (; errors, warnings, info) = out
-    case_option(case, "mesh.remesh_angle") ≤ 90 || push!(errors, "mesh.remesh_angle = $(case_option(case, "mesh.remesh_angle"))° is above 90°")
+    case_option(case, "sequence.remesh_angle") ≤ 90 || push!(errors, "sequence.remesh_angle = $(case_option(case, "sequence.remesh_angle"))° is above 90°")
     :pw ∈ physics && :u ∈ physics && !has_pressure(el) &&
         push!(errors, "a saturated case needs a P2+ element (T7 or T7straight: displacement, total and pore pressure), not $(element_label(el))")
     isempty(physics) && push!(errors, "no physics: turn on the mechanical, thermal or hydraulic one (Physics page)")
     return out
 end
 
-# keys of older formats, refused with their new names
+# a case of the format before 2026-11-20 (its keys not by part: `mesh.element`, a zone's `E`), refused with the
+# converter's name: read with the keys by part, it would take every default silently
 function check_legacy!(out, case)
     (; errors, warnings, info) = out
-    for (was, now) ∈ (("hydro", "hydraulic"), ("mechanics", "mechanical"))
-        haskey(case.settings.options, was) && push!(errors, "options.$was is now options.$now")
+    parts = ("material", "fields", "evolution", "discretization", "sequence", "output")
+    old = [k for k ∈ keys(case.settings.options) if k ∉ parts]
+    for vals ∈ [[case.settings.defaults]; collect(values(case.settings.zones))]
+        append!(old, [k for k ∈ keys(vals) if first(split(k, '.')) ∉ parts])
     end
-    for (sec, key, now) ∈ (("thermal", "rho_l", "water.rho"), ("thermal", "cl", "water.c"),          # the material
-                           ("thermal", "kappa_l", "water.kappa"), ("thermal", "rho_c", "ice.rho"),       # given once:
-                           ("thermal", "cc", "ice.c"), ("thermal", "kappa_c", "ice.kappa"),             # the skeleton,
-                           ("thermal", "Lf", "ice.Lf"), ("hydraulic", "rho_w", "water.rho"),             # the water, the
-                           ("hydraulic", "Kw", "water.Kw"), ("pores", "rho_w", "water.rho"),             # ice (2026-11-16)
-                           ("pores", "Kw", "water.Kw"), ("thermal", "Tf", "water.Tm"))
-        haskey(get(case.settings.options, sec, Dict()), key) && push!(errors, "$sec.$key is now $now")
-    end
-    for (name, vals) ∈ [("defaults", case.settings.defaults); [("zone $z", v) for (z, v) ∈ case.settings.zones]]
-        haskey(vals, "rho0") && push!(errors, "$name: rho0 is now rho_s, the grains' density (the discretum's is " *
-                                              "(1 − n0) rho_s + n0 ρw; a dry body: n0 = 0, rho_s its density)")
-    end
-    haskey(case.settings.run, "analysis") &&
-        push!(errors, "run.analysis is no longer read: the run is its periods, [[settings.sequence]] (analysis = static, quasi-static or dynamic)")
+    append!(old, [k for p ∈ case.settings.sequence for k ∈ keys(p) if k ∉ parts])
+    append!(old, ["run.$k" for k ∈ keys(case.settings.run)])
+    isempty(old) || push!(errors, "keys of a case file before 2026-11-20 ($(join(sort(unique(old)), ", "))): the keys " *
+                                  "are by part now (material, fields, evolution, discretization, sequence, output); " *
+                                  "convert the file (test/case/convert.jl)")
     return out
 end
 
@@ -100,7 +91,7 @@ function check_periods!(out, case, physics)
     fields = case_catalog().sequence
     for (k, p) ∈ enumerate(periods)
         try
-            analysis = period_option(case, p, "analysis")
+            analysis = period_option(case, p, "evolution.analysis")
             U = derived_unknowns(physics, analysis != "static")    # what the problem derives (`period_unknowns`)
             if !isempty(physics) && (U, analysis) ∉ get_solvable_periods()
                 why = analysis == "static" && :u ∉ physics ? ": no time elapses in an equilibrium, so nothing evolves" : ""
@@ -110,9 +101,9 @@ function check_periods!(out, case, physics)
                 period_option(case, p, f.key)
             end
             unread = setdiff(dotted_keys(p), [f.key for f ∈ fields])
-            unused = analysis == "static" ? "steps.dt" : "steps.load_steps"    # the other kind of period's steps
+            unused = analysis == "static" ? "sequence.dt" : "sequence.load_steps"   # the other kind of period's steps
             unused ∈ dotted_keys(p) && push!(unread, unused)
-            analysis == "static" && "ramp" ∈ dotted_keys(p) && push!(unread, "ramp")   # an equilibrium: in full
+            analysis == "static" && "evolution.ramp" ∈ dotted_keys(p) && push!(unread, "evolution.ramp")   # in full
             isempty(unread) || push!(warnings, "period $k: $(join(sort(collect(unread)), ", ")) not read ($analysis)")
         catch err
             err isa ArgumentError || rethrow()
@@ -169,10 +160,10 @@ function check_plan!(out, case, physics, periods)
             push!(errors, err.msg)
         end
     end
-    if case_option(case, "mesh.remesh") == "on" && any(p -> period_option(case, p, "analysis") != "static", periods) &&
+    if case_option(case, "sequence.remesh") == "on" && any(p -> period_option(case, p, "evolution.analysis") != "static", periods) &&
        :u ∈ physics && :pw ∈ physics                         # `case_solver`: a consolidation does not remesh (a rigid
                                                              # body has nothing to remesh)
-        push!(warnings, "mesh.remesh: a consolidation does not remesh (not yet): its periods in time run on the " *
+        push!(warnings, "sequence.remesh: a consolidation does not remesh (not yet): its periods in time run on the " *
                         "mesh as it deforms")
     end
     return out
@@ -184,10 +175,10 @@ function check_unread!(out, case, cat)
     f = get_unknown_fields()                                 # the groups of a physics switched off: kept by the
     for k ∈ keys(f)                                          # window, not read
         word, type = getfield(f, k).word, getfield(f, k).condition
-        case_option(case, "$word.status") == "on" && continue
+        case_option(case, "fields.$k") == "on" && continue
         kinds = condition_kinds(type)
         odd = [g.name for g ∈ case.layout.groups if group_kind(case, g) ∈ kinds]
-        isempty(odd) || push!(warnings, "$word groups ($(join(odd, ", "))) are not read with $word.status off")
+        isempty(odd) || push!(warnings, "$word groups ($(join(odd, ", "))) are not read with fields.$k off")
     end
     length(case.layout.groups) ≤ max_places() ||
         push!(errors, "at most $(max_places()) groups of nodes, got $(length(case.layout.groups))")
@@ -219,7 +210,7 @@ function case_size!(out, case, el)
         N  = sum(zs.N)                                     # nodes of a large mesh: V ≈ N/2, edges ≈ 3N/2, one bubble each
         NN = nodes_per_element(el)
         nn = round(Int, N / 2 + (NN ≥ 6 ? 3N / 2 : 0) + (NN == 7 ? N : 0))
-        np = case_option(case, "solver.formulation") == "mixed" && has_pressure(el) ? round(Int, 3N) : 0
+        np = case_option(case, "discretization.formulation") == "mixed" && has_pressure(el) ? round(Int, 3N) : 0
         push!(info, "$(round(Int, N)) elements of $(element_label(el)) asked: ≈ $nn nodes, ≈ $(2nn + np) degrees of freedom" *
                     (np > 0 ? " ($np pressure)" : ""))
         for (k, z) ∈ enumerate(case.layout.zones)

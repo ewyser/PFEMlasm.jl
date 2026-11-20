@@ -1,73 +1,79 @@
 # Terzaghi's 1D consolidation as a case: a saturated column 1 × 10 m, elastic (E = 10 MPa, ν = 0: M = E), porosity 0.3,
 # hydraulic conductivity 1e-5 m/s, real water (Kw = 2.2 GPa: Skempton's B = 0.9986), loaded at t = 0⁺ by q = 10 kPa on
-# its top (a traction group, consistent nodal forces), the top drained (hydraulic.drained), the base fixed and impermeable,
+# its top (a traction group, consistent nodal forces), the top drained (evolution.drained), the base fixed and impermeable,
 # the sides rollers, no gravity. One quasi-static period of this hydro-mechanical problem: consolidation (run!: displacement, total and pore pressure, Duretz et
 # al. 2026 §7.2) to T = cv t/H² ≈ 1 (9823.0 s, cv = k/[γw (n/Kw + 1/M)]) in 100 steps. T7 (P2+, total pressure
 # P1disc, pore pressure P1 on the vertices). Its series solution: dump/hydro/terzaghi_fig.jl. SI units. PFEMlasm's tests
 # read this file (test/runtests.jl).
 
-[domain]
+[space]
 L = [1.0, 10.0]
 nel = [2, 20]
 ni = 1
 
-[[group]]
-hi = [1.00001, 10.00001]
-lo = [-9.999999999999999e-6, 9.99999]
-name = "load"
-shape = "block"
+    [[space.group]]
+    hi = [1.00001, 10.00001]
+    lo = [-9.999999999999999e-6, 9.99999]
+    name = "load"
+    shape = "block"
 
-[settings.group_values.load]
-tz = -10000.0
+    [[space.zone]]
+    hi = [1.0, 10.0]
+    lo = [0.0, 0.0]
+    name = "soil"
+    shape = "block"
 
-[settings.groups]
-load = "traction"
-
-[settings.options.hydraulic]
-drained = ["top"]
-status = "on"
-
-[settings.options.material]
+[material.mechanical]
 behaviour = "elastic"
 
-[settings.options.mesh]
-element = "T7"
-remesh = "off"
-sizing = "elements"
-
-[settings.options.plot]
-every = 491.0
-
-[settings.options.water]
+[material.water]
 Kw = 2.2e9
 
-[settings.run]
-G = 0.0
-
-[[settings.sequence]]             # a saturated, mechanical problem in time without inertia: consolidation
-analysis = "quasi-static"
-duration = 9823.0
-ramp = 0.0
-
-    [settings.sequence.steps]
-    dt = 98.0
-
-[settings.sides]
-bottom = "fixed"
-left = "roller"
-right = "roller"
-top = "free"
-
-[settings.zones.soil]
-E = 1.0e7
-kw = 1.0e-5
-"mesh.elements" = 80.0
+[material.zone.soil]
 n0 = 0.3
-nu = 0.0
 rho_s = 2650.0
 
-[[zone]]
-hi = [1.0, 10.0]
-lo = [0.0, 0.0]
-name = "soil"
-shape = "block"
+    [material.zone.soil.hydraulic]
+    kw = 1.0e-5
+
+    [material.zone.soil.mechanical]
+    E = 1.0e7
+    nu = 0.0
+
+[fields]
+pw = "on"
+
+[evolution]
+G = 0.0
+drained = ["top"]
+
+    [evolution.group.load]
+    kind = "traction"
+    tz = -10000.0
+
+    [[evolution.period]]             # a saturated, mechanical problem in time without inertia: consolidation
+    analysis = "quasi-static"
+    duration = 9823.0
+    ramp = 0.0
+
+    [evolution.sides]
+    bottom = "fixed"
+    left = "roller"
+    right = "roller"
+    top = "free"
+
+[discretization]
+element = "T7"
+sizing = "elements"
+
+    [discretization.zone.soil]
+    elements = 80.0
+
+[sequence]
+remesh = "off"
+
+    [[sequence.period]]
+    dt = 98.0
+
+[output]
+every = 491.0

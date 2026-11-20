@@ -87,7 +87,7 @@ Five branches, each from `dev` and merged before the next. Each is digest-identi
 | 2 | 6, the solver | the `Solver`'s groups (`Relaxation`, `StepControl`, `Remeshing`), resolved at `solve!` (the user, 2026-11-19); the steps into it; output with the call |
 | 3 | 7 | the material: `ρs`, `n`, `deforming` the skeleton's own (the user, 2026-11-20); `Properties` kept flat |
 | 4 | 8 | places: after part 1, the places resolved where the sequence meets the discretum; `Inside(shape)` for a place's every point, the thermal and hydraulic conditions still picked at x − u, no function places yet (the user, 2026-11-20) |
-| 5 | 9 | case files: last, once the structure they mirror is in place |
+| 5 | 9 | case files: last, once the structure they mirror is in place; PFEMDraw's keys and file by part, its `Settings` keeping its categories (the user, 2026-11-20) |
 
 ### 1. The conditions are the evolution's only
 
@@ -347,6 +347,28 @@ Part 8, digest-identical. Where it departs from part 8 above:
 - `Conditions(pairs…; G)` or `Conditions(vector; G)`; `mechanical_on`, `thermal_on`, `hydraulic_on`, `walls` read it.
   The shapes (`Block`, `Polygon`, `Ball`, `Spot`) and `Inside` compare by value (`==`, `isequal`, `hash`).
 - The tests' `target(name, shape, c)` and the `continuum`'s `groups` went; `discretum(…; sides, drained, on)`.
+
+## Branch 5, as done (`simplify-5-cases`, 2026-11-20)
+
+Part 9, digest-identical (the digests run from the converted files). Where it departs from part 9 above:
+
+- **PFEMDraw's file by part, its `Settings` keeping its categories** (the user, 2026-11-20: PFEMDraw restructured,
+  not a file of PFEMlasm's mapped onto it; and the keys and the file by part, not `Settings` a tree): every key names
+  its part, its first part, and `save_settings` writes each value in its part's table: a zone's values under
+  `[<part>.zone.<name>]`, the options nested, the sides and the groups' kinds and values under `[evolution]`, each
+  sequence entry split into `[[<part>.period]]`, the geometry in `[space]`. In memory nothing moved: the window's
+  pages and its undo read the same categories. A key without a dot is in the part `case` (PFEMDraw's own tests).
+- **The parts**: `material` (by part again: `material.mechanical.E`, `material.water.Kw`, `material.freezing.sfcc`),
+  `fields` (`fields.u`/`T`/`pw` the switches, `fields.T0`), `evolution` (`G`, now an option on the Boundaries page,
+  not a run setting; `drained`; a period's `analysis`, `elastic`, `duration`, `ramp`), `discretization` (`element`,
+  `sizing`, `h`, `formulation`, a zone's `elements`), `sequence` (a period's `load_steps`, `dt`; `remesh`,
+  `remesh_angle`, `alpha`, `gamma`), `output` (`status`, `every`). The leaves keep their names (`kw`, `kappa_s`).
+- **The conditions stay the first period's**: a case still gives its conditions once (the walls, the drained sides,
+  its groups as places); conditions per period in a case file are not done.
+- **The files before**: PFEMDraw still reads `[domain]`/`[settings]`; `check_case` refuses a case whose keys are not
+  by part, naming them and `test/case/convert.jl`, which converts a file in place (its header comments kept). The 19
+  case files were converted, and `make_cases.jl`, `make_th.jl` rewritten write the same files.
+- `Settings(; options, sequence)` take dotted keys and nest them; `set_option!(case, key, value)` for scripts.
 
 ## The method
 

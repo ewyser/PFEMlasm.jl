@@ -2,44 +2,50 @@
 # g = 10 m/s² in 50 load steps, held by its sides (rollers on left, right and bottom). Exact σzz = −ρ₀g(l₀ − Z).
 # PFEMlasm's tests read this file (test/runtests.jl, "case files"). SI units.
 
-[domain]
+[space]
 L = [2.0, 50.0]
 nel = [1, 25]
 ni = 1
 
-[settings.options.material]
+    [[space.zone]]
+    hi = [2.0, 50.0]
+    lo = [0.0, 0.0]
+    name = "column"
+    shape = "block"
+
+[material.mechanical]
 behaviour = "elastic"
 
-[settings.options.mesh]
-element = "T6"
-remesh = "off"
-
-[settings.options.plot]
-status = "off"
-
-[settings.run]
-G = 10.0
-
-[[settings.sequence]]
-analysis = "static"
-
-    [settings.sequence.steps]
-    load_steps = 50
-
-[settings.sides]
-bottom = "roller"
-left = "roller"
-right = "roller"
-top = "free"
-
-[settings.zones.column]
-E = 1.0e6
-"mesh.elements" = 100.0
-nu = 0.0
+[material.zone.column]
 rho_s = 80.0
 
-[[zone]]
-hi = [2.0, 50.0]
-lo = [0.0, 0.0]
-name = "column"
-shape = "block"
+    [material.zone.column.mechanical]
+    E = 1.0e6
+    nu = 0.0
+
+[evolution]
+G = 10.0
+
+    [[evolution.period]]
+    analysis = "static"
+
+    [evolution.sides]
+    bottom = "roller"
+    left = "roller"
+    right = "roller"
+    top = "free"
+
+[discretization]
+element = "T6"
+
+    [discretization.zone.column]
+    elements = 100.0
+
+[sequence]
+remesh = "off"
+
+    [[sequence.period]]
+    load_steps = 50
+
+[output]
+status = "off"

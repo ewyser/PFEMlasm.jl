@@ -229,7 +229,7 @@
               issorted(getindex.(mx[6:end], 3))                                # (c): onto the cap at 10 yr, then along it
         # a body: the block, capped, under its weight; every point on or inside the surface
         c = block_case(; h=2.0)
-        c.settings.options["material"]["model"] = "DPC"
+        set_option!(c, "material.mechanical.model", "DPC")
         B = case_discretum(c)
         @test PFEMlasm.point_models(B)[1] isa CappedDruckerPrager && PFEMlasm.point_models(B)[1].pT == -1.0e4
         solve!(B, plain_sequence(c))                                         # its period: plastic, 10 load steps
@@ -291,7 +291,7 @@
 
     @testset "a static period: a load it cannot reach stops with a clear message" begin
         cn = block_case(; h=2.0)
-        only(cn.settings.sequence)["steps"]["load_steps"] = 2; only(cn.settings.sequence)["elastic"] = true   # as before: elastic, two load steps
+        only(cn.settings.sequence)["sequence"]["load_steps"] = 2; only(cn.settings.sequence)["evolution"]["elastic"] = true   # as before: elastic, two load steps
         Bn = case_discretum(cn)
         err = nothing                                        # the capped attempts (the step, its two halves) are refused,
         @test_logs min_level=Base.CoreLogging.Warn begin     # not warned of (dyrel!'s cap at @debug since 2026-11-16)
@@ -567,7 +567,7 @@
         wet = discretize(Continuum(; space, material=Material(; skeleton=sk), fields=Fields(; u=0, T=280.0)); h=0.5)
         @test all(≈(1600.0), PFEMlasm.reference_density(dry)) && all(≈(1800.0), PFEMlasm.reference_density(wet))   # (1 − n)ρs; with water, + nρw (1800 until
         c = block_case(; h=2.0, element="T3", plastic=false)                                  # 2026-11-17 for both)
-        c.settings.zones[c.layout.zones[1].name]["nu"] = 0.6
+        c.settings.zones[c.layout.zones[1].name]["material.mechanical.nu"] = 0.6
         @test any(e -> occursin("ν < 0.5", e), check_case(c).errors)
     end
     @testset "the descriptions' checks hold however they are made" begin
@@ -589,7 +589,7 @@
         toes = Float64[]
         for (model, mixed) ∈ (("DP", false), ("DP", true), ("VM", false))
             c = block_case(; h=2.0)
-            c.settings.options["material"]["model"] = model
+            set_option!(c, "material.mechanical.model", model)
             mixed && (get!(c.settings.options, "solver", Dict{String,Any}())["formulation"] = "mixed")
             B = case_discretum(c)
             solve!(B, plain_sequence(c))
@@ -611,14 +611,13 @@
                                                                              # against 0.338 m; 0.5 % at h = 1 m, CLAUDE.md)
     end
 
-    @testset "check_case: the older formats' keys, each refused with its new name" begin
+    @testset "check_case: the keys of a case file before 2026-11-20 refused, named, with the converter" begin
         base = block_case(; h=2.0, element="T3", plastic=false)
         z    = base.layout.zones[1].name
-        for (edit!, says) ∈ ((c -> c.settings.options["mesh"]["remesh"] = 20, "mesh.remesh is now on or off"),
-                             (c -> c.settings.options["mesh"]["remesh_angle"] = 100.0, "above 90°"),
-                             (c -> c.settings.options["thermal"] = Dict{String,Any}("rho_l" => 1000.0), "thermal.rho_l is now water.rho"),
-                             (c -> c.settings.options["thermal"] = Dict{String,Any}("Tf" => 273.15), "thermal.Tf is now water.Tm"),
-                             (c -> c.settings.zones[z]["rho0"] = 2000.0, "rho0 is now rho_s"))
+        for (edit!, says) ∈ ((c -> c.settings.options["mesh"] = Dict{String,Any}("remesh" => "on"), "(mesh): the keys are by part"),
+                             (c -> set_option!(c, "sequence.remesh_angle", 100.0), "above 90°"),
+                             (c -> c.settings.options["thermal"] = Dict{String,Any}("rho_l" => 1000.0), "convert the file (test/case/convert.jl)"),
+                             (c -> c.settings.zones[z]["rho0"] = 2000.0, "(rho0)"))
             c = deepcopy(base)
             edit!(c)
             @test any(e -> occursin(says, e), check_case(c).errors)

@@ -5,51 +5,57 @@
 # (dump/cases/tang.jl; the script's structured mesh 23.5, 16.8, 5.9, dump/tang/selfweight.jl). Δt = 2.5 ms: at 5 ms (the script's, on
 # a structured mesh) this unstructured mesh failed after 0.2 s (dump/cases/selfweight_probe.jl). SI.
 
-[domain]
+[space]
 L = [2.0, 2.0]
 nel = [16, 16]
 ni = 1
 
-[settings.options.hydraulic]
-drained = ["top", "right"]
-status = "on"
+    [[space.zone]]
+    hi = [2.0, 2.0]
+    lo = [0.0, 0.0]
+    name = "soil"
+    shape = "block"
 
-[settings.options.mesh]
-element = "T7"
-h = 0.125
-remesh = "off"
-sizing = "h"
-
-[settings.options.plot]
-status = "off"
-
-[settings.options.water]
+[material.water]
 Kw = 2.2e9
 
-[settings.run]
-G = 9.81
-
-[[settings.sequence]]
-analysis = "dynamic"
-duration = 0.5
-ramp = 0.1
-
-    [settings.sequence.steps]
-    dt = 0.0025
-
-[settings.sides]
-bottom = "roller"
-left = "roller"
-
-[settings.zones.soil]
-E = 100000.0
-kw = 0.0001
+[material.zone.soil]
 n0 = 0.4
-nu = 0.3
 rho_s = 2650.0
 
-[[zone]]
-hi = [2.0, 2.0]
-lo = [0.0, 0.0]
-name = "soil"
-shape = "block"
+    [material.zone.soil.hydraulic]
+    kw = 0.0001
+
+    [material.zone.soil.mechanical]
+    E = 100000.0
+    nu = 0.3
+
+[fields]
+pw = "on"
+
+[evolution]
+G = 9.81
+drained = ["top", "right"]
+
+    [[evolution.period]]
+    analysis = "dynamic"
+    duration = 0.5
+    ramp = 0.1
+
+    [evolution.sides]
+    bottom = "roller"
+    left = "roller"
+
+[discretization]
+element = "T7"
+h = 0.125
+sizing = "h"
+
+[sequence]
+remesh = "off"
+
+    [[sequence.period]]
+    dt = 0.0025
+
+[output]
+status = "off"

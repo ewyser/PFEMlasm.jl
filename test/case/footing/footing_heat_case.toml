@@ -4,77 +4,79 @@
 # [3-6] (the catalog's defaults); Eq 25 with λ = 0.4, P0 = 100 kPa. 60 months (a month 365.25/12 days), daily steps.
 # Measured: T at A (0, 3), B (0, 1.6), the thaw depth on the axis (dump/thermal/footing_heat.jl, nag_heat_plot.jl). SI.
 
-[domain]
+[space]
 L = [9.0, 6.0]
 nel = [9, 6]
 ni = 1
 
-[[group]]
-hi = [9.01, 6.01]
-lo = [-0.01, 5.99]
-name = "top"
-shape = "block"
-[[group]]
-hi = [9.01, 6.01]
-lo = [8.99, -0.01]
-name = "right"
-shape = "block"
-[[group]]
-hi = [9.01, 0.01]
-lo = [-0.01, -0.01]
-name = "base"
-shape = "block"
+    [[space.group]]
+    hi = [9.01, 6.01]
+    lo = [-0.01, 5.99]
+    name = "top"
+    shape = "block"
+    [[space.group]]
+    hi = [9.01, 6.01]
+    lo = [8.99, -0.01]
+    name = "right"
+    shape = "block"
+    [[space.group]]
+    hi = [9.01, 0.01]
+    lo = [-0.01, -0.01]
+    name = "base"
+    shape = "block"
 
-[settings.group_values.base]
-T = 268.15
+    [[space.zone]]
+    hi = [9.0, 6.0]
+    lo = [0.0, 0.0]
+    name = "soil"
+    shape = "block"
 
-[settings.group_values.right]
-T = 268.15
+[material.freezing]
+P0 = 100000.0
+lambda = 0.4
+sfcc = "vanGenuchten"
 
-[settings.group_values.top]
-T = 293.15
+[material.zone.soil]
+n0 = 0.4
+rho_s = 2650.0
 
-[settings.groups]
-base = "temperature"
-right = "temperature"
-top = "temperature"
+    [material.zone.soil.thermal]
+    cs = 837.0
+    kappa_s = 2.1
 
-[settings.options.mechanical]
-status = "off"
+[fields]
+T = "on"
+u = "off"
 
-[settings.options.mesh]
+    [fields.zone.soil]
+    T0 = 268.15
+
+[evolution]
+G = 0.0
+
+    [evolution.group.base]
+    T = 268.15
+    kind = "temperature"
+
+    [evolution.group.right]
+    T = 268.15
+    kind = "temperature"
+
+    [evolution.group.top]
+    T = 293.15
+    kind = "temperature"
+
+    [[evolution.period]]
+    analysis = "quasi-static"
+    duration = 1.57788e8
+
+[discretization]
 element = "T3"
 h = 0.1
 sizing = "h"
 
-[settings.options.plot]
+[[sequence.period]]
+dt = 86400.0
+
+[output]
 status = "off"
-
-[settings.options.thermal]
-P0 = 100000.0
-lambda = 0.4
-sfcc = "vanGenuchten"
-status = "on"
-
-[settings.run]
-G = 0.0
-
-[[settings.sequence]]
-analysis = "quasi-static"
-duration = 1.57788e8
-
-    [settings.sequence.steps]
-    dt = 86400.0
-
-[settings.zones.soil]
-T0 = 268.15
-cs = 837.0
-kappa_s = 2.1
-n0 = 0.4
-rho_s = 2650.0
-
-[[zone]]
-hi = [9.0, 6.0]
-lo = [0.0, 0.0]
-name = "soil"
-shape = "block"

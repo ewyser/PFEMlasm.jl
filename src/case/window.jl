@@ -14,7 +14,7 @@ function element_preview(case::Case)
     el   = case_element(case)
     ip   = quadrature_rule(el, Float64)
     kind = ["corner", "corner", "corner", "edge", "edge", "edge", "bubble"]
-    mix  = case_option(case, "solver.formulation") == "mixed"
+    mix  = case_option(case, "discretization.formulation") == "mixed"
     return (; label=element_label(el), text=element_text(el),
               nodes=[(n[1], n[2], kind[a]) for (a, n) ∈ enumerate(reference_nodes(el))],
               points=[(ip.ξ[q], ip.η[q]) for q ∈ eachindex(ip.ω)],
@@ -33,7 +33,7 @@ function dofs_line(case::Case, m::TriMesh, xv, tri)
         nothing                                              # groups the case cannot hold: the checks say why
     end
     line = "$n displacement degrees of freedom" * (isnothing(free) ? "" : " ($free free)")
-    if case_option(case, "solver.formulation") == "mixed" && has_pressure(m.element)
+    if case_option(case, "discretization.formulation") == "mixed" && has_pressure(m.element)
         line *= ", $(3size(tri, 2)) pressure (3 per element): $(n + 3size(tri, 2)) in all"
     end
     return line
@@ -84,12 +84,12 @@ function boundary_preview(case::Case, mesh)
 end
 # each vertex's conditions other than a held displacement, by the group kind's name (`get_group_kinds`): a load
 # (`force`, `traction`), a held temperature or convection (with the thermal physics), a drained node (with the
-# hydraulic one: a `drained` group or a side in `hydraulic.drained`)
+# hydraulic one: a `drained` group or a side in `evolution.drained`)
 function node_kinds(case::Case, xv, tri)
     kinds = [String[] for _ ∈ xv]
     bnd   = PFEMDraw.boundary_vertices(tri, length(xv))
     tol   = case_tol(case)
-    hot, wet = case_option(case, "thermal.status") == "on", case_option(case, "hydraulic.status") == "on"
+    hot, wet = case_option(case, "fields.T") == "on", case_option(case, "fields.pw") == "on"
     shown(kind) = kind ∈ condition_kinds(LoadCondition) || (hot && kind ∈ condition_kinds(ThermalCondition)) ||
                   (wet && kind ∈ condition_kinds(HydraulicCondition))
     for g ∈ case.layout.groups
@@ -98,7 +98,7 @@ function node_kinds(case::Case, xv, tri)
         foreach(k -> kind ∈ kinds[k] || push!(kinds[k], kind), PFEMDraw.group_members(g.shape, xv, bnd; tol))
     end
     if wet
-        sides, L = String.(case_option(case, "hydraulic.drained")), case.layout.L
+        sides, L = String.(case_option(case, "evolution.drained")), case.layout.L
         foreach(k -> bnd[k] && on_sides(xv[k], sides, L, tol) && !("drained" ∈ kinds[k]) && push!(kinds[k], "drained"), eachindex(xv))
     end
     return kinds

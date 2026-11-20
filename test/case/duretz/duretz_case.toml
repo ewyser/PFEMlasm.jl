@@ -7,101 +7,109 @@
 # steps of 5e-5 with no gravity (G = 0). SI units. PFEMlasm's tests read this file (test/runtests.jl, "case files");
 # dump/duretz/ compares a run with the paper's Figs 3-5 (about 4 min with 8 threads).
 
-[domain]
+[space]
 L = [4000.0, 2000.0]
 nel = [100, 50]
 ni = 1
 
-[[group]]
-hi = [0.004, 2000.004]
-lo = [-0.004, -0.004]
-name = "left"
-shape = "block"
-[[group]]
-hi = [4000.004, 2000.004]
-lo = [3999.996, -0.004]
-name = "right"
-shape = "block"
-[[group]]
-hi = [4000.004, 0.004]
-lo = [-0.004, -0.004]
-name = "bottom"
-shape = "block"
-[[group]]
-hi = [4000.004, 2000.004]
-lo = [-0.004, 1999.996]
-name = "top"
-shape = "block"
+    [[space.group]]
+    hi = [0.004, 2000.004]
+    lo = [-0.004, -0.004]
+    name = "left"
+    shape = "block"
+    [[space.group]]
+    hi = [4000.004, 2000.004]
+    lo = [3999.996, -0.004]
+    name = "right"
+    shape = "block"
+    [[space.group]]
+    hi = [4000.004, 0.004]
+    lo = [-0.004, -0.004]
+    name = "bottom"
+    shape = "block"
+    [[space.group]]
+    hi = [4000.004, 2000.004]
+    lo = [-0.004, 1999.996]
+    name = "top"
+    shape = "block"
 
-[settings.group_values.bottom]
-uz = -1.75
+    [[space.zone]]
+    hi = [4000.0, 2000.0]
+    lo = [0.0, 0.0]
+    name = "matrix"
+    shape = "block"
+    [[space.zone]]
+    centre = [2000.0, 1000.0]
+    name = "inclusion"
+    radius = 100.0
+    shape = "ball"
 
-[settings.group_values.left]
-ux = 3.5
-
-[settings.group_values.right]
-ux = -3.5
-
-[settings.group_values.top]
-uz = 1.75
-
-[settings.groups]
-bottom = "displacement"
-left = "displacement"
-right = "displacement"
-top = "displacement"
-
-[settings.options.material]
+[material.mechanical]
 behaviour = "plastic"
 model = "DPC"
 
-[settings.options.mesh]
-element = "T6straight"
-remesh = "off"
-sizing = "elements"
+[material.zone.inclusion]
+rho_s = 1.0
 
-[settings.run]
+    [material.zone.inclusion.mechanical]
+    E = 7.2e9
+    c0 = 3.0e7
+    nu = 0.44
+    phi = 0.5235987755982988
+    psi = 0.17453292519943295
+    sigma_t = 5.144190898479567e7
+
+[material.zone.matrix]
+rho_s = 1.0
+
+    [material.zone.matrix.mechanical]
+    E = 2.5714285714285713e10
+    c0 = 3.0e7
+    nu = 0.2857142857142857
+    phi = 0.5235987755982988
+    psi = 0.17453292519943295
+    sigma_t = 5.144190898479567e7
+
+[evolution]
 G = 0.0
 
-[[settings.sequence]]
-analysis = "static"
+    [evolution.group.bottom]
+    kind = "displacement"
+    uz = -1.75
 
-    [settings.sequence.steps]
+    [evolution.group.left]
+    kind = "displacement"
+    ux = 3.5
+
+    [evolution.group.right]
+    kind = "displacement"
+    ux = -3.5
+
+    [evolution.group.top]
+    kind = "displacement"
+    uz = 1.75
+
+    [[evolution.period]]
+    analysis = "static"
+
+    [evolution.sides]
+    bottom = "free"
+    left = "free"
+    right = "free"
+    top = "free"
+
+[discretization]
+element = "T6straight"
+sizing = "elements"
+
+    [discretization.zone.inclusion]
+    elements = 628.0
+
+    [discretization.zone.matrix]
+    elements = 9961.0
+
+[sequence]
+remesh = "off"
+
+    [[sequence.period]]
     load_steps = 35
-
-[settings.sides]
-bottom = "free"
-left = "free"
-right = "free"
-top = "free"
-
-[settings.zones.inclusion]
-E = 7.2e9
-c0 = 3.0e7
-"mesh.elements" = 628.0
-nu = 0.44
-phi = 0.5235987755982988
-psi = 0.17453292519943295
-rho_s = 1.0
-sigma_t = 5.144190898479567e7
-
-[settings.zones.matrix]
-E = 2.5714285714285713e10
-c0 = 3.0e7
-"mesh.elements" = 9961.0
-nu = 0.2857142857142857
-phi = 0.5235987755982988
-psi = 0.17453292519943295
-rho_s = 1.0
-sigma_t = 5.144190898479567e7
-
-[[zone]]
-hi = [4000.0, 2000.0]
-lo = [0.0, 0.0]
-name = "matrix"
-shape = "block"
-[[zone]]
-centre = [2000.0, 1000.0]
-name = "inclusion"
-radius = 100.0
-shape = "ball"

@@ -128,13 +128,11 @@
         lay  = Layout(; L=[1.0, 0.5], nel=[10, 5], ni=1,
                         zones=[Zone("soil", Block([0.0, 0.0], [1.0, 0.5])), Zone("ice", Block([0.4, 0.15], [0.6, 0.35]))],
                         groups=[Zone("left", Block([-0.01, -0.01], [0.01, 0.51]))])
-        pr   = Dict("n0" => 0.37, "kappa_s" => 9.0)
-        case = Case(lay, Settings(; zones=Dict("soil" => merge(pr, Dict("T0" => 278.15)), "ice" => merge(pr, Dict("T0" => 268.15))),
+        pr   = Dict("material.n0" => 0.37, "material.thermal.kappa_s" => 9.0)
+        case = Case(lay, Settings(; zones=Dict("soil" => merge(pr, Dict("fields.T0" => 278.15)), "ice" => merge(pr, Dict("fields.T0" => 268.15))),
                                     groups=Dict("left" => "temperature"), group_values=Dict("left" => Dict("T" => 278.15)),
-                                    options=Dict("mesh" => Dict("sizing" => "h", "h" => 0.05, "element" => "T3"),
-                                                 "thermal" => Dict("status" => "on", "sfcc" => "exponential"), "plot" => Dict("status" => "off"),
-                                                 "mechanical" => Dict("status" => "off")),   # thermal alone: heat through the rigid body
-                                    sequence=[Dict("analysis" => "quasi-static", "duration" => 2000.0, "steps" => Dict("dt" => 500.0))]))
+                                    options=Dict("discretization.sizing" => "h", "discretization.h" => 0.05, "discretization.element" => "T3", "fields.T" => "on", "material.freezing.sfcc" => "exponential", "output.status" => "off", "fields.u" => "off"),   # thermal alone: heat through the rigid body
+                                    sequence=[Dict("evolution.analysis" => "quasi-static", "evolution.duration" => 2000.0, "sequence.dt" => 500.0)]))
         @test isempty(check_case(case).errors)
         B = case_discretum(case)
         Te = sort(unique(B.unknowns.T.T))                                       # the inclusion's edge at the mean heat content:
@@ -152,11 +150,11 @@
             Colorbar(fig[1, 2], s; label="T [K]")
             fig
         end
-        rigid = Dict("mechanical" => Dict("status" => "off"))
-        quasi = [Dict("analysis" => "quasi-static")]
+        rigid = Dict("fields.u" => "off")
+        quasi = [Dict("evolution.analysis" => "quasi-static")]
         @test any(occursin("no physics", e) for e ∈ check_case(Case(lay, Settings(; options=rigid, sequence=quasi))).errors)
         @test any(occursin("nothing evolves", e)                            # thermal alone: no static period
-                  for e ∈ check_case(Case(lay, Settings(; options=merge(rigid, Dict("thermal" => Dict("status" => "on")))))).errors)
+                  for e ∈ check_case(Case(lay, Settings(; options=merge(rigid, Dict("fields.T" => "on"))))).errors)
     end
 
     @testset "thermo-hydraulic: heat carried by the water through freezing soil (T + H)" begin

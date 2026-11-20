@@ -9,10 +9,10 @@ using PFEMlasm, StaticArrays, DelimitedFiles
 include(joinpath(@__DIR__, "..", "..", "common", "sample.jl"))
 k    = parse(Int, ARGS[1])
 case = load_case(joinpath(@__DIR__, "..", "..", "..", "case", "th2", "th2_case$(k)_case.toml"))
-length(ARGS) ≥ 2 && (case.settings.options["mesh"]["h"] = parse(Float64, ARGS[2]))
+length(ARGS) ≥ 2 && set_option!(case, "discretization.h", parse(Float64, ARGS[2]))
 per  = only(case_periods(case))
 length(ARGS) ≥ 3 && (get!(per, "steps", Dict{String,Any}())["dt"] = parse(Float64, ARGS[3]))
-h, Δt, t_end = case_option(case, "mesh.h"), period_option(case, per, "steps.dt"), period_option(case, per, "duration")
+h, Δt, t_end = case_option(case, "discretization.h"), period_option(case, per, "sequence.dt"), period_option(case, per, "evolution.duration")
 B    = case_discretum(case)
 m    = B.mesh
 th   = thermal_points(B)

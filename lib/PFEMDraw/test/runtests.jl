@@ -350,6 +350,23 @@ end
         @test occursin("\"title\":\"Period 1\"", ED.panel_json(e))
         old = joinpath(mktempdir(), "old.toml"); write(old, "[settings.time]\nperiod = [{analysis = \"static\"}]\n")
         @test_throws ArgumentError load_settings(old)                                         # the older format: refused
+        # PFEM: the file by part: each value in its key's part's table, an entry split by part, flat keys nested
+        sp = Settings(; zones=Dict("soil" => Dict("material.mechanical.E" => 1e7, "material.n0" => 0.3, "rho" => 2.0)),
+                        sides=Dict("left" => "roller"), groups=Dict("top" => "drained"), group_values=Dict("top" => Dict("p" => 1.0)),
+                        options=Dict("discretization.element" => "T7", "evolution.G" => 9.81),
+                        sequence=[Dict("evolution.analysis" => "static", "sequence.load_steps" => 2),
+                                  Dict("evolution.analysis" => "dynamic")])
+        @test sp.options == Dict("discretization" => Dict("element" => "T7"), "evolution" => Dict("G" => 9.81))   # nested
+        lp = Layout(; L=[1, 1], nel=[1, 1], zones=[Zone("soil", Block([0, 0], [1, 1]))], groups=[Zone("top", Block([0, 1], [1, 1]))])
+        f  = save_layout(joinpath(mktempdir(), "p.toml"), lp, sp); t = ED.TOML.parsefile(f)
+        @test t["material"]["zone"]["soil"]["mechanical"]["E"] == 1e7 && t["case"]["zone"]["soil"]["rho"] == 2.0
+        @test t["evolution"]["sides"]["left"] == "roller" && t["evolution"]["group"]["top"] == Dict("kind" => "drained", "p" => 1.0)
+        @test t["evolution"]["period"] == [Dict("analysis" => "static"), Dict("analysis" => "dynamic")]
+        @test t["sequence"]["period"] == [Dict("load_steps" => 2), Dict()]                   # one table per entry in each part
+        @test first(split(read(f, String), "\n")) == "[space]" && t["space"]["zone"][1]["name"] == "soil"
+        back = load_settings(f)
+        @test back.zones == sp.zones && back.options == sp.options && back.sides == sp.sides && back.sequence == sp.sequence
+        @test back.groups == sp.groups && back.group_values == sp.group_values && load_layout(f).groups[1].name == "top"
         # the Physics page by sections: the zone's values in none, then each section a switch unrolling its own
         cs = Catalog(; zone=[Field("E"; section="m"), Field("rho"; default=1.0)],
                      options=[Field("m.status", :menu; values=["on", "off"], default="on", page="physics", section="m"),

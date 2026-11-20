@@ -39,7 +39,7 @@ function run_periodic(steps)
     load  = History(ts, qc / q .+ sin.(π .* ts ./ t0) .^ 2)   # Eq 2.88, on qc
     first = Period(; duration=t1, loading=History([0.0], [qc / q]), conditions=conds)
     later = Period(; duration=periods * t0, loading=load)
-    C     = Continuum(; space, material=Material(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs=2000.0, n, k), water=Water(; Kw=Inf)),
+    C     = Continuum(; space, material=Material(; skeleton=Skeleton(; ρs=2000.0, n, mechanical=MechanicalSkeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12)), hydraulic=HydraulicSkeleton(; k)), water=Water(; Kw=Inf)),
                       fields=Fields(; u=0, pw=x -> 0.0))
     B     = discretize(C, mesh)
     S     = sequence(Evolution([first, later]); steps=[TimeSteps(t1), TimeSteps(t0 / steps)])

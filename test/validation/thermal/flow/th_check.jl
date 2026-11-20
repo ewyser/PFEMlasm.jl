@@ -16,7 +16,7 @@ mk(nx) = TriMesh(rectangle_triangles((L, H), (nx, 1))...; element=T3Element())
 m  = mk(40)
 ends = Space(; groups=[Group("left", Block([0.0, -1e3], [0.0, 1e3])), Group("right", Block([L, -1e3], [L, 1e3]))])
 th = [GroupCondition("left", HeldTemperature(; T=1.0))]
-sk = Skeleton(; n, ρs=2650.0, cs=835.0, κs, k=K)                                # ρs·cs = Cs
+sk = Skeleton(; n, ρs=2650.0, thermal=ThermalSkeleton(; cs=835.0, κs), hydraulic=HydraulicSkeleton(; k=K))                                # ρs·cs = Cs
 wet(water) = Material(; skeleton=sk, water)
 Ba = mesh_discretum(m, Continuum(; space=ends, material=wet(Water(; Kw=1e8)), fields=rest((:T,))), Conditions(; G=0.0, groups=th))   # rigid, a horizontal strip
 Bb = mesh_discretum(m, Continuum(; space=ends, material=wet(Water(; Kw=1e8)), fields=rest((:T, :pw))), Conditions(; G=0.0, groups=th))

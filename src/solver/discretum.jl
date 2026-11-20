@@ -42,10 +42,12 @@ keeps its values). The rule is FEMTools': store what is given, derive the rest (
 # Fields
 - `model ::MD`: the constitutive model (`Gc`, `Kc`, `Hp`, `c₀`, `cᵣ`, `ϕ₀`, …) at each point, a `Matrix`; `nothing`
   for a rigid body.
-- `ρs`, `n`, `cs`, `κs`, `β`, `k`, `dc`, `dφ`, `ηc ::Union{Matrix{T2},Nothing}`: the grains' density [kg/m³], the
-  initial porosity `n₀`, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K],
-  the hydraulic conductivity [m/s] (times `J^kJ` when read), the ice cementation's (`Skeleton`'s); `nothing` where the
-  skeleton gives none.
+- `ρs`, `n`, `cs`, `κs`, `β`, `k`, `dc`, `dφ`, `ηc ::Union{Matrix{T2},Nothing}`: the grains' density [kg/m³] and the
+  initial porosity `n₀` (the `Skeleton`'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and
+  thermal expansion [1/K] (its `ThermalSkeleton`'s), the hydraulic conductivity [m/s] (its `HydraulicSkeleton`'s, times
+  `J^kJ` when read), the ice cementation's (its `Freezing`'s); `nothing` where the skeleton has not the part that
+  gives it. Flat, one array per name, as `set_properties!` takes them (a stated choice: the parts at the points would
+  only add a level; a part not given already leaves its arrays `nothing`).
 """
 struct Properties{T2,MD}
     model ::MD
@@ -376,8 +378,7 @@ end
 
 # the elastic law of the discretum's skeleton (Hencky without one: a rigid body's state, never read)
 function elastic_law(D::Discretum)
-    sk = D.continuum.material.skeleton
-    return sk === nothing ? HenckySolid() : sk.law
+    return elastic_law(D.continuum.material.skeleton)
 end
 
 """

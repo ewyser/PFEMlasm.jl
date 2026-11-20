@@ -15,7 +15,7 @@ mesh = TriMesh(rectangle_triangles((2.0, 2.0), (16, 16))...; element=T7Element()
 conds = Conditions(; G=9.81, sides=["left" => Roller(), "bottom" => Roller()],
                    groups=[GroupCondition("top", Drained()), GroupCondition("right", Drained())])   # drained: the top and the right
 space = Space(; groups=[Group("top", Block([-1e3, 2.0], [1e3, 2.0])), Group("right", Block([2.0, -1e3], [2.0, 1e3]))])
-C    = Continuum(; space, material=Material(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n=n0, deforming=true, k), water=Water(; Kw=2.2e9, ρw)),
+C    = Continuum(; space, material=Material(; skeleton=Skeleton(; ρs, n=n0, deforming=true, mechanical=MechanicalSkeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12)), hydraulic=HydraulicSkeleton(; k)), water=Water(; Kw=2.2e9, ρw)),
                  fields=Fields(; u=0, pw=x -> 0.0))
 B    = discretize(C, mesh)
 S    = sequence(Evolution([Period(; duration=0.5, inertia=mode == "dynamic", loading=Ramp(0.1), conditions=conds)]); steps=[TimeSteps(Δt)])

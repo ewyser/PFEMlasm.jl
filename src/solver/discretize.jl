@@ -19,8 +19,7 @@ function make_discretum(mesh::TriMesh{T2}, C::Continuum, mixed::Bool; spacing=no
     _, zq = initial_zones(space, mesh, nothing)              # each point's zone: translated into its properties here,
     member = space_membership(space, mesh.x[1:mesh.nv], mesh.e2n[1:3, :])   # once (`point_properties`)
     props = sk === nothing ? Properties{T2,Nothing}(ntuple(_ -> nothing, 10)...) : point_properties(space, sk, zq)
-    law = sk === nothing ? HenckySolid() : sk.law
-    D = new_discretum(mesh, State(T2, size(zq), law), props, C, mixed; spacing, member)
+    D = new_discretum(mesh, State(T2, size(zq), elastic_law(sk)), props, C, mixed; spacing, member)
     initial_values!(D, C, zq)
     return D
 end

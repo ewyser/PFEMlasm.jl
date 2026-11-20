@@ -176,7 +176,7 @@
     end
     @testset "a continuum discretized: discretize, checked before meshing, as a case builds it" begin
         sp  = Space(; L=[4.0, 2.0], zones=[Zone("soil", Block([0, 0], [4, 2])), Zone("core", Block([1, 0.5], [2, 1.5]))])
-        C   = Continuum(; space=sp, material=Material(; skeleton=Skeleton(; model=vm, ρs=Dict("soil" => 1800.0, "core" => 2400.0))),
+        C   = Continuum(; space=sp, material=Material(; skeleton=Skeleton(; ρs=Dict("soil" => 1800.0, "core" => 2400.0), mechanical=MechanicalSkeleton(; model=vm))),
                           fields=Fields(; u=0))
         @test_throws ArgumentError discretize(C)                                  # neither elements nor h
         @test_throws ArgumentError discretize(C; elements=10, h=0.5)              # both
@@ -215,10 +215,10 @@
         @test c1() == c1() && isequal(c1(), c1()) && hash(c1()) == hash(c1()) && length(Set([c1(), c1()])) == 1
         @test_throws ArgumentError Fields(; T=Hydrostatic(; surface=1.0))
         sp  = Space(; L=[4.0, 2.0], zones=[Zone("soil", Block([0, 0], [4, 2])), Zone("core", Block([1, 0.5], [2, 1.5]))])
-        sk  = Skeleton(; model=vm, ρs=2000.0, n=0.3, k=1e-8)
+        sk  = Skeleton(; ρs=2000.0, n=0.3, mechanical=MechanicalSkeleton(; model=vm), hydraulic=HydraulicSkeleton(; k=1e-8))
         wet(pw) = Continuum(; space=sp, material=Material(; skeleton=sk), fields=Fields(; u=0, pw))
-        @test_throws ArgumentError Continuum(; space=sp, material=Material(; skeleton=Skeleton(; model=vm, ρs=2000.0)),
-                                               fields=Fields(; u=0, T=263.15))   # no cs, κs: the temperature reads them
+        @test_throws ArgumentError Continuum(; space=sp, material=Material(; skeleton=Skeleton(; ρs=2000.0, mechanical=MechanicalSkeleton(; model=vm))),
+                                               fields=Fields(; u=0, T=263.15))   # no thermal part: the temperature reads it
         @test_throws ArgumentError wet(Dict("rock" => 1.0))                                   # no such zone
         C   = wet(Dict("soil" => 10.0, "core" => 30.0))
         B   = discretize(C; h=0.5)
@@ -234,7 +234,7 @@
         @test available_quantities(B) ⊇ [:u, :pw] && :T ∉ available_quantities(B)          # a wet body's quantities
         @test_throws ArgumentError Discretum(B.mesh, B.state, B.properties, (; u=B.unknowns.u), B.particles, B.continuum,
                                              B.mixed, B.progress)                              # its unknowns its fields'
-        skt = Skeleton(; model=vm, ρs=2000.0, cs=1000.0, κs=2.0)
+        skt = Skeleton(; ρs=2000.0, mechanical=MechanicalSkeleton(; model=vm), thermal=ThermalSkeleton(; cs=1000.0, κs=2.0))
         hot(T; u=0) = Continuum(; space=sp, material=Material(; skeleton=skt), fields=Fields(; u, T))
         @test available_quantities(discretize(hot(270.0); h=0.5)) ⊇ [:u, :T]                 # thermal; rigid: no u
         @test :T ∈ available_quantities(discretize(hot(270.0; u=nothing); h=0.5)) &&
@@ -246,7 +246,7 @@
     end
     @testset "a sequence: one entry of steps per period, of its kind; a discretization in space, on a given mesh" begin
         sp = Space(; L=[4.0, 2.0], zones=[Zone("soil", Block([0, 0], [4, 2]))])
-        C  = Continuum(; space=sp, material=Material(; skeleton=Skeleton(; model=vm, ρs=2000.0)), fields=Fields(; u=0))
+        C  = Continuum(; space=sp, material=Material(; skeleton=Skeleton(; ρs=2000.0, mechanical=MechanicalSkeleton(; model=vm))), fields=Fields(; u=0))
         E  = Evolution([Period(), Period(; duration=1.0)])
         @test_throws ArgumentError sequence(E)                                                   # the period in time has no steps
         @test_throws ArgumentError sequence(E; steps=[TimeSteps(0.1)])                           # one entry for two periods
@@ -285,7 +285,7 @@
         space = Space(; L=[2.0, 1.0], zones=[Zone("a", Block([0.0, 0.0], [0.5, 1.0])), Zone("b", Block([0.5, 0.0], [1.0, 1.0]))])
         κz, kz = [1.0, 5.0], [1e-5, 1e-3]
         for el ∈ (T7Element(), T3Element())
-            sk = Skeleton(; model=[vm1, vm2], ρs=[2000.0, 1000.0], cs=1000.0, κs=κz, k=kz, n=0.3)
+            sk = Skeleton(; ρs=[2000.0, 1000.0], n=0.3, mechanical=MechanicalSkeleton(; model=[vm1, vm2]), thermal=ThermalSkeleton(; cs=1000.0, κs=κz), hydraulic=HydraulicSkeleton(; k=kz))
             D  = discretize(Continuum(; space, material=Material(; skeleton=sk), fields=rest((:u, :T, :pw))); h=0.1, element=el)
             stand_under!(D, Conditions())
             for i ∈ eachindex(D.mesh.x)                       # a non-affine shear, then a remesh

@@ -219,7 +219,7 @@ mutable struct ThermoFlowStep{DT,R,TH,HP,G,T2,SR,W,O}
 end
 function time_step(::Val{:thermo_flow}, D::Discretum{T2}, r::PeriodRun, o) where {T2}
     geo = FiniteElements(D.mesh)
-    Ω   = T2(D.continuum.material.skeleton.impedance)
+    Ω   = T2(ice_impedance(D.continuum.material.skeleton))
     return ThermoFlowStep(D, r, thermal_points(D, r.conditions), hydraulic_points(D, r.conditions), geo, Ω, similar(geo.dΩ), Vector{SVector{3,T2}}(undef, size(D.mesh.e2n, 2)), o)
 end
 function advance!(k::ThermoFlowStep{<:Discretum{T2}}, t, dt, cap, admissible, λv) where {T2}

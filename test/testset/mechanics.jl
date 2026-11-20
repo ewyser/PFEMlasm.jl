@@ -347,20 +347,26 @@
                                                       Conditions(; groups=[GroupCondition("g", Drained())]))     # for a field the body has not
         @test P.condition("hydrostatic", Dict("surface" => 1.0)) == HydrostaticPressure(1.0)
         soil = Space(; L=[1.0, 2.0], zones=[Zone("soil", Block([0, 0], [1, 2]))])
-        sand = Skeleton(; model=Dict("sand" => vm), ρs=1.0)
+        sand = Skeleton(; ρs=1.0, mechanical=MechanicalSkeleton(; model=Dict("sand" => vm)))
         body(space, sk, F) = Continuum(; space, material=Material(; skeleton=sk), fields=F)
         @test_throws ArgumentError body(soil, sand, Fields(; u=0))
         @test_throws ArgumentError body(Space(), sand, Fields(; u=0))
-        @test_throws ArgumentError body(soil, Skeleton(; ρs=1.0), Fields(; u=0))                     # no model
-        @test_throws ArgumentError body(soil, Skeleton(; ρs=1.0, κs=2.0), Fields(; T=273.15))       # no cs
-        @test_throws ArgumentError body(soil, Skeleton(; n=0.3), Fields(; pw=0.0))                  # no k
+        @test_throws ArgumentError body(soil, Skeleton(; ρs=1.0), Fields(; u=0))                     # no mechanical part
+        @test_throws ArgumentError body(soil, Skeleton(; ρs=1.0), Fields(; T=273.15))               # no thermal part
+        @test_throws ArgumentError body(soil, Skeleton(; n=0.3), Fields(; pw=0.0))                  # no hydraulic part
+        th = ThermalSkeleton(; cs=1.0, κs=2.0)
+        @test_throws ArgumentError body(soil, Skeleton(; thermal=th), Fields(; T=273.15))           # no ρs: ρs·cs
+        @test body(soil, Skeleton(; ρs=1.0, thermal=th), Fields(; T=273.15)) isa Continuum         # rigid: no mechanical part
+        @test_throws UndefKeywordError ThermalSkeleton(; κs=2.0)                                   # a part's values required
+        @test_throws ArgumentError Skeleton(; thermal=HydraulicSkeleton(; k=1.0))                  # a part in its place
+        @test_throws ArgumentError body(soil, Skeleton(; hydraulic=HydraulicSkeleton(; k=Dict("sand" => 1.0))), Fields(; pw=0.0))   # a part's zones
         @test_throws ArgumentError Continuum(; space=soil, fields=Fields(; u=0))                    # no skeleton at all
-        @test_throws ArgumentError body(soil, Skeleton(; model=vm, ρs=1.0), Fields(; u=0, pw=Dict("sand" => 1.0)))   # no such zone
-        Cm = body(soil, Skeleton(; model=vm, ρs=1.0), Fields(; u=0))
+        @test_throws ArgumentError body(soil, Skeleton(; ρs=1.0, mechanical=MechanicalSkeleton(; model=vm)), Fields(; u=0, pw=Dict("sand" => 1.0)))   # no such zone
+        Cm = body(soil, Skeleton(; ρs=1.0, mechanical=MechanicalSkeleton(; model=vm)), Fields(; u=0))
         @test P.discretization_plan(Cm; h=0.5).meshing isa P.Meshing
         @test_throws ArgumentError discretize(Cm; h=-0.5)
         @test_throws ArgumentError discretize(Cm; h=0.5, min_angle=70.0)
-        Cinf = body(Space(; zones=soil.zones), Skeleton(; model=vm, ρs=1.0), Fields(; u=0))
+        Cinf = body(Space(; zones=soil.zones), Skeleton(; ρs=1.0, mechanical=MechanicalSkeleton(; model=vm)), Fields(; u=0))
         @test_throws ArgumentError discretize(Cinf; h=0.5)                                       # L unbounded
         @test_throws ArgumentError discretize(Continuum(; space=Space(; L=[1.0, 2.0]), Cm.material, Cm.fields); h=0.5)   # no zone
         @test_throws ArgumentError discretize(Cm, TriMesh(rectangle_triangles((1.0, 2.0), (1, 2))...); spacing=[0.5, 0.5])
@@ -374,7 +380,7 @@
 
     @testset "a sequence: a body and its evolution, the periods solved in order; going on, another call" begin
         c0  = Conditions(; G=10.0, sides=rollers(1.0).sides)
-        mat = Material(; skeleton=Skeleton(; model=vm, ρs=1000.0, cs=2000.0, κs=2.0))
+        mat = Material(; skeleton=Skeleton(; ρs=1000.0, mechanical=MechanicalSkeleton(; model=vm), thermal=ThermalSkeleton(; cs=2000.0, κs=2.0)))
         mk(F=Fields(; u=0)) = discretize(continuum(mat, F; L=[1.0, Inf]), TriMesh(rectangle_triangles((1.0, 2.0), (2, 4))...))
         seq(periods, steps=[TimeSteps(1.0)]; options...) = sequence(Evolution(periods); steps, options...)
         @test_throws ArgumentError P.period_plan(mk(), seq([Period(; duration=1.0, conditions=c0, evolves=(:u, :T))]))   # no temperature
@@ -383,11 +389,11 @@
         @test_throws ArgumentError Solver(; analysis="static")                                   # the period's now
         @test_throws ArgumentError Period(; duration=1.0, conditions=mat.skeleton)               # not a Conditions
         @test_throws ArgumentError Solver(; lstep=2)                                              # not an option
-        @test_throws ArgumentError Skeleton(; model=vm, ρs="heavy")                               # by zone: numbers
-        @test_throws ArgumentError Skeleton(; cs=Dict("soil" => "a lot"))
+        @test_throws ArgumentError Skeleton(; ρs="heavy", mechanical=MechanicalSkeleton(; model=vm))                               # by zone: numbers
+        @test_throws ArgumentError Skeleton(; thermal=ThermalSkeleton(; cs=Dict("soil" => "a lot"), κs=1.0))
         soil = Space(; L=[1.0, 2.0], zones=[Zone("soil", Block([0, 0], [1, 2]))])                # the continuum's checks:
-        @test_throws ArgumentError Continuum(; space=soil, material=Material(; skeleton=Skeleton(; model=vm, ρs=Dict("sand" => 1.0))), fields=Fields(; u=0))   # no such zone
-        @test_throws ArgumentError Continuum(; space=soil, material=Material(; skeleton=Skeleton(; model=vm, ρs=[1.0, 2.0])), fields=Fields(; u=0))            # one per zone
+        @test_throws ArgumentError Continuum(; space=soil, material=Material(; skeleton=Skeleton(; ρs=Dict("sand" => 1.0), mechanical=MechanicalSkeleton(; model=vm))), fields=Fields(; u=0))   # no such zone
+        @test_throws ArgumentError Continuum(; space=soil, material=Material(; skeleton=Skeleton(; ρs=[1.0, 2.0], mechanical=MechanicalSkeleton(; model=vm))), fields=Fields(; u=0))            # one per zone
         @test_throws ArgumentError Conditions(; sides=["north" => Fixed()])                                             # no such side
         @test_throws ArgumentError Space(; zones=[Zone("a", Block([0, 0], [1, 1])), Zone("a", Block([0, 0], [1, 1]))])  # names twice
         @test P.period_unknowns(Period(; duration=1.0), (:u, :T)) == (:u, :T) && P.period_unknowns(Period(), (:u, :T)) == (:u,)
@@ -395,7 +401,7 @@
         Dt = mk(Fields(; u=0, T=273.15))                                                       # with the temperature:
         @test only(P.period_plan(Dt, seq([Period(; duration=1.0, conditions=c0)]))).run.unknowns == (:u, :T)   # u and T
         @test_throws ArgumentError P.period_plan(Dt, seq([Period(; conditions=c0, evolves=(:u, :T))], [LoadSteps()]))   # (u, T) static: none
-        wet = Material(; skeleton=Skeleton(; model=vm, ρs=1000.0, n=0.3, k=1e-6))
+        wet = Material(; skeleton=Skeleton(; ρs=1000.0, n=0.3, mechanical=MechanicalSkeleton(; model=vm), hydraulic=HydraulicSkeleton(; k=1e-6)))
         Dw  = discretize(continuum(wet, (:u, :pw); L=[1.0, Inf]), TriMesh(rectangle_triangles((1.0, 2.0), (2, 4))...))
         @test_throws ArgumentError P.period_plan(Dw, seq([Period(; conditions=c0)], [LoadSteps()]))   # its equilibrium: no driver
         @test length(P.period_plan(Dw, seq([Period(; duration=1.0, conditions=c0, evolves=(:u,)), Period(; duration=1.0)],
@@ -477,7 +483,7 @@
         @test_throws ArgumentError solve_period!(mkd(), (:u,), "dynamic"; duration=1.0, Δt=0.5)   # dynamic: held as they start
         top = target("top", at_z(1.0), HeldTemperature(; T=1.0))
         rigid() = mesh_discretum(TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...),          # rigid: no mechanics
-                                 continuum(Material(; skeleton=Skeleton(; ρs=1000.0, cs=2000.0, κs=2.0)), (:T,); groups=[top]),
+                                 continuum(Material(; skeleton=Skeleton(; ρs=1000.0, thermal=ThermalSkeleton(; cs=2000.0, κs=2.0))), (:T,); groups=[top]),
                                  Conditions(; groups=[top.condition]))
         @test_throws ArgumentError solve_period!(rigid(), nothing, "static")                    # an equilibrium: u alone
         Br = rigid()
@@ -505,7 +511,7 @@
         vm1   = VonMises{Float64,2}(5e6, 1e7, 0.0, 1e12, 1e12)
         space = Space(; L=[1.0, 1.0], zones=[Zone("s", Block([0.0, 0.0], [1.0, 1.0]))],
                       groups=[Group("top", Block([0.0, 1.0], [1.0, 1.0])), Group("right", Block([1.0, 0.0], [1.0, 1.0]))])
-        sk    = Skeleton(; model=vm1, ρs=2000.0)
+        sk    = Skeleton(; ρs=2000.0, mechanical=MechanicalSkeleton(; model=vm1))
         cond(uz; extra=GroupCondition[]) = Conditions(; G=0.0, sides=["bottom" => Fixed(), "left" => Roller()],
                                                        groups=[GroupCondition("top", Displacement(; uz)); extra])
         initial(D, k) = [i for i ∈ eachindex(D.mesh.x) if D.mesh.x[i][k] - D.unknowns.u.u[i][k] > 1 - 1e-9]
@@ -542,17 +548,17 @@
     @testset "material values in their physical ranges" begin
         # none was checked: ν = 0.6 or n₀ = 1.5 ran, then stopped on a "limit load" (until 2026-11-17)
         Km, Gm = get_elastic_moduli(1.0e6, 0.6)
-        @test_throws ArgumentError Skeleton(; model=VonMises{Float64,2}(Gm, Km, 0.0, 1e4, 1e4), ρs=2000.0)   # K < 0
-        @test_throws ArgumentError Skeleton(; model=DruckerPrager{Float64,2}(5e6, 1e7, 0.0, 1e4, 1e4, 2.0), ρs=2000.0)
+        @test_throws ArgumentError Skeleton(; ρs=2000.0, mechanical=MechanicalSkeleton(; model=VonMises{Float64,2}(Gm, Km, 0.0, 1e4, 1e4)))   # K < 0
+        @test_throws ArgumentError Skeleton(; ρs=2000.0, mechanical=MechanicalSkeleton(; model=DruckerPrager{Float64,2}(5e6, 1e7, 0.0, 1e4, 1e4, 2.0)))
         @test_throws ArgumentError Skeleton(; ρs=2000.0, n=1.5)
         @test_throws ArgumentError Skeleton(; ρs=Dict("a" => 2000.0, "b" => 0.0))
         @test_throws ArgumentError Water(; Kw=0.0)
         @test_throws ArgumentError VanGenuchtenSFCC(; λ=1.0)
         @test_throws ArgumentError ExponentialSFCC(; Sres=1.5)
         @test_throws ArgumentError Fields(; T=-5.0)
-        @test Skeleton(; ρs=2000.0, cs=1000.0, κs=0.0) isa Skeleton                           # adiabatic: allowed
+        @test Skeleton(; ρs=2000.0, thermal=ThermalSkeleton(; cs=1000.0, κs=0.0)) isa Skeleton                           # adiabatic: allowed
         space = Space(; L=[1.0, 1.0], zones=[Zone("s", Block([0.0, 0.0], [1.0, 1.0]))])      # a dry body's pores empty:
-        sk = Skeleton(; model=VonMises{Float64,2}(5e6, 1e7, 0.0, 1e4, 1e4), ρs=2000.0, n=0.2, cs=800.0, κs=2.0)
+        sk = Skeleton(; ρs=2000.0, n=0.2, mechanical=MechanicalSkeleton(; model=VonMises{Float64,2}(5e6, 1e7, 0.0, 1e4, 1e4)), thermal=ThermalSkeleton(; cs=800.0, κs=2.0))
         dry = discretize(Continuum(; space, material=Material(; skeleton=sk), fields=Fields(; u=0)); h=0.5)
         wet = discretize(Continuum(; space, material=Material(; skeleton=sk), fields=Fields(; u=0, T=280.0)); h=0.5)
         @test all(≈(1600.0), PFEMlasm.reference_density(dry)) && all(≈(1800.0), PFEMlasm.reference_density(wet))   # (1 − n)ρs; with water, + nρw (1800 until
@@ -568,10 +574,10 @@
         @test_throws ArgumentError TimeSteps(-1.0, 2.0, 0.5, 7.0, nothing)
         z = Zone("a", Block([0.0, 0.0], [1.0, 1.0]))
         @test_throws ArgumentError Space([1.0, 1.0], [z, z], Group[], 1e-9)
-        sk = Skeleton(; ρs=2000.0, cs=800.0, κs=2.0, n=0.3, freezing=VanGenuchtenSFCC())
+        sk = Skeleton(; ρs=2000.0, n=0.3, thermal=ThermalSkeleton(; cs=800.0, κs=2.0), freezing=Freezing(; curve=VanGenuchtenSFCC()))
         @test_throws ArgumentError P.with_fields(sk; n=P.ByZone{Float64}(1.5))
         Mp = Material(sk, Water(), Ice())                                       # the freezing curve bound, positional too
-        @test isfinite(Mp.skeleton.freezing.a)
+        @test isfinite(Mp.skeleton.freezing.curve.a)
     end
     @testset "Drucker–Prager and von Mises solved: every point on or inside its surface" begin
         # DP was only loaded and VM checked only through the shear heating (the 2026-11-17 audit's test gaps); DP solved

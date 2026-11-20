@@ -180,11 +180,11 @@ end
     case_continuum(case) -> Continuum
 
 The case's continuum, a body: its space (`case_space`), its material as a description (`Material`, plain data: the
-skeleton by zone, `Skeleton`: the grains' density `rho_s`, the porosity `n0` following the volume change, `cs`,
-`kappa_s`, `beta_s`, the model from `E`, `nu`, `c0`, `phi`, `psi`, `sigma_t` and `material.model`, the elastic law
-`material.law`, `kw`, the freezing curve `thermal.sfcc`, the ice cementation `dc_max`, `dphi_max`, `eta_c`,
-`hydraulic.impedance`, `thermal.chi`; the water and ice, `Water`, `Ice`: `water.*`, `ice.*`), every value read
-whatever the physics (a material describes itself); and its fields (`Fields`), those switched on (`case_unknowns`:
+skeleton by zone, `Skeleton`: the grains' density `rho_s`, the porosity `n0` following the volume change; its
+mechanical part, the model from `E`, `nu`, `c0`, `phi`, `psi`, `sigma_t` and `material.model`, the elastic law
+`material.law`; its thermal part, `cs`, `kappa_s`, `beta_s`, `thermal.chi`; its hydraulic part, `kw`; its freezing, the
+curve `thermal.sfcc`, the ice cementation `dc_max`, `dphi_max`, `eta_c`, `hydraulic.impedance`; the water and ice,
+`Water`, `Ice`: `water.*`, `ice.*`), every part read whatever the fields (a material describes itself); and its fields (`Fields`), those switched on (`case_unknowns`:
 `mechanical.status`, `thermal.status`, `hydraulic.status`), the temperature from each zone's `T0`, the pore pressure
 from zero. Its conditions are its evolution's (`case_conditions`, `case_evolution`).
 """
@@ -203,10 +203,13 @@ function case_continuum(case::Case)
         return CappedDruckerPrager{Float64,2}(G, K, 0.0, c, c, φ, zone_value(case, k, "psi"), -zone_value(case, k, "sigma_t"))
     end
     opt(k) = Float64(case_option(case, k))
-    skeleton = Skeleton(; ρs=byzone("rho_s"), n=byzone("n0"), deforming=true, cs=byzone("cs"), κs=byzone("kappa_s"),
-                        β=byzone("beta_s"), model=[model(k) for k ∈ eachindex(zones)], law, k=byzone("kw"),
-                        freezing=case_sfcc(case), dc=byzone("dc_max"), dφ=byzone("dphi_max"), ηc=byzone("eta_c"),
-                        impedance=opt("hydraulic.impedance"), χ=opt("thermal.chi"))
+    skeleton = Skeleton(; ρs=byzone("rho_s"), n=byzone("n0"), deforming=true,
+                        mechanical=MechanicalSkeleton(; model=[model(k) for k ∈ eachindex(zones)], law),
+                        thermal=ThermalSkeleton(; cs=byzone("cs"), κs=byzone("kappa_s"), β=byzone("beta_s"),
+                                                  χ=opt("thermal.chi")),
+                        hydraulic=HydraulicSkeleton(; k=byzone("kw")),
+                        freezing=Freezing(; curve=case_sfcc(case), dc=byzone("dc_max"), dφ=byzone("dphi_max"),
+                                            ηc=byzone("eta_c"), impedance=opt("hydraulic.impedance")))
     water = Water(; ρw=opt("water.rho"), Kw=opt("water.Kw"), cw=opt("water.c"), κw=opt("water.kappa"), Tm=opt("water.Tm"))
     ice   = Ice(; ρc=opt("ice.rho"), cc=opt("ice.c"), κc=opt("ice.kappa"), Lf=opt("ice.Lf"))
     unknowns = case_unknowns(case)                            # the fields switched on (mechanical off: a rigid body)

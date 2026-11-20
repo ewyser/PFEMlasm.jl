@@ -1151,13 +1151,13 @@ $S_l$ & liquid fraction of the pore water, $S_l(T)$ & local & q.p., vertices & e
 $\Delta H$ & heat taken up over the step [J/m³] & local & vertices (lumped) & evaluation & derived\\
 \multicolumn{6}{l}{\emph{Material}}\\
 $\rho_0$ & reference density of the mixture [kg/m³]; $\rho = \rho_0/J$ & \code{reference_density(D)}, \code{S.ρ₀} & q.p. & step & derived: $(1-n_0)\rho_s + nJS_w\rho_w$ \citep[Eq.~67]{sanavia2002}, the grains' and the water actually in the pores\\
-$G$, $K$, $H_p$, $c_0$, $c_r$, $\phi$, $\psi$, $p_T$; $\rho_s$, $n_0$, $c_s$, $\kappa_s$, $\beta$, $k$, cementation & the material at the point (\code{Properties}), the elastic law & \code{D.properties} (\code{.model}: \code{point_models(D)}, \code{S.models}), \code{Skeleton.law} & q.p. & kept & given by zone, copied to the points by \code{discretize}; a script may set them point by point (\code{set_properties!})\\
+$G$, $K$, $H_p$, $c_0$, $c_r$, $\phi$, $\psi$, $p_T$; $\rho_s$, $n_0$, $c_s$, $\kappa_s$, $\beta$, $k$, cementation & the material at the point (\code{Properties}), the elastic law & \code{D.properties} (\code{.model}: \code{point_models(D)}, \code{S.models}), \code{MechanicalSkeleton.law} & q.p. & kept & given by zone, copied to the points by \code{discretize}; a script may set them point by point (\code{set_properties!})\\
 $\rho_s$, $n_0$ & grains' density, initial porosity & \code{Skeleton.ρs}, \code{.n} & by zone & run & given\\
 $\rho_w$, $K_w$ & water's density and bulk modulus & \code{Water.ρw}, \code{.Kw} & constants & run & given\\
 $n$ & porosity, $1 - (1 - n_0)/J$ & \code{HydraulicPoints.n}, \code{ThermalPoints.n} & q.p. & step & derived (rebuilt from the discretum)\\
-$k$, $S_w(p_w)$, $k_r$ & conductivity [m/s], retention & \code{Skeleton.k}, \code{.retention}; at the points \code{HydraulicPoints} & by zone; q.p. & run; step & given\\
-$C_s$, $\kappa_s$, $\beta$, $\Delta c$, $\Delta\phi$, $\eta$ & grains' capacity and conductivity, expansivity, ice cementation & \code{Skeleton}; at the points \code{ThermalPoints} & by zone; q.p. & run; step & given\\
-$c_l\ldots$, $L_f$, $\chi$ & water's heat and ice's constants (the ice's also the freezing curve's), latent heat, Taylor--Quinney & \code{Water}, \code{Ice}, \code{Skeleton.χ} & constants & run & given\\
+$k$, $S_w(p_w)$, $k_r$ & conductivity [m/s], retention & \code{HydraulicSkeleton.k}, \code{.retention}; at the points \code{HydraulicPoints} & by zone; q.p. & run; step & given\\
+$C_s$, $\kappa_s$, $\beta$, $\Delta c$, $\Delta\phi$, $\eta$ & grains' capacity and conductivity, expansivity, ice cementation & \code{ThermalSkeleton}, \code{Freezing}; at the points \code{ThermalPoints} & by zone; q.p. & run; step & given\\
+$c_l\ldots$, $L_f$, $\chi$ & water's heat and ice's constants (the ice's also the freezing curve's), latent heat, Taylor--Quinney & \code{Water}, \code{Ice}, \code{ThermalSkeleton.χ} & constants & run & given\\
 \multicolumn{6}{l}{\emph{Conditions and loads}}\\
 groups & each particle's membership of the space's groups (bits) & \code{D.particles.member} & vertices & kept & given (picked once, then following the particles)\\
 --- & the conditions on the groups and the sides & \code{Conditions} (a \code{Period}'s, passed in force by \code{solve!}); on the particles \code{mechanical_table(D, c)}, \code{side_fixity(D, c)} & per group; sides & per period, or those before & given\\
@@ -2246,14 +2246,18 @@ per period), and \code{solve!} runs it on the discretum.}\label{fig:data}
   step); for the pore water, faces of the material, a drained side draining the vertices that started on it (tested at
   the initial positions, so a settling top keeps draining).
 \item The \code{Material} is what it is made of: the \code{Skeleton}, by zone (a number, a \code{Dict} by zone name,
-  or a vector in the zones' order): the grains' density $\rho_s$, the porosity $n$ (following the volume change when
-  \code{deforming}), the constitutive model and the elastic law, the grains' heat capacity and conductivity, the
-  thermal expansivity, the hydraulic conductivity and the retention curve, the freezing curve, the ice's cementation
-  and impedance, the Taylor--Quinney fraction; the \code{Water} and the \code{Ice}, their intrinsic constants, the
-  same everywhere (the freezing curve is bound to them when the material is made, \code{with_ice}). A material
-  describes itself: a value nothing reads is allowed, a value a field present reads is required
-  (\code{get_skeleton_needs}: the mechanics \code{model} and $\rho_s$, the temperature $\rho_s$, $c_s$, $\kappa_s$, the
-  pore pressure $k$). A value by zone is a \code{ByZone} (a number, a \code{Dict} by zone name or a vector, numbers as
+  or a vector in the zones' order), and the \code{Water} and the \code{Ice}, their intrinsic constants, the same
+  everywhere (the freezing curve is bound to them when the material is made, \code{with_ice}). The skeleton's own are
+  what every field reads, the grains' density $\rho_s$ and the porosity $n$ (following the volume change when
+  \code{deforming}); the rest is split by the field that reads it, as the unknowns and the conditions are: its
+  \code{mechanical} part (\code{MechanicalSkeleton}: the constitutive model and the elastic law), its \code{thermal}
+  part (\code{ThermalSkeleton}: the grains' heat capacity and conductivity, the thermal expansivity, the
+  Taylor--Quinney fraction), its \code{hydraulic} part (\code{HydraulicSkeleton}: the hydraulic conductivity, its
+  dependence on $J$, the retention curve) and its \code{freezing} (\code{Freezing}: the freezing curve, the ice's
+  cementation and impedance; none, the water does not freeze). A material describes itself: a part nothing reads is
+  allowed, the part a field present reads is required (\code{get_skeleton_needs}: the displacement its
+  \code{mechanical} part and $\rho_s$, the temperature its \code{thermal} part and $\rho_s$, the pore pressure its
+  \code{hydraulic} part); a rigid body has no mechanical part. A value by zone is a \code{ByZone} (a number, a \code{Dict} by zone name or a vector, numbers as
   \code{Float64}, models of their concrete type), checked in its physical range however the skeleton is made (inner
   constructors). The density is derived, $(1-n_0)\rho_s + n_0\rho_w$ when the body has water in its pores (the
   temperature or the pore pressure), $(1-n_0)\rho_s$ otherwise, never given.
@@ -2415,7 +2419,7 @@ it is a solution of; no settings. Its eight fields (Fig.~\ref{fig:body}):
   {\color{black!65}\scriptsize\itshape the period's (\code{solve!}, \code{conditions_in_force}), or those it stands under (\code{standing})}};
 \node[R=60mm] (read) at ($(cond.south west)+(0,-0.35)$) {\textbf{read when a step needs it}\\
   \code{reference_density(D)}: $\rho_0$, Sanavia's Eq.~67\\
-  \code{elastic_law(D)}: \code{skeleton.law}\\
+  \code{elastic_law(D)}: \code{skeleton.mechanical.law}\\
   \code{mechanical_table(D, c)}: the groups' conditions\\ \quad on \code{particles.member}\\
   \code{side_fixity(D, c)}: the sides, at the current $\vec x$\\
   \code{node_fixed}, \code{node_shift}, \code{node_force}\\
@@ -2744,7 +2748,7 @@ space = Space(; L=[20.0, 10.0], zones=[Zone("block", Block([0.0, 0.0], [8.0, 8.0
               tol=2.0e-8)                                   # where
 K, G  = get_elastic_moduli(1.0e6, 0.3)
 vm    = VonMises{Float64,2}(G, K, 0.0, 2.0e4, 2.0e4)                 # c0 = cr = 20 kPa
-sk    = Skeleton(; model=vm, ρs=1000.0)
+sk    = Skeleton(; ρs=1000.0, mechanical=MechanicalSkeleton(; model=vm))
 C     = Continuum(; space, material=Material(; skeleton=sk),         # what: the body, what it is
                 fields=Fields(; u=0))                                # made of, its fields
 cond  = Conditions(; G=10.0,                                         # what holds and loads it
@@ -3249,6 +3253,13 @@ made numerical by a function named for what it decides (\code{discretize} in spa
 one \code{NamedTuple} of the body's fields (no \code{nothing} slot), the load it stands under by value
 (\code{LoadReached}), no count of periods; a frame the discretum's solution in its own types, of its fields only.
 Digest-identical (the digest's frame tuple rebuilt from the new frames).
+
+\paragraph{The material by field (\code{simplify-3-material}, 2026-11-20).} The \code{Skeleton}'s 17 fields, mixed
+across the fields' equations, split by the field that reads them, as the unknowns and the conditions are: its own
+grains' density, porosity and \code{deforming}, read by every field, and four parts, \code{MechanicalSkeleton},
+\code{ThermalSkeleton}, \code{HydraulicSkeleton} and \code{Freezing}, each \code{nothing} when not given. The
+continuum's check became one rule, a field present needs its part. The points' \code{Properties} kept flat, one array
+per name as \code{set_properties!} takes them. Digest-identical.
 
 \paragraph{The 2026-11-19 audit, and the solver grouped (\code{simplify-2-solver}, 2026-11-19).} Five read-only reviews
 of the first branch found a ramp on a moved body unloading it (refused), a second equilibrium in balance stopped on a

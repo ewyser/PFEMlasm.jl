@@ -5,8 +5,8 @@
   dm/.style={box, fill=orange!28, text width=#1},
   fl/.style={font=\footnotesize},
   lab/.style={font=\scriptsize, text=black!70, fill=white, inner sep=1pt}]
-\node[dt=40mm] (skel) at (2.1,0.0) {\textbf{\code{Skeleton}}\\ {\footnotesize \code{ρs}, \code{n}, \code{deforming}, \code{cs}, \code{κs}, \code{β}, \code{model}, \code{law}, \code{k}, \code{kJ}, \code{retention}, \code{freezing}, \code{dc}, \code{dφ}, \code{ηc}, \code{impedance}, \code{χ}}};
-\node[dt=28mm] (wi) at (5.9,0.0) {{\footnotesize \textbf{\code{Water}}\\ \code{ρw}, \code{Kw}, \code{cw}, \code{κw}, \code{Tm}\\[2pt] \textbf{\code{Ice}}\\ \code{ρc}, \code{cc}, \code{κc}, \code{Lf}}};
+\node[dt=60mm] (skel) at (1.3,0.7) {{\footnotesize \textbf{\code{Skeleton}}\\ \code{ρs}, \code{n}, \code{deforming}, \code{mechanical}, \code{thermal}, \code{hydraulic}, \code{freezing}\\[2pt] its parts\\ \code{MechanicalSkeleton}: \code{model}, \code{law}\\ \code{ThermalSkeleton}: \code{cs}, \code{κs}, \code{β}, \code{χ}\\ \code{HydraulicSkeleton}: \code{k}, \code{kJ}, \code{retention}\\ \code{Freezing}: \code{curve}, \code{dc}, \code{dφ}, \code{ηc}, \code{impedance}}};
+\node[dt=26mm] (wi) at (6.0,0.0) {{\footnotesize \textbf{\code{Water}}\\ \code{ρw}, \code{Kw}, \code{cw}, \code{κw}, \code{Tm}\\[2pt] \textbf{\code{Ice}}\\ \code{ρc}, \code{cc}, \code{κc}, \code{Lf}}};
 \node[dt=40mm] (mat) at (3.6,-2.5) {\textbf{\code{Material}}\\ {\footnotesize \code{skeleton}, \code{water}, \code{ice}}};
 \node[dt=22mm] (flds) at (7.6,-2.5) {\textbf{\code{Fields}}\\ {\footnotesize \code{u}, \code{T}, \code{pw}}};
 \node[dt=22mm] (space) at (10.6,-2.5) {\textbf{\code{Space}}\\ {\footnotesize \code{L}, \code{zones}, \code{groups}, \code{tol}}};

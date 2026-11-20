@@ -22,7 +22,7 @@ schedule = ((1.0e-4, 1.0e-4), (0.02, 5.0e-4), (0.2, 2.0e-3), (1.0, 1.0e-2))   # 
 starts   = [0.0; [Tend for (Tend, _) ∈ schedule[1:end-1]]]
 history = Evolution([Period(; duration=(Tend - T0) * H^2 / cv, conditions=j == 1 ? conds : nothing)
                      for (j, ((Tend, _), T0)) ∈ enumerate(zip(schedule, starts))])
-C = Continuum(; space, material=Material(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs=2000.0, n, k), water=Water(; Kw)),
+C = Continuum(; space, material=Material(; skeleton=Skeleton(; ρs=2000.0, n, mechanical=MechanicalSkeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12)), hydraulic=HydraulicSkeleton(; k)), water=Water(; Kw)),
               fields=Fields(; u=0, pw=x -> 0.0))
 B = discretize(C, mesh)
 S = sequence(history; steps=[TimeSteps(dT * H^2 / cv) for (_, dT) ∈ schedule])

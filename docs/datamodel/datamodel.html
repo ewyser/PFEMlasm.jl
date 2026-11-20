@@ -61,7 +61,7 @@ classDiagram
     tol : Float64
   }
   class Material{
-    skeleton : Skeleton~AbstractElasticLaw, Retention, AbstractSFCC, ByZone?~?
+    skeleton : Skeleton~MechanicalSkeleton?, ThermalSkeleton?, HydraulicSkeleton?, Freezing?~?
     water : Water
     ice : Ice
   }
@@ -83,20 +83,10 @@ classDiagram
     ρs : ByZone~Float64~?
     n : ByZone~Float64~
     deforming : Bool
-    cs : ByZone~Float64~?
-    κs : ByZone~Float64~?
-    β : ByZone~Float64~
-    model : ByZone~V~?
-    law : AbstractElasticLaw
-    k : ByZone~Float64~?
-    kJ : Int64
-    retention : Retention
-    freezing : AbstractSFCC
-    dc : ByZone~Float64~
-    dφ : ByZone~Float64~
-    ηc : ByZone~Float64~
-    impedance : Float64
-    χ : Float64
+    mechanical : MechanicalSkeleton~AbstractElasticLaw, ByZone~?
+    thermal : ThermalSkeleton?
+    hydraulic : HydraulicSkeleton~Retention~?
+    freezing : Freezing~AbstractSFCC~?
   }
   class Water{
     ρw : Float64
@@ -123,6 +113,28 @@ classDiagram
   class AbstractShape{
     &lt;&lt;abstract&gt;&gt;
   }
+  class MechanicalSkeleton{
+    model : ByZone~V~
+    law : AbstractElasticLaw
+  }
+  class ThermalSkeleton{
+    cs : ByZone~Float64~
+    κs : ByZone~Float64~
+    β : ByZone~Float64~
+    χ : Float64
+  }
+  class HydraulicSkeleton{
+    k : ByZone~Float64~
+    kJ : Int64
+    retention : Retention
+  }
+  class Freezing{
+    curve : AbstractSFCC
+    dc : ByZone~Float64~
+    dφ : ByZone~Float64~
+    ηc : ByZone~Float64~
+    impedance : Float64
+  }
   class AbstractElasticLaw{
     &lt;&lt;abstract&gt;&gt;
   }
@@ -146,9 +158,13 @@ classDiagram
   Fields --&gt; "0..1" Linear : pw
   Zone --&gt; "1" AbstractShape : shape
   Group --&gt; "1" AbstractShape : shape
-  Skeleton --&gt; "1" AbstractElasticLaw : law
-  Skeleton --&gt; "1" Retention : retention
-  Skeleton --&gt; "1" AbstractSFCC : freezing
+  Skeleton --&gt; "1" MechanicalSkeleton : mechanical
+  Skeleton --&gt; "1" ThermalSkeleton : thermal
+  Skeleton --&gt; "1" HydraulicSkeleton : hydraulic
+  Skeleton --&gt; "1" Freezing : freezing
+  MechanicalSkeleton --&gt; "1" AbstractElasticLaw : law
+  HydraulicSkeleton --&gt; "1" Retention : retention
+  Freezing --&gt; "1" AbstractSFCC : curve
 </pre></div></section>
 <section id="evolution"><h2>How: the Evolution</h2><p>How the body evolves: its periods, each its duration, loading, conditions and the fields that evolve.</p><div class="diagram"><pre class="mermaid">
 classDiagram
@@ -361,7 +377,7 @@ classDiagram
 <tr><td><code>tol</code></td><td><code>Float64</code></td><td>the geometric tolerance [m] of the sides and the groups.</td></tr>
 </tbody></table></div></article>
 <article id="t-Material"><h3>Material</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>skeleton</code></td><td><code>SkeletonAbstractElasticLaw, Retention, AbstractSFCC, ByZone??</code></td><td>the solid matrix and its pore space, by zone (needed by any field).</td></tr>
+<tr><td><code>skeleton</code></td><td><code>SkeletonMechanicalSkeleton?, ThermalSkeleton?, HydraulicSkeleton?, Freezing??</code></td><td>the solid matrix and its pore space, by zone (needed by any field).</td></tr>
 <tr><td><code>water</code></td><td><code>Water</code></td><td>what fills the pores (real water and ice by default).</td></tr>
 <tr><td><code>ice</code></td><td><code>Ice</code></td><td>what fills the pores (real water and ice by default).</td></tr>
 </tbody></table></div></article>
@@ -383,20 +399,10 @@ classDiagram
 <tr><td><code>ρs</code></td><td><code>ByZoneFloat64?</code></td><td>the grains' density [kg/m³] by zone</td></tr>
 <tr><td><code>n</code></td><td><code>ByZoneFloat64</code></td><td>the porosity by zone (with <code>deforming</code>, the initial porosity <code>n₀</code>, then <code>n = 1 − (1 − n₀)/J</code>).</td></tr>
 <tr><td><code>deforming</code></td><td><code>Bool</code></td><td>whether the porosity follows the volume change (incompressible grains).</td></tr>
-<tr><td><code>cs</code></td><td><code>ByZoneFloat64?</code></td><td>the grains' specific heat [J/(kg K)] and conductivity [W/(m K)] by zone (the heat capacity per unit volume of grains is <code>ρs·cs</code>).</td></tr>
-<tr><td><code>κs</code></td><td><code>ByZoneFloat64?</code></td><td>the grains' specific heat [J/(kg K)] and conductivity [W/(m K)] by zone (the heat capacity per unit volume of grains is <code>ρs·cs</code>).</td></tr>
-<tr><td><code>β</code></td><td><code>ByZoneFloat64</code></td><td>the skeleton's linear thermal expansivity [1/K] by zone (Yu et al. 2024, Eq 29).</td></tr>
-<tr><td><code>model</code></td><td><code>ByZoneV?</code></td><td>the constitutive model (<code>VonMises</code>, <code>DruckerPrager</code>, <code>CappedDruckerPrager</code>), one or by zone.</td></tr>
-<tr><td><code>law</code></td><td><code>AbstractElasticLaw</code></td><td><code>HenckySolid()</code> (finite strain) or <code>HypoelasticSolid()</code>.</td></tr>
-<tr><td><code>k</code></td><td><code>ByZoneFloat64?</code></td><td>the hydraulic conductivity [m/s] by zone, times <code>J^kJ</code>.</td></tr>
-<tr><td><code>kJ</code></td><td><code>Int64</code></td><td>the exponent of <code>J</code> on the conductivity (0: constant</td></tr>
-<tr><td><code>retention</code></td><td><code>Retention</code></td><td>the soil–water retention (<code>Saturated()</code> by default).</td></tr>
-<tr><td><code>freezing</code></td><td><code>AbstractSFCC</code></td><td>the freezing curve (<code>NoFreezing()</code> by default), bound to the material's ice and water (<code>with_ice</code>, by <code>Material</code>).</td></tr>
-<tr><td><code>dc</code></td><td><code>ByZoneFloat64</code></td><td>the ice cementation's largest added cohesion [Pa] and friction angle [rad] and its shape factor, by zone (Yu et al. 2024, Eqs 34, 36).</td></tr>
-<tr><td><code>dφ</code></td><td><code>ByZoneFloat64</code></td><td>the ice cementation's largest added cohesion [Pa] and friction angle [rad] and its shape factor, by zone (Yu et al. 2024, Eqs 34, 36).</td></tr>
-<tr><td><code>ηc</code></td><td><code>ByZoneFloat64</code></td><td>the ice cementation's largest added cohesion [Pa] and friction angle [rad] and its shape factor, by zone (Yu et al. 2024, Eqs 34, 36).</td></tr>
-<tr><td><code>impedance</code></td><td><code>Float64</code></td><td>the ice's impedance on the conductivity (<code>ice_conductivity</code>, Yu et al. 2024, Eq B16</td></tr>
-<tr><td><code>χ</code></td><td><code>Float64</code></td><td>the share of the plastic work turned into heat (Taylor–Quinney</td></tr>
+<tr><td><code>mechanical</code></td><td><code>MechanicalSkeletonAbstractElasticLaw, ByZone?</code></td><td>the parts, each read by one field (above), or <code>nothing</code>.</td></tr>
+<tr><td><code>thermal</code></td><td><code>ThermalSkeleton?</code></td><td>the parts, each read by one field (above), or <code>nothing</code>.</td></tr>
+<tr><td><code>hydraulic</code></td><td><code>HydraulicSkeletonRetention?</code></td><td>the parts, each read by one field (above), or <code>nothing</code>.</td></tr>
+<tr><td><code>freezing</code></td><td><code>FreezingAbstractSFCC?</code></td><td>the parts, each read by one field (above), or <code>nothing</code>.</td></tr>
 </tbody></table></div></article>
 <article id="t-Water"><h3>Water</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>ρw</code></td><td><code>Float64</code></td><td>its density [kg/m³].</td></tr>
@@ -419,6 +425,28 @@ classDiagram
 <tr><td><code>at</code></td><td><code>Float64</code></td><td>the height [m] where it is <code>value</code>.</td></tr>
 <tr><td><code>value</code></td><td><code>Float64</code></td><td>its value there.</td></tr>
 <tr><td><code>gradient</code></td><td><code>Float64</code></td><td>its change per metre upwards.</td></tr>
+</tbody></table></div></article>
+<article id="t-MechanicalSkeleton"><h3>MechanicalSkeleton</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
+<tr><td><code>model</code></td><td><code>ByZoneV</code></td><td>the constitutive model (<code>VonMises</code>, <code>DruckerPrager</code>, <code>CappedDruckerPrager</code>), one or by zone.</td></tr>
+<tr><td><code>law</code></td><td><code>AbstractElasticLaw</code></td><td><code>HenckySolid()</code> (finite strain) or <code>HypoelasticSolid()</code>.</td></tr>
+</tbody></table></div></article>
+<article id="t-ThermalSkeleton"><h3>ThermalSkeleton</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
+<tr><td><code>cs</code></td><td><code>ByZoneFloat64</code></td><td>the grains' specific heat [J/(kg K)] and conductivity [W/(m K)] by zone.</td></tr>
+<tr><td><code>κs</code></td><td><code>ByZoneFloat64</code></td><td>the grains' specific heat [J/(kg K)] and conductivity [W/(m K)] by zone.</td></tr>
+<tr><td><code>β</code></td><td><code>ByZoneFloat64</code></td><td>the skeleton's linear thermal expansivity [1/K] by zone (Yu et al. 2024, Eq 29).</td></tr>
+<tr><td><code>χ</code></td><td><code>Float64</code></td><td>the share of the plastic work turned into heat (Taylor–Quinney</td></tr>
+</tbody></table></div></article>
+<article id="t-HydraulicSkeleton"><h3>HydraulicSkeleton</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
+<tr><td><code>k</code></td><td><code>ByZoneFloat64</code></td><td>the hydraulic conductivity [m/s] by zone, times <code>J^kJ</code>.</td></tr>
+<tr><td><code>kJ</code></td><td><code>Int64</code></td><td>the exponent of <code>J</code> on the conductivity (0: constant</td></tr>
+<tr><td><code>retention</code></td><td><code>Retention</code></td><td>the soil–water retention (<code>Saturated()</code> by default).</td></tr>
+</tbody></table></div></article>
+<article id="t-Freezing"><h3>Freezing</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
+<tr><td><code>curve</code></td><td><code>AbstractSFCC</code></td><td>the freezing curve, bound to the material's ice and water (<code>with_ice</code>, by <code>Material</code>).</td></tr>
+<tr><td><code>dc</code></td><td><code>ByZoneFloat64</code></td><td>the ice cementation's largest added cohesion [Pa] and friction angle [rad] and its shape factor, by zone (Yu et al. 2024, Eqs 34, 36).</td></tr>
+<tr><td><code>dφ</code></td><td><code>ByZoneFloat64</code></td><td>the ice cementation's largest added cohesion [Pa] and friction angle [rad] and its shape factor, by zone (Yu et al. 2024, Eqs 34, 36).</td></tr>
+<tr><td><code>ηc</code></td><td><code>ByZoneFloat64</code></td><td>the ice cementation's largest added cohesion [Pa] and friction angle [rad] and its shape factor, by zone (Yu et al. 2024, Eqs 34, 36).</td></tr>
+<tr><td><code>impedance</code></td><td><code>Float64</code></td><td>the ice's impedance on the conductivity (<code>ice_conductivity</code>, Yu et al. 2024, Eq B16</td></tr>
 </tbody></table></div></article>
 <article id="t-Evolution"><h3>Evolution</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>periods</code></td><td><code>VectorPeriod</code></td><td>the periods, at least one</td></tr>
@@ -469,15 +497,15 @@ classDiagram
 </tbody></table></div></article>
 <article id="t-Properties"><h3>Properties</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>model</code></td><td><code>MD</code></td><td>the constitutive model (<code>Gc</code>, <code>Kc</code>, <code>Hp</code>, <code>c₀</code>, <code>cᵣ</code>, <code>ϕ₀</code>, …) at each point, a <code>Matrix</code></td></tr>
-<tr><td><code>ρs</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
-<tr><td><code>n</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
-<tr><td><code>cs</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
-<tr><td><code>κs</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
-<tr><td><code>β</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
-<tr><td><code>k</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
-<tr><td><code>dc</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
-<tr><td><code>dφ</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
-<tr><td><code>ηc</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³], the initial porosity <code>n₀</code>, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times <code>J^kJ</code> when read), the ice cementation's (<code>Skeleton</code>'s)</td></tr>
+<tr><td><code>ρs</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³] and the initial porosity <code>n₀</code> (the <code>Skeleton</code>'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its <code>ThermalSkeleton</code>'s), the hydraulic conductivity [m/s](its <code>HydraulicSkeleton</code>'s, times <code>J^kJ</code> when read), the ice cementation's (its <code>Freezing</code>'s)</td></tr>
+<tr><td><code>n</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³] and the initial porosity <code>n₀</code> (the <code>Skeleton</code>'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its <code>ThermalSkeleton</code>'s), the hydraulic conductivity [m/s](its <code>HydraulicSkeleton</code>'s, times <code>J^kJ</code> when read), the ice cementation's (its <code>Freezing</code>'s)</td></tr>
+<tr><td><code>cs</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³] and the initial porosity <code>n₀</code> (the <code>Skeleton</code>'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its <code>ThermalSkeleton</code>'s), the hydraulic conductivity [m/s](its <code>HydraulicSkeleton</code>'s, times <code>J^kJ</code> when read), the ice cementation's (its <code>Freezing</code>'s)</td></tr>
+<tr><td><code>κs</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³] and the initial porosity <code>n₀</code> (the <code>Skeleton</code>'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its <code>ThermalSkeleton</code>'s), the hydraulic conductivity [m/s](its <code>HydraulicSkeleton</code>'s, times <code>J^kJ</code> when read), the ice cementation's (its <code>Freezing</code>'s)</td></tr>
+<tr><td><code>β</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³] and the initial porosity <code>n₀</code> (the <code>Skeleton</code>'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its <code>ThermalSkeleton</code>'s), the hydraulic conductivity [m/s](its <code>HydraulicSkeleton</code>'s, times <code>J^kJ</code> when read), the ice cementation's (its <code>Freezing</code>'s)</td></tr>
+<tr><td><code>k</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³] and the initial porosity <code>n₀</code> (the <code>Skeleton</code>'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its <code>ThermalSkeleton</code>'s), the hydraulic conductivity [m/s](its <code>HydraulicSkeleton</code>'s, times <code>J^kJ</code> when read), the ice cementation's (its <code>Freezing</code>'s)</td></tr>
+<tr><td><code>dc</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³] and the initial porosity <code>n₀</code> (the <code>Skeleton</code>'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its <code>ThermalSkeleton</code>'s), the hydraulic conductivity [m/s](its <code>HydraulicSkeleton</code>'s, times <code>J^kJ</code> when read), the ice cementation's (its <code>Freezing</code>'s)</td></tr>
+<tr><td><code>dφ</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³] and the initial porosity <code>n₀</code> (the <code>Skeleton</code>'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its <code>ThermalSkeleton</code>'s), the hydraulic conductivity [m/s](its <code>HydraulicSkeleton</code>'s, times <code>J^kJ</code> when read), the ice cementation's (its <code>Freezing</code>'s)</td></tr>
+<tr><td><code>ηc</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³] and the initial porosity <code>n₀</code> (the <code>Skeleton</code>'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its <code>ThermalSkeleton</code>'s), the hydraulic conductivity [m/s](its <code>HydraulicSkeleton</code>'s, times <code>J^kJ</code> when read), the ice cementation's (its <code>Freezing</code>'s)</td></tr>
 </tbody></table></div></article>
 <article id="t-Particles"><h3>Particles</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>spacing</code></td><td><code>VectorT2</code></td><td>each particle's spacing [m], what the remesh keeps (<code>remesh!</code>)</td></tr>

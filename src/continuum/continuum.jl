@@ -24,7 +24,8 @@ parts are checked against each other when it is made, the one place that sees th
 # Examples
 ```julia
 space = Space(; L=[20, 10], zones=[Zone("soil", Block([0, 0], [20, 6]))])
-C = Continuum(; space, material=Material(; skeleton=Skeleton(; model=vm, ρs=2000.0, cs=1000.0, κs=2.0)),
+C = Continuum(; space, material=Material(; skeleton=Skeleton(; ρs=2000.0, mechanical=MechanicalSkeleton(; model=vm),
+                                                              thermal=ThermalSkeleton(; cs=1000.0, κs=2.0))),
                 fields=Fields(; u=0, T=263.15))
 ```
 """
@@ -44,13 +45,14 @@ end
 """
     get_skeleton_needs() -> NamedTuple
 
-What each field reads of the skeleton (`Skeleton`) and so needs given: the displacement `u` its constitutive `model`
-and the grains' density `ρs` (the body's density), the temperature `T` the grains' `cs`, `κs` (and `ρs`, the capacity
-`ρs·cs`), the pore pressure `pw` the conductivity `k`. `Continuum` refuses a field present whose skeleton leaves one
-out; the porosity, the expansion, the cementation and the curves have defaults.
+What each field reads of the skeleton (`Skeleton`) and so needs given: the displacement `u` its `mechanical` part
+(`MechanicalSkeleton`: the constitutive model) and the grains' density `ρs` (the body's density), the temperature `T`
+its `thermal` part (`ThermalSkeleton`: `cs`, `κs`) and `ρs` (the capacity `ρs·cs`), the pore pressure `pw` its
+`hydraulic` part (`HydraulicSkeleton`: the conductivity). `Continuum` refuses a field present whose skeleton leaves
+one out; the porosity has a default, the freezing is optional (none: the water does not freeze).
 """
 function get_skeleton_needs()
-    return (; u=(:model, :ρs), T=(:ρs, :cs, :κs), pw=(:k,))
+    return (; u=(:mechanical, :ρs), T=(:thermal, :ρs), pw=(:hydraulic,))
 end
 
 # the values by zone checked against the space's zones, what the fields present read of the skeleton given, the
@@ -69,11 +71,13 @@ function check_continuum(space::Space, M::Material, F::Fields)
         end
     end
     if sk !== nothing                                        # every value by zone given, against the zones
-        for f ∈ (:ρs, :n, :cs, :κs, :β, :k, :dc, :dφ, :ηc)
-            v = getfield(sk, f)
-            v === nothing || byzone(v, "Skeleton $f")
+        sk.ρs === nothing || byzone(sk.ρs, "Skeleton ρs")
+        byzone(sk.n, "Skeleton n")
+        for part ∈ (sk.thermal, sk.hydraulic, sk.freezing), f ∈ fieldnames(typeof(part))
+            v = getfield(part, f)
+            v isa ByZone{Float64} && byzone(v, "$(nameof(typeof(part))) $f")
         end
-        sk.model === nothing || zone_models(sk.model, zones)
+        sk.mechanical === nothing || zone_models(sk.mechanical.model, zones)
     end
     F.T isa ByZone && byzone(F.T, "Fields T")
     F.pw isa ByZone && byzone(F.pw, "Fields pw")

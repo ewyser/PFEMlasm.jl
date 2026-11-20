@@ -16,7 +16,7 @@ conds = Conditions(; G=0.0, sides=["left" => Roller(), "right" => Roller(), "bot
                    groups=[GroupCondition("strip", Traction(; tz=-q)),   # the strip, x ≤ 3 m, consistent forces
                            GroupCondition("top", Drained())])
 space = Space(; L=[L, Inf], groups=[Group("strip", Block([-1e3, L], [3.0, L])), Group("top", Block([-1e3, L], [1e3, L]))])
-C    = Continuum(; space, material=Material(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n=n0, deforming=true, k), water=Water(; Kw=2.2e9, ρw)),
+C    = Continuum(; space, material=Material(; skeleton=Skeleton(; ρs, n=n0, deforming=true, mechanical=MechanicalSkeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12)), hydraulic=HydraulicSkeleton(; k)), water=Water(; Kw=2.2e9, ρw)),
                  fields=Fields(; u=0, pw=x -> 0.0))
 B    = discretize(C, mesh)
 S    = sequence(Evolution([Period(; duration=0.1, inertia=mode == "dynamic", conditions=conds)]); steps=[TimeSteps(Δt)])

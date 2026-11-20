@@ -1,7 +1,7 @@
 # a body of one material, discretized (`discretize(C, mesh)`) and standing under its conditions (`stand_under!`) so that
 # a sequence or the low-level functions take it: the skeleton's model and grains' density `ρs` (the body's density
-# `(1 − n)ρs + nρw`: `ρs` itself without porosity) and its other values (`skeleton`, a NamedTuple: `n`, `k`, `cs`, …),
-# the water and ice; its fields (`fields`, names, the displacement by default, each at rest: `rest`); the conditions: the
+# `(1 − n)ρs + nρw`: `ρs` itself without porosity) and its other values (`skeleton`, a NamedTuple: `n`, `k`, `cs`, …,
+# flat, put in their parts by `skeleton_of`), the water and ice; its fields (`fields`, names, the displacement by default, each at rest: `rest`); the conditions: the
 # gravity `G`, the sides' (by name), the drained sides, the groups (`target`s: their shapes join the space, the
 # conditions of those `active`, all by default, of any field, the `Conditions`)
 function discretum(mesh, model, ρs; G=10.0, sides=Dict{String,SideCondition}(), drained=String[], L=[Inf, Inf], groups=[],
@@ -9,8 +9,24 @@ function discretum(mesh, model, ρs; G=10.0, sides=Dict{String,SideCondition}(),
               mixed=false)
     conditions = Conditions(; G, sides=Pair{String,AbstractCondition}[collect(sides); [d => Drained() for d ∈ drained]],
                             groups=[t.condition for t ∈ active])
-    material = Material(; skeleton=Skeleton(; model, ρs, law, skeleton...), water, ice)
+    material = Material(; skeleton=skeleton_of(model, ρs, law, skeleton), water, ice)
     return mesh_discretum(mesh, continuum(material, fields; L, groups), conditions; spacing, mixed)
+end
+
+# a skeleton from the model, `ρs`, the law and the other values flat (`kw`: `n`, `deforming`, `cs`, `κs`, `β`, `χ`, `k`,
+# `kJ`, `retention`, `freezing`, `dc`, `dφ`, `ηc`, `impedance`), each in its part; a part none of whose values is given
+# left out
+function skeleton_of(model, ρs, law, kw::NamedTuple)
+    parts = (; thermal=(ThermalSkeleton, (:cs, :κs, :β, :χ)), hydraulic=(HydraulicSkeleton, (:k, :kJ, :retention)),
+               freezing=(Freezing, (:freezing, :dc, :dφ, :ηc, :impedance)))
+    known = (:n, :deforming, (f for (_, fs) ∈ parts for f ∈ fs)...)
+    for k ∈ keys(kw)
+        k ∈ known || throw(ArgumentError("skeleton_of: no value $k"))
+    end
+    rename(k) = k === :freezing ? :curve : k                 # the freezing curve, `Freezing`'s `curve`
+    part((P, fs)) = any(f -> haskey(kw, f), fs) ? P(; (rename(f) => kw[f] for f ∈ fs if haskey(kw, f))...) : nothing
+    own = (; (k => kw[k] for k ∈ (:n, :deforming) if haskey(kw, k))...)
+    return Skeleton(; ρs, own..., mechanical=MechanicalSkeleton(; model, law), map(part, parts)...)
 end
 
 # the fields named (`(:u, :T)`) at rest: the displacement at rest, the temperature and the pore pressure at 0 (as

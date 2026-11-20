@@ -21,7 +21,7 @@ classDiagram
     tol : Float64
   }
   class Material{
-    skeleton : Skeleton~AbstractElasticLaw, Retention, AbstractSFCC, ByZone?~?
+    skeleton : Skeleton~MechanicalSkeleton?, ThermalSkeleton?, HydraulicSkeleton?, Freezing?~?
     water : Water
     ice : Ice
   }
@@ -43,20 +43,10 @@ classDiagram
     ρs : ByZone~Float64~?
     n : ByZone~Float64~
     deforming : Bool
-    cs : ByZone~Float64~?
-    κs : ByZone~Float64~?
-    β : ByZone~Float64~
-    model : ByZone~V~?
-    law : AbstractElasticLaw
-    k : ByZone~Float64~?
-    kJ : Int64
-    retention : Retention
-    freezing : AbstractSFCC
-    dc : ByZone~Float64~
-    dφ : ByZone~Float64~
-    ηc : ByZone~Float64~
-    impedance : Float64
-    χ : Float64
+    mechanical : MechanicalSkeleton~AbstractElasticLaw, ByZone~?
+    thermal : ThermalSkeleton?
+    hydraulic : HydraulicSkeleton~Retention~?
+    freezing : Freezing~AbstractSFCC~?
   }
   class Water{
     ρw : Float64
@@ -83,6 +73,28 @@ classDiagram
   class AbstractShape{
     <<abstract>>
   }
+  class MechanicalSkeleton{
+    model : ByZone~V~
+    law : AbstractElasticLaw
+  }
+  class ThermalSkeleton{
+    cs : ByZone~Float64~
+    κs : ByZone~Float64~
+    β : ByZone~Float64~
+    χ : Float64
+  }
+  class HydraulicSkeleton{
+    k : ByZone~Float64~
+    kJ : Int64
+    retention : Retention
+  }
+  class Freezing{
+    curve : AbstractSFCC
+    dc : ByZone~Float64~
+    dφ : ByZone~Float64~
+    ηc : ByZone~Float64~
+    impedance : Float64
+  }
   class AbstractElasticLaw{
     <<abstract>>
   }
@@ -106,9 +118,13 @@ classDiagram
   Fields --> "0..1" Linear : pw
   Zone --> "1" AbstractShape : shape
   Group --> "1" AbstractShape : shape
-  Skeleton --> "1" AbstractElasticLaw : law
-  Skeleton --> "1" Retention : retention
-  Skeleton --> "1" AbstractSFCC : freezing
+  Skeleton --> "1" MechanicalSkeleton : mechanical
+  Skeleton --> "1" ThermalSkeleton : thermal
+  Skeleton --> "1" HydraulicSkeleton : hydraulic
+  Skeleton --> "1" Freezing : freezing
+  MechanicalSkeleton --> "1" AbstractElasticLaw : law
+  HydraulicSkeleton --> "1" Retention : retention
+  Freezing --> "1" AbstractSFCC : curve
 ```
 
 ## How: the Evolution
@@ -347,7 +363,7 @@ classDiagram
 
 | field | type | meaning |
 |---|---|---|
-| `skeleton` | `Skeleton~AbstractElasticLaw, Retention, AbstractSFCC, ByZone?~?` | the solid matrix and its pore space, by zone (needed by any field). |
+| `skeleton` | `Skeleton~MechanicalSkeleton?, ThermalSkeleton?, HydraulicSkeleton?, Freezing?~?` | the solid matrix and its pore space, by zone (needed by any field). |
 | `water` | `Water` | what fills the pores (real water and ice by default). |
 | `ice` | `Ice` | what fills the pores (real water and ice by default). |
 
@@ -381,20 +397,10 @@ classDiagram
 | `ρs` | `ByZone~Float64~?` | the grains' density [kg/m³] by zone |
 | `n` | `ByZone~Float64~` | the porosity by zone (with `deforming`, the initial porosity `n₀`, then `n = 1 − (1 − n₀)/J`). |
 | `deforming` | `Bool` | whether the porosity follows the volume change (incompressible grains). |
-| `cs` | `ByZone~Float64~?` | the grains' specific heat [J/(kg K)] and conductivity [W/(m K)] by zone (the heat capacity per unit volume of grains is `ρs·cs`). |
-| `κs` | `ByZone~Float64~?` | the grains' specific heat [J/(kg K)] and conductivity [W/(m K)] by zone (the heat capacity per unit volume of grains is `ρs·cs`). |
-| `β` | `ByZone~Float64~` | the skeleton's linear thermal expansivity [1/K] by zone (Yu et al. 2024, Eq 29). |
-| `model` | `ByZone~V~?` | the constitutive model (`VonMises`, `DruckerPrager`, `CappedDruckerPrager`), one or by zone. |
-| `law` | `AbstractElasticLaw` | `HenckySolid()` (finite strain) or `HypoelasticSolid()`. |
-| `k` | `ByZone~Float64~?` | the hydraulic conductivity [m/s] by zone, times `J^kJ`. |
-| `kJ` | `Int64` | the exponent of `J` on the conductivity (0: constant |
-| `retention` | `Retention` | the soil–water retention (`Saturated()` by default). |
-| `freezing` | `AbstractSFCC` | the freezing curve (`NoFreezing()` by default), bound to the material's ice and water (`with_ice`, by `Material`). |
-| `dc` | `ByZone~Float64~` | the ice cementation's largest added cohesion [Pa] and friction angle [rad] and its shape factor, by zone (Yu et al. 2024, Eqs 34, 36). |
-| `dφ` | `ByZone~Float64~` | the ice cementation's largest added cohesion [Pa] and friction angle [rad] and its shape factor, by zone (Yu et al. 2024, Eqs 34, 36). |
-| `ηc` | `ByZone~Float64~` | the ice cementation's largest added cohesion [Pa] and friction angle [rad] and its shape factor, by zone (Yu et al. 2024, Eqs 34, 36). |
-| `impedance` | `Float64` | the ice's impedance on the conductivity (`ice_conductivity`, Yu et al. 2024, Eq B16 |
-| `χ` | `Float64` | the share of the plastic work turned into heat (Taylor–Quinney |
+| `mechanical` | `MechanicalSkeleton~AbstractElasticLaw, ByZone~?` | the parts, each read by one field (above), or `nothing`. |
+| `thermal` | `ThermalSkeleton?` | the parts, each read by one field (above), or `nothing`. |
+| `hydraulic` | `HydraulicSkeleton~Retention~?` | the parts, each read by one field (above), or `nothing`. |
+| `freezing` | `Freezing~AbstractSFCC~?` | the parts, each read by one field (above), or `nothing`. |
 
 ### `Water`
 
@@ -429,6 +435,40 @@ classDiagram
 | `at` | `Float64` | the height [m] where it is `value`. |
 | `value` | `Float64` | its value there. |
 | `gradient` | `Float64` | its change per metre upwards. |
+
+### `MechanicalSkeleton`
+
+| field | type | meaning |
+|---|---|---|
+| `model` | `ByZone~V~` | the constitutive model (`VonMises`, `DruckerPrager`, `CappedDruckerPrager`), one or by zone. |
+| `law` | `AbstractElasticLaw` | `HenckySolid()` (finite strain) or `HypoelasticSolid()`. |
+
+### `ThermalSkeleton`
+
+| field | type | meaning |
+|---|---|---|
+| `cs` | `ByZone~Float64~` | the grains' specific heat [J/(kg K)] and conductivity [W/(m K)] by zone. |
+| `κs` | `ByZone~Float64~` | the grains' specific heat [J/(kg K)] and conductivity [W/(m K)] by zone. |
+| `β` | `ByZone~Float64~` | the skeleton's linear thermal expansivity [1/K] by zone (Yu et al. 2024, Eq 29). |
+| `χ` | `Float64` | the share of the plastic work turned into heat (Taylor–Quinney |
+
+### `HydraulicSkeleton`
+
+| field | type | meaning |
+|---|---|---|
+| `k` | `ByZone~Float64~` | the hydraulic conductivity [m/s] by zone, times `J^kJ`. |
+| `kJ` | `Int64` | the exponent of `J` on the conductivity (0: constant |
+| `retention` | `Retention` | the soil–water retention (`Saturated()` by default). |
+
+### `Freezing`
+
+| field | type | meaning |
+|---|---|---|
+| `curve` | `AbstractSFCC` | the freezing curve, bound to the material's ice and water (`with_ice`, by `Material`). |
+| `dc` | `ByZone~Float64~` | the ice cementation's largest added cohesion [Pa] and friction angle [rad] and its shape factor, by zone (Yu et al. 2024, Eqs 34, 36). |
+| `dφ` | `ByZone~Float64~` | the ice cementation's largest added cohesion [Pa] and friction angle [rad] and its shape factor, by zone (Yu et al. 2024, Eqs 34, 36). |
+| `ηc` | `ByZone~Float64~` | the ice cementation's largest added cohesion [Pa] and friction angle [rad] and its shape factor, by zone (Yu et al. 2024, Eqs 34, 36). |
+| `impedance` | `Float64` | the ice's impedance on the conductivity (`ice_conductivity`, Yu et al. 2024, Eq B16 |
 
 ### `Evolution`
 
@@ -509,15 +549,15 @@ classDiagram
 | field | type | meaning |
 |---|---|---|
 | `model` | `MD` | the constitutive model (`Gc`, `Kc`, `Hp`, `c₀`, `cᵣ`, `ϕ₀`, …) at each point, a `Matrix` |
-| `ρs` | `Matrix~T2~?` | the grains' density [kg/m³], the initial porosity `n₀`, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times `J^kJ` when read), the ice cementation's (`Skeleton`'s) |
-| `n` | `Matrix~T2~?` | the grains' density [kg/m³], the initial porosity `n₀`, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times `J^kJ` when read), the ice cementation's (`Skeleton`'s) |
-| `cs` | `Matrix~T2~?` | the grains' density [kg/m³], the initial porosity `n₀`, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times `J^kJ` when read), the ice cementation's (`Skeleton`'s) |
-| `κs` | `Matrix~T2~?` | the grains' density [kg/m³], the initial porosity `n₀`, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times `J^kJ` when read), the ice cementation's (`Skeleton`'s) |
-| `β` | `Matrix~T2~?` | the grains' density [kg/m³], the initial porosity `n₀`, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times `J^kJ` when read), the ice cementation's (`Skeleton`'s) |
-| `k` | `Matrix~T2~?` | the grains' density [kg/m³], the initial porosity `n₀`, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times `J^kJ` when read), the ice cementation's (`Skeleton`'s) |
-| `dc` | `Matrix~T2~?` | the grains' density [kg/m³], the initial porosity `n₀`, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times `J^kJ` when read), the ice cementation's (`Skeleton`'s) |
-| `dφ` | `Matrix~T2~?` | the grains' density [kg/m³], the initial porosity `n₀`, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times `J^kJ` when read), the ice cementation's (`Skeleton`'s) |
-| `ηc` | `Matrix~T2~?` | the grains' density [kg/m³], the initial porosity `n₀`, the grains' specific heat [J/(kg K)] and conductivity [W/(m K)], the thermal expansion [1/K], the hydraulic conductivity [m/s](times `J^kJ` when read), the ice cementation's (`Skeleton`'s) |
+| `ρs` | `Matrix~T2~?` | the grains' density [kg/m³] and the initial porosity `n₀` (the `Skeleton`'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its `ThermalSkeleton`'s), the hydraulic conductivity [m/s](its `HydraulicSkeleton`'s, times `J^kJ` when read), the ice cementation's (its `Freezing`'s) |
+| `n` | `Matrix~T2~?` | the grains' density [kg/m³] and the initial porosity `n₀` (the `Skeleton`'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its `ThermalSkeleton`'s), the hydraulic conductivity [m/s](its `HydraulicSkeleton`'s, times `J^kJ` when read), the ice cementation's (its `Freezing`'s) |
+| `cs` | `Matrix~T2~?` | the grains' density [kg/m³] and the initial porosity `n₀` (the `Skeleton`'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its `ThermalSkeleton`'s), the hydraulic conductivity [m/s](its `HydraulicSkeleton`'s, times `J^kJ` when read), the ice cementation's (its `Freezing`'s) |
+| `κs` | `Matrix~T2~?` | the grains' density [kg/m³] and the initial porosity `n₀` (the `Skeleton`'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its `ThermalSkeleton`'s), the hydraulic conductivity [m/s](its `HydraulicSkeleton`'s, times `J^kJ` when read), the ice cementation's (its `Freezing`'s) |
+| `β` | `Matrix~T2~?` | the grains' density [kg/m³] and the initial porosity `n₀` (the `Skeleton`'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its `ThermalSkeleton`'s), the hydraulic conductivity [m/s](its `HydraulicSkeleton`'s, times `J^kJ` when read), the ice cementation's (its `Freezing`'s) |
+| `k` | `Matrix~T2~?` | the grains' density [kg/m³] and the initial porosity `n₀` (the `Skeleton`'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its `ThermalSkeleton`'s), the hydraulic conductivity [m/s](its `HydraulicSkeleton`'s, times `J^kJ` when read), the ice cementation's (its `Freezing`'s) |
+| `dc` | `Matrix~T2~?` | the grains' density [kg/m³] and the initial porosity `n₀` (the `Skeleton`'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its `ThermalSkeleton`'s), the hydraulic conductivity [m/s](its `HydraulicSkeleton`'s, times `J^kJ` when read), the ice cementation's (its `Freezing`'s) |
+| `dφ` | `Matrix~T2~?` | the grains' density [kg/m³] and the initial porosity `n₀` (the `Skeleton`'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its `ThermalSkeleton`'s), the hydraulic conductivity [m/s](its `HydraulicSkeleton`'s, times `J^kJ` when read), the ice cementation's (its `Freezing`'s) |
+| `ηc` | `Matrix~T2~?` | the grains' density [kg/m³] and the initial porosity `n₀` (the `Skeleton`'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its `ThermalSkeleton`'s), the hydraulic conductivity [m/s](its `HydraulicSkeleton`'s, times `J^kJ` when read), the ice cementation's (its `Freezing`'s) |
 
 ### `Particles`
 

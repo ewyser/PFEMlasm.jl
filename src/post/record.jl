@@ -15,8 +15,11 @@ older layout (frames are scratch output, remade by a rerun).
 - `state ::State{T2,ST}`: the history at the quadrature points (`ϵ`, `τ`, `ϵp`, `J`).
 - `unknowns ::U`: the unknowns of the body's fields, by name (`D.unknowns`'s, whole: the velocity and the mixed
   pressure with the displacement, a stated choice, the simplest: one shape; smaller than the state at the points).
-- `progress ::Progress`: what the body had gone through: the time reached (`t`), the load (`load`: its gravity, factor
-  and conditions), the conditions in force.
+- `t ::Float64`: the time the body had reached [s] (`D.progress.t`).
+- `gravity ::Float64`: the gravity reached [m/s²] (`D.progress.load.gravity`).
+- `factor ::Float64`: the factor of the groups' forces and held displacements reached (`D.progress.load.factor`).
+  Of the discretum's progress only these three, plain numbers (a stated choice: what the plots read; no conditions,
+  which follow from the case or the script, so a frame holds no closure and depends on no condition's layout).
 - `step ::StepReached`: the step (`LoadStepReached` or `TimeStepReached`, its number; 0 the initial state of a period).
 
 # Constructors
@@ -26,11 +29,14 @@ struct Frame{T2,M,ST,U}
     mesh     ::M
     state    ::State{T2,ST}
     unknowns ::U
-    progress ::Progress
+    t        ::Float64
+    gravity  ::Float64
+    factor   ::Float64
     step     ::StepReached
 end
 function Frame(D::Discretum{T2}, s::StepReached) where {T2}
-    return Frame(deepcopy(D.mesh), deepcopy(D.state), deepcopy(D.unknowns), deepcopy(D.progress), s)
+    return Frame(deepcopy(D.mesh), deepcopy(D.state), deepcopy(D.unknowns), D.progress.t,
+                 D.progress.load.gravity, D.progress.load.factor, s)
 end
 
 """
@@ -132,7 +138,7 @@ end
 The frames `record_frames` wrote into `file`, in order.
 
 # Throws
-- `ArgumentError`: a file whose frames are not `Frame`s (recorded before 2026-11-19, or by another version: JLD2 then
+- `ArgumentError`: a file whose frames are not `Frame`s (recorded before 2026-11-20, or by another version: JLD2 then
   rebuilds them as other types): rerun the case.
 """
 function load_frames(file::AbstractString)
@@ -142,7 +148,7 @@ function load_frames(file::AbstractString)
     end
     all(F -> F isa Frame, frames) ||
         throw(ArgumentError("load_frames: the frames in $file are not this version's Frame (recorded before " *
-                            "2026-11-19, or by another version): rerun to record them again"))
+                            "2026-11-20, or by another version): rerun to record them again"))
     return frames
 end
 

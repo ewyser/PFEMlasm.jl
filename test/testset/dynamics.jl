@@ -79,9 +79,9 @@
         rec = record_frames(f; every=0.1, until=0.3)
         solve!(B, case_sequence(c, B); after=rec)
         F = load_frames(f)
-        @test [x.step.step for x ∈ F[1:3]] == [0, 1, 2] && F[3].progress.load.gravity ≈ case_conditions(c).G &&
+        @test [x.step.step for x ∈ F[1:3]] == [0, 1, 2] && F[3].gravity ≈ case_conditions(c).G &&
               all(x -> x.step isa LoadStepReached, F[1:3])                                    # the load steps
-        @test [round(x.progress.t; digits=6) for x ∈ F[4:end]] == [0.1, 0.2, 0.3] &&          # every 0.1 s, the start once
+        @test [round(x.t; digits=6) for x ∈ F[4:end]] == [0.1, 0.2, 0.3] &&          # every 0.1 s, the start once
               all(x -> x.step isa TimeStepReached, F[4:end])
         @test keys(F[end].unknowns) == (:u,) && available_quantities(F[end]) == [:p, :σxx, :σzz, :σxz, :ϵp, :J, :u, :ux, :uz]   # its fields only
         @test_throws ArgumentError quadrature_field(F[end], :T)

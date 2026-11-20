@@ -23,7 +23,7 @@ for spec ∈ specs
     for (i, v) ∈ enumerate(spec.fields), (j, k) ∈ enumerate(picks)
         F  = frames[k]
         Q  = get_quantities()[v]
-        tl = F.step isa LoadStepReached ? "load step $(F.step.step)" : "t = $(round(F.progress.t, sigdigits=3)) s"
+        tl = F.step isa LoadStepReached ? "load step $(F.step.step)" : "t = $(round(F.t, sigdigits=3)) s"
         a  = Axis(fig[i, 1 + j][1, 1]; aspect=DataAspect(), title="$(Q.name), $tl", titlesize=12)
         m  = plot_field!(a, F, v; edges=false)
         Colorbar(fig[i, 1 + j][1, 2], m; label="$(Q.unit)", width=8)

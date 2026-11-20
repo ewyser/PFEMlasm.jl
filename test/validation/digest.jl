@@ -26,9 +26,8 @@ end
 function frame_tuple(f)
     arrays(x) = Tuple(getfield(x, k) for k ∈ fieldnames(typeof(x)))
     unknowns = Tuple((k, arrays(f.unknowns[k])) for k ∈ keys(f.unknowns))
-    load = f.progress.load
-    return (f.mesh.x, f.mesh.e2n, arrays(f.state), unknowns, nameof(typeof(f.step)), f.step.step, f.progress.t,
-            load.gravity, load.factor)
+    return (f.mesh.x, f.mesh.e2n, arrays(f.state), unknowns, nameof(typeof(f.step)), f.step.step, f.t, f.gravity,
+            f.factor)
 end
 
 # a case run coarse into dump/digest/<name>, and the hash of its frames

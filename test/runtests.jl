@@ -4,6 +4,7 @@
 # test/figures/ (figures.jl). The longer comparisons with published results are in validation/, run by hand.
 
 using Test, LinearAlgebra, StaticArrays, PFEMlasm
+using PFEMlasm: Fixed, Inside   # named: with the figures (figures.jl), Makie exports a Fixed and an Inside too
 const P = PFEMlasm
 haskey(ENV, "PFEMLASM_PROGRESS") || (ENV["PFEMLASM_PROGRESS"] = "0")   # no progress bars in the test log
 include("figures.jl")

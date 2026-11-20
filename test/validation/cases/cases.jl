@@ -68,7 +68,7 @@ end
 
 # a time series of one value per frame
 function series(frames, f)
-    return [F.progress.t for F ∈ frames], [f(F) for F ∈ frames]
+    return [F.t for F ∈ frames], [f(F) for F ∈ frames]
 end
 
 """
@@ -197,7 +197,7 @@ function compare_terzaghi(ax, frames)
     ex(ζ, T) = sum(2q0 / m * sin(m * ζ / H) * exp(-m^2 * T) for m ∈ ms)
     errs = Tuple{Float64,Float64}[]
     for F ∈ frames[[2, 4, 8, 16, end]]
-        T  = F.progress.t * cv / H^2
+        T  = F.t * cv / H^2
         Z  = [F.mesh.x[i][2] - F.unknowns.u.u[i][2] for i ∈ 1:F.mesh.nv]
         ζ  = H .- Z                                                  # depth below the drained top
         l  = lines!(ax, [ex(z, T) / 1e3 for z ∈ 0:0.1:H], H .- (0:0.1:H); color=:black, linewidth=1)
@@ -238,7 +238,7 @@ function compare_duretz(ax, frames)
 end
 
 function compare_motion(ax, frames)
-    t  = [F.step isa LoadStepReached ? 0.0 : F.progress.t for F ∈ frames]
+    t  = [F.step isa LoadStepReached ? 0.0 : F.t for F ∈ frames]
     u  = [maximum(norm, F.unknowns.u.u) for F ∈ frames]
     lines!(ax, t, u; label="max |u|")
     ax.xlabel, ax.ylabel = "t [s] (load steps at 0)", "max |u| [m]"

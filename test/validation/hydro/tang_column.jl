@@ -17,10 +17,11 @@ n0, ρs, ρw, H = 0.3, 2650.0, 1000.0, 1.0
 K, G = get_elastic_moduli(E, 0.0)
 cv   = k / (ρw * 9.81) * E                                    # ν = 0: the oedometric modulus is E
 mesh = TriMesh(rectangle_triangles((0.1, H), (2, 20))...; element=T7Element())
-conds = Conditions(; G=0.0, sides=["left" => Roller(), "right" => Roller(), "bottom" => Fixed()],
-                   groups=[GroupCondition("load", Traction(; tz=-q)),   # q on the top, consistent forces
-                           GroupCondition("drain", Drained())])         # drained: the initial top
-space = Space(; L=[0.1, Inf], groups=[Group("load", Block([-1e3, H], [1e3, H])), Group("drain", Block([-1e3, H], [1e3, H]))])
+top   = Block([-1e3, H], [1e3, H])
+conds = Conditions(:left => Roller(), :right => Roller(), :bottom => Fixed(),
+                   top => Traction(; tz=-q),   # q on the top, consistent forces
+                   top => Drained(); G=0.0)    # drained: the initial top
+space = Space(; L=[0.1, Inf])
 Δt   = ΔTv * H^2 / cv
 C    = Continuum(; space,
                  material=Material(; skeleton=Skeleton(; ρs, n=n0, deforming=true,   # the porosity from the volume change

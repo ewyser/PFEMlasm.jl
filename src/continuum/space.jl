@@ -1,91 +1,83 @@
-# The continuum's space: the domain, its named zones and the named groups conditions are put on, the reference
-# configuration the material and the conditions refer to by name. Geometry only: no values, no mesh.
+# The continuum's space: the domain, its named zones, the reference configuration the material refers to by zone name,
+# and the places conditions are put on (`Place`: a side, a shape, `Inside`). Geometry only: no values, no mesh.
 
-export Space, Group, get_side_names, Zone, Polygon, Block, Ball, Spot   # the shapes (PFEMDraw's)
+export Space, Inside, Place, get_side_names, Zone, Polygon, Block, Ball, Spot   # the shapes (PFEMDraw's)
 
 """
-    Group(name, shape; boundary=true)
+    Inside(shape)
 
-A named target of conditions: the material points a shape picks in the reference configuration, which then follow
-the material (a material target; the domain's sides are spatial ones, `get_side_names`). Geometry only: the
-conditions put on it are the periods' (`GroupCondition`, by the group's name).
+A place: every point of `shape`, the body's inside as well as its boundary (a field prescribed inside the body, a
+temperature held everywhere). A bare shape picks among the boundary points only (a boundary condition). Until
+2026-11-20 `Group(name, shape; boundary=false)`. Makie exports an `Inside` too (as a `Fixed`): a script
+using both writes `PFEMlasm.Inside`.
 
 # Fields
-- `name ::String`: the group's name, what the conditions refer to.
-- `shape ::PFEMDraw.AbstractShape`: what picks the points: a `Spot` the nearest boundary point, a `Block` those within
-  round-off, a `Polygon` those inside.
-- `boundary ::Bool`: the points picked among the boundary ones only (a boundary condition), or among all (a field
-  prescribed inside the body, e.g. a temperature imposed everywhere).
+- `shape ::PFEMDraw.AbstractShape`: what picks the points.
 
 # Examples
 ```julia
-Group("top", Block([0, 10], [20, 10]))                     # the top surface
-Group("all", Block([0, 0], [20, 10]); boundary=false)      # every point of the block
+Inside(Block([0, 0], [20, 10])) => HeldTemperature(; T=263.15)   # every point of the block held at −10 °C
 ```
 """
-struct Group
-    name     ::String
-    shape    ::PFEMDraw.AbstractShape
-    boundary ::Bool
+struct Inside
+    shape ::PFEMDraw.AbstractShape
 end
-function Group(name::AbstractString, shape::PFEMDraw.AbstractShape; boundary::Bool=true)
-    return Group(String(name), shape, boundary)
-end
+
+"""
+    Place
+
+Where a condition applies (`Conditions(place => what…)`), given instead of a name:
+- a side, by its name as a `Symbol` (`:left`, `:right`, `:bottom`, `:top`, `get_side_names`): with `Free`, `Roller`,
+  `Fixed` a **wall**, what is on it now held (`Sides`); with any other condition, the material that **started** on it
+  (its points at their initial positions `x − u`);
+- a shape (`Block`, `Polygon`, `Ball`, `Spot`): the boundary points it picks in the reference configuration (a `Spot`
+  the nearest one, a `Block` those within round-off, a `Polygon` those inside), which then follow the material;
+- `Inside(shape)`: every point the shape picks, inside and on the boundary.
+
+Places are compared by value: the same place in two periods is the same target.
+"""
+const Place = Union{Symbol,PFEMDraw.AbstractShape,Inside}
 
 """
     get_side_names() -> NTuple{4,String}
 
-The domain's sides, the spatial targets of conditions: fixed walls of the rectangle `[0, L₁] × [0, L₂]`, a point on one
-when within the space's `tol` of it, wherever the material is then.
+The domain's sides, places of conditions (`Place`, as a `Symbol`): the edges of the rectangle `[0, L₁] × [0, L₂]`, a
+point on one when within the space's `tol` of it.
 """
 function get_side_names()
     return ("left", "right", "bottom", "top")
 end
 
 """
-    Space(; L=[Inf, Inf], zones=Zone[], groups=Group[], tol=1e-9)
+    Space(; L=[Inf, Inf], zones=Zone[], tol=1e-9)
 
 Where the continuum is: the domain `[0, L₁] × [0, L₂]` (x–z, its lower corner at the origin; an infinite size has no
-side there), its zones and its groups, in the reference configuration. The material gives values by zone name, the periods'
-conditions by group or side name.
+side there) and its zones, in the reference configuration. The material gives values by zone name; the periods'
+conditions name their places themselves (`Place`: a side, a shape).
 
 # Fields
 - `L ::Vector{Float64}`: the domain's size [m].
 - `zones ::Vector{Zone}`: named shapes, in order: a point belongs to the last zone containing it, else to the first
   (none: the whole body one zone).
-- `groups ::Vector{Group}`: the named targets of conditions.
-- `tol ::Float64`: the geometric tolerance [m] of the sides and the groups.
+- `tol ::Float64`: the geometric tolerance [m] of the sides and the places' shapes.
 
 # Throws
-- `ArgumentError`: `L` not two sizes, zone or group names not unique.
+- `ArgumentError`: `L` not two sizes, zone names not unique.
 """
 struct Space
     L      ::Vector{Float64}
     zones  ::Vector{Zone}
-    groups ::Vector{Group}
     tol    ::Float64
-    function Space(L::AbstractVector, zones::AbstractVector, groups::AbstractVector, tol::Real)   # checked however
-        length(L) == 2 || throw(ArgumentError("Space: L is the domain's two sizes (x, z), not $(length(L))"))   # made
-        for (what, names) ∈ (("zone", [z.name for z ∈ zones]), ("group", [g.name for g ∈ groups]))
-            allunique(names) || throw(ArgumentError("Space: $what names are not unique ($(join(names, ", ")))"))
-        end
+    function Space(L::AbstractVector, zones::AbstractVector, tol::Real)   # checked however made
+        length(L) == 2 || throw(ArgumentError("Space: L is the domain's two sizes (x, z), not $(length(L))"))
+        names = [z.name for z ∈ zones]
+        allunique(names) || throw(ArgumentError("Space: zone names are not unique ($(join(names, ", ")))"))
         tol > 0 || throw(ArgumentError("Space: a tolerance of $tol"))
-        return new(Float64.(collect(L)), collect(Zone, zones), collect(Group, groups), Float64(tol))
+        return new(Float64.(collect(L)), collect(Zone, zones), Float64(tol))
     end
 end
-function Space(; L=[Inf, Inf], zones=Zone[], groups=Group[], tol::Real=1.0e-9)
-    return Space(L, zones, groups, tol)
-end
-
-# the group named `name`
-function space_group(s::Space, name::AbstractString)
-    return s.groups[group_index(s, name)]
-end
-# the group's index among the space's (its bit in the particles' membership)
-function group_index(s::Space, name::AbstractString)
-    i = findfirst(g -> g.name == name, s.groups)
-    i === nothing && throw(ArgumentError("no group named \"$name\" ($(join([g.name for g ∈ s.groups], ", ")))"))
-    return i
+function Space(; L=[Inf, Inf], zones=Zone[], tol::Real=1.0e-9)
+    return Space(L, zones, tol)
 end
 
 # whether the point `x` lies on one of the domain's `sides` (names, "left", "right", "bottom", "top"), within `tol`

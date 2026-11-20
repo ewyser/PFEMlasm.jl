@@ -14,12 +14,12 @@ n, Cs, κs, K = 0.37, 2650 * 835.0, 9.0, 7.11e-4
 mk(nx) = TriMesh(rectangle_triangles((L, H), (nx, 1))...; element=T3Element())
 # (a)
 m  = mk(40)
-ends = Space(; groups=[Group("left", Block([0.0, -1e3], [0.0, 1e3])), Group("right", Block([L, -1e3], [L, 1e3]))])
-th = [GroupCondition("left", HeldTemperature(; T=1.0))]
+ends = Space()
+th = [Block([0.0, -1e3], [0.0, 1e3]) => HeldTemperature(; T=1.0)]
 sk = Skeleton(; n, ρs=2650.0, thermal=ThermalSkeleton(; cs=835.0, κs), hydraulic=HydraulicSkeleton(; k=K))                                # ρs·cs = Cs
 wet(water) = Material(; skeleton=sk, water)
-Ba = mesh_discretum(m, Continuum(; space=ends, material=wet(Water(; Kw=1e8)), fields=rest((:T,))), Conditions(; G=0.0, groups=th))   # rigid, a horizontal strip
-Bb = mesh_discretum(m, Continuum(; space=ends, material=wet(Water(; Kw=1e8)), fields=rest((:T, :pw))), Conditions(; G=0.0, groups=th))
+Ba = mesh_discretum(m, Continuum(; space=ends, material=wet(Water(; Kw=1e8)), fields=rest((:T,))), Conditions(th...; G=0.0))   # rigid, a horizontal strip
+Bb = mesh_discretum(m, Continuum(; space=ends, material=wet(Water(; Kw=1e8)), fields=rest((:T, :pw))), Conditions(th...; G=0.0))
 solve_period!(Ba, (:T,), "quasi-static"; duration=2e4, Δt=1e3)
 solve_period!(Bb, (:T, :pw), "quasi-static"; duration=2e4, Δt=1e3)
 Ta, Tb = Ba.unknowns.T.T, Bb.unknowns.T.T
@@ -42,9 +42,9 @@ lines!(ax, xs, ob.(xs, tend); color=:black)
 dts, errs = Float64[], Float64[]
 for (nx, nt) ∈ ((400, 50), (400, 100), (400, 200), (400, 400))
     m  = mk(nx)
-    th = [GroupCondition("left", HeldTemperature(; T=1.0))]
-    hy = [GroupCondition("right", Drained()), GroupCondition("left", HeldPressure(; p=p1))]
-    B  = mesh_discretum(m, Continuum(; space=ends, material=wet(Water(; Kw=1e8, cw=4200.0)), fields=rest((:T, :pw))), Conditions(; G=0.0, groups=[th; hy]))
+    th = [Block([0.0, -1e3], [0.0, 1e3]) => HeldTemperature(; T=1.0)]
+    hy = [Block([L, -1e3], [L, 1e3]) => Drained(), Block([0.0, -1e3], [0.0, 1e3]) => HeldPressure(; p=p1)]
+    B  = mesh_discretum(m, Continuum(; space=ends, material=wet(Water(; Kw=1e8, cw=4200.0)), fields=rest((:T, :pw))), Conditions(th..., hy...; G=0.0))
     its = solve_period!(B, (:T, :pw), "quasi-static"; duration=tend, Δt=tend / nt).iterations
     T, pw = B.unknowns.T.T, B.unknowns.pw.pw
     x = getindex.(m.x[1:m.nv], 1)

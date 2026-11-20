@@ -31,9 +31,8 @@ println("Mandel: max |series − Talbot| = $(round(tal, sigdigits=3)) p0")
 
 mesh  = TriMesh(rectangle_triangles((a, h), (nx, nz))...; element=T7Element())
 plate = Block([-1e3, h], [1e3, h])
-conds = Conditions(; G=0.0, sides=["left" => Roller(), "bottom" => Roller(), "right" => Drained()],
-                  groups=[GroupCondition("plate", Displacement(; uz=h * εu)), GroupCondition("axis", Displacement(; ux=0.0))])
-space = Space(; L=[a, h], groups=[Group("plate", plate), Group("axis", Spot([0.0, h]))])
+conds = Conditions(:left => Roller(), :bottom => Roller(), :right => Drained(), plate => Displacement(; uz=h * εu), Spot([0.0, h]) => Displacement(; ux=0.0); G=0.0)
+space = Space(; L=[a, h])
 # the history: undrained, then 50 steps a decade; each period's load the plate's settlement over its own time
 schedule = ((1.0e-6, 1.0e-6), (1.0e-2, 2.0e-4), (0.1, 2.0e-3), (1.0, 2.0e-2))   # (end, step) in c t/a²
 starts   = [0.0; [Tend for (Tend, _) ∈ schedule[1:end-1]]]

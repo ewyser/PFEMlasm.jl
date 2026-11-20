@@ -1,23 +1,26 @@
 # The continuum evaluated on a mesh: its material's and conditions' values at the quadrature points and the vertices,
-# the nodes its groups pick, and the discretum built from it. The numerics' reading of the continuum (`continuum/`),
-# which knows no mesh.
+# the vertices its conditions' places pick, and the discretum built from it. The numerics' reading of the continuum
+# (`continuum/`), which knows no mesh.
 
 export thermal_points, hydraulic_points
 
-# the vertices the group a condition is on picks (among the boundary ones `bnd`, unless the group is not a boundary
-# target) at their initial positions `X`
-function group_vertices(c::GroupCondition, space::Space, X, bnd)
-    return group_vertices(space_group(space, c.group), space, X, bnd)
+# the vertices a place picks at the positions `X` (the initial ones, `x − u`), `bnd` the boundary ones: a side's, every
+# vertex on it (as the drained sides' until 2026-11-20); a shape's, among the boundary vertices; `Inside`, among all
+function place_vertices(p::Symbol, space::Space, X, bnd)
+    sd = (String(p),)
+    return [i for i ∈ eachindex(X) if on_sides(X[i], sd, space.L, space.tol)]
 end
-function group_vertices(g::Group, space::Space, X, bnd)
-    g.boundary && return PFEMDraw.group_members(g.shape, X, bnd; tol=space.tol)
-    return PFEMDraw.group_members(g.shape, X; tol=space.tol)
+function place_vertices(p::PFEMDraw.AbstractShape, space::Space, X, bnd)
+    return PFEMDraw.group_members(p, X, bnd; tol=space.tol)
+end
+function place_vertices(p::Inside, space::Space, X, bnd)
+    return PFEMDraw.group_members(p.shape, X; tol=space.tol)
 end
 
-# the nodes' fixity from the domain's sides (`Sides`, at their current positions): the mechanics' side conditions (a
-# kind by side name, free where not given) on the space's domain
+# the nodes' fixity from the walls (`Sides`, at their current positions): the walls of the conditions `C` (a
+# `SideCondition` by side name, free where not given) on the space's domain
 function side_fixity(space::Space, C::Conditions)
-    return side_fixity(space, mechanical_sides(C))
+    return side_fixity(space, walls(C))
 end
 function side_fixity(space::Space, sides::AbstractDict)
     kind(sd) = get(sides, sd, Free())
@@ -25,61 +28,64 @@ function side_fixity(space::Space, sides::AbstractDict)
                  tol=space.tol)
 end
 
-# the most groups (and mechanical group conditions) a particle's bits hold: a `UInt64`'s
-max_groups() = 64
+# the most places (and mechanical conditions on places) a particle's bits hold: a `UInt64`'s
+max_places() = 64
 
 """
-    space_membership(space, xv, tri) -> Vector{UInt64}
+    place_membership(space, places, xv, tri) -> Vector{UInt64}
 
-The space's groups each particle (vertex `xv` of the triangles `tri`, 3 × triangles) belongs to, as bits (the space's
-group `g`: bit `g`): a group's vertices picked among the boundary vertices (`group_vertices`; or every vertex, for a group
-with `boundary = false`). What the discretum keeps (`D.particles.member`): the particles carry it through every remesh, so a group
-follows the material, whatever condition the conditions in force put on it.
+The places each particle (vertex `xv` of the triangles `tri`, 3 × triangles) belongs to, as bits (place `g` of
+`places`: bit `g`), each place's vertices picked at the positions `xv` (`place_vertices`). What the discretum keeps
+(`D.particles.member`, `place_bits!`): the particles carry it through every remesh, so a place follows the material,
+whatever condition the conditions in force put on it.
 
 # Throws
-- `ArgumentError`: more than 64 groups.
+- `ArgumentError`: more than 64 places.
 """
-function space_membership(space::Space, xv, tri)
-    length(space.groups) ≤ max_groups() || throw(ArgumentError("at most $(max_groups()) groups, got $(length(space.groups))"))
+function place_membership(space::Space, places::AbstractVector, xv, tri)
     member = zeros(UInt64, length(xv))
-    bnd    = PFEMDraw.boundary_vertices(tri, length(xv))
-    for (g, sg) ∈ enumerate(space.groups), k ∈ group_vertices(sg, space, xv, bnd)
-        member[k] |= one(UInt64) << (g - 1)
+    return add_places!(member, space, places, 0, xv, PFEMDraw.boundary_vertices(tri, length(xv)))
+end
+# the places' bits set in `member`, the first place's bit `n + 1` (`n` places already held)
+function add_places!(member, space::Space, places, n::Int, X, bnd)
+    n + length(places) ≤ max_places() ||
+        throw(ArgumentError("at most $(max_places()) places, got $(n + length(places))"))
+    for (g, p) ∈ enumerate(places), k ∈ place_vertices(p, space, X, bnd)
+        member[k] |= one(UInt64) << (n + g - 1)
     end
     return member
 end
 
 """
-    mechanical_table(groups, space, member, X) -> (; member, held, shift, force, traction)
+    mechanical_table(on, member, bit, X) -> (; member, held, shift, force, traction)
 
-The mechanical group conditions `groups` (the `Conditions`' `mechanical_groups`) on the particles: `member`, each
-particle's conditions as bits (condition `j`: bit `j`), those of its space groups (`member`, `space_membership`'s);
-`held`, the components each condition holds; `shift`, the displacement [m] it holds them at, at full load (zero but for
-a `Displacement`); `force`, the force [N/m] on its group at full load (zero but for a `Force`), or its traction [Pa] (a
-`Traction`, flagged in `traction`): each condition's (`held_components`, `held_shift`, `group_load`). A `Free` group
-holds nothing, a `Fixed` one both components, a `Displacement` those it has a value for. A `Roller` group slides along
-the direction its particles spread over most at their initial positions `X` (one per particle): wider in x than in z, z
-is held; otherwise x is (a stated choice). Read from the conditions in force at each step (`mechanical_table(D, c)`), so a
-period may change them.
+The mechanical conditions on places `on` (`place => what`, the `Conditions`' `mechanical_on`: the walls apart) on the
+particles: `member`, each particle's conditions as bits (condition `j`: bit `j`), from its places' (`member`, the
+particles', place `p`'s bit `bit(p)`); `held`, the components each condition holds; `shift`, the displacement [m] it
+holds them at, at full load (zero but for a `Displacement`); `force`, the force [N/m] on its place at full load (zero
+but for a `Force`), or its traction [Pa] (a `Traction`, flagged in `traction`): each condition's (`held_components`,
+`held_shift`, `place_load`). A `Free` place holds nothing, a `Fixed` one both components, a `Displacement` those it
+has a value for. A `Roller` on a shape slides along the direction its particles spread over most at their initial
+positions `X` (one per particle): wider in x than in z, z is held; otherwise x is (a stated choice). Read from the
+conditions in force at each step (`mechanical_table(D, c)`), so a period may change them.
 
 # Throws
-- `ArgumentError`: a roller group with fewer than two nodes (no direction: use `Fixed`), more than 64 conditions.
+- `ArgumentError`: a roller on fewer than two nodes (no direction: use `Fixed`), more than 64 conditions.
 """
-function mechanical_table(groups::AbstractVector{GroupCondition}, space::Space, member::AbstractVector{UInt64}, X)
-    mech     = [g for g ∈ groups if g.condition isa MechanicalCondition]
-    length(mech) ≤ max_groups() || throw(ArgumentError("at most $(max_groups()) mechanical group conditions, got $(length(mech))"))
+function mechanical_table(on::AbstractVector, member::AbstractVector{UInt64}, bit, X)
+    length(on) ≤ max_places() || throw(ArgumentError("at most $(max_places()) mechanical conditions on places, got $(length(on))"))
     table    = zeros(UInt64, length(member))
     held     = SVector{2,Bool}[]
     shift    = SVector{2,Float64}[]
     force    = SVector{2,Float64}[]
     traction = Bool[]
-    for (j, g) ∈ enumerate(mech)
-        c   = g.condition
-        bit = one(UInt64) << (group_index(space, g.group) - 1)
-        ks  = [k for k ∈ eachindex(member) if member[k] & bit != 0]
-        push!(held, c isa Roller ? roller_components(g, X, ks) : held_components(c))
+    for (j, p) ∈ enumerate(on)
+        c   = last(p)
+        b   = one(UInt64) << (bit(first(p)) - 1)
+        ks  = [k for k ∈ eachindex(member) if member[k] & b != 0]
+        push!(held, c isa Roller ? roller_components(first(p), X, ks) : held_components(c))
         push!(shift, held_shift(c))
-        push!(force, group_load(c))                          # a dead load: nothing held, the sides' kept
+        push!(force, place_load(c))                          # a dead load: nothing held, the walls' kept
         push!(traction, c isa Traction)
         for k ∈ ks
             table[k] |= one(UInt64) << (j - 1)
@@ -88,16 +94,17 @@ function mechanical_table(groups::AbstractVector{GroupCondition}, space::Space, 
     return (; member=table, held, shift, force, traction)
 end
 
-# the mechanical group conditions on the vertices `xv` of the triangles `tri`, as the window and the case layer show
-# them (`case_groups`): `mechanical_table` of the particles' membership at those positions
-function vertex_groups(groups::AbstractVector{GroupCondition}, space::Space, xv, tri)
-    return mechanical_table(groups, space, space_membership(space, xv, tri), xv)
+# the mechanical conditions on places `on` on the vertices `xv` of the triangles `tri`, as the window and the case layer
+# show them (`case_groups`): `mechanical_table` of the places' membership at those positions
+function vertex_table(on::AbstractVector, space::Space, xv, tri)
+    places = unique(first.(on))
+    return mechanical_table(on, place_membership(space, places, xv, tri), p -> findfirst(isequal(p), places), xv)
 end
 
-# the component a roller group holds: across the direction its nodes `ks` spread over most (wider in x than in z: z)
-function roller_components(g::GroupCondition, xv, ks)
-    length(ks) ≥ 2 || throw(ArgumentError("group \"$(g.group)\": a roller needs at least two nodes to slide along; " *
-                                          "it has $(length(ks)) (use fixed)"))
+# the component a roller holds: across the direction its nodes `ks` spread over most (wider in x than in z: z)
+function roller_components(place, xv, ks)
+    length(ks) ≥ 2 || throw(ArgumentError("$(place_name(place)): a roller needs at least two nodes to slide along; " *
+                                          "it has $(length(ks)) (use Fixed)"))
     dx = maximum(k -> xv[k][1], ks) - minimum(k -> xv[k][1], ks)
     dz = maximum(k -> xv[k][2], ks) - minimum(k -> xv[k][2], ks)
     return dx ≥ dz ? SVector(false, true) : SVector(true, false)
@@ -154,9 +161,9 @@ end
     thermal_points(D, c=standing(D)) -> ThermalPoints
 
 The temperature's material `M` (the water's and the ice's properties, the skeleton's curves) and conditions `c` (the
-thermal groups') on the `space` evaluated on `mesh`, the points' properties `props` (`Properties`: their porosity,
+thermal ones') on the `space` evaluated on `mesh`, the points' properties `props` (`Properties`: their porosity,
 capacity, conductivity, expansion, cementation): the porosity from `J` when `deforming`, the held vertices and
-convective edges from the groups at the vertices' initial positions (`x − u`, the nodes' displacement `u`; the current
+convective edges from the conditions' places at the vertices' initial positions (`x − u`, the nodes' displacement `u`; the current
 ones without). `thermal_points(D, c)`: the discretum's material on its space under the conditions `c`, its points'
 properties `D.properties`, the drivers' form (`c` the period's); without `props` the points take the zones' values
 (`point_properties`) at their initial positions; `c = nothing`, no condition: the material's curves alone (no vertex
@@ -171,7 +178,7 @@ function thermal_points(space::Space, M::Material, c::Union{Conditions,Nothing},
                         u=nothing, J=nothing) where {T2}
     M.skeleton === nothing && throw(ArgumentError("thermal_points: no skeleton"))
     M.skeleton.thermal === nothing && throw(ArgumentError("thermal_points: the skeleton has no thermal part (ThermalSkeleton)"))
-    tg = c === nothing ? GroupCondition[] : thermal_groups(c)
+    tg = c === nothing ? Pair{Place,AbstractCondition}[] : thermal_on(c)
     sk, wa, ic = M.skeleton, M.water, M.ice
     X   = u === nothing ? mesh.x : [mesh.x[i] - u[i] for i ∈ eachindex(mesh.x)]
     nv  = mesh.nv
@@ -181,8 +188,8 @@ function thermal_points(space::Space, M::Material, c::Union{Conditions,Nothing},
     conv = Dict{Int,NTuple{2,Float64}}()
     if !isempty(tg)
         bnd = PFEMDraw.boundary_vertices(e2n[1:3, :], nv)
-        for g ∈ tg, k ∈ group_vertices(g, space, X[1:nv], bnd)   # in order: a later group sets the vertex's
-            apply_thermal!(held, Tb, conv, g.condition, k)                 # whole condition (until 2026-11-16 a vertex
+        for (p, cd) ∈ tg, k ∈ place_vertices(p, space, X[1:nv], bnd)   # in order: a later one sets the vertex's
+            apply_thermal!(held, Tb, conv, cd, k)                          # whole condition (until 2026-11-16 a vertex
         end                                                                # could be both held and convective)
     end
     edges = [(a, b) for (a, b) ∈ boundary_edges(mesh) if haskey(conv, a) && haskey(conv, b)]
@@ -204,8 +211,8 @@ end
 
 The pore water's material `M` and conditions `c` on the `space` evaluated on `mesh`: each quadrature point's porosity and conductivity from its
 zone at its initial position (`x − u`), the porosity from `J` when `deforming`, the conductivity times `J^kJ`; the
-held vertices those on the drained sides and those the groups pick, at the vertices' initial positions, in order (a
-later group winning, `hydraulic_hold`): `Drained` at zero, `HeldPressure` at `held p`, `HydrostaticPressure` at
+held vertices those the conditions' places pick (a side's those on it), at the vertices' initial positions, in order (a
+later condition winning, `hydraulic_hold`): `Drained` at zero, `HeldPressure` at `held p`, `HydrostaticPressure` at
 `ρw G gravity (f s − z)` below the water's surface `s` (`z` the vertex's current height; above it, not held), `Seepage` at zero
 where `pw ≥ 0` (the pore pressure at the
 step's start, needed then). `f` scales the surface (a `History`; 1 without), `held` the held pressures, `gravity`
@@ -222,7 +229,7 @@ function hydraulic_points(space::Space, M::Material, c::Conditions, mesh::TriMes
     M.skeleton === nothing && throw(ArgumentError("hydraulic_points: no skeleton"))
     M.skeleton.hydraulic === nothing &&
         throw(ArgumentError("hydraulic_points: the skeleton has no hydraulic part (HydraulicSkeleton)"))
-    hg, ds = hydraulic_groups(c), drained_sides(c)
+    hg  = hydraulic_on(c)
     X   = u === nothing ? mesh.x : [mesh.x[i] - u[i] for i ∈ eachindex(mesh.x)]
     nv  = mesh.nv
     sk, wa = M.skeleton, M.water
@@ -233,15 +240,15 @@ function hydraulic_points(space::Space, M::Material, c::Conditions, mesh::TriMes
         J === nothing && throw(ArgumentError("HydraulicSkeleton: a conductivity following J needs the discretum's J"))
         k = k .* J .^ hy.kJ
     end
-    dr  = isempty(ds) ? falses(nv) : [on_sides(X[i], ds, space.L, space.tol) for i ∈ 1:nv]
+    dr  = falses(nv)
     hp  = zeros(T2, nv)
     if !isempty(hg)
         bnd = PFEMDraw.boundary_vertices(mesh.e2n[1:3, :], nv)
         at  = (; f, held, ρwG=wa.ρw * c.G * gravity, pw)    # what a condition's value reads: the load, the water, pw
-        for g ∈ hg, i ∈ group_vertices(g, space, X[1:nv], bnd)   # in order: a later group sets the vertex's
-            dr[i], hp[i] = hydraulic_hold(g.condition, mesh.x[i], i, at, T2)   # whole condition, over the sides'
-        end                                                  # (until 2026-11-16 a hydrostatic group above its surface or
-    end                                                      # an unsaturated seepage face could not free a held vertex)
+        for (p, cd) ∈ hg, i ∈ place_vertices(p, space, X[1:nv], bnd)   # in order: a later one sets the vertex's
+            dr[i], hp[i] = hydraulic_hold(cd, mesh.x[i], i, at, T2)    # whole condition (until 2026-11-16 a
+        end                                                  # hydrostatic group above its surface or an unsaturated
+    end                                                      # seepage face could not free a held vertex)
     return HydraulicPoints{T2}(n, k, wa.Kw, wa.ρw, collect(Bool, dr), hy.retention; value=hp)
 end
 

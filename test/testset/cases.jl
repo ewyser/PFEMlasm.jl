@@ -237,7 +237,7 @@
         # an edge node is pinned where both its edge's vertices are
         xv, tri = rectangle_triangles((2.0, 2.0), (2, 2))
         at(xs, p) = findfirst(x -> norm(x - SVector(p...)) < 1e-12, xs)
-        Bp = discretum(TriMesh(xv, tri; element=T6Element()), vm, 1000.0; groups=[target("pin", Block([-0.1, 1.9], [1.1, 2.1]), Fixed())])
+        Bp = discretum(TriMesh(xv, tri; element=T6Element()), vm, 1000.0; on=[Block([-0.1, 1.9], [1.1, 2.1]) => Fixed()])
         @test PFEMlasm.node_fixed(Bp)[at(Bp.mesh.x, (0.5, 2.0))] == SVector(true, true)          # between two pinned particles
         @test PFEMlasm.node_fixed(Bp)[at(Bp.mesh.x, (1.5, 2.0))] == SVector(false, false)        # beside a free one
         # the elastic §4.3 block: its top centre particle fixed (a click), a roller along its free face (a box: nodes on a
@@ -280,7 +280,7 @@
         function strip()
             xv, tri = rectangle_triangles((4.0, 1.0), (4, 1))
             return discretum(TriMesh(xv, tri; element=T3Element()), vm, 1000.0;
-                        groups=[target("fixed", Block([-0.1, 0.9], [2.1, 1.1]), Fixed()), target("roller", Block([2.9, 0.9], [4.1, 1.1]), Roller())])
+                        on=[Block([-0.1, 0.9], [2.1, 1.1]) => Fixed(), Block([2.9, 0.9], [4.1, 1.1]) => Roller()])
         end
         Ba = strip()                                                               # stretched twice along x: every
         Ba.mesh.x .= [SVector(2x[1], x[2]) for x ∈ Ba.mesh.x]                      # horizontal edge is split

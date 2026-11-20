@@ -9,10 +9,10 @@ using PFEMlasm, CairoMakie
 space  = Space(; L=[20.0, 10.0], zones=[Zone("block", Block([0.0, 0.0], [8.0, 8.0]))], tol=2.0e-8)   # where (tol: 1e-9 of the size, as a case)
 K, G   = get_elastic_moduli(1.0e6, 0.3)                                     # E = 1 MPa, ν = 0.3
 vm     = VonMises{Float64,2}(G, K, 0.0, 2.0e4, 2.0e4)                       # c₀ = cᵣ = 20 kPa, no hardening
-sides  = Dict("left" => Roller(), "bottom" => Roller())
+walls  = [:left => Roller(), :bottom => Roller()]
 M      = Material(; skeleton=Skeleton(; ρs=[1000.0], mechanical=MechanicalSkeleton(; model=[vm])))           # what it is made of
 C      = Continuum(; space, material=M, fields=Fields(; u=0))                # what is modelled: its fields, at rest
-E      = Evolution([Period(; plastic=true, conditions=Conditions(; G=10.0, sides))])   # how it evolves: one equilibrium,
+E      = Evolution([Period(; plastic=true, conditions=Conditions(walls...; G=10.0))])   # how it evolves: one equilibrium,
                                                                              # plastic, under what holds and loads it
 B      = discretize(C; element=T7Element(), h=0.5)                          # 2·64/h² elements: the mesh, its unknowns,
                                                                              # its state

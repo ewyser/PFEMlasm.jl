@@ -17,9 +17,9 @@ ax  = Axis(fig[1, 1]; xlabel="T [K]", ylabel="z [m]", title="(a) conduction from
 τs  = [0.02, 0.1, 0.3]
 for (nz, el) ∈ ((10, T6Element()), (20, T6Element()), (20, T7Element()), (20, T3Element()))
     m  = TriMesh(rectangle_triangles((0.1, H), (1, nz))...; element=el)
-    top = target("top", Block([-1e3, H], [1e3, H]), HeldTemperature(; T=1.0))
-    th = continuum(Material(; skeleton=Skeleton(; ρs=1.0, thermal=ThermalSkeleton(; cs=C, κs=κ))), (:T,); groups=[top])
-    B  = mesh_discretum(m, th, Conditions(; groups=[top.condition]))            # rigid: no mechanics
+    top = Block([-1e3, H], [1e3, H]) => HeldTemperature(; T=1.0)
+    th = continuum(Material(; skeleton=Skeleton(; ρs=1.0, thermal=ThermalSkeleton(; cs=C, κs=κ))), (:T,))
+    B  = mesh_discretum(m, th, Conditions(top))            # rigid: no mechanics
     snaps = Dict{Float64,Vector{Float64}}()
     its = solve_period!(B, (:T,), "quasi-static"; duration=0.3H^2 / D, Δt=0.002H^2 / D,
                        after=(B, s) -> for τ ∈ τs; abs(B.progress.t - τ * H^2 / D) < 1e-6 * H^2 / D && (snaps[τ] = copy(B.unknowns.T.T)); end).iterations
@@ -42,9 +42,9 @@ m  = TriMesh(rectangle_triangles((0.1, H), (1, 40))...; element=T6Element())
 z  = getindex.(m.x[1:m.nv], 2)
 dts, errs = Float64[], Float64[]
 for dτ ∈ (0.01, 0.005, 0.0025, 0.00125)
-    top = target("top", Block([-1e3, H], [1e3, H]), HeldTemperature(; T=1.0))
-    th = continuum(Material(; skeleton=Skeleton(; ρs=1.0, thermal=ThermalSkeleton(; cs=C, κs=κ))), (:T,); groups=[top])
-    B  = mesh_discretum(m, th, Conditions(; groups=[top.condition]))
+    top = Block([-1e3, H], [1e3, H]) => HeldTemperature(; T=1.0)
+    th = continuum(Material(; skeleton=Skeleton(; ρs=1.0, thermal=ThermalSkeleton(; cs=C, κs=κ))), (:T,))
+    B  = mesh_discretum(m, th, Conditions(top))
     solve_period!(B, (:T,), "quasi-static"; duration=0.1H^2 / D, Δt=dτ * H^2 / D)
     T  = B.unknowns.T.T
     push!(dts, dτ); push!(errs, maximum(abs.(T .- (1 .- series.(H .- z, 0.1)))))
@@ -57,9 +57,9 @@ axislegend(axdt; position=:lt)
 # (b) steady state: the bottom held at 0 K, the top convective (h = 10, Ta = 1 K): T = Ta h z/(κ + h H)
 hc, Ta = 10.0, 1.0
 m  = TriMesh(rectangle_triangles((0.1, H), (1, 10))...; element=T6Element())
-base, conv = target("base", Block([-1e3, 0.0], [1e3, 0.0]), HeldTemperature(; T=0.0)), target("top", Block([-1e3, H], [1e3, H]), Convection(; h=hc, Ta))
-th = continuum(Material(; skeleton=Skeleton(; ρs=1.0, thermal=ThermalSkeleton(; cs=C, κs=κ))), (:T,); groups=[base, conv])
-B  = mesh_discretum(m, th, Conditions(; groups=[base.condition, conv.condition]))
+base, conv = Block([-1e3, 0.0], [1e3, 0.0]) => HeldTemperature(; T=0.0), Block([-1e3, H], [1e3, H]) => Convection(; h=hc, Ta)
+th = continuum(Material(; skeleton=Skeleton(; ρs=1.0, thermal=ThermalSkeleton(; cs=C, κs=κ))), (:T,))
+B  = mesh_discretum(m, th, Conditions(base, conv))
 its = solve_period!(B, (:T,), "quasi-static"; duration=1.0e12, Δt=1.0e12).iterations
 T  = B.unknowns.T.T
 z  = getindex.(m.x[1:m.nv], 2)
@@ -70,10 +70,10 @@ scatter!(axb, T, z); lines!(axb, Ta * hc .* zz ./ (κ + hc * H), zz; color=:blac
 
 # (c) energy: a 1 × 1 m frozen block (n = 0.37, the Interfrost curve), every side convective (h = 50, Ta = 278.15 K), from 268.15 K
 m   = TriMesh(rectangle_triangles((1.0, 1.0), (8, 8))...; element=T6Element())
-all_ = target("all", Block([-1e3, -1e3], [1e3, 1e3]), Convection(; h=50.0, Ta=278.15))
+all_ = Block([-1e3, -1e3], [1e3, 1e3]) => Convection(; h=50.0, Ta=278.15)
 Pc  = continuum(Material(; skeleton=Skeleton(; n=0.37, ρs=2650.0, thermal=ThermalSkeleton(; cs=835.0, κs=9.0), freezing=Freezing(; curve=ExponentialSFCC())), water=Water(; cw=4182.0),
-                          ice=Ice(; ρc=920.0, κc=2.14)), Fields(; T=268.15); groups=[all_])   # from 268.15 K
-cc  = Conditions(; groups=[all_.condition])
+                          ice=Ice(; ρc=920.0, κc=2.14)), Fields(; T=268.15))   # from 268.15 K
+cc  = Conditions(all_)
 th  = thermal_points(Pc.space, Pc.material, cc, m)
 geo = FiniteElements(m)
 W   = p1_weights(Val(6), Float64)

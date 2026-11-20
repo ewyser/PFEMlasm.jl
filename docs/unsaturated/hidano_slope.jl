@@ -37,31 +37,30 @@ Pcc  = case_conditions(case)                           # and what holds it
 
 # the water, described as data: the inflow face held at the tank's head (its surface rising to 0.62 m over 120 s: a
 # `HydrostaticPressure` group, scaled by the period's load), the free surface a seepage face (held at zero where saturated); the other
-# sides impermeable. A later group wins: the inflow over the seepage face.
+# sides impermeable. A later condition wins: the inflow over the seepage face.
 # the skeleton: the case's model and grains, its porosity following the volume (the material is fixed for a run since
 # 2026-11-16: the initial state's period kept the porosity fixed until then, `deforming=false`)
 sk = Skeleton(; ρs, n=n0, deforming=true, mechanical=Pc.material.skeleton.mechanical, hydraulic=HydraulicSkeleton(; k, retention=ret))
 material = Material(; skeleton=sk, water=Water(; Kw, ρw))
-water(groups) = Conditions(; G=g, sides=Pcc.sides, groups=[PFEMlasm.mechanical_groups(Pcc); groups])
-# the water's groups join the case's space: the boundary off the tank's sides, the back face's lowest 50 mm, and every point
-space = Space(; L=Pc.space.L, zones=Pc.space.zones, tol=Pc.space.tol,
-                groups=[Group("free surface", Block([1e-4, 1e-4], [0.6 - 1e-4, 1.0])), Group("inflow", Block([-1.0, -1.0], [0.0, 0.05])),
-                        Group("all", Block([-1e3, -1e3], [1e3, 1e3]); boundary=false)])
+# the case's mechanical conditions with the water's (`on`): the boundary off the tank's sides, the back face's lowest
+# 50 mm, and every point
+water(on) = Conditions(filter(p -> last(p) isa MechanicalCondition, Pcc.on)..., on...; G=g)
+space = Space(; L=Pc.space.L, zones=Pc.space.zones, tol=Pc.space.tol)
 # the body: meshed as the case says, no history yet (its periods below, a sequence each)
 C0 = Continuum(; space, material, fields=Fields(; u=0, pw=p0))
 B  = discretize(C0, PFEMlasm.case_discretization_plan(case, C0))   # meshed as the case says; ρ₀: Sw(p0)
 nv = B.mesh.nv
 println("mesh: $nv vertices, $(size(B.mesh.e2n, 2)) elements, Sw0 = $(round(Sw0, digits=4))")
 B.unknowns.pw.pw .= p0
-surface = GroupCondition("free surface", Seepage())
-inflow  = GroupCondition("inflow", HydrostaticPressure(0.62))
+surface = Block([1e-4, 1e-4], [0.6 - 1e-4, 1.0]) => Seepage()
+inflow  = Block([-1.0, -1.0], [0.0, 0.05]) => HydrostaticPressure(0.62)
 # the initial state: gravity ramped over 2 s on the unsaturated sand, every vertex held at p0
 init = @sprintf("hidano_init_h%.3f.jls", h)                  # cached: ~2 min
 state(B) = (B.mesh.x, B.unknowns.u.u, B.unknowns.u.v, B.unknowns.pw.pw, B.state.ϵ, B.state.τ, B.state.ϵp, B.state.J, B.state.ρ₀)   # the arrays only
 if isfile(init)
     foreach(copyto!, state(B), deserialize(init))
 else
-    held = water([GroupCondition("all", HeldPressure(p0))])
+    held = water([Inside(Block([-1e3, -1e3], [1e3, 1e3])) => HeldPressure(p0)])
     S0   = sequence(Evolution([Period(; duration=4.0, loading=Ramp(2.0), plastic=true, conditions=held)]); steps=[TimeSteps(1.0)])
     w = @elapsed its0 = only(solve!(B, S0)).iterations
     println("initial state: DR its $its0, $(round(w, digits=1)) s, max |u| $(round(1e3 * maximum(norm, B.unknowns.u.u), sigdigits=3)) mm, ",

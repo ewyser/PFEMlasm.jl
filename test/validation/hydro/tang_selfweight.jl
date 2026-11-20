@@ -12,9 +12,8 @@ mode = get(ARGS, 2, "dynamic")
 E, ν, n0, ρs, ρw, k = 1.0e5, 0.3, 0.4, 2650.0, 1000.0, 1.0e-4
 K, G = get_elastic_moduli(E, ν)
 mesh = TriMesh(rectangle_triangles((2.0, 2.0), (16, 16))...; element=T7Element())
-conds = Conditions(; G=9.81, sides=["left" => Roller(), "bottom" => Roller()],
-                   groups=[GroupCondition("top", Drained()), GroupCondition("right", Drained())])   # drained: the top and the right
-space = Space(; groups=[Group("top", Block([-1e3, 2.0], [1e3, 2.0])), Group("right", Block([2.0, -1e3], [2.0, 1e3]))])
+conds = Conditions(:left => Roller(), :bottom => Roller(), Block([-1e3, 2.0], [1e3, 2.0]) => Drained(), Block([2.0, -1e3], [2.0, 1e3]) => Drained(); G=9.81)   # drained: the top and the right
+space = Space()
 C    = Continuum(; space, material=Material(; skeleton=Skeleton(; ρs, n=n0, deforming=true, mechanical=MechanicalSkeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12)), hydraulic=HydraulicSkeleton(; k)), water=Water(; Kw=2.2e9, ρw)),
                  fields=Fields(; u=0, pw=x -> 0.0))
 B    = discretize(C, mesh)

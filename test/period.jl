@@ -2,15 +2,13 @@
 # a sequence or the low-level functions take it: the skeleton's model and grains' density `ρs` (the body's density
 # `(1 − n)ρs + nρw`: `ρs` itself without porosity) and its other values (`skeleton`, a NamedTuple: `n`, `k`, `cs`, …,
 # flat, put in their parts by `skeleton_of`), the water and ice; its fields (`fields`, names, the displacement by default, each at rest: `rest`); the conditions: the
-# gravity `G`, the sides' (by name), the drained sides, the groups (`target`s: their shapes join the space, the
-# conditions of those `active`, all by default, of any field, the `Conditions`)
-function discretum(mesh, model, ρs; G=10.0, sides=Dict{String,SideCondition}(), drained=String[], L=[Inf, Inf], groups=[],
-              active=groups, law=HenckySolid(), spacing=nothing, skeleton=(;), water=Water(), ice=Ice(), fields=(:u,),
-              mixed=false)
-    conditions = Conditions(; G, sides=Pair{String,AbstractCondition}[collect(sides); [d => Drained() for d ∈ drained]],
-                            groups=[t.condition for t ∈ active])
+# gravity `G`, in order the walls (`sides`, `:side => …`), the drained sides (`drained`, `Symbol`s), the conditions on
+# other places (`on`, `place => what`, of any field)
+function discretum(mesh, model, ρs; G=10.0, sides=Pair{Symbol,SideCondition}[], drained=Symbol[], L=[Inf, Inf], on=[],
+              law=HenckySolid(), spacing=nothing, skeleton=(;), water=Water(), ice=Ice(), fields=(:u,), mixed=false)
+    conditions = Conditions([collect(sides); [d => Drained() for d ∈ drained]; collect(on)]; G)
     material = Material(; skeleton=skeleton_of(model, ρs, law, skeleton), water, ice)
-    return mesh_discretum(mesh, continuum(material, fields; L, groups), conditions; spacing, mixed)
+    return mesh_discretum(mesh, continuum(material, fields; L), conditions; spacing, mixed)
 end
 
 # a skeleton from the model, `ρs`, the law and the other values flat (`kw`: `n`, `deforming`, `cs`, `κs`, `β`, `χ`, `k`,
@@ -36,20 +34,17 @@ function rest(names)
     return Fields(; u=:u ∈ names ? 0 : nothing, T=:T ∈ names ? zero_at : nothing, pw=:pw ∈ names ? zero_at : nothing)
 end
 
-# a domain of size `L` and its sides' conditions, as `discretum` takes them (`discretum(…; domain((1, 1); left=Roller())...)`)
+# a domain of size `L` and its walls, as `discretum` takes them (`discretum(…; domain((1, 1); left=Roller())...)`), the
+# walls `:side => …` (`Conditions(domain(…).sides...)`)
 function domain(L=(Inf, Inf); kinds...)
-    return (; L=collect(Float64, L), sides=Dict{String,SideCondition}(string(k) => v for (k, v) ∈ kinds))
-end
-# a group with one condition on it: its target (`Group`, the space's) and the condition (`GroupCondition`, the periods')
-function target(name, shape, c::AbstractCondition; boundary::Bool=true)
-    return (; group=Group(name, shape; boundary), condition=GroupCondition(name, c))
+    return (; L=collect(Float64, L), sides=Pair{Symbol,SideCondition}[k => v for (k, v) ∈ kinds])
 end
 
-# a continuum of one zone on a domain of size `L` (unbounded by default), its groups the `target`s' shapes: its material
-# and its fields (`Fields`, or names, at rest)
-function continuum(material::Material, fields; L=[Inf, Inf], groups=[])
+# a continuum of one zone on a domain of size `L` (unbounded by default): its material and its fields (`Fields`, or
+# names, at rest)
+function continuum(material::Material, fields; L=[Inf, Inf])
     F = fields isa Fields ? fields : rest(fields)
-    return Continuum(; space=Space(; L, groups=[t.group for t ∈ groups]), material, fields=F)
+    return Continuum(; space=Space(; L), material, fields=F)
 end
 
 # a body on `mesh` of the continuum `C` (`discretize(C, mesh)`), standing under the conditions `c` (`stand_under!`)

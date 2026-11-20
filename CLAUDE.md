@@ -77,7 +77,7 @@ Load order, a strict stack: `constitutive` → `continuum` → `fem` → `solver
   `docs/datamodel/tikz.jl` (`fig/datamodel.tex`: layout placed there, fields read, every arrow checked to be a field;
   rerun after a data-model change). Report diagrams in the style of its Fig. 15 (`fig:sol-flow`).
 - `src/post/`: quantities (`get_quantities`, `available_quantities`), `record_frames` (JLD2 `Frame`s: the discretum's
-  mesh, state, unknowns, progress, step), Makie extension (`video_window`, `animate_frames`).
+  mesh, state, unknowns, `t`, gravity, load factor, step), Makie extension (`video_window`, `animate_frames`).
 
 The method, every scheme and its source: `docs/report/pfem/report.tex` (`latexmk -lualatex -outdir=build`), with
 "How the equations are solved" in `solution.tex`. Keep its Part III and its variables section current when a
@@ -89,9 +89,8 @@ structure changes.
   implementation-environment section (needs: is the code public, licence?), figures redrawn (K on axes, Figs 10–11
   legends); `solution.tex` read line by line against the code.
 - **Data model:** from branch 4 of `docs/design/simplify-data-model.md`, a function
-  as a place (scripts only; the frames save the conditions) and one reading of the places' bits for every field (the
-  thermal and hydraulic ones pick again at x − u: digests would move);
-  the `Frame`'s progress to simplify (a whole `Progress` per frame, two `Conditions`; plots read `t` and the gravity).
+  as a place (scripts only; the frames no longer save the conditions) and one reading of the places' bits for every field (the
+  thermal and hydraulic ones pick again at x − u: digests would move).
 - **Bugs:** `run_case(block_case())` inverts an element after a remesh near g ≈ 6 (fine without remeshing).
 - **Cost:** DR iterations ∝ 1/h; a better preconditioner than Jacobi is the main lever (find the published scheme
   first). Cheap levers: warm λmax start across load steps, tighter λmax/`c_damp`, threading the serial loops.

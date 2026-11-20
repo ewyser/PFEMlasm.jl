@@ -2683,22 +2683,46 @@ $\infty$ but in \code{load!} (10).}\label{fig:dyrel}
 \section{From a case to a discretum}\label{sec:caseimpl}
 
 A case is PFEMDraw's \code{Case}: a \code{Layout} (the domain, the zones, the groups' shapes) and its \code{Settings},
-plain values by key: each zone's values, the sides, the options by section, the run settings, and the
-\code{sequence}, one entry per period. In its TOML file each entry is a \code{[[settings.sequence]]} table holding its
-time discretisation in a nested table, e.g.\ the slump's elastic equilibrium followed by five seconds of flow:
+plain values by key: each zone's values, the sides, the options, the groups' kinds and values, and the
+\code{sequence}, one entry per period. Every key names its part, its first part, as the descriptions of
+Section~\ref{sec:data} are split (since 2026-11-20): \code{material} (\code{material.mechanical.E},
+\code{material.water.Kw}), \code{fields} (the switches \code{fields.u}, \code{fields.T}, \code{fields.pw}; the initial
+\code{fields.T0}), \code{evolution} (the gravity \code{evolution.G}, the drained sides, a period's analysis, duration,
+ramp), \code{discretization} (the element, the elements per zone or one size $h$, the formulation), \code{sequence} (a
+period's steps, the remeshing, the mixed penalty) and \code{output} (the frames recorded). The TOML file holds each
+value in its part's table (PFEMDraw's \code{save_case}): \code{[space]} the geometry, a zone's values under
+\code{[<part>.zone.<name>]}, the sides and the groups' kinds and values under \code{[evolution]}, and each period split
+into its \code{[[evolution.period]]} and its \code{[[sequence.period]]}, e.g.\ Terzaghi's column:
 {\small
 \begin{verbatim}
-[[settings.sequence]]             # loaded elastic first
-analysis = "static"
-elastic = true
-    [settings.sequence.steps]
-    load_steps = 10
-
-[[settings.sequence]]             # then flowing
-analysis = "dynamic"
-duration = 5.0
-    [settings.sequence.steps]
-    dt = 0.05
+[space]                            # the domain, its zones, the groups' shapes
+L = [1.0, 10.0]
+    [[space.zone]]
+    name = "soil"
+    ...
+[material.water]
+Kw = 2.2e9
+[material.zone.soil]
+n0 = 0.3
+rho_s = 2650.0
+    [material.zone.soil.mechanical]
+    E = 1.0e7
+    nu = 0.0
+[fields]
+pw = "on"
+[evolution]
+G = 0.0
+drained = ["top"]
+    [evolution.group.load]
+    kind = "traction"
+    tz = -10000.0
+    [[evolution.period]]           # consolidation
+    analysis = "quasi-static"
+    duration = 9823.0
+[discretization]
+element = "T7"
+[[sequence.period]]
+dt = 98.0
 \end{verbatim}}
 \noindent The case layer (\code{src/case/}) reads a case into the objects of Section~\ref{sec:data}:
 \begin{itemize}
@@ -2719,13 +2743,15 @@ value is read as its field reads it (one of a menu's values, a number at least i
 of the wrong type is an error naming it. \code{check_case(case)} lists, without meshing, what would stop the case:
 errors (an element without the pressure the formulation needs, no physics, a period that cannot be solved yet, a value
 of the wrong type, a group of an unknown kind, what the continuum and the discretisation refuse, by building them) and
-warnings (a period's key nothing reads: unknown, or the steps of the other kind of period). Older formats
-(\code{run.stage}, \code{run.steps}, \code{[settings.time]}) are refused with a message.
+warnings (a period's key nothing reads: unknown, or the steps of the other kind of period). A case whose keys are not
+by part, a file before 2026-11-20, is refused, its keys named: read with the keys by part it would take every default
+silently; \code{test/case/convert.jl} converts it (PFEMDraw still reads its tables). Older formats (\code{run.stage},
+\code{run.steps}, \code{[settings.time]}) are refused with a message.
 
 \paragraph{The catalog.} What a case can set is PFEMlasm's \code{get_catalog()}, plain data shaped like a TOML file
 (Fig.~\ref{fig:catalog}): the zones' fields (key, label, unit and scale, default, minimum, and a \code{show_if}
-condition on other values), the options with their page and section, the run settings, the sequence's fields (an
-entry's keys, \code{steps.dt} a key of its nested table) and what an entry is called (\code{"period"}), the group kinds
+condition on other values), the options with their page and section, the sequence's fields (an
+entry's keys, by part: \code{evolution.analysis}, \code{sequence.dt}) and what an entry is called (\code{"period"}), the group kinds
 and their fields, the sections and the combinations of physics that can be solved (from
 \code{get_solvable_periods()}). The window shows the catalog; PFEMlasm reads the values back against it.
 
@@ -3259,6 +3285,15 @@ made numerical by a function named for what it decides (\code{discretize} in spa
 one \code{NamedTuple} of the body's fields (no \code{nothing} slot), the load it stands under by value
 (\code{LoadReached}), no count of periods; a frame the discretum's solution in its own types, of its fields only.
 Digest-identical (the digest's frame tuple rebuilt from the new frames).
+
+\paragraph{Case files by part (\code{simplify-5-cases}, 2026-11-20).} A case file mixed the analysis with the
+numerics: one table of options by section (\code{mesh}, \code{solver}, \code{thermal}, \ldots), a zone's values flat,
+each period holding its analysis and its steps. Now every key names its part, as the descriptions are split
+(\code{material}, \code{fields}, \code{evolution}, \code{discretization}, \code{sequence}, \code{output}), and
+PFEMDraw writes each value in its part's table, a period split into its \code{[[evolution.period]]} and
+\code{[[sequence.period]]}; the window's model kept its categories. The gravity became an option of the conditions.
+The 19 case files were converted (\code{test/case/convert.jl}); a file before is refused, its keys named.
+Digest-identical.
 
 \paragraph{Conditions where they apply (\code{simplify-4-places}, 2026-11-20).} A condition on a place was written
 three times, joined by a name: a \code{Group} in the space, a \code{GroupCondition} in the conditions, the sides in a

@@ -66,8 +66,11 @@ Load order, a strict stack: `constitutive` → `continuum` → `fem` → `solver
   mixed P2+/P1disc by Powell–Hestenes (Popov et al. 2025 trial pressure). Defaults: `get_solver_defaults()` only.
 - `src/pfem/remesh.jl`: smoothing, removal, insertion, alpha shape (α = 1.2, stated), state mapped by the UEM;
   properties to the nearest old point.
-- `src/case/`: case files (TOML, `test/case/`), `case_continuum`, `case_conditions`, `case_evolution`,
-  `case_sequence`, `check_case`, `run_case`, `draw_case` (PFEMDraw window). Strings only at this edge
+- `src/case/`: case files (TOML, `test/case/`, written by `make_cases.jl`, `make_th.jl`), by part: every key's first
+  part (`material.mechanical.E`, `fields.T`, `evolution.G`, `discretization.element`, `sequence.dt`, `output.every`),
+  PFEMDraw's file one table per part (`[space]`, `[material.zone.<name>]`, `[[evolution.period]]`, …);
+  `test/case/convert.jl` converts a file before 2026-11-20. `case_continuum`, `case_conditions`, `case_evolution`,
+  `case_sequence`, `check_case`, `run_case`, `draw_case` (PFEMDraw window), `set_option!`. Strings only at this edge
   (`get_condition_kinds()`).
 - Data-model diagrams, by reflection: `PFEMLASM_QUIET=1 julia --project docs/datamodel/make.jl` (`datamodel.md`,
   `datamodel.html`; `reflect.jl` shared with the `docs` tests); the report's data-model figure by
@@ -85,7 +88,7 @@ structure changes.
 - **Pending:** the full validation rerun at the final code on an idle machine (with cost per run), the report's
   implementation-environment section (needs: is the code public, licence?), figures redrawn (K on axes, Figs 10–11
   legends); `solution.tex` read line by line against the code.
-- **Data model:** branch 5 of `docs/design/simplify-data-model.md` (case files by part); from branch 4, a function
+- **Data model:** from branch 4 of `docs/design/simplify-data-model.md`, a function
   as a place (scripts only; the frames save the conditions) and one reading of the places' bits for every field (the
   thermal and hydraulic ones pick again at x − u: digests would move). The digest's frame tuple to simplify (`test/validation/digest.jl`),
   with the `Frame`'s progress (a whole `Progress` per frame, two `Conditions`; plots read `t` and the gravity).

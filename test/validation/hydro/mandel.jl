@@ -44,7 +44,7 @@ for ((Tend, dT), T0) ∈ zip(schedule, starts)
     load = History(ts, [T0 == 0 && s == 0 ? 0.0 : εz(T0 * ta + s) / εu for s ∈ ts])   # the plate's settlement
     push!(periods, Period(; duration=span, loading=load, conditions=isempty(periods) ? conds : nothing))
 end
-C     = Continuum(; space, material=Material(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs=2000.0, n, k), water=Water(; Kw=Inf)),
+C     = Continuum(; space, material=Material(; skeleton=Skeleton(; ρs=2000.0, n, mechanical=MechanicalSkeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12)), hydraulic=HydraulicSkeleton(; k)), water=Water(; Kw=Inf)),
                   fields=Fields(; u=0, pw=x -> 0.0))
 B     = discretize(C, mesh)
 S     = sequence(Evolution(periods); steps=[TimeSteps(dT * ta) for (_, dT) ∈ schedule])

@@ -26,7 +26,7 @@ ax = Axis(fig[1, 1]; xlabel="pw / p0", ylabel="z [m]", title="diffusion out of a
 for (nz, el, mk) ∈ ((10, T6Element(), :circle), (20, T6Element(), :rect), (20, T7Element(), :utriangle))
     m  = TriMesh(rectangle_triangles((1.0, H), (1, nz))...; element=el)
     C  = Continuum(; space=Space(; groups=[Group("top", Block([-1e3, H], [1e3, H]))]),
-                   material=Material(; skeleton=Skeleton(; n, k), water=Water(; Kw)), fields=Fields(; pw=p0))   # rigid
+                   material=Material(; skeleton=Skeleton(; n, hydraulic=HydraulicSkeleton(; k)), water=Water(; Kw)), fields=Fields(; pw=p0))   # rigid
     E  = Evolution([Period(; duration=0.5H^2 / c, conditions=Conditions(; G=0.0, groups=[GroupCondition("top", Drained())]))])   # no gravity
     B  = discretize(C, m)
     Ts = [0.05, 0.2, 0.5]
@@ -49,7 +49,7 @@ axislegend(ax; position=:lb)
 # (c) hydrostatic: gravity, top drained, incompressible fluid: one step is the steady state
 m  = TriMesh(rectangle_triangles((1.0, H), (1, 10))...; element=T6Element())
 d  = Continuum(; space=Space(; groups=[Group("top", Block([-1e3, H], [1e3, H]))]),
-               material=Material(; skeleton=Skeleton(; n, k), water=Water(; Kw=Inf)), fields=Fields(; pw=x -> 0.0))
+               material=Material(; skeleton=Skeleton(; n, hydraulic=HydraulicSkeleton(; k)), water=Water(; Kw=Inf)), fields=Fields(; pw=x -> 0.0))
 B  = discretize(d, m)                                   # rigid, under gravity (9.81)
 solve!(B, sequence(Evolution([Period(; duration=1.0, conditions=Conditions(; groups=[GroupCondition("top", Drained())]))]); steps=[TimeSteps(1.0)]))
 pw = B.unknowns.pw.pw

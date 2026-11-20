@@ -32,7 +32,7 @@ function run_layers(k1, k2)
     starts = [0.0; [Tend for (Tend, _) ∈ periods[1:end-1]]]
     history = Evolution([Period(; duration=(Tend - T0) * tslow, conditions=j == 1 ? conds : nothing)
                          for (j, ((Tend, _), T0)) ∈ enumerate(zip(periods, starts))])
-    C      = Continuum(; space, material=Material(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs=2000.0, n, k=Dict("upper" => k1, "lower" => k2)), water=Water(; Kw=Inf)),
+    C      = Continuum(; space, material=Material(; skeleton=Skeleton(; ρs=2000.0, n, mechanical=MechanicalSkeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12)), hydraulic=HydraulicSkeleton(; k=Dict("upper" => k1, "lower" => k2))), water=Water(; Kw=Inf)),
                        fields=Fields(; u=0, pw=x -> 0.0))
     B      = discretize(C, mesh)
     S      = sequence(history; steps=[TimeSteps(dT * tslow) for (_, dT) ∈ periods])

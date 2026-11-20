@@ -13,7 +13,7 @@
         series(ζ, T) = sum(2p0 / M * sin(M * ζ / H) * exp(-M^2 * T) for M ∈ (π * (2j + 1) / 2 for j ∈ 0:400))
         m  = TriMesh(rectangle_triangles((1.0, H), (1, 20))...; element=T6Element())
         top = target("top", at_z(H), Drained())
-        Bw = mesh_discretum(m, continuum(Material(; skeleton=Skeleton(; n, k), water=Water(; Kw)), (:pw,); groups=[top]),
+        Bw = mesh_discretum(m, continuum(Material(; skeleton=Skeleton(; n, hydraulic=HydraulicSkeleton(; k)), water=Water(; Kw)), (:pw,); groups=[top]),
                             Conditions(; G=0.0, groups=[top.condition]))   # rigid
         Bw.unknowns.pw.pw .= p0
         solve_period!(Bw, (:pw,), "quasi-static"; duration=0.2H^2 / c, Δt=0.002H^2 / c)
@@ -21,7 +21,7 @@
         z  = getindex.(m.x[1:m.nv], 2)
         @test maximum(abs.(pw .- series.(H .- z, 0.2))) < 2.0e-3 * p0       # measured 7.5e-4 (Δt's: first order)
         pd = copy(pw)
-        Bw = mesh_discretum(m, continuum(Material(; skeleton=Skeleton(; n, k), water=Water(; Kw=Inf)), (:pw,); groups=[top]),
+        Bw = mesh_discretum(m, continuum(Material(; skeleton=Skeleton(; n, hydraulic=HydraulicSkeleton(; k)), water=Water(; Kw=Inf)), (:pw,); groups=[top]),
                             Conditions(; G=9.81, groups=[top.condition]))   # gravity, incompressible:
         solve_period!(Bw, (:pw,), "quasi-static"; duration=1.0, Δt=1.0)                       # hydrostatic
         pw = Bw.unknowns.pw.pw
@@ -45,7 +45,7 @@
     @testset "free water and a seepage face, as groups: a head held below its surface, zero where saturated" begin
         m  = TriMesh(rectangle_triangles((1.0, 1.0), (2, 4))...; element=T3Element())
         sp, hd = target("right", at_x(1.0), Seepage()), target("left", at_x(0.0), HydrostaticPressure(; surface=0.6))
-        wet = Material(; skeleton=Skeleton(; n=0.3, k=1e-5))
+        wet = Material(; skeleton=Skeleton(; n=0.3, hydraulic=HydraulicSkeleton(; k=1e-5)))
         Pw = continuum(wet, (:pw,); groups=[sp, hd])
         cw = Conditions(; G=10.0, groups=[sp.condition, hd.condition])
         x  = m.x[1:m.nv]
@@ -70,7 +70,7 @@
         right = findall(xi -> xi[1] > 1 - 1e-9, x)
         pw = [xi[2] < 0.5 ? 1.0 : -1.0 for xi ∈ x]                     # saturated below 0.5 m
         sp = target("right", at_x(1.0), Seepage())                       # a seepage face on a drained side: it frees
-        wet = Material(; skeleton=Skeleton(; n=0.3, k=1e-5))
+        wet = Material(; skeleton=Skeleton(; n=0.3, hydraulic=HydraulicSkeleton(; k=1e-5)))
         Pw = continuum(wet, (:pw,); L=[1.0, 1.0], groups=[sp])          # the unsaturated vertices (held until 2026-11-16)
         d  = hydraulic_points(Pw.space, wet, Conditions(; G=10.0, sides=["right" => Drained()], groups=[sp.condition]), m; pw)
         @test all(i -> d.held[i] == (x[i][2] < 0.5), right)
@@ -85,7 +85,7 @@
         top, cv = target("top", at_z(1.0), HeldTemperature(; T=280.0)), target("right", at_x(1.0), Convection(; h=10.0, Ta=270.0))
         corner  = findfirst(xi -> xi[1] > 1 - 1e-9 && xi[2] > 1 - 1e-9, x)
         for (groups, held) ∈ (([top, cv], false), ([cv, top], true))    # the corner: the later group's condition only
-            tc = continuum(Material(; skeleton=Skeleton(; ρs=1.0, cs=2e6, κs=2.0)), (:T,); groups)
+            tc = continuum(Material(; skeleton=Skeleton(; ρs=1.0, thermal=ThermalSkeleton(; cs=2e6, κs=2.0))), (:T,); groups)
             th = thermal_points(tc.space, tc.material, Conditions(; groups=[g.condition for g ∈ groups]), m)
             @test th.held[corner] == held && any(e -> corner ∈ e, th.edges) == !held   # held and convective until 2026-11-16
         end

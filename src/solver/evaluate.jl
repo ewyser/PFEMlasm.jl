@@ -122,21 +122,24 @@ end
 
 # the grains' heat capacity per unit volume of grains `ρs·cs` [J/(m³ K)] by zone (`initial_values!`' mean between zones)
 function grains_capacity(sk::Skeleton, zones)
-    return zone_values(sk.ρs, zones, "Skeleton ρs") .* zone_values(sk.cs, zones, "Skeleton cs")
+    return zone_values(sk.ρs, zones, "Skeleton ρs") .* zone_values(sk.thermal.cs, zones, "ThermalSkeleton cs")
 end
 
 """
     point_properties(space, sk, zq) -> Properties
 
 The skeleton `sk`'s values by zone copied to the points in the zones `zq` (`NQ × elements`, `initial_zones`): what
-`discretize` gives a discretum (`Properties`), and the mesh-only evaluators their points. Each property its own array.
+`discretize` gives a discretum (`Properties`), and the mesh-only evaluators their points. Each property its own array;
+those of a part the skeleton has not (`nothing`) none.
 """
 function point_properties(space::Space, sk::Skeleton, zq::AbstractMatrix{Int})
     at(v, what) = v === nothing ? nothing : (vals = zone_values(v, space.zones, what); [vals[z] for z ∈ zq])
-    m = sk.model === nothing ? nothing : (ms = zone_models(sk.model, space.zones); [ms[z] for z ∈ zq])
-    return Properties{Float64,typeof(m)}(m, at(sk.ρs, "Skeleton ρs"), at(sk.n, "Skeleton n"), at(sk.cs, "Skeleton cs"),
-                                         at(sk.κs, "Skeleton κs"), at(sk.β, "Skeleton β"), at(sk.k, "Skeleton k"),
-                                         at(sk.dc, "Skeleton dc"), at(sk.dφ, "Skeleton dφ"), at(sk.ηc, "Skeleton ηc"))
+    of(part, f) = part === nothing ? nothing : at(getfield(part, f), "$(nameof(typeof(part))) $f")
+    ms = sk.mechanical
+    m  = ms === nothing ? nothing : (mz = zone_models(ms.model, space.zones); [mz[z] for z ∈ zq])
+    th, hy, fr = sk.thermal, sk.hydraulic, sk.freezing
+    return Properties{Float64,typeof(m)}(m, at(sk.ρs, "Skeleton ρs"), at(sk.n, "Skeleton n"), of(th, :cs), of(th, :κs),
+                                         of(th, :β), of(hy, :k), of(fr, :dc), of(fr, :dφ), of(fr, :ηc))
 end
 
 # the porosity at the quadrature points: the initial `n₀` (each point's), or, `deforming`, 1 − (1 − n₀)/J, clamped
@@ -167,6 +170,7 @@ end
 function thermal_points(space::Space, M::Material, c::Union{Conditions,Nothing}, mesh::TriMesh{T2}, props::Properties;
                         u=nothing, J=nothing) where {T2}
     M.skeleton === nothing && throw(ArgumentError("thermal_points: no skeleton"))
+    M.skeleton.thermal === nothing && throw(ArgumentError("thermal_points: the skeleton has no thermal part (ThermalSkeleton)"))
     tg = c === nothing ? GroupCondition[] : thermal_groups(c)
     sk, wa, ic = M.skeleton, M.water, M.ice
     X   = u === nothing ? mesh.x : [mesh.x[i] - u[i] for i ∈ eachindex(mesh.x)]
@@ -182,9 +186,11 @@ function thermal_points(space::Space, M::Material, c::Union{Conditions,Nothing},
         end                                                                # could be both held and convective)
     end
     edges = [(a, b) for (a, b) ∈ boundary_edges(mesh) if haskey(conv, a) && haskey(conv, b)]
+    none(a) = something(a, zeros(T2, size(props.n)))          # no freezing part: no cementation
     return ThermalPoints(n, props.ρs .* props.cs, props.κs, wa.ρw, wa.cw, wa.κw, ic.ρc, ic.cc, ic.κc,
-                         ic.Lf, sk.freezing, collect(held), Tb, edges, [conv[a][1] for (a, _) ∈ edges],
-                         [conv[a][2] for (a, _) ∈ edges], props.β, props.dc, props.dφ, props.ηc, sk.χ)
+                         ic.Lf, freezing_curve(sk), collect(held), Tb, edges, [conv[a][1] for (a, _) ∈ edges],
+                         [conv[a][2] for (a, _) ∈ edges], props.β, none(props.dc), none(props.dφ), none(props.ηc),
+                         sk.thermal.χ)
 end
 function thermal_points(D::Discretum, c::Conditions=standing(D))
     has_field(D, :T) || throw(ArgumentError("thermal_points: the body has no temperature"))
@@ -214,15 +220,18 @@ end
 function hydraulic_points(space::Space, M::Material, c::Conditions, mesh::TriMesh{T2}, props::Properties; u=nothing,
                           J=nothing, pw=nothing, f::Real=1, held::Real=f, gravity::Real=1) where {T2}
     M.skeleton === nothing && throw(ArgumentError("hydraulic_points: no skeleton"))
+    M.skeleton.hydraulic === nothing &&
+        throw(ArgumentError("hydraulic_points: the skeleton has no hydraulic part (HydraulicSkeleton)"))
     hg, ds = hydraulic_groups(c), drained_sides(c)
     X   = u === nothing ? mesh.x : [mesh.x[i] - u[i] for i ∈ eachindex(mesh.x)]
     nv  = mesh.nv
     sk, wa = M.skeleton, M.water
+    hy  = sk.hydraulic
     n   = porosity(props.n, sk.deforming, J, "Skeleton")
     k   = props.k                                            # the points' own, not written: scaled into a new array
-    if sk.kJ != 0
-        J === nothing && throw(ArgumentError("Skeleton: a conductivity following J needs the discretum's J"))
-        k = k .* J .^ sk.kJ
+    if hy.kJ != 0
+        J === nothing && throw(ArgumentError("HydraulicSkeleton: a conductivity following J needs the discretum's J"))
+        k = k .* J .^ hy.kJ
     end
     dr  = isempty(ds) ? falses(nv) : [on_sides(X[i], ds, space.L, space.tol) for i ∈ 1:nv]
     hp  = zeros(T2, nv)
@@ -233,7 +242,7 @@ function hydraulic_points(space::Space, M::Material, c::Conditions, mesh::TriMes
             dr[i], hp[i] = hydraulic_hold(g.condition, mesh.x[i], i, at, T2)   # whole condition, over the sides'
         end                                                  # (until 2026-11-16 a hydrostatic group above its surface or
     end                                                      # an unsaturated seepage face could not free a held vertex)
-    return HydraulicPoints{T2}(n, k, wa.Kw, wa.ρw, collect(Bool, dr), sk.retention; value=hp)
+    return HydraulicPoints{T2}(n, k, wa.Kw, wa.ρw, collect(Bool, dr), hy.retention; value=hp)
 end
 
 # a thermal condition set on vertex `k`, its whole condition: held at a temperature (its convection cleared), or
@@ -298,13 +307,14 @@ function reference_density(D::Discretum{T2}) where {T2}
     sk  = M.skeleton
     ρw  = (has_field(D, :T) || has_field(D, :pw)) ? T2(M.water.ρw) : zero(T2)
     n   = porosity(pr.n, sk.deforming, J, "Skeleton")
-    sat = has_field(D, :pw) && !(sk.retention isa Saturated)
+    ret = has_field(D, :pw) ? sk.hydraulic.retention : Saturated()
+    sat = !(ret isa Saturated)
     e2n = D.mesh.e2n
     N   = quadrature_shapes(D.mesh.element, T2)
     W   = p1_weights(Val(size(e2n, 1)), T2)
     ρ₀  = similar(J)
     for e ∈ axes(J, 2), q ∈ axes(J, 1)
-        Sw = sat ? saturation(sk.retention, dot(W * N[q], corners(D.unknowns.pw.pw, e2n, e))) : one(T2)
+        Sw = sat ? saturation(ret, dot(W * N[q], corners(D.unknowns.pw.pw, e2n, e))) : one(T2)
         ρ₀[q, e] = (1 - pr.n[q, e]) * pr.ρs[q, e] + n[q, e] * J[q, e] * Sw * ρw
     end
     return ρ₀

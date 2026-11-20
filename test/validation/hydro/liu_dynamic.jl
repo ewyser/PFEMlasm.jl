@@ -20,7 +20,7 @@ top  = Block([-1e3, 10.0], [1e3, 10.0])
 conds = Conditions(; G=0.0, sides=["left" => Roller(), "right" => Roller(), "bottom" => Fixed()],
                    groups=[GroupCondition("load", Traction(; tz=-q)), GroupCondition("drain", Drained())])   # q on the top edge, consistent nodal forces
 space = Space(; L=[2.0, Inf], groups=[Group("load", top), Group("drain", top)])
-C  = Continuum(; space, material=Material(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n, k), water=Water(; Kw, ρw)),
+C  = Continuum(; space, material=Material(; skeleton=Skeleton(; ρs, n, mechanical=MechanicalSkeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12)), hydraulic=HydraulicSkeleton(; k)), water=Water(; Kw, ρw)),
                fields=Fields(; u=0, pw=x -> 0.0))
 B  = discretize(C, mesh)
 S  = sequence(Evolution([Period(; duration=1.0, inertia=mode == "dynamic", loading=f1, conditions=conds)]); steps=[TimeSteps(Δt; θ₁=θ, θ₂=θ)])

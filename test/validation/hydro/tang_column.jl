@@ -23,8 +23,10 @@ conds = Conditions(; G=0.0, sides=["left" => Roller(), "right" => Roller(), "bot
 space = Space(; L=[0.1, Inf], groups=[Group("load", Block([-1e3, H], [1e3, H])), Group("drain", Block([-1e3, H], [1e3, H]))])
 Δt   = ΔTv * H^2 / cv
 C    = Continuum(; space,
-                 material=Material(; skeleton=Skeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12), ρs, n=n0, deforming=true, k, kJ=kλ2 ? 2 : 0,   # the porosity from the volume change
-                                                       law=lawn == "hypo" ? HypoelasticSolid() : HenckySolid()),
+                 material=Material(; skeleton=Skeleton(; ρs, n=n0, deforming=true,   # the porosity from the volume change
+                                                       mechanical=MechanicalSkeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12),
+                                                                                     law=lawn == "hypo" ? HypoelasticSolid() : HenckySolid()),
+                                                       hydraulic=HydraulicSkeleton(; k, kJ=kλ2 ? 2 : 0)),
                                      water=Water(; Kw=2.2e9, ρw)),
                  fields=Fields(; u=0, pw=q))                  # the load on the water
 B    = discretize(C, mesh)

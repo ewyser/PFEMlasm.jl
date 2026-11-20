@@ -7,7 +7,7 @@
         dr  = target("drain", at_z(1.0), Drained())
         th  = [top.condition]
         hy  = [dr.condition]
-        dry, wet = Skeleton(; ρs=1.0, cs=2.0e6, κs=2.0), Skeleton(; ρs=1.0, cs=2.0e6, κs=2.0, n=0.3, k=1.0e-4)
+        dry, wet = Skeleton(; ρs=1.0, thermal=ThermalSkeleton(; cs=2.0e6, κs=2.0)), Skeleton(; ρs=1.0, n=0.3, thermal=ThermalSkeleton(; cs=2.0e6, κs=2.0), hydraulic=HydraulicSkeleton(; k=1.0e-4))
         water = Water(; Kw=1.0e7)
         for (U, material, c, groups) ∈ (((:T,), Material(; skeleton=dry), Conditions(; groups=th), [top]),
                                         ((:pw,), Material(; skeleton=wet, water), Conditions(; G=0.0, groups=hy), [dr]),
@@ -31,7 +31,7 @@
         series(ζ, τ) = sum(2 / M * sin(M * ζ / H) * exp(-M^2 * τ) for M ∈ (π * (2j + 1) / 2 for j ∈ 0:400))
         m  = TriMesh(rectangle_triangles((0.1, H), (1, 10))...; element=T6Element())
         top = target("top", at_z(H), HeldTemperature(; T=1.0))
-        heat = Material(; skeleton=Skeleton(; ρs=1.0, cs=C, κs=κ))
+        heat = Material(; skeleton=Skeleton(; ρs=1.0, thermal=ThermalSkeleton(; cs=C, κs=κ)))
         Br = mesh_discretum(m, continuum(heat, (:T,); groups=[top]), Conditions(; groups=[top.condition]))   # rigid
         solve_period!(Br, (:T,), "quasi-static"; duration=0.1H^2 / D, Δt=0.002H^2 / D)
         T  = Br.unknowns.T.T
@@ -60,7 +60,7 @@
         end
         mb  = TriMesh(rectangle_triangles((1.0, 1.0), (4, 4))...; element=T6Element())   # energy, with latent heat
         all_ = target("all", everywhere(), Convection(; h=50.0, Ta=278.15))
-        Pb  = continuum(Material(; skeleton=Skeleton(; n=0.37, ρs=2650.0, cs=835.0, κs=9.0, freezing=ExponentialSFCC())),
+        Pb  = continuum(Material(; skeleton=Skeleton(; n=0.37, ρs=2650.0, thermal=ThermalSkeleton(; cs=835.0, κs=9.0), freezing=Freezing(; curve=ExponentialSFCC()))),
                         (:T,); groups=[all_])
         cb  = Conditions(; groups=[all_.condition])
         th  = thermal_points(Pb.space, Pb.material, cb, mb)
@@ -72,7 +72,7 @@
         E   = heat_content(mb, geo, th, T, Tn)
         Q   = 2.0e4 * sum(th.h[k] * norm(mb.x[a] - mb.x[b]) * (th.Ta[k] - (T[a] + T[b]) / 2) for (k, (a, b)) ∈ enumerate(th.edges))
         @test abs(E / Q - 1) < 1.0e-8 && minimum(T) < 273.15           # still partly frozen
-        vg = Material(; skeleton=Skeleton(; freezing=VanGenuchtenSFCC())).skeleton.freezing   # bound to the ice and water
+        vg = Material(; skeleton=Skeleton(; freezing=Freezing(; curve=VanGenuchtenSFCC()))).skeleton.freezing.curve   # bound to the ice and water
         @test liquid_saturation(vg, 274.15) == 1 && 0 < liquid_saturation(vg, 272.15) < 1
         @test_throws ArgumentError liquid_saturation(VanGenuchtenSFCC(), 272.15)    # not bound: no ρc, Lf of its own
         sf = PFEMlasm.with_ice(VanGenuchtenSFCC(; λ=0.4), Ice(), Water())      # the slope against a difference quotient
@@ -164,7 +164,7 @@
         m  = TriMesh(rectangle_triangles((L, 0.05), (40, 1))...; element=T3Element())
         ends = [Group("left", at_x(0.0)), Group("right", at_x(L))]
         th = [GroupCondition("left", HeldTemperature(; T=1.0)), GroupCondition("right", HeldTemperature(; T=0.0))]
-        sk = Skeleton(; n, ρs=2650.0, cs=835.0, κs, k=Kh)
+        sk = Skeleton(; n, ρs=2650.0, thermal=ThermalSkeleton(; cs=835.0, κs), hydraulic=HydraulicSkeleton(; k=Kh))
         rigid(U, hg=GroupCondition[]) = mesh_discretum(m, Continuum(; space=Space(; groups=ends), material=Material(; skeleton=sk, water=Water(; Kw=1e8)),
                                                        fields=rest(U)), Conditions(; G=0.0, groups=[th; hg]))   # a horizontal strip
         Ba, Bb = rigid((:T,)), rigid((:T, :pw))   # no flow: the conduction alone, as the heat alone
@@ -203,7 +203,7 @@
         # a temperature brought by period 2 started at 0 K (until 2026-11-17)
         vm1   = VonMises{Float64,2}(5e6, 1e7, 0.0, 1e12, 1e12)
         space = Space(; L=[1.0, 1.0], zones=[Zone("s", Block([0.0, 0.0], [1.0, 1.0]))])
-        sk    = Skeleton(; model=vm1, ρs=2000.0, cs=1000.0, κs=2.0)
+        sk    = Skeleton(; ρs=2000.0, mechanical=MechanicalSkeleton(; model=vm1), thermal=ThermalSkeleton(; cs=1000.0, κs=2.0))
         D = discretize(Continuum(; space, material=Material(; skeleton=sk), fields=Fields(; u=0, T=280.0)); h=0.5)
         E = Evolution([Period(; conditions=Conditions(; sides=["bottom" => Fixed()])), Period(; duration=1.0)])
         @test all(==(280.0), D.unknowns.T.T)

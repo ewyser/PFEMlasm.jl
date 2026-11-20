@@ -40,7 +40,7 @@ Pcc  = case_conditions(case)                           # and what holds it
 # sides impermeable. A later group wins: the inflow over the seepage face.
 # the skeleton: the case's model and grains, its porosity following the volume (the material is fixed for a run since
 # 2026-11-16: the initial state's period kept the porosity fixed until then, `deforming=false`)
-sk = Skeleton(; model=Pc.material.skeleton.model, law=Pc.material.skeleton.law, ρs, n=n0, deforming=true, k, retention=ret)
+sk = Skeleton(; ρs, n=n0, deforming=true, mechanical=Pc.material.skeleton.mechanical, hydraulic=HydraulicSkeleton(; k, retention=ret))
 material = Material(; skeleton=sk, water=Water(; Kw, ρw))
 water(groups) = Conditions(; G=g, sides=Pcc.sides, groups=[PFEMlasm.mechanical_groups(Pcc); groups])
 # the water's groups join the case's space: the boundary off the tank's sides, the back face's lowest 50 mm, and every point

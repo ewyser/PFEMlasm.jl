@@ -9,9 +9,9 @@
 \node[dt=26mm] (wi) at (6.0,0.0) {{\footnotesize \textbf{\code{Water}}\\ \code{ρw}, \code{Kw}, \code{cw}, \code{κw}, \code{Tm}\\[2pt] \textbf{\code{Ice}}\\ \code{ρc}, \code{cc}, \code{κc}, \code{Lf}}};
 \node[dt=40mm] (mat) at (3.6,-2.5) {\textbf{\code{Material}}\\ {\footnotesize \code{skeleton}, \code{water}, \code{ice}}};
 \node[dt=22mm] (flds) at (7.6,-2.5) {\textbf{\code{Fields}}\\ {\footnotesize \code{u}, \code{T}, \code{pw}}};
-\node[dt=22mm] (space) at (10.6,-2.5) {\textbf{\code{Space}}\\ {\footnotesize \code{L}, \code{zones}, \code{groups}, \code{tol}}};
+\node[dt=22mm] (space) at (10.6,-2.5) {\textbf{\code{Space}}\\ {\footnotesize \code{L}, \code{zones}, \code{tol}}};
 \node[dt=36mm] (cont) at (5.6,-4.3) {\textbf{\code{Continuum}}\\ {\footnotesize \code{space}, \code{material}, \code{fields}}};
-\node[dt=24mm] (cond) at (12.9,0.0) {\textbf{\code{Conditions}}\\ {\footnotesize \code{G}, \code{groups}, \code{sides}}};
+\node[dt=24mm] (cond) at (12.9,0.0) {\textbf{\code{Conditions}}\\ {\footnotesize \code{G}, \code{on}}};
 \node[dt=40mm] (per) at (17.9,0.0) {\textbf{\code{Period}}\\ {\footnotesize \code{duration}, \code{inertia}, \code{plastic}, \code{loading}, \code{conditions}, \code{evolves}}};
 \node[dt=26mm] (evo) at (17.9,-4.3) {\textbf{\code{Evolution}}\\ {\footnotesize \code{periods}}};
 \node[st=70mm] (disc) at (5.6,-6.0) {\code{discretize(C; element, elements | h, min_angle, mixed)}: in space; the zones meshed, the material to the points, the initial values};
@@ -21,7 +21,7 @@
 \node[dm=20mm] (state) at (0.9,-10.5) {\textbf{\code{State}}\\ {\footnotesize \code{ϵ}, \code{τ}, \code{ϵp}, \code{J}}};
 \node[dt=28mm] (props) at (3.8,-10.5) {\textbf{\code{Properties}}\\ {\footnotesize \code{model}, \code{ρs}, \code{n}, \code{cs}, \code{κs}, \code{β}, \code{k}, \code{dc}, \code{dφ}, \code{ηc}}};
 \node[dm=36mm] (unk) at (7.6,-10.5) {{\footnotesize \textbf{\code{AbstractUnknown}}, one per field\\ \code{MechanicalUnknown}: \code{u}, \code{v}\\ \code{ThermalUnknown}: \code{T}\\ \code{HydraulicUnknown}: \code{pw}}};
-\node[dt=20mm] (part) at (10.85,-10.5) {\textbf{\code{Particles}}\\ {\footnotesize \code{spacing}, \code{member}}};
+\node[dt=20mm] (part) at (10.85,-10.5) {\textbf{\code{Particles}}\\ {\footnotesize \code{spacing}, \code{member}, \code{places}}};
 \node[dm=24mm] (prog) at (13.6,-10.5) {\textbf{\code{Progress}}\\ {\footnotesize \code{t}, \code{load}, \code{conditions}, \code{interrupted}}};
 \node[dm=30mm] (lr) at (13.6,-12.6) {\textbf{\code{LoadReached}}\\ {\footnotesize \code{gravity}, \code{factor}, \code{conditions}}};
 \node[dt=44mm] (solv) at (17.9,-10.5) {{\footnotesize \textbf{\code{Solver}}\\ {\footnotesize \code{steps}, \code{relaxation}, \code{control}, \code{remeshing}}\\ the groups' options not given: the kind of step's defaults, resolved by \code{solve!}}};

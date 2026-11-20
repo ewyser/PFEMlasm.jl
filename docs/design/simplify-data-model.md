@@ -79,7 +79,8 @@ solve!(D, S; after=record_frames("dump/frames.jld2"))
 
 ## The parts, in the order of work
 
-Five branches, each from `dev` and merged before the next. Each is digest-identical ("The method", below).
+Five branches, each from `dev` and merged before the next; a sixth after them, the digests' tuple. Each is
+digest-identical ("The method", below).
 
 | branch | parts | what |
 |---|---|---|
@@ -88,6 +89,7 @@ Five branches, each from `dev` and merged before the next. Each is digest-identi
 | 3 | 7 | the material: `ρs`, `n`, `deforming` the skeleton's own (the user, 2026-11-20); `Properties` kept flat |
 | 4 | 8 | places: after part 1, the places resolved where the sequence meets the discretum; `Inside(shape)` for a place's every point, the thermal and hydraulic conditions still picked at x − u, no function places yet (the user, 2026-11-20) |
 | 5 | 9 | case files: last, once the structure they mirror is in place; PFEMDraw's keys and file by part, its `Settings` keeping its categories (the user, 2026-11-20) |
+| 6 | 5's digest | the digest's frame tuple: the frame's own arrays, the references saved again (the user, 2026-11-20) |
 
 ### 1. The conditions are the evolution's only
 
@@ -369,6 +371,19 @@ Part 9, digest-identical (the digests run from the converted files). Where it de
   by part, naming them and `test/case/convert.jl`, which converts a file in place (its header comments kept). The 19
   case files were converted, and `make_cases.jl`, `make_th.jl` rewritten write the same files.
 - `Settings(; options, sequence)` take dotted keys and nest them; `set_option!(case, key, value)` for scripts.
+
+## Branch 6, as done (`simplify-6-digest`, 2026-11-20)
+
+The end of part 5: the digest hashes the frame as it is, not the frame before branch 1 rebuilt from it.
+
+- **What is hashed** (`frame_tuple`, `test/validation/digest.jl`): arrays and numbers, no struct but the stress and
+  strain types, so renaming a field of a type moves no digest: the mesh's `x` and `e2n`, every array of the state
+  (`ϵ`, `τ`, `ϵp`, `J`) and of each unknown the body has, by name (`u` with `v`, `T`, `pw`), the kind of step and its
+  number, the time and the load reached (its gravity and factor). Gone: the zeros for a field the body has not, the
+  `NaN` for a load step's time. Now also hashed: `ϵ`, `v`, the load.
+- **Not hashed:** the conditions in force (structs; they follow from the case file).
+- **The references saved again from the same runs:** the frames of the new run hashed with the tuple before gave the
+  references before, all seven; so the new references record the same results.
 
 ## The method
 

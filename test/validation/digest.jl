@@ -10,24 +10,25 @@
 # (darcy_hydrostatic), consolidation (terzaghi), static then dynamic with remeshing (slump), the temperature alone
 # (th2_case1, rock), the mechanics with the temperature (thaw_slump).
 # A digest depends on the Julia version; the runs are deterministic at any thread count.
-using Serialization, StaticArrays
+using Serialization
 include(joinpath(@__DIR__, "cases", "cases.jl"))
 
 function digest_cases()
     return ["oedometer", "darcy_hydrostatic", "terzaghi", "slump", "th2_case1", "rock", "thaw_slump"]
 end
 
-# what is hashed of a frame: the arrays a frame held until 2026-11-19 (`Frame(mesh, u, τ, J, ϵp, T, pw, step, t, g)`),
-# rebuilt from the frame as it is now (its state and the body's unknowns): zeros for a field the body has not, the time
-# `NaN` at a load step, as they were recorded; so the references saved before hold (to be simplified, and the
-# references saved again, in a commit of its own)
+# what is hashed of a frame: its arrays as they are, plain values only (no struct but the stress and strain types, so
+# renaming a type's field does not move a digest): the mesh's positions and connectivity, every array of the state
+# and of each unknown the body has (by name: `u`, `v`, `T`, `pw`), the kind of step and its number, the time and the
+# load reached (gravity, factor). The conditions in force are not hashed (structs; they follow from the case file).
+# Before 2026-11-20 the tuple was that of the frame until 2026-11-19 (zeros for a field the body had not, `NaN` for a
+# load step's time); the references were saved again then, from the same runs.
 function frame_tuple(f)
-    nn, nv = length(f.mesh.x), f.mesh.nv
-    u  = haskey(f.unknowns, :u) ? f.unknowns.u.u : zeros(SVector{2,Float64}, nn)
-    T  = haskey(f.unknowns, :T) ? f.unknowns.T.T : zeros(Float64, nv)
-    pw = haskey(f.unknowns, :pw) ? f.unknowns.pw.pw : zeros(Float64, nv)
-    t  = f.step isa TimeStepReached ? f.progress.t : NaN
-    return (f.mesh.x, f.mesh.e2n, u, f.state.τ, f.state.J, f.state.ϵp, T, pw, f.step.step, t)
+    arrays(x) = Tuple(getfield(x, k) for k ∈ fieldnames(typeof(x)))
+    unknowns = Tuple((k, arrays(f.unknowns[k])) for k ∈ keys(f.unknowns))
+    load = f.progress.load
+    return (f.mesh.x, f.mesh.e2n, arrays(f.state), unknowns, nameof(typeof(f.step)), f.step.step, f.progress.t,
+            load.gravity, load.factor)
 end
 
 # a case run coarse into dump/digest/<name>, and the hash of its frames

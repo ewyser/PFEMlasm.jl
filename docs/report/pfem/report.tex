@@ -3286,6 +3286,12 @@ one \code{NamedTuple} of the body's fields (no \code{nothing} slot), the load it
 (\code{LoadReached}), no count of periods; a frame the discretum's solution in its own types, of its fields only.
 Digest-identical (the digest's frame tuple rebuilt from the new frames).
 
+\paragraph{The digests' frames (\code{simplify-6-digest}, 2026-11-20).} The digests hashed each frame as the frame
+had been until branch~1, rebuilt from the new one (zeros for a field the body has not, \code{NaN} for a load step's
+time). They now hash the frame's own arrays: the mesh's, every array of the state and of each unknown the body has
+(the velocity among them), the kind of step and its number, the time and the load reached. The references were saved
+again from the same runs, whose frames hashed as before still gave the references before: no result moved.
+
 \paragraph{Case files by part (\code{simplify-5-cases}, 2026-11-20).} A case file mixed the analysis with the
 numerics: one table of options by section (\code{mesh}, \code{solver}, \code{thermal}, \ldots), a zone's values flat,
 each period holding its analysis and its steps. Now every key names its part, as the descriptions are split

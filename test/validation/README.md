@@ -102,7 +102,8 @@ the repository. Not reproduced: Tang et al.'s cyclic box (the solver stalls), Ju
 ## Whole-run digests (`digest.jl`)
 
 Seven case files run coarse (every solver: static, dynamic with remeshing, consolidation, flow, heat, thermo-mechanics),
-every recorded frame hashed bit for bit and compared with `digest_reference.txt`: the check that a refactor leaves
+every recorded frame hashed bit for bit (its arrays: the mesh's, the state's, each unknown's; the kind of step, the time
+and the load reached) and compared with `digest_reference.txt`: the check that a refactor leaves
 results unchanged, which the test suite cannot make (a round-off change passes every test). `julia -t 4
 --project=test/validation test/validation/digest.jl` compares (exit 1 on a difference), `… digest.jl save` writes the
 reference after a deliberate change, `… digest.jl terzaghi` runs some cases only. About 6 minutes for all seven.

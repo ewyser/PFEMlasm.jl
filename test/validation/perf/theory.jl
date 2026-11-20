@@ -8,7 +8,7 @@ function first_period(case)
     γ = Float64(case_option(case, "solver.gamma")) * maximum(c -> c.Gc, PFEMlasm.point_models(B))
     ctx = (; γ,
            remesh=PFEMlasm.case_remesh(case),
-           overrides=PF.Solver())
+           overrides=(;))
     return B, PF.case_solver(case, p, ctx), γ, PF.case_period(case, p), PF.case_time_steps(case, p)
 end
 

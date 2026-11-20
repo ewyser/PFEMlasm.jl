@@ -2,14 +2,15 @@
 # period's `Solver` (`case_sequence`), solved on its discretum (`solve!(D, S)`).
 
 """
-    run_case(case; kwargs...) -> (D, results)
+    run_case(case; verbose=false, progress=show_progress(), kwargs...) -> (D, results)
 
 The case solved, period after period (`case_periods`, each with its steps), on one discretum (`case_discretum`),
 each from the state the previous one left: what evolves over a period is the case's physics (`case_unknowns`:
 mechanical, thermal, hydraulic; the displacement alone in an equilibrium, `derived_unknowns`) under its analysis, through
 `get_solvable_periods()`; `results` holds each period's, in order. Time runs on across the periods in time (an equilibrium
-takes none). `kwargs` are `Solver` options set over every period's own (`case_solver`; `run_case(case; verbose=true)`);
-an option a period's driver does not use is ignored by it.
+takes none). `kwargs` are `Solver` options, flat, set over every period's own (`case_solver`; `run_case(case;
+tol=1e-8)`); an option a period's driver does not use is ignored by it. `verbose` and `progress` are the run's
+reporting (`solve!`'s).
 
 - `static`: an equilibrium, the load in its `load_steps` from the load the discretum has reached (`load!`: the
   self-weight `G` at first), the temperature and pore pressure as they are; the period's result the DR iterations of
@@ -36,7 +37,7 @@ is shown during the run.
 # Throws
 - `ArgumentError`: when `check_case` finds an error (a period the case's physics cannot run yet, …).
 """
-function run_case(case::Case; kwargs...)
+function run_case(case::Case; verbose::Bool=false, progress=nothing, kwargs...)
     errors = check_case(case).errors
     isempty(errors) || throw(ArgumentError("run_case: " * join(errors, "; ")))
     D      = case_discretum(case)
@@ -46,7 +47,7 @@ function run_case(case::Case; kwargs...)
     frames = joinpath(folder, "frames.jld2")
     timed  = [Float64(period_option(case, p, "duration")) for p ∈ flow if period_in_time(case, p)]
     after  = record ? record_frames(frames; every=Float64(case_option(case, "plot.every")), until=isempty(timed) ? Inf : sum(timed)) : nothing
-    results = solve!(D, case_sequence(case, D; kwargs...); after)
+    results = solve!(D, case_sequence(case, D; kwargs...); after, verbose, progress)
     if record
         @info "run_case: frames recorded in $frames; to look at them, using GLMakie and video_window(\"$frames\") " *
               "(quantities, colour scales, extent, Save video), or animate_frames(\"$frames\"; what, logscale) from code"
@@ -140,17 +141,17 @@ end
 """
     case_sequence(case, D=case_discretum(case); kwargs...) -> Sequence
 
-The case's evolution made numerical (`sequence(case_evolution(case); steps, solver)`): each period's time
-discretization (`case_time_steps`) and solver (`case_solver`: the mixed penalty `γ = solver.gamma · G_max`, `G_max`
-the largest shear modulus at the discretum `D`'s points, none for a rigid body; the remeshing; `kwargs` over them).
+The case's evolution made numerical (`Sequence(case_evolution(case), solvers)`): each period's solver (`case_solver`:
+its time discretization, `case_time_steps`; the mixed penalty `γ = solver.gamma · G_max`, `G_max` the largest shear
+modulus at the discretum `D`'s points, none for a rigid body; the remeshing; `kwargs`, flat `Solver` options, over
+them).
 """
 function case_sequence(case::Case, D::Discretum=case_discretum(case); kwargs...)
     flow = case_periods(case)
     γ    = !has_field(D, :u) ? nothing :                      # the mixed penalty; none for a rigid body
            Float64(case_option(case, "solver.gamma")) * maximum(c -> c.Gc, PFEMlasm.point_models(D))
-    ctx  = (; γ, remesh=case_remesh(case), overrides=Solver(; kwargs...))
-    return sequence(case_evolution(case); steps=[case_time_steps(case, p) for p ∈ flow],
-                    solver=[case_solver(case, p, ctx) for p ∈ flow])
+    ctx  = (; γ, remesh=case_remesh(case), overrides=values(kwargs))
+    return Sequence(case_evolution(case), [case_solver(case, p, ctx) for p ∈ flow])
 end
 
 # a period's time discretization (its `steps`): the load steps `load_steps` of an equilibrium, the step `dt` in time
@@ -165,9 +166,9 @@ function case_remesh(case::Case)
               α=Float64(case_option(case, "mesh.alpha")))
 end
 
-# a case's period's solver: a `Solver` with the penalty and the remeshing from `ctx` and, for the mechanics in time (the
-# fields that evolve, `case_unknowns`, or the displacement alone in an equilibrium), `run!`'s strain-limited step
-# control; then those given to `run_case` over them (`ctx.overrides`)
+# a case's period's solver: a `Solver` with its steps (`case_time_steps`), the penalty and the remeshing from `ctx` and,
+# for the mechanics in time (the fields that evolve, `case_unknowns`, or the displacement alone in an equilibrium),
+# `run!`'s strain-limited step control; then the flat options given to `run_case` over them (`ctx.overrides`)
 function case_solver(case::Case, p::AbstractDict, ctx)
     options = if !period_in_time(case, p)
         (; ctx.γ, ctx.remesh...)
@@ -176,6 +177,5 @@ function case_solver(case::Case, p::AbstractDict, ctx)
     else
         (;)
     end
-    o = ctx.overrides
-    return with(Solver(; options...); (n => getfield(o, n) for n ∈ fieldnames(Solver) if getfield(o, n) !== nothing)...)
+    return with(Solver(; steps=case_time_steps(case, p), options...); ctx.overrides...)
 end

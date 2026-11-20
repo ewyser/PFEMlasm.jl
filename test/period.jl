@@ -45,7 +45,7 @@ end
 # time (`duration`, the steps `Δt` and their bounds `Δt_min`, `Δt_max`, θ-scheme `θ₁`, `θ₂`; with inertia when
 # `"dynamic"`), the fields `U` evolving over it (`evolves`), `plastic`, its `loading` (a `Ramp`, a `History`) and
 # `conditions` (those in force from it on; by default those the body stands under); then solved with
-# the other options the solver's (`solve!(B, sequence(…; solver=Solver(; options…)))`); its result
+# the other options the solver's, flat (`solve!(B, sequence(…; options…))`); its result
 function solve_period!(B, U, analysis; plastic=false, loading=nothing, conditions=nothing, after=nothing, load_steps=10,
                       duration=nothing, Δt=nothing, Δt_min=nothing, Δt_max=nothing, θ₁=nothing, θ₂=nothing, options...)
     if analysis == "static"
@@ -54,12 +54,12 @@ function solve_period!(B, U, analysis; plastic=false, loading=nothing, condition
         period = Period(; duration, inertia=analysis == "dynamic", plastic, loading, conditions, evolves=U)
         steps  = TimeSteps(Δt; Δt_min, Δt_max, θ₁, θ₂)
     end
-    S = sequence(Evolution([period]); steps=[steps], solver=Solver(; options...))
+    S = sequence(Evolution([period]); steps=[steps], options...)
     return only(solve!(B, S; after))
 end
 
-# a case's evolution made numerical with a plain solver (`Solver()`, not the case's own, `case_sequence`), its steps
-# the case's
-function plain_sequence(case; solver=Solver())
-    return sequence(case_evolution(case); steps=[P.case_time_steps(case, p) for p ∈ case_periods(case)], solver)
+# a case's evolution made numerical with a plain solver (the defaults and the flat `options`, not the case's own,
+# `case_sequence`), its steps the case's
+function plain_sequence(case; options...)
+    return sequence(case_evolution(case); steps=[P.case_time_steps(case, p) for p ∈ case_periods(case)], options...)
 end

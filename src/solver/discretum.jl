@@ -169,13 +169,13 @@ particle takes its edge's ends' mean spacing and the places both are in (`remesh
 - `spacing ::Vector{T2}`: each particle's spacing [m], what the remesh keeps (`remesh!`); NaN until set (`discretize` sets
   each zone's element size, or the spacing given with a mesh).
 - `member ::Vector{UInt64}`: the places each particle belongs to, bit `g` for `places[g]`, whatever its position: a
-  place follows the material. The conditions on the places are the periods', those in force read at each step
-  (`mechanical_table`).
+  place follows the material. The conditions on the places are the periods', those in force read at each step, by
+  every field (`mechanical_table`, `thermal_points`, `hydraulic_points`: `place_picks`).
 - `places ::Vector{Place}`: the place behind each bit, in the order met: a place gets its bit the first time
   conditions bring it to the discretum (`place_bits!`: `solve!` resolves every period's before the first is run), its
   particles picked at their initial positions `x − u`. For a particle a remesh added, that position is interpolated,
   so a place first brought after a remesh may pick slightly other particles than had it been met at the start
-  (accepted: the drained sides read `x − u` too).
+  (accepted, a stated choice: requiring every place at `discretize` would bind the discretum to its evolution).
 """
 struct Particles{T2}
     spacing ::Vector{T2}
@@ -399,6 +399,24 @@ function place_bits!(D::Discretum, places)
                 PFEMDraw.boundary_vertices(D.mesh.e2n[1:3, :], nv))
     append!(P.places, new)
     return D
+end
+
+"""
+    place_picks(D, places) -> Function
+
+What a place picks on `D`'s particles, `pick(place)` the vertices whose bits hold it, the places among `places` met for
+the first time given their bits (`place_bits!`). The temperature's and the pore pressure's reading of their places
+(`thermal_points`, `hydraulic_points`), as the mechanics' (`mechanical_table`): one reading for every field (until
+2026-11-20 those two picked their vertices anew at each step, at the initial positions `x − u`).
+"""
+function place_picks(D::Discretum, places)
+    place_bits!(D, places)
+    ps, m = D.particles.places, D.particles.member
+    function pick(p)
+        b = one(UInt64) << (findfirst(isequal(p), ps) - 1)
+        return [k for k ∈ eachindex(m) if m[k] & b != 0]
+    end
+    return pick
 end
 
 # the walls under the conditions `c` (`Sides`): a node's held components from its position

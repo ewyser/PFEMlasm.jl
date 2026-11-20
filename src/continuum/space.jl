@@ -29,7 +29,7 @@ end
 Where a condition applies (`Conditions(place => what…)`), given instead of a name:
 - a side, by its name as a `Symbol` (`:left`, `:right`, `:bottom`, `:top`, `get_side_names`): with `Free`, `Roller`,
   `Fixed` a **wall**, what is on it now held (`Sides`); with any other condition, the material that **started** on it
-  (its points at their initial positions `x − u`);
+  (its points at their initial positions `x − u`), which it then follows;
 - a shape (`Block`, `Polygon`, `Ball`, `Spot`): the boundary points it picks in the reference configuration (a `Spot`
   the nearest one, a `Block` those within round-off, a `Polygon` those inside), which then follow the material;
 - `Inside(shape)`: every point the shape picks, inside and on the boundary.

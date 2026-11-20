@@ -2308,12 +2308,13 @@ The place (\code{Place}) is a side, as a \code{Symbol}; a shape (\code{Block}, \
 picks. What a condition means on a side is told by its type (the user, 2026-11-18): \code{Free}, \code{Roller} and
 \code{Fixed} are a \emph{wall}, holding what stands on it now (tested at the current positions, every step: a body
 sliding along it), one per side; any other condition applies to the material that \emph{started} on it (tested at the
-initial positions $\vec x - \vec u$: a drained top keeps draining as the column settles). Each field reads the
+initial positions $\vec x - \vec u$ when the place is first met: a drained top keeps draining as the column
+settles). Each field reads the
 conditions of its type (\code{mechanical_on}, \code{thermal_on}, \code{hydraulic_on}, the walls apart,
 \code{walls}), and the evaluation on a mesh dispatches on them. A place gets its bits on the particles the first
 time conditions bring it to a discretum (\code{place_bits!}); the same place in a later period is the same target,
-compared by value. The thermal and hydraulic conditions pick their vertices again at every step, at their initial
-positions; the mechanical ones read the bits (\stated, as before places; one reading for all is left for later). The case layer's kind
+compared by value. Every field reads its places through the bits (\code{mechanical_table}, and \code{place_picks}
+for the thermal and hydraulic conditions), so a place follows the material through every remesh. The case layer's kind
 names (\code{free}, \code{hydrostatic}, \ldots) map to the types through one table (\code{get_condition_kinds()}). The
 conditions are the evolution's only: the material and the fields are the continuum's, fixed for a run by construction
 (a soil that wets or thaws changes through its state and its laws, not by being replaced).
@@ -3285,6 +3286,12 @@ made numerical by a function named for what it decides (\code{discretize} in spa
 one \code{NamedTuple} of the body's fields (no \code{nothing} slot), the load it stands under by value
 (\code{LoadReached}), no count of periods; a frame the discretum's solution in its own types, of its fields only.
 Digest-identical (the digest's frame tuple rebuilt from the new frames).
+
+\paragraph{One reading of the places (\code{simplify-8-bits}, 2026-11-20).} The thermal and hydraulic conditions
+picked their vertices anew at every step, at the initial positions; the mechanical ones read the particles' bits. Now
+every field reads the bits (\code{place_picks}): a place follows the material through every remesh, for every field.
+Digest-identical: in the seven digest cases the bits pick what the test did; they differ where a remesh adds a
+particle on a place's edge, or the boundary a shape picks among changes.
 
 \paragraph{The frame's progress (\code{simplify-7-frame}, 2026-11-20).} A frame held the discretum's whole progress,
 the conditions in force among it twice, where a plot reads the time and the gravity. It now holds the time and the load

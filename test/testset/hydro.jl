@@ -81,13 +81,22 @@
         Bf = discretum(m, vm, 2000.0; G=10.0, L=[1.0, 1.0], on=[fx], skeleton=(; n=0.3, k=1e-5), fields=(:u, :pw), drained=[:right])
         fixed_Bf = PFEMlasm.node_fixed(Bf)
         @test all(i -> fixed_Bf[i] == SVector(true, true) && P.hydraulic_points(Bf).held[i], right)
-        top, cv = at_z(1.0) => HeldTemperature(; T=280.0), at_x(1.0) => Convection(; h=10.0, Ta=270.0)
+        b = findfirst(isequal(:right), Bf.particles.places)  # every field reads its places through the particles' bits
+        Bf.particles.member[right[1]] &= ~(one(UInt64) << (b - 1))   # (until 2026-11-20 the thermal and hydraulic
+        hb = P.hydraulic_points(Bf).held                     # ones picked anew at x − u): a particle out of the place
+        @test !hb[right[1]] && all(i -> hb[i], right[2:end]) # is not held, wherever it is
+        top, cv =at_z(1.0) => HeldTemperature(; T=280.0), at_x(1.0) => Convection(; h=10.0, Ta=270.0)
         corner  = findfirst(xi -> xi[1] > 1 - 1e-9 && xi[2] > 1 - 1e-9, x)
         for (groups, held) ∈ (([top, cv], false), ([cv, top], true))    # the corner: the later group's condition only
             tc = continuum(Material(; skeleton=Skeleton(; ρs=1.0, thermal=ThermalSkeleton(; cs=2e6, κs=2.0))), (:T,))
             th = thermal_points(tc.space, tc.material, Conditions(groups...), m)
             @test th.held[corner] == held && any(e -> corner ∈ e, th.edges) == !held   # held and convective until 2026-11-16
         end
+        Bt  = discretum(m, vm, 2000.0; L=[1.0, 1.0], on=[top], skeleton=(; cs=2e6, κs=2.0), fields=(:u, :T))
+        itop = findall(xi -> xi[2] > 1 - 1e-9, x)            # the temperature's places through the bits too
+        @test findall(P.thermal_points(Bt).held) == itop && Bt.particles.places == [first(top)]
+        Bt.particles.member[itop[1]] = 0
+        @test findall(P.thermal_points(Bt).held) == itop[2:end]
     end
 
     @testset "consolidation: Terzaghi, undrained then draining (hydro step 2)" begin

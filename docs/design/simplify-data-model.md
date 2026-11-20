@@ -79,8 +79,8 @@ solve!(D, S; after=record_frames("dump/frames.jld2"))
 
 ## The parts, in the order of work
 
-Five branches, each from `dev` and merged before the next; a sixth and a seventh after them, the digests' tuple and
-the frame's progress. Each is digest-identical ("The method", below).
+Five branches, each from `dev` and merged before the next; three after them (the digests' tuple, the
+frame's progress, one reading of the places). Each is digest-identical ("The method", below).
 
 | branch | parts | what |
 |---|---|---|
@@ -91,6 +91,7 @@ the frame's progress. Each is digest-identical ("The method", below).
 | 5 | 9 | case files: last, once the structure they mirror is in place; PFEMDraw's keys and file by part, its `Settings` keeping its categories (the user, 2026-11-20) |
 | 6 | 5's digest | the digest's frame tuple: the frame's own arrays, the references saved again (the user, 2026-11-20) |
 | 7 | 5's frame | the frame's progress: its time, gravity and load factor only (the user, 2026-11-20) |
+| 8 | 8's bits | the thermal and hydraulic conditions read the particles' bits, as the mechanical ones (the user, 2026-11-20) |
 
 ### 1. The conditions are the evolution's only
 
@@ -398,6 +399,23 @@ under, the conditions in force), where a plot reads the time and the gravity.
   depends on a condition's layout.
 - `frame_title(F.step, F)`; the readers `F.t`, `F.gravity`; `load_frames` refuses frames recorded before 2026-11-20.
   Digest-identical: the digest hashed the time, the gravity and the factor already.
+
+## Branch 8, as done (`simplify-8-bits`, 2026-11-20)
+
+What branch 4 left: the thermal and hydraulic conditions picked their vertices anew at every step, at the initial
+positions `x − u`; the mechanical ones read the particles' bits.
+
+- **One reading** (`place_picks(D, places)`): `thermal_points(D, c)` and `hydraulic_points(D, c)` give their places
+  bits as `mechanical_table` does (`place_bits!`, when first met) and pick the particles whose bits hold them; a place
+  follows the material through every remesh, for every field. The low-level forms without a discretum
+  (`thermal_points(space, M, c, mesh)`, `hydraulic_points(…)`) still test at `x − u` (`geometric_picks`), or take a
+  `pick`.
+- **Digest-identical**, against the expectation (branch 4: "digests would move"): in the seven digest cases the bits
+  pick what the test at `x − u` picked, step for step. Where the two differ: a particle a remesh adds on a place's
+  edge takes the place only if both its edge's ends have it (as for the mechanics), where the test at its
+  interpolated `x − u` may have picked it or not; and a shape picks among the boundary vertices once, not among
+  each step's.
+- Two tests: a particle taken out of a place's bit is no longer drained, nor held at a temperature.
 
 ## The method
 

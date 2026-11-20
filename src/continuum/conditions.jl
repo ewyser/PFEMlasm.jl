@@ -323,8 +323,9 @@ by value.
 **Walls by the condition's type** (the user, 2026-11-18): on a side, `Free`, `Roller` and `Fixed` are a **wall**, the
 nodes held where they stand on it now (tested at their current positions, every step: a body sliding along it, or
 pressed by its moving particles, `Sides`), one per side; any other condition on a side applies to the material that
-**started** on it (tested at the initial positions `x − u`: a settling column's top keeps draining). A shape picks the
-material at the start; it then follows it (the particles' bits, `Particles`).
+**started** on it (tested at the initial positions `x − u` when the place is first met: a settling column's top keeps
+draining). A shape picks the material at the start. Either then follows it, for every field (the particles' bits,
+`Particles`).
 
 # Fields
 - `G ::Float64`: the gravity [m/s²].

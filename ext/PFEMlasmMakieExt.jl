@@ -72,13 +72,13 @@ function extent(D)
 end
 # a frame's title, by the kind of step it was recorded at: its time, or its load step and gravity
 function frame_title(F::PFEMlasm.Frame)
-    return frame_title(F.step, F.progress)
+    return frame_title(F.step, F)
 end
-function frame_title(::PFEMlasm.TimeStepReached, p)
-    return "t = $(round(p.t; digits=3)) s"
+function frame_title(::PFEMlasm.TimeStepReached, F)
+    return "t = $(round(F.t; digits=3)) s"
 end
-function frame_title(s::PFEMlasm.LoadStepReached, p)
-    return s.step == 0 ? "initial state" : "load step $(s.step), g = $(round(p.load.gravity; sigdigits=4)) m/s²"
+function frame_title(s::PFEMlasm.LoadStepReached, F)
+    return s.step == 0 ? "initial state" : "load step $(s.step), g = $(round(F.gravity; sigdigits=4)) m/s²"
 end
 
 function PFEMlasm.plot_frame(file::AbstractString, k::Integer; what=[:p, :ϵp])

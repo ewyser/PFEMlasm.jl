@@ -9,7 +9,7 @@ h  = length(ARGS) ≥ 1 ? ARGS[1] : "0.1"
 d  = @__DIR__
 fr = load_frames(joinpath(d, "out", "slump_h$h", "frames.jld2"))
 F  = fr[end]
-println("frames ", length(fr), ", last t = ", F.progress.t, " s; max |u| ", round(maximum(norm, F.unknowns.u.u), sigdigits=3), " m, max ϵp ",
+println("frames ", length(fr), ", last t = ", F.t, " s; max |u| ", round(maximum(norm, F.unknowns.u.u), sigdigits=3), " m, max ϵp ",
         round(maximum(F.state.ϵp), sigdigits=3), "; T ", extrema(F.unknowns.T.T))
 function isoline(x, tri, T)                                  # the 273.15 K line through the linear triangles
     T   = T .- 273.15                                         # relative to the freezing point
@@ -30,7 +30,7 @@ for (k, (name, img, q)) ∈ enumerate((("temperature", joinpath(@__DIR__, "ref",
     a0 = Axis(fig[k, 1]; aspect=DataAspect(), title="Yu et al. (2024) Fig $(19 + k): $name at 20 days (with pore water)")
     image!(a0, rotr90(load_png(joinpath(d, img)))); hidedecorations!(a0); hidespines!(a0)
     ax = Axis(fig[k, 2]; aspect=DataAspect(), limits=(0, 7, 0, 2.6), xlabel="x [m]", ylabel="z [m]",
-              title="PFEMlasm, no pore water: $name at t = $(round(F.progress.t, digits=2)) s (days)")
+              title="PFEMlasm, no pore water: $name at t = $(round(F.t, digits=2)) s (days)")
     pl = plot_field!(ax, F, q; edges=false)
     lines!(ax, top; color=:gray, linestyle=:dash)
     linesegments!(ax, isoline(F.mesh.x[1:F.mesh.nv], F.mesh.e2n, F.unknowns.T.T); color=:black, linewidth=2)

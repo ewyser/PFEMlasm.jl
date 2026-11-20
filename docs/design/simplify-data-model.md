@@ -79,8 +79,8 @@ solve!(D, S; after=record_frames("dump/frames.jld2"))
 
 ## The parts, in the order of work
 
-Five branches, each from `dev` and merged before the next; a sixth after them, the digests' tuple. Each is
-digest-identical ("The method", below).
+Five branches, each from `dev` and merged before the next; a sixth and a seventh after them, the digests' tuple and
+the frame's progress. Each is digest-identical ("The method", below).
 
 | branch | parts | what |
 |---|---|---|
@@ -90,6 +90,7 @@ digest-identical ("The method", below).
 | 4 | 8 | places: after part 1, the places resolved where the sequence meets the discretum; `Inside(shape)` for a place's every point, the thermal and hydraulic conditions still picked at x − u, no function places yet (the user, 2026-11-20) |
 | 5 | 9 | case files: last, once the structure they mirror is in place; PFEMDraw's keys and file by part, its `Settings` keeping its categories (the user, 2026-11-20) |
 | 6 | 5's digest | the digest's frame tuple: the frame's own arrays, the references saved again (the user, 2026-11-20) |
+| 7 | 5's frame | the frame's progress: its time, gravity and load factor only (the user, 2026-11-20) |
 
 ### 1. The conditions are the evolution's only
 
@@ -384,6 +385,19 @@ The end of part 5: the digest hashes the frame as it is, not the frame before br
 - **Not hashed:** the conditions in force (structs; they follow from the case file).
 - **The references saved again from the same runs:** the frames of the new run hashed with the tuple before gave the
   references before, all seven; so the new references record the same results.
+
+## Branch 7, as done (`simplify-7-frame`, 2026-11-20)
+
+The rest of part 5: a frame held the discretum's whole `Progress` (its time, its load with the conditions it was reached
+under, the conditions in force), where a plot reads the time and the gravity.
+
+- **`Frame(mesh, state, unknowns, t, gravity, factor, step)`**: of the progress the time and the load reached, plain
+  numbers (a stated choice: what the plots read, the factor with the gravity as the load is both). The conditions
+  are not recorded: they follow from the case or the script.
+- **Function places unblocked on this side:** a frame holds no condition, so no closure is saved to JLD2 and no frame
+  depends on a condition's layout.
+- `frame_title(F.step, F)`; the readers `F.t`, `F.gravity`; `load_frames` refuses frames recorded before 2026-11-20.
+  Digest-identical: the digest hashed the time, the gravity and the factor already.
 
 ## The method
 

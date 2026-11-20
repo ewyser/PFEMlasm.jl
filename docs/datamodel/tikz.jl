@@ -18,11 +18,20 @@ function unknowns_text()
     return join(["\\code{$(nameof(S))}: " * fields(S) for S ∈ UNKNOWNS], "\\\\ ")
 end
 nfields(T) = length(fieldnames(T))
+const PARTS = [P.MechanicalSkeleton, P.ThermalSkeleton, P.HydraulicSkeleton, P.Freezing]   # the skeleton's, in order
+function skeleton_text()
+    sk    = Base.unwrap_unionall(P.Skeleton)
+    names = [f for f ∈ fieldnames(sk) if f ∉ (:ρs, :n, :deforming)]   # each part field holding its part
+    length(names) == length(PARTS) && all(Base.unwrap_unionall(S).name.wrapper ∈ referenced(fieldtype(sk, f))
+                                          for (f, S) ∈ zip(names, PARTS)) || error("the skeleton's parts changed: $names")
+    return "\\textbf{\\code{Skeleton}}\\\\ " * fields(P.Skeleton) * "\\\\[2pt] its parts\\\\ " *
+           join(["\\code{$(nameof(S))}: " * fields(S) for S ∈ PARTS], "\\\\ ")
+end
 
 boxes() = [
     # what: the body
-    (:skel,  P.Skeleton,   :dat,  2.1,    0.0, 40, nothing),
-    (:wi,    nothing,      :dat,  5.9,    0.0, 28, "\\textbf{\\code{Water}}\\\\ $(fields(P.Water))\\\\[2pt] \\textbf{\\code{Ice}}\\\\ $(fields(P.Ice))"),
+    (:skel,  nothing,      :dat,  1.3,    0.7, 60, skeleton_text()),
+    (:wi,    nothing,      :dat,  6.0,    0.0, 26, "\\textbf{\\code{Water}}\\\\ $(fields(P.Water))\\\\[2pt] \\textbf{\\code{Ice}}\\\\ $(fields(P.Ice))"),
     (:mat,   P.Material,   :dat,  3.6,   -2.5, 40, nothing),
     (:flds,  P.Fields,     :dat,  7.6,   -2.5, 22, nothing),
     (:space, P.Space,      :dat, 10.6,   -2.5, 22, nothing),
@@ -49,7 +58,7 @@ boxes() = [
 # ---- the arrows: (from, to, the field it is (from's type), the type it holds or `nothing` (not checked: a type
 # parameter), the TikZ path, label, label options); the label is put on the path's last segment
 edges() = [
-    (:mat,  :skel,  "skeleton",   P.Skeleton,   "(mat.north -| skel.south) -- (skel.south)",   "skeleton", "right"),
+    (:mat,  :skel,  "skeleton",   nothing,   "(mat.north -| skel.south) -- (skel.south)",   "skeleton", "right"),
     (:mat,  :wi,    "water",      P.Water,      "(mat.north -| wi.south) -- (wi.south)",       "water, ice", "right"),
     (:cont, :mat,   "material",   P.Material,   "(cont.north -| mat.south) -- (mat.south)",    "material", "left"),
     (:cont, :flds,  "fields",     P.Fields,     "(cont.north -| flds.south) -- (flds.south)",  "fields", "right"),
@@ -101,12 +110,13 @@ end
 function main()
     bs, es, rs = boxes(), edges(), references()
     types = Dict(b[1] => b[2] for b ∈ bs)
-    # Water and Ice share one box; the conditions in force and those a load was reached under are held by value,
+    # Water and Ice share one box, the skeleton and its parts another; the conditions in force and those a load was reached under are held by value,
     # listed in their boxes, not drawn as arrows
     drawn = check(vcat(es, rs), types)
     union!(drawn, [(P.Material, "ice"), (P.Progress, "conditions"), (P.LoadReached, "conditions")])
+    union!(drawn, [(P.Skeleton, f) for f ∈ ("mechanical", "thermal", "hydraulic", "freezing")])   # in its box
     placed = Set(filter(!isnothing, [b[2] for b ∈ bs]))
-    union!(placed, [P.Water, P.Ice, P.Solver, P.MechanicalUnknown, P.ThermalUnknown, P.HydraulicUnknown])
+    union!(placed, [P.Water, P.Ice, P.Skeleton, PARTS..., P.Solver, P.MechanicalUnknown, P.ThermalUnknown, P.HydraulicUnknown])
     missing = String[]
     for T ∈ placed, (n, t) ∈ zip(fieldnames(Base.unwrap_unionall(T)), Base.unwrap_unionall(T).types)
         any(R -> R ∈ placed && R !== T, referenced(t)) && (T, string(n)) ∉ drawn && push!(missing, "$(nameof(T)).$n")

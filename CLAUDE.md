@@ -40,7 +40,9 @@ Load order, a strict stack: `constitutive` → `continuum` → `fem` → `solver
   described, then made numerical (`discretize`: in space; `sequence`: in time); `solve!(D, S)` runs one on the other.
 - `src/continuum/`: no mesh. `Continuum(; space, material, fields)`, `Evolution(periods)`.
   - `Space(; L, zones, groups, tol)`: domain, named zones, named `Group`s (material targets); the sides are spatial.
-  - `Material(; skeleton, water, ice)`: `Skeleton` by zone via `ByZone`, `Water`, `Ice`.
+  - `Material(; skeleton, water, ice)`: `Skeleton(; ρs, n, deforming, mechanical, thermal, hydraulic, freezing)` by
+    zone via `ByZone`, its parts `MechanicalSkeleton`, `ThermalSkeleton`, `HydraulicSkeleton`, `Freezing` (`nothing`:
+    not given; a field present needs its part), `Water`, `Ice`.
   - `Fields(; u=0, T, pw)`: the fields the body has, each its initial value (a number, by zone, `Hydrostatic`, `Linear`,
     a function).
   - `Period(; duration, inertia, plastic, loading=Ramp | History, conditions, evolves)`: no `duration` = an
@@ -80,8 +82,8 @@ structure changes.
 - **Pending:** the full validation rerun at the final code on an idle machine (with cost per run), the report's
   implementation-environment section (needs: is the code public, licence?), figures redrawn (K on axes, Figs 10–11
   legends); `solution.tex` read line by line against the code.
-- **Data model:** branches 3–5 of `docs/design/simplify-data-model.md` (the material by field; places,
-  `place => what`; case files by part). The digest's frame tuple to simplify (`test/validation/digest.jl`),
+- **Data model:** branches 4–5 of `docs/design/simplify-data-model.md` (places, `place => what`; case files by
+  part). The digest's frame tuple to simplify (`test/validation/digest.jl`),
   with the `Frame`'s progress (a whole `Progress` per frame, two `Conditions`; plots read `t` and the gravity).
 - **Bugs:** `run_case(block_case())` inverts an element after a remesh near g ≈ 6 (fine without remeshing).
 - **Cost:** DR iterations ∝ 1/h; a better preconditioner than Jacobi is the main lever (find the published scheme

@@ -57,7 +57,6 @@ classDiagram
   class Space{
     L : Vector~Float64~
     zones : Vector~Zone~
-    groups : Vector~Group~
     tol : Float64
   }
   class Material{
@@ -73,11 +72,6 @@ classDiagram
   class Zone{
     name : String
     shape : AbstractShape
-  }
-  class Group{
-    name : String
-    shape : AbstractShape
-    boundary : Bool
   }
   class Skeleton{
     ρs : ByZone~Float64~?
@@ -148,7 +142,6 @@ classDiagram
   Continuum --&gt; "1" Material : material
   Continuum --&gt; "1" Fields : fields
   Space --&gt; "*" Zone : zones
-  Space --&gt; "*" Group : groups
   Material --&gt; "0..1" Skeleton : skeleton
   Material --&gt; "1" Water : water
   Material --&gt; "1" Ice : ice
@@ -157,7 +150,6 @@ classDiagram
   Fields --&gt; "0..1" Hydrostatic : pw
   Fields --&gt; "0..1" Linear : pw
   Zone --&gt; "1" AbstractShape : shape
-  Group --&gt; "1" AbstractShape : shape
   Skeleton --&gt; "1" MechanicalSkeleton : mechanical
   Skeleton --&gt; "1" ThermalSkeleton : thermal
   Skeleton --&gt; "1" HydraulicSkeleton : hydraulic
@@ -189,23 +181,25 @@ classDiagram
   }
   class Conditions{
     G : Float64
-    groups : Vector~GroupCondition~
-    sides : Vector~Pair~
-  }
-  class GroupCondition{
-    group : String
-    condition : AbstractCondition
+    on : Vector~Pair~
   }
   class AbstractCondition{
     &lt;&lt;abstract&gt;&gt;
+  }
+  class AbstractShape{
+    &lt;&lt;abstract&gt;&gt;
+  }
+  class Inside{
+    shape : AbstractShape
   }
   Evolution --&gt; "*" Period : periods
   Period --&gt; "0..1" History : loading
   Period --&gt; "0..1" Ramp : loading
   Period --&gt; "0..1" Conditions : conditions
-  Conditions --&gt; "*" GroupCondition : groups
-  Conditions --&gt; "*" AbstractCondition : sides
-  GroupCondition --&gt; "1" AbstractCondition : condition
+  Conditions --&gt; "*" AbstractCondition : on
+  Conditions --&gt; "*" AbstractShape : on
+  Conditions --&gt; "*" Inside : on
+  Inside --&gt; "1" AbstractShape : shape
 </pre></div></section>
 <section id="discretum"><h2>Made numerical: the Discretum and the Sequence</h2><p>The body in space (the discretum on its mesh: its state and properties at the quadrature points, its unknowns at the nodes, what it has gone through) and its evolution in time (the sequence: each period's steps and solver).</p><div class="diagram"><pre class="mermaid">
 classDiagram
@@ -245,6 +239,7 @@ classDiagram
   class Particles{
     spacing : Vector~T2~
     member : Vector~UInt64~
+    places : Vector~Symbol | AbstractShape | Inside~
   }
   class Continuum
   class Progress{
@@ -263,6 +258,12 @@ classDiagram
   class KirchhoffStress{
     p : T2
     dev : SVector
+  }
+  class AbstractShape{
+    &lt;&lt;abstract&gt;&gt;
+  }
+  class Inside{
+    shape : AbstractShape
   }
   class LoadReached{
     gravity : Float64
@@ -316,6 +317,8 @@ classDiagram
   Sequence --&gt; "1" Evolution : evolution
   Sequence --&gt; "*" Solver : solvers
   State --&gt; "*" KirchhoffStress : τ
+  Particles --&gt; "*" AbstractShape : places
+  Particles --&gt; "*" Inside : places
   Progress --&gt; "1" LoadReached : load
   Progress --&gt; "0..1" Conditions : conditions
   Solver --&gt; "0..1" LoadSteps : steps
@@ -323,6 +326,7 @@ classDiagram
   Solver --&gt; "1" Relaxation : relaxation
   Solver --&gt; "1" StepControl : control
   Solver --&gt; "1" Remeshing : remeshing
+  Inside --&gt; "1" AbstractShape : shape
   LoadReached --&gt; "0..1" Conditions : conditions
 </pre></div></section>
 <section id="families"><h2>The families</h2><p>The abstract types a field may hold, and their members.</p><div class="diagram"><pre class="mermaid">
@@ -373,8 +377,7 @@ classDiagram
 <article id="t-Space"><h3>Space</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>L</code></td><td><code>VectorFloat64</code></td><td>the domain's size [m].</td></tr>
 <tr><td><code>zones</code></td><td><code>VectorZone</code></td><td>named shapes, in order: a point belongs to the last zone containing it, else to the first (none: the whole body one zone).</td></tr>
-<tr><td><code>groups</code></td><td><code>VectorGroup</code></td><td>the named targets of conditions.</td></tr>
-<tr><td><code>tol</code></td><td><code>Float64</code></td><td>the geometric tolerance [m] of the sides and the groups.</td></tr>
+<tr><td><code>tol</code></td><td><code>Float64</code></td><td>the geometric tolerance [m] of the sides and the places' shapes.</td></tr>
 </tbody></table></div></article>
 <article id="t-Material"><h3>Material</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>skeleton</code></td><td><code>SkeletonMechanicalSkeleton?, ThermalSkeleton?, HydraulicSkeleton?, Freezing??</code></td><td>the solid matrix and its pore space, by zone (needed by any field).</td></tr>
@@ -389,11 +392,6 @@ classDiagram
 <article id="t-Zone"><h3>Zone</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>name</code></td><td><code>String</code></td><td>the zone's name, unique in its layout.</td></tr>
 <tr><td><code>shape</code></td><td><code>AbstractShape</code></td><td>its [<code>Polygon</code>](@ref), [<code>Block</code>](@ref), [<code>Ball</code>](@ref) or [<code>Region</code>](@ref).</td></tr>
-</tbody></table></div></article>
-<article id="t-Group"><h3>Group</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>name</code></td><td><code>String</code></td><td>the group's name, what the conditions refer to.</td></tr>
-<tr><td><code>shape</code></td><td><code>AbstractShape</code></td><td>what picks the points: a <code>Spot</code> the nearest boundary point, a <code>Block</code> those within round-off, a <code>Polygon</code> those inside.</td></tr>
-<tr><td><code>boundary</code></td><td><code>Bool</code></td><td>the points picked among the boundary ones only (a boundary condition), or among all (a field prescribed inside the body, e.g. a temperature imposed everywhere).</td></tr>
 </tbody></table></div></article>
 <article id="t-Skeleton"><h3>Skeleton</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>ρs</code></td><td><code>ByZoneFloat64?</code></td><td>the grains' density [kg/m³] by zone</td></tr>
@@ -468,20 +466,18 @@ classDiagram
 </tbody></table></div></article>
 <article id="t-Conditions"><h3>Conditions</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>G</code></td><td><code>Float64</code></td><td>the gravity [m/s²].</td></tr>
-<tr><td><code>groups</code></td><td><code>VectorGroupCondition</code></td><td>the groups' conditions, in order (a later one sets a vertex's whole condition within its field</td></tr>
-<tr><td><code>sides</code></td><td><code>VectorPair</code></td><td>the sides' conditions (a wall's, a face's: above).</td></tr>
+<tr><td><code>on</code></td><td><code>VectorPair</code></td><td>the conditions, in order: within a field, a later one sets a vertex's whole condition (the mechanical ones on shapes add up their held components, <code>node_fixed</code></td></tr>
 </tbody></table></div></article>
-<article id="t-GroupCondition"><h3>GroupCondition</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>group</code></td><td><code>String</code></td><td>the group's name (<code>Space</code>'s <code>groups</code>).</td></tr>
-<tr><td><code>condition</code></td><td><code>AbstractCondition</code></td><td>what is held or applied there.</td></tr>
+<article id="t-Inside"><h3>Inside</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
+<tr><td><code>shape</code></td><td><code>AbstractShape</code></td><td>what picks the points.</td></tr>
 </tbody></table></div></article>
 <article id="t-Discretum"><h3>Discretum</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>mesh</code></td><td><code>M</code></td><td>the current configuration, a <code>TriMesh</code> of one element.</td></tr>
 <tr><td><code>state</code></td><td><code>StateT2, ST</code></td><td>the history at the quadrature points (<code>ϵ</code>, <code>τ</code>, <code>ϵp</code>, <code>J</code>).</td></tr>
 <tr><td><code>properties</code></td><td><code>PropertiesT2, MD</code></td><td>the material at the quadrature points (the model, <code>ρs</code>, <code>n</code>, <code>cs</code>, <code>κs</code>, <code>β</code>, <code>k</code>, the ice cementation's), copied from the zones by <code>discretize</code>, changed point by point by <code>set_properties!</code>.</td></tr>
 <tr><td><code>unknowns</code></td><td><code>NamedTuplenames, Tuple</code></td><td>the values of the continuum's fields, one <code>AbstractUnknown</code> by field name, exactly those it has (`(</td></tr>
-<tr><td><code>particles</code></td><td><code>ParticlesT2</code></td><td>what the particles carry of their own (<code>spacing</code>, <code>member</code>).</td></tr>
-<tr><td><code>continuum</code></td><td><code>Continuum</code></td><td>what it is a discretization of, a reference: its space (zones, groups, sides), its material and its fields.</td></tr>
+<tr><td><code>particles</code></td><td><code>ParticlesT2</code></td><td>what the particles carry of their own (<code>spacing</code>, <code>member</code>, <code>places</code>).</td></tr>
+<tr><td><code>continuum</code></td><td><code>Continuum</code></td><td>what it is a discretization of, a reference: its space (the domain, its zones), its material and its fields.</td></tr>
 <tr><td><code>mixed</code></td><td><code>Bool</code></td><td>the mixed formulation of its mechanics' periods (<code>discretize</code>'s: a choice in space, it makes the pressure an unknown).</td></tr>
 <tr><td><code>progress</code></td><td><code>Progress</code></td><td>what it has gone through: the time, the load it stands under, the conditions in force, whether a period stopped part way (<code>interrupted</code>).</td></tr>
 </tbody></table></div></article>
@@ -509,7 +505,8 @@ classDiagram
 </tbody></table></div></article>
 <article id="t-Particles"><h3>Particles</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>spacing</code></td><td><code>VectorT2</code></td><td>each particle's spacing [m], what the remesh keeps (<code>remesh!</code>)</td></tr>
-<tr><td><code>member</code></td><td><code>VectorUInt64</code></td><td>the space's groups each particle belongs to, bit <code>g</code> for the space's group <code>g</code> (<code>space_membership</code>), whatever its position: a group follows the material. The conditions on the groups are the periods', those in force read at each step (<code>mechanical_table</code>).</td></tr>
+<tr><td><code>member</code></td><td><code>VectorUInt64</code></td><td>the places each particle belongs to, bit <code>g</code> for <code>places[g]</code>, whatever its position: a place follows the material. The conditions on the places are the periods', those in force read at each step (<code>mechanical_table</code>).</td></tr>
+<tr><td><code>places</code></td><td><code>VectorSymbol | AbstractShape | Inside</code></td><td>the place behind each bit, in the order met: a place gets its bit the first time conditions bring it to the discretum (<code>place_bits!</code>: <code>solve!</code> resolves every period's before the first is run), its particles picked at their initial positions <code>x − u</code>. For a particle a remesh added, that position is interpolated, so a place first brought after a remesh may pick slightly other particles than had it been met at the start (accepted: the drained sides read <code>x − u</code> too).</td></tr>
 </tbody></table></div></article>
 <article id="t-Progress"><h3>Progress</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>t</code></td><td><code>Float64</code></td><td>the time it has reached [s](the periods in time gone through).</td></tr>

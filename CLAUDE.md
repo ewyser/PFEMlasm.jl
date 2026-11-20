@@ -39,19 +39,22 @@ Load order, a strict stack: `constitutive` → `continuum` → `fem` → `solver
 - What and how (`docs/design/simplify-data-model.md`): the body, `Continuum`, and how it evolves, `Evolution`, each
   described, then made numerical (`discretize`: in space; `sequence`: in time); `solve!(D, S)` runs one on the other.
 - `src/continuum/`: no mesh. `Continuum(; space, material, fields)`, `Evolution(periods)`.
-  - `Space(; L, zones, groups, tol)`: domain, named zones, named `Group`s (material targets); the sides are spatial.
+  - `Space(; L, zones, tol)`: domain, named zones. Conditions name their own places (`Place`: a side `:bottom`, a
+    shape, `Inside(shape)`).
   - `Material(; skeleton, water, ice)`: `Skeleton(; ρs, n, deforming, mechanical, thermal, hydraulic, freezing)` by
     zone via `ByZone`, its parts `MechanicalSkeleton`, `ThermalSkeleton`, `HydraulicSkeleton`, `Freezing` (`nothing`:
     not given; a field present needs its part), `Water`, `Ice`.
   - `Fields(; u=0, T, pw)`: the fields the body has, each its initial value (a number, by zone, `Hydrostatic`, `Linear`,
     a function).
   - `Period(; duration, inertia, plastic, loading=Ramp | History, conditions, evolves)`: no `duration` = an
-    equilibrium; `conditions` (`Conditions(; G, groups, sides)`, typed, `conditions.jl`) or `nothing`: those before.
+    equilibrium; `conditions` (`Conditions(place => what…; G)`, typed, `conditions.jl`; on a side `Free`/`Roller`/`Fixed` a wall,
+    any other the material that started there) or `nothing`: those before.
 - `src/fem/`: elements (`T3`, `T6`, `T6straight`, `T7`, `T7straight`; traits `has_pressure`, `is_straight`),
   `TriMesh`, `FiniteElements` (∇N, dΩ, xq per quadrature point), `discretization.jl` (meshing the zones).
 - `src/solver/`: `discretize(C; element, elements | h, min_angle, mixed)` → `Discretum` (the solution, no settings):
   `mesh`, `state` (`ϵ, τ, ϵp, J` at points), `properties` (material per point; `set_properties!`), `unknowns` (a
-  `NamedTuple` of the body's fields: `MechanicalUnknown`, `ThermalUnknown`, `HydraulicUnknown`), `particles`,
+  `NamedTuple` of the body's fields: `MechanicalUnknown`, `ThermalUnknown`, `HydraulicUnknown`), `particles`
+  (`spacing`, `member` bits, `places` behind them: a place's bits set when first met, `place_bits!`),
   `continuum`, `mixed`, `progress` (`t`, `load::LoadReached`, `conditions` in force, `interrupted`).
   `sequence(E; steps, options…)` → `Sequence` (a `Solver` per period: its steps, `Relaxation`, `StepControl`,
   `Remeshing`; options flat or grouped, the kind of step's defaults resolved by `solve!`, `period_plan`);
@@ -82,8 +85,9 @@ structure changes.
 - **Pending:** the full validation rerun at the final code on an idle machine (with cost per run), the report's
   implementation-environment section (needs: is the code public, licence?), figures redrawn (K on axes, Figs 10–11
   legends); `solution.tex` read line by line against the code.
-- **Data model:** branches 4–5 of `docs/design/simplify-data-model.md` (places, `place => what`; case files by
-  part). The digest's frame tuple to simplify (`test/validation/digest.jl`),
+- **Data model:** branch 5 of `docs/design/simplify-data-model.md` (case files by part); from branch 4, a function
+  as a place (scripts only; the frames save the conditions) and one reading of the places' bits for every field (the
+  thermal and hydraulic ones pick again at x − u: digests would move). The digest's frame tuple to simplify (`test/validation/digest.jl`),
   with the `Frame`'s progress (a whole `Progress` per frame, two `Conditions`; plots read `t` and the gravity).
 - **Bugs:** `run_case(block_case())` inverts an element after a remesh near g ≈ 6 (fine without remeshing).
 - **Cost:** DR iterations ∝ 1/h; a better preconditioner than Jacobi is the main lever (find the published scheme

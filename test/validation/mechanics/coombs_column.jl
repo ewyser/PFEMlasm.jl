@@ -11,7 +11,7 @@ const P = PFEMlasm
 W, l0, E, ν, ρ0, g = 2.0, 50.0, 1.0e6, 0.0, 80.0, 10.0
 K, G = get_elastic_moduli(E, ν)
 model = VonMises{Float64,2}(G, K, 0.0, 1.0e12, 1.0e12)            # elastic: never reached (the period elastic anyway)
-roll = Dict("left" => Roller(), "right" => Roller(), "bottom" => Roller())
+roll = [:left => Roller(), :right => Roller(), :bottom => Roller()]
 nzs = [1, 2, 4, 8, 16, 32, 64]
 res = Dict{String,Any}("nz" => nzs, "h" => l0 ./ nzs)
 for (name, el) ∈ pairs(get_elements())
@@ -20,7 +20,7 @@ for (name, el) ∈ pairs(get_elements())
         xv, tri = rectangle_triangles((W, l0), (1, nz))
         C   = Continuum(; space=Space(; L=[W, Inf]), material=Material(; skeleton=Skeleton(; ρs=ρ0, mechanical=MechanicalSkeleton(; model))), fields=Fields(; u=0))
         B   = discretize(C, TriMesh(xv, tri; element=el))
-        S   = sequence(Evolution([Period(; conditions=Conditions(; G=g, sides=roll))]); steps=[LoadSteps(50)])   # one equilibrium, 50 load steps
+        S   = sequence(Evolution([Period(; conditions=Conditions(roll...; G=g))]); steps=[LoadSteps(50)])   # one equilibrium, 50 load steps
         geo = P.FiniteElements(B.mesh)
         Z   = getindex.(geo.xq, 2)                                 # the points' initial height
         V   = copy(geo.dΩ)                                         # and initial volume

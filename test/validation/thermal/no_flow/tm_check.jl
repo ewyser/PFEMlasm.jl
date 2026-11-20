@@ -25,8 +25,8 @@ roll = domain(; left=Roller(), bottom=Roller())                     # left: x he
 # (1)
 m  = TriMesh(rectangle_triangles((1.0, 1.0), (4, 4))...; element=T6Element())
 ΔT = 50.0
-all_ = target("all", Block([-1e3, -1e3], [1e3, 1e3]), HeldTemperature(; T=ΔT); boundary=false)   # held everywhere
-B  = discretum(m, model, 1000.0; withT..., roll..., groups=[all_])
+all_ = PFEMlasm.Inside(Block([-1e3, -1e3], [1e3, 1e3])) => HeldTemperature(; T=ΔT)   # held everywhere (Makie exports Inside too)
+B  = discretum(m, model, 1000.0; withT..., roll..., on=[all_])
 it, ok, _ = P.relax!(B, g0; thermal=true, Δt=1.0)
 b  = β * ΔT
 ux = maximum(getindex.(B.unknowns.u.u, 1))
@@ -38,7 +38,7 @@ say("(1) free heating: accepted $ok in $it iterations; u_right ", ux, " exact ",
 record_result(@__DIR__, "tm_check"; free_heating=abs(ux / (exp((1 + ν) * b) - 1) - 1), plane_strain_tyy=abs(τy / (-E * b) - 1))
 # (2)
 B2 = discretum(m, model, 1000.0; withT..., domain((1, 1); left=Roller(), right=Roller(), bottom=Roller(), top=Roller())...,
-               groups=[all_])
+               on=[all_])
 it, ok, _ = P.relax!(B2, g0; thermal=true, Δt=1.0)
 p2 = extrema(t -> t.p, B2.state.τ)
 say("(2) all rollers: max |u| ", maximum(norm, B2.unknowns.u.u), " m; p in ", p2, " exact 3KβΔT = ", 3K * b, " (rel. ", maximum(abs.(p2 ./ (3K * b) .- 1)), ")")
@@ -58,7 +58,7 @@ for (el, mixed, mk) ∈ ((T6Element(), false, :circle), (T7Element(), true, :utr
     mc = TriMesh(rectangle_triangles((0.1, H), (1, 20))...; element=el)
     Bc = discretum(mc, VonMises{Float64,2}(G, K, 0.0, 1.0e12, 1.0e12), 1000.0; fields=(:u, :T),
                    skeleton=(; cs=C / 1000, κs=κ, β), domain((0.1, Inf); left=Roller(), right=Roller(), bottom=Roller())...,
-                   groups=[target("top", Block([-1e3, H], [1e3, H]), HeldTemperature(; T=100.0))])
+                   on=[Block([-1e3, H], [1e3, H]) => HeldTemperature(; T=100.0)])
     top = findfirst(i -> mc.x[i][2] > H - 1e-9, 1:mc.nv)
     ts, us, its = [0.0], [0.0], Int[]
     Δt = 0.005H^2 / D
@@ -79,7 +79,7 @@ mv = VonMises{Float64,2}(G, K, 0.0, c0, c0)
 m4 = TriMesh(rectangle_triangles((1.0, 1.0), (2, 2))...; element=T6Element())
 B4 = discretum(m4, mv, 1000.0; fields=(:u, :T), skeleton=(; cs=2000.0, κs=0.0, χ=1.0),   # adiabatic, χ = 1
           domain((Inf, 1); left=Roller(), bottom=Roller())...,   # pressed by its top's particles (a group:
-          groups=[target("top", Block([-1.0e3, 1.0], [1.0e3, 1.0]), Roller())])   # a side is a wall where the nodes are)
+          on=[Block([-1.0e3, 1.0], [1.0e3, 1.0]) => Roller()])   # a side is a wall where the nodes are)
 H4, rows = 1.0, []
 for k ∈ 1:30
     Hn = 1 - (k - 1) * 0.002

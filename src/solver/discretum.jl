@@ -1,4 +1,4 @@
-# The discretum: its mesh, its state at the nodes and the quadrature points, the conditions its groups of nodes give.
+# The discretum: its mesh, its state at the nodes and the quadrature points, the conditions its particles' places give.
 
 export Discretum, State, Properties, Particles, Progress, LoadReached, stand_under!, standing, AbstractUnknown, MechanicalUnknown, ThermalUnknown, HydraulicUnknown
 
@@ -163,18 +163,24 @@ end
     Particles{T2}
 
 What the particles (the vertices) carry of their own through every remesh, besides the unknowns at them: an added
-particle takes its edge's ends' mean spacing and the groups both are in (`remesh!`).
+particle takes its edge's ends' mean spacing and the places both are in (`remesh!`).
 
 # Fields
 - `spacing ::Vector{T2}`: each particle's spacing [m], what the remesh keeps (`remesh!`); NaN until set (`discretize` sets
   each zone's element size, or the spacing given with a mesh).
-- `member ::Vector{UInt64}`: the space's groups each particle belongs to, bit `g` for the space's group `g`
-  (`space_membership`), whatever its position: a group follows the material. The conditions on the groups are the
-  periods', those in force read at each step (`mechanical_table`).
+- `member ::Vector{UInt64}`: the places each particle belongs to, bit `g` for `places[g]`, whatever its position: a
+  place follows the material. The conditions on the places are the periods', those in force read at each step
+  (`mechanical_table`).
+- `places ::Vector{Place}`: the place behind each bit, in the order met: a place gets its bit the first time
+  conditions bring it to the discretum (`place_bits!`: `solve!` resolves every period's before the first is run), its
+  particles picked at their initial positions `x − u`. For a particle a remesh added, that position is interpolated,
+  so a place first brought after a remesh may pick slightly other particles than had it been met at the start
+  (accepted: the drained sides read `x − u` too).
 """
 struct Particles{T2}
     spacing ::Vector{T2}
     member  ::Vector{UInt64}
+    places  ::Vector{Place}
 end
 
 """
@@ -294,8 +300,8 @@ read, not copied. The same discretum can be run with another sequence (`solve!(D
 - `unknowns ::U`: the values of the continuum's fields, one `AbstractUnknown` by field name, exactly those it has
   (`(; u=MechanicalUnknown(u, v), T=ThermalUnknown(T))`): no displacement for a rigid body (its mesh never moves), no
   pore pressure for a dry one.
-- `particles ::Particles{T2}`: what the particles carry of their own (`spacing`, `member`).
-- `continuum ::Continuum`: what it is a discretization of, a reference: its space (zones, groups, sides), its
+- `particles ::Particles{T2}`: what the particles carry of their own (`spacing`, `member`, `places`).
+- `continuum ::Continuum`: what it is a discretization of, a reference: its space (the domain, its zones), its
   material and its fields.
 - `mixed ::Bool`: the mixed formulation of its mechanics' periods (`discretize`'s: a choice in space, it makes the
   pressure an unknown).
@@ -329,15 +335,13 @@ mutable struct Discretum{T2,M,ST,U<:NamedTuple}
 end
 
 # a discretum at rest on `mesh` with the state `state`, of the continuum `C` (`mixed`): the unknowns of its fields at
-# zero, the particles' `spacing` (one per vertex, or nothing) and groups (`member`, `space_membership`); `discretize`'s
-# (`make_discretum`)
+# zero, the particles' `spacing` (one per vertex, or nothing), in no place yet (`place_bits!`); `discretize`'s
 function new_discretum(mesh::TriMesh{T2}, state::State{T2}, props::Properties{T2}, C::Continuum, mixed::Bool;
-                       spacing=nothing, member=zeros(UInt64, mesh.nv)) where {T2}
-    length(member) == mesh.nv || throw(ArgumentError("Discretum: one group membership per vertex ($(mesh.nv)), got $(length(member))"))
+                       spacing=nothing) where {T2}
     unknowns = zero_unknowns(T2, field_names(C.fields), length(mesh.x), mesh.nv)
     return Discretum(mesh, state, props, unknowns,
-             Particles(isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing), UInt64.(member)), C, mixed,
-             Progress())
+             Particles(isnothing(spacing) ? fill(T2(NaN), mesh.nv) : T2.(spacing), zeros(UInt64, mesh.nv), Place[]),
+             C, mixed, Progress())
 end
 
 # whether the discretum has the field `name` (`:u`, `:T`, `:pw`)
@@ -363,15 +367,41 @@ end
 """
     mechanical_table(D, c=standing(D)) -> (; member, held, shift, force, traction)
 
-The mechanical group conditions of the conditions `c` on `D`'s particles (`mechanical_table(groups, space, member,
-X)`), the rollers' directions from the particles' initial positions `x − u`.
+The mechanical conditions on places of the conditions `c` on `D`'s particles (`mechanical_table(on, member, bit, X)`),
+the rollers' directions from the particles' initial positions `x − u`; a place met for the first time given its bit
+(`place_bits!`).
 """
 function mechanical_table(D::Discretum, c::Conditions=standing(D))
+    on = mechanical_on(c)
+    place_bits!(D, first.(on))
     X  = initial_positions(D)[1:D.mesh.nv]
-    return mechanical_table(mechanical_groups(c), D.continuum.space, D.particles.member, X)
+    ps = D.particles.places
+    return mechanical_table(on, D.particles.member, p -> findfirst(isequal(p), ps), X)
 end
 
-# the domain's sides under the conditions `c` (`Sides`): a node's held components from its position
+"""
+    place_bits!(D, places) -> D
+
+The places among `places` the discretum's particles do not yet know (`D.particles.places`, compared by value), each
+given the next bit: the particles it picks at their initial positions `x − u` (`place_vertices`: a shape among the
+boundary vertices, `Inside` among all, a side those on it). Once given, a place's bits follow the particles through
+every remesh; the same place in a later period is the same target.
+
+# Throws
+- `ArgumentError`: more than 64 places.
+"""
+function place_bits!(D::Discretum, places)
+    P   = D.particles
+    new = unique([p for p ∈ places if !any(isequal(p), P.places)])
+    isempty(new) && return D
+    nv  = D.mesh.nv
+    add_places!(P.member, D.continuum.space, new, length(P.places), initial_positions(D)[1:nv],
+                PFEMDraw.boundary_vertices(D.mesh.e2n[1:3, :], nv))
+    append!(P.places, new)
+    return D
+end
+
+# the walls under the conditions `c` (`Sides`): a node's held components from its position
 function side_fixity(D::Discretum, c::Conditions=standing(D))
     return side_fixity(D.continuum.space, c)
 end
@@ -393,35 +423,35 @@ end
 """
     node_fixed(mesh, fixity, member, held; force=nothing) -> Vector{SVector{2,Bool}}
 
-Each node's fixed components. A node in no group of nodes: those of its position (`fixity(x)`, the sides). A node in
-groups: theirs only (`held[g]` for each group `g` in its `member` bits, combined), whatever its position, so a group
-replaces what the sides give its nodes (a `free` group releases them; asked for by the user, as a later zone wins its
-points), while groups on one node add up (a corner in a wall's and a base's roller group is held both ways). A vertex's
-groups are its own; an edge node's, the groups both its edge's vertices belong to; a bubble node's, those all three do.
-So a node between particles of different groups, or beside a particle in none, takes its position's: in a column one
+Each node's fixed components. A node in no place: those of its position (`fixity(x)`, the walls). A node in
+places: their conditions' only (`held[g]` for each condition `g` in its `member` bits, combined), whatever its position, so
+a place replaces what the walls give its nodes (a `free` place releases them; asked for by the user, as a later zone wins its
+points), while places on one node add up (a corner in a wall's and a base's roller shape is held both ways). A vertex's
+places are its own; an edge node's, the places both its edge's vertices belong to; a bubble node's, those all three do.
+So a node between particles of different places, or beside a particle in none, takes its position's: in a column one
 element wide, the diagonals' middle nodes lie between the two walls' rollers and stay free (with pins per particle
-rather than per group they were held, a stated choice made the first time, found by Coombs' column set by groups).
-A group of `force` that holds nothing (a load, `force[g] ≠ 0`) does not count: its nodes keep their sides' or their
-other groups' condition (`holding`).
+rather than per place they were held, a stated choice made the first time, found by Coombs' column set by places).
+A place of `force` that holds nothing (a load, `force[g] ≠ 0`) does not count: its nodes keep their walls' or their
+other places' condition (`holding`).
 """
 function node_fixed(mesh::TriMesh, fixity, member, held; force=nothing)
     return held_by(node_members(mesh, member), mesh.x, held, force, fixity)
 end
-# the rule, for points with the groups' bits `m` at the positions `x`: those its holding groups hold, else its sides'
-# (`fixity`); a load's group holds nothing of its own (`holding`). What `node_fixed`, `vertex_held` and the window's
+# the rule, for points with the places' bits `m` at the positions `x`: those its holding places hold, else its walls'
+# (`fixity`); a load's place holds nothing of its own (`holding`). What `node_fixed`, `vertex_held` and the window's
 # `boundary_preview` read
 function held_by(m::AbstractVector{UInt64}, x, held, force, fixity)
     hm = holding(held, force)
     return SVector{2,Bool}[m[k] & hm == 0 ? fixity(x[k]) : group_pin(m[k] & hm, held) for k ∈ eachindex(m)]
 end
-# the discretum's, under the conditions `c`: their mechanical group conditions (`mechanical_table`) and sides
-# (`side_fixity`), at the nodes' current positions; a `Step` reads it once (`S.fixed`)
+# the discretum's, under the conditions `c`: their mechanical conditions on places (`mechanical_table`) and
+# walls (`side_fixity`), at the nodes' current positions; a `Step` reads it once (`S.fixed`)
 function node_fixed(D::Discretum, c::Conditions=standing(D))
     t = mechanical_table(D, c)
     return node_fixed(D.mesh, side_fixity(D, c), t.member, t.held; force=t.force)
 end
 
-# each node's groups as bits: a vertex's own; an edge node's, those both its edge's vertices belong to; a bubble
+# each node's places as bits: a vertex's own; an edge node's, those both its edge's vertices belong to; a bubble
 # node's, those all three do (`node_fixed`'s rule)
 function node_members(mesh::TriMesh, member)
     nm = zeros(UInt64, length(mesh.x))
@@ -444,8 +474,8 @@ end
 """
     node_shift(D, c=standing(D)) -> Vector{SVector{2,T2}}
 
-The displacement [m] each node of `D` is held at, at full load, under the conditions `c`: by its groups (`node_members`, `node_fixed`'s rule),
-each held component the value of the last of its group conditions that holds it (`mechanical_table`'s `shift`); zero
+The displacement [m] each node of `D` is held at, at full load, under the conditions `c`: by its places (`node_members`, `node_fixed`'s rule),
+each held component the value of the last of its places' conditions that holds it (`mechanical_table`'s `shift`); zero
 for the others. `load!` applies it in proportion to the load.
 """
 function node_shift(D::Discretum{T2}, c::Conditions=standing(D)) where {T2}
@@ -462,8 +492,8 @@ function node_shift(D::Discretum{T2}, c::Conditions=standing(D)) where {T2}
     return [value(m) for m ∈ nm]
 end
 
-# the traction groups' consistent nodal forces, added into F: each boundary edge (in one element only) whose two
-# vertices are in a traction group
+# the traction places' consistent nodal forces, added into F: each boundary edge (in one element only) whose two
+# vertices are in a traction's place
 function traction_forces!(F, D::Discretum{T2}, t) where {T2}
     e2n = D.mesh.e2n
     NN  = size(e2n, 1)
@@ -487,10 +517,10 @@ end
 """
     node_force(D, c=standing(D)) -> Vector{SVector{2,T2}}
 
-The force [N/m] on each node of `D` at full load under the conditions `c`: each group condition's (`mechanical_table`'s `force`) shared equally by the nodes it has
+The force [N/m] on each node of `D` at full load under the conditions `c`: each condition on a place's (`mechanical_table`'s `force`) shared equally by the nodes it has
 (`node_members`, `node_fixed`'s rule: vertices, and edge and bubble nodes between them), a stated choice for a point
-load (the resultant is the group's); for a traction group (`traction`), its traction [Pa] times each boundary edge's
-length whose two vertices are in the group, as consistent nodal forces (`t L/6, 4t L/6, t L/6` on a quadratic edge,
+load (the resultant is the place's); for a traction place (`traction`), its traction [Pa] times each boundary edge's
+length whose two vertices are in the place, as consistent nodal forces (`t L/6, 4t L/6, t L/6` on a quadratic edge,
 `t L/2` at each end of a linear one; exact for a uniform traction), on the current configuration. Equal shares on a
 distributed load put q/3 on each corner of a quadratic edge instead of q/6: a column one element wide then settled
 2.3–3% too much at its corners (`dump/hydro/oedometer.jl`). Dead loads: their direction is fixed.
@@ -511,8 +541,8 @@ function node_force(D::Discretum{T2}, c::Conditions=standing(D)) where {T2}
     return F
 end
 
-# the groups that decide what their nodes hold, as bits: all but a load's (a group holding nothing with a force: its
-# nodes keep what the sides or their other groups give them)
+# the places that decide what their nodes hold, as bits: all but a load's (a place holding nothing with a force: its
+# nodes keep what the walls or their other places give them)
 function holding(held, force)
     m = typemax(UInt64)
     force === nothing && return m
@@ -522,7 +552,7 @@ function holding(held, force)
     return m
 end
 
-# the components held by the groups whose bits are set in `m`
+# the components held by the places whose bits are set in `m`
 function group_pin(m::UInt64, held)
     p = SVector(false, false)
     for g ∈ eachindex(held)
@@ -534,7 +564,7 @@ end
 """
     vertex_pins(D, c=standing(D)) -> Vector{SVector{2,Bool}}
 
-The components each particle (vertex) of `D` is held in by its groups of nodes under the conditions `c`, whatever its
+The components each particle (vertex) of `D` is held in by its places under the conditions `c`, whatever its
 position.
 """
 function vertex_pins(D, c::Conditions=standing(D))
@@ -542,7 +572,7 @@ function vertex_pins(D, c::Conditions=standing(D))
     return [group_pin(m, t.held) for m ∈ t.member]
 end
 
-# each particle's (vertex's) held components under the conditions `c`: its groups', else its position's (`node_fixed`'s
+# each particle's (vertex's) held components under the conditions `c`: its places', else its position's (`node_fixed`'s
 # rule)
 function vertex_held(D, c::Conditions=standing(D), xv=D.mesh.x)
     t = mechanical_table(D, c)

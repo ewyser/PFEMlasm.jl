@@ -17,7 +17,6 @@ classDiagram
   class Space{
     L : Vector~Float64~
     zones : Vector~Zone~
-    groups : Vector~Group~
     tol : Float64
   }
   class Material{
@@ -33,11 +32,6 @@ classDiagram
   class Zone{
     name : String
     shape : AbstractShape
-  }
-  class Group{
-    name : String
-    shape : AbstractShape
-    boundary : Bool
   }
   class Skeleton{
     ρs : ByZone~Float64~?
@@ -108,7 +102,6 @@ classDiagram
   Continuum --> "1" Material : material
   Continuum --> "1" Fields : fields
   Space --> "*" Zone : zones
-  Space --> "*" Group : groups
   Material --> "0..1" Skeleton : skeleton
   Material --> "1" Water : water
   Material --> "1" Ice : ice
@@ -117,7 +110,6 @@ classDiagram
   Fields --> "0..1" Hydrostatic : pw
   Fields --> "0..1" Linear : pw
   Zone --> "1" AbstractShape : shape
-  Group --> "1" AbstractShape : shape
   Skeleton --> "1" MechanicalSkeleton : mechanical
   Skeleton --> "1" ThermalSkeleton : thermal
   Skeleton --> "1" HydraulicSkeleton : hydraulic
@@ -154,23 +146,25 @@ classDiagram
   }
   class Conditions{
     G : Float64
-    groups : Vector~GroupCondition~
-    sides : Vector~Pair~
-  }
-  class GroupCondition{
-    group : String
-    condition : AbstractCondition
+    on : Vector~Pair~
   }
   class AbstractCondition{
     <<abstract>>
+  }
+  class AbstractShape{
+    <<abstract>>
+  }
+  class Inside{
+    shape : AbstractShape
   }
   Evolution --> "*" Period : periods
   Period --> "0..1" History : loading
   Period --> "0..1" Ramp : loading
   Period --> "0..1" Conditions : conditions
-  Conditions --> "*" GroupCondition : groups
-  Conditions --> "*" AbstractCondition : sides
-  GroupCondition --> "1" AbstractCondition : condition
+  Conditions --> "*" AbstractCondition : on
+  Conditions --> "*" AbstractShape : on
+  Conditions --> "*" Inside : on
+  Inside --> "1" AbstractShape : shape
 ```
 
 ## Made numerical: the Discretum and the Sequence
@@ -215,6 +209,7 @@ classDiagram
   class Particles{
     spacing : Vector~T2~
     member : Vector~UInt64~
+    places : Vector~Symbol | AbstractShape | Inside~
   }
   class Continuum
   class Progress{
@@ -233,6 +228,12 @@ classDiagram
   class KirchhoffStress{
     p : T2
     dev : SVector
+  }
+  class AbstractShape{
+    <<abstract>>
+  }
+  class Inside{
+    shape : AbstractShape
   }
   class LoadReached{
     gravity : Float64
@@ -286,6 +287,8 @@ classDiagram
   Sequence --> "1" Evolution : evolution
   Sequence --> "*" Solver : solvers
   State --> "*" KirchhoffStress : τ
+  Particles --> "*" AbstractShape : places
+  Particles --> "*" Inside : places
   Progress --> "1" LoadReached : load
   Progress --> "0..1" Conditions : conditions
   Solver --> "0..1" LoadSteps : steps
@@ -293,6 +296,7 @@ classDiagram
   Solver --> "1" Relaxation : relaxation
   Solver --> "1" StepControl : control
   Solver --> "1" Remeshing : remeshing
+  Inside --> "1" AbstractShape : shape
   LoadReached --> "0..1" Conditions : conditions
 ```
 
@@ -356,8 +360,7 @@ classDiagram
 |---|---|---|
 | `L` | `Vector~Float64~` | the domain's size [m]. |
 | `zones` | `Vector~Zone~` | named shapes, in order: a point belongs to the last zone containing it, else to the first (none: the whole body one zone). |
-| `groups` | `Vector~Group~` | the named targets of conditions. |
-| `tol` | `Float64` | the geometric tolerance [m] of the sides and the groups. |
+| `tol` | `Float64` | the geometric tolerance [m] of the sides and the places' shapes. |
 
 ### `Material`
 
@@ -381,14 +384,6 @@ classDiagram
 |---|---|---|
 | `name` | `String` | the zone's name, unique in its layout. |
 | `shape` | `AbstractShape` | its [`Polygon`](@ref), [`Block`](@ref), [`Ball`](@ref) or [`Region`](@ref). |
-
-### `Group`
-
-| field | type | meaning |
-|---|---|---|
-| `name` | `String` | the group's name, what the conditions refer to. |
-| `shape` | `AbstractShape` | what picks the points: a `Spot` the nearest boundary point, a `Block` those within round-off, a `Polygon` those inside. |
-| `boundary` | `Bool` | the points picked among the boundary ones only (a boundary condition), or among all (a field prescribed inside the body, e.g. a temperature imposed everywhere). |
 
 ### `Skeleton`
 
@@ -505,15 +500,13 @@ classDiagram
 | field | type | meaning |
 |---|---|---|
 | `G` | `Float64` | the gravity [m/s²]. |
-| `groups` | `Vector~GroupCondition~` | the groups' conditions, in order (a later one sets a vertex's whole condition within its field |
-| `sides` | `Vector~Pair~` | the sides' conditions (a wall's, a face's: above). |
+| `on` | `Vector~Pair~` | the conditions, in order: within a field, a later one sets a vertex's whole condition (the mechanical ones on shapes add up their held components, `node_fixed` |
 
-### `GroupCondition`
+### `Inside`
 
 | field | type | meaning |
 |---|---|---|
-| `group` | `String` | the group's name (`Space`'s `groups`). |
-| `condition` | `AbstractCondition` | what is held or applied there. |
+| `shape` | `AbstractShape` | what picks the points. |
 
 ### `Discretum`
 
@@ -523,8 +516,8 @@ classDiagram
 | `state` | `State~T2, ST~` | the history at the quadrature points (`ϵ`, `τ`, `ϵp`, `J`). |
 | `properties` | `Properties~T2, MD~` | the material at the quadrature points (the model, `ρs`, `n`, `cs`, `κs`, `β`, `k`, the ice cementation's), copied from the zones by `discretize`, changed point by point by `set_properties!`. |
 | `unknowns` | `NamedTuple~names, Tuple~` | the values of the continuum's fields, one `AbstractUnknown` by field name, exactly those it has (`( |
-| `particles` | `Particles~T2~` | what the particles carry of their own (`spacing`, `member`). |
-| `continuum` | `Continuum` | what it is a discretization of, a reference: its space (zones, groups, sides), its material and its fields. |
+| `particles` | `Particles~T2~` | what the particles carry of their own (`spacing`, `member`, `places`). |
+| `continuum` | `Continuum` | what it is a discretization of, a reference: its space (the domain, its zones), its material and its fields. |
 | `mixed` | `Bool` | the mixed formulation of its mechanics' periods (`discretize`'s: a choice in space, it makes the pressure an unknown). |
 | `progress` | `Progress` | what it has gone through: the time, the load it stands under, the conditions in force, whether a period stopped part way (`interrupted`). |
 
@@ -564,7 +557,8 @@ classDiagram
 | field | type | meaning |
 |---|---|---|
 | `spacing` | `Vector~T2~` | each particle's spacing [m], what the remesh keeps (`remesh!`) |
-| `member` | `Vector~UInt64~` | the space's groups each particle belongs to, bit `g` for the space's group `g` (`space_membership`), whatever its position: a group follows the material. The conditions on the groups are the periods', those in force read at each step (`mechanical_table`). |
+| `member` | `Vector~UInt64~` | the places each particle belongs to, bit `g` for `places[g]`, whatever its position: a place follows the material. The conditions on the places are the periods', those in force read at each step (`mechanical_table`). |
+| `places` | `Vector~Symbol | AbstractShape | Inside~` | the place behind each bit, in the order met: a place gets its bit the first time conditions bring it to the discretum (`place_bits!`: `solve!` resolves every period's before the first is run), its particles picked at their initial positions `x − u`. For a particle a remesh added, that position is interpolated, so a place first brought after a remesh may pick slightly other particles than had it been met at the start (accepted: the drained sides read `x − u` too). |
 
 ### `Progress`
 

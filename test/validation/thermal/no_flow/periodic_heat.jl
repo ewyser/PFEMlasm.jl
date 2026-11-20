@@ -23,13 +23,13 @@ exact(z, t) = T0 + ΔT * (sin(π * t / t0)^2 - periodic_load(z, t; h, c=D, t0))
 
 # the conditions with the top held at `Ts`
 function heat_conditions(Ts)
-    return Conditions(; groups=[GroupCondition("top", HeldTemperature(; T=Ts))])
+    return Conditions(Block([-1e3, h], [1e3, h]) => HeldTemperature(; T=Ts))
 end
 
 # the run with `steps` steps per period: the temperature at the vertices after each step, the times, their heights
 function run_heat(steps)
     mesh   = TriMesh(rectangle_triangles((0.1, h), (1, nz))...; element=T6Element())
-    space  = Space(; groups=[Group("top", Block([-1e3, h], [1e3, h]))])
+    space  = Space()
     dt     = t0 / steps
     n      = periods * steps                                # one period per step, the top held at its end's value
     E      = Evolution([Period(; duration=dt, conditions=heat_conditions(surface(j * dt))) for j ∈ 1:n])

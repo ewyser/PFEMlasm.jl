@@ -32,9 +32,8 @@ exact(z, t) = qc / q * terzaghi(z, t) + (t > t1 ? periodic_load(z, t - t1; h, c,
 function run_periodic(steps)
     mesh  = TriMesh(rectangle_triangles((1.0, h), (1, nz))...; element=T7Element())
     top   = Block([-1e3, h], [1e3, h])
-    conds = Conditions(; G=0.0, sides=["left" => Roller(), "right" => Roller(), "bottom" => Roller()],
-                       groups=[GroupCondition("load", Traction(; tz=-q)), GroupCondition("drain", Drained())])
-    space = Space(; L=[1.0, Inf], groups=[Group("load", top), Group("drain", top)])
+    conds = Conditions(:left => Roller(), :right => Roller(), :bottom => Roller(), top => Traction(; tz=-q), top => Drained(); G=0.0)
+    space = Space(; L=[1.0, Inf])
     ts    = range(0, periods * t0, 40periods * steps + 1)
     load  = History(ts, qc / q .+ sin.(π .* ts ./ t0) .^ 2)   # Eq 2.88, on qc
     first = Period(; duration=t1, loading=History([0.0], [qc / q]), conditions=conds)

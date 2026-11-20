@@ -15,9 +15,8 @@ series(ζ, T) = sum(2q / m * sin(m * ζ / H) * exp(-m^2 * T) for m ∈ Ms)
 degree(T) = 1 - sum(2 / m^2 * exp(-m^2 * T) for m ∈ Ms)
 mesh = TriMesh(rectangle_triangles((1.0, H), (1, nz))...; element=T7Element())
 top  = Block([-1e3, H], [1e3, H])
-conds = Conditions(; G=0.0, sides=["left" => Roller(), "right" => Roller(), "bottom" => Roller()],
-                   groups=[GroupCondition("load", Traction(; tz=-q)), GroupCondition("drain", Drained())])   # q on the top edge, consistent nodal forces
-space = Space(; L=[1.0, Inf], groups=[Group("load", top), Group("drain", top)])
+conds = Conditions(:left => Roller(), :right => Roller(), :bottom => Roller(), top => Traction(; tz=-q), top => Drained(); G=0.0)   # q on the top edge, consistent nodal forces
+space = Space(; L=[1.0, Inf])
 schedule = ((1.0e-4, 1.0e-4), (0.02, 5.0e-4), (0.2, 2.0e-3), (1.0, 1.0e-2))   # (end, step) in T: the step grows
 starts   = [0.0; [Tend for (Tend, _) ∈ schedule[1:end-1]]]
 history = Evolution([Period(; duration=(Tend - T0) * H^2 / cv, conditions=j == 1 ? conds : nothing)

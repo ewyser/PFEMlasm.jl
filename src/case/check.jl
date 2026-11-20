@@ -189,8 +189,8 @@ function check_unread!(out, case, cat)
         odd = [g.name for g ∈ case.layout.groups if group_kind(case, g) ∈ kinds]
         isempty(odd) || push!(warnings, "$word groups ($(join(odd, ", "))) are not read with $word.status off")
     end
-    length(case.layout.groups) ≤ max_groups() ||
-        push!(errors, "at most $(max_groups()) groups of nodes, got $(length(case.layout.groups))")
+    length(case.layout.groups) ≤ max_places() ||
+        push!(errors, "at most $(max_places()) groups of nodes, got $(length(case.layout.groups))")
     known = Set(f.key for f ∈ cat.options)                   # keys nothing reads: a typo gives the default silently
     for key ∈ dotted_keys(case.settings.options)
         key ∈ known || any(e -> occursin(key, e), errors) || push!(warnings, "option $key not read (no such option)")

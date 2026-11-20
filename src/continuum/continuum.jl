@@ -6,7 +6,7 @@ export Continuum
 """
     Continuum(; space, material=Material(), fields=Fields())
 
-A body, as a description (plain data): where it is (`Space`: the domain, its zones and groups, in the reference
+A body, as a description (plain data): where it is (`Space`: the domain and its zones, in the reference
 configuration), what it is made of (`Material`: the skeleton by zone, the water and the ice) and the fields it has with
 their initial values (`Fields`). Nothing in it changes: what happens to it is the `Evolution`'s (the periods, their
 conditions), and it knows no numerical method: `discretize` makes it numerical in space, a `Discretum`. The three
@@ -84,20 +84,19 @@ function check_continuum(space::Space, M::Material, F::Fields)
     return nothing
 end
 
-# conditions checked against a body: each for a field it has (else nothing reads it), on a group or side its space
-# has; what `solve!` checks of each period's conditions in force
+# conditions checked against a body: each for a field it has (else nothing reads it; a wall that holds nothing
+# needs none), on a side its domain has; what `solve!` checks of each period's conditions in force
 function check_conditions(space::Space, present::Tuple, C::Conditions; who::AbstractString="solve!")
     fields = get_unknown_fields()
-    for c ∈ [[g.condition for g ∈ C.groups]; [c for (_, c) ∈ C.sides if !(c isa Free)]]
+    for p ∈ C.on
+        c = last(p)
+        is_wall(p) && c isa Free && continue
         n = keys(fields)[findfirst(f -> c isa getfield(fields, f).condition, keys(fields))]
         n ∈ present || throw(ArgumentError("$who: a $(nameof(typeof(c))) condition, but the body has no " *
                                            "$(getfield(fields, n).word) field"))
-    end
-    for g ∈ C.groups
-        space_group(space, g.group)
-    end
-    for sd ∈ [name for (name, c) ∈ C.sides if !(c isa Free)]
-        far = (sd == "right" && !isfinite(space.L[1])) || (sd == "top" && !isfinite(space.L[2]))
+        sd = first(p)
+        sd isa Symbol || continue
+        far = (sd === :right && !isfinite(space.L[1])) || (sd === :top && !isfinite(space.L[2]))
         far && throw(ArgumentError("$who: a condition on the $sd side, but the domain has none there (L = $(space.L))"))
     end
     return nothing

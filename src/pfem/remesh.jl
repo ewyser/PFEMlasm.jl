@@ -73,12 +73,12 @@ takes the mean of its edge's):
 1. optional Laplacian smoothing of a vertex closer than `smooth·h` to another (ESPFEM2D's `mesh/mesh_lap_smoothing.m`,
    threshold 0.2; 0 = off);
 2. one of two vertices joined by an edge shorter than `rmin·h` removed (the one with fewer fixed components, its
-   position's and its groups');
+   position's and its places');
 3. a vertex added at the midpoint of every edge of the old mesh longer than `lmax·h` (both ends kept);
 4. the alpha-shape Delaunay triangulation (`alpha_triangles`), then a vertex at the midpoint of every edge of it still
    longer than `lmax·h`, and the triangulation redone;
-5. new edge and bubble nodes (`TriMesh`), the fixed components from their positions (the sides) and the particles'
-   groups (`D.particles.member`, which follow the particles as the spacing does: an added one belongs to the groups both its edge's ends
+5. new edge and bubble nodes (`TriMesh`), the fixed components from their positions (the walls) and the particles'
+   places (`D.particles.member`, which follow the particles as the spacing does: an added one belongs to the places both its edge's ends
    are; `node_fixed`) and temperatures (`D.unknowns.T.T`: an added one its edge's ends' mean), and the
    quadrature-point state carried over.
 
@@ -128,7 +128,7 @@ function remesh!(D; conditions::Conditions=standing(D), α::Real=1.2, h=D.partic
     u = remesh_displacement(D, old, mesh, ids, ix.around, P.u, from)
     v = remesh_velocity(D, old, mesh, ids, ix.around)
     D.mesh, D.state, D.properties = mesh, state, Properties(D.properties, src)
-    D.particles  = Particles(P.h, P.member)
+    D.particles  = Particles(P.h, P.member, D.particles.places)
     D.unknowns   = map((k, U) -> U isa MechanicalUnknown ? MechanicalUnknown(u, v) : with_values(U, getfield(P, k)),
                        keys(D.unknowns), values(D.unknowns)) |> NamedTuple{keys(D.unknowns)}
     fixed = node_fixed(D, conditions)
@@ -152,7 +152,7 @@ function old_mesh_index(old::TriMesh)
     return (; byset, edge, around)
 end
 
-# what follows the particles through a remesh, one vector each: positions, displacement, spacing, groups, and the
+# what follows the particles through a remesh, one vector each: positions, displacement, spacing, places, and the
 # temperature and pore pressure of a discretum that has them; the list a new particle field is added to
 function particle_fields(D, xv, hv)
     f = (; x=xv, u=D.unknowns.u.u[1:D.mesh.nv], h=hv, member=D.particles.member)
@@ -162,7 +162,7 @@ function particle_fields(D, xv, hv)
     return f
 end
 
-# a particle added at the midpoint of particles a and b: each field the mean of theirs, its groups those both are in
+# a particle added at the midpoint of particles a and b: each field the mean of theirs, its places those both are in
 @inline function midpoint_value(x::UInt64, y::UInt64)
     return x & y
 end

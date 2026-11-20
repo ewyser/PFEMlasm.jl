@@ -86,7 +86,7 @@ Five branches, each from `dev` and merged before the next. Each is digest-identi
 | 1 | 1–5, and 6's call | the body and its evolution: they rewrite the same constructors (`Physics` → `Material` + `Fields`, `Time` → `Fields` + `Evolution`); apart, every test and the case reader would be rewritten twice. With part 6's call (`sequence`, `Sequence`, `solve!(D, S)`, the steps out of `discretize`; the user, 2026-11-19): without `Time` in the continuum the periods reach the solve only through it |
 | 2 | 6, the solver | the `Solver`'s groups (`Relaxation`, `StepControl`, `Remeshing`), resolved at `solve!` (the user, 2026-11-19); the steps into it; output with the call |
 | 3 | 7 | the material: `ρs`, `n`, `deforming` the skeleton's own (the user, 2026-11-20); `Properties` kept flat |
-| 4 | 8 | places: after part 1, the places resolved where the sequence meets the discretum |
+| 4 | 8 | places: after part 1, the places resolved where the sequence meets the discretum; `Inside(shape)` for a place's every point, the thermal and hydraulic conditions still picked at x − u, no function places yet (the user, 2026-11-20) |
 | 5 | 9 | case files: last, once the structure they mirror is in place |
 
 ### 1. The conditions are the evolution's only
@@ -325,6 +325,28 @@ Part 7, digest-identical. Where it departs from part 7 above:
   takes no cementation).
 - The case reader builds every part (a case describes its whole material); the tests' `discretum` helper keeps a
   flat `skeleton=(; n, k, cs, …)`, put in the parts by `skeleton_of`.
+
+## Branch 4, as done (`simplify-4-places`, 2026-11-20)
+
+Part 8, digest-identical. Where it departs from part 8 above:
+
+- **`Inside(shape)`** (the user, 2026-11-20): a place for every point a shape picks, inside and on the boundary
+  (until then `Group(…; boundary=false)`: a temperature or a pore pressure held everywhere); a bare shape picks among
+  the boundary points. `Place = Union{Symbol, AbstractShape, Inside}`, a `Region` (a function) refused. Makie exports
+  an `Inside` too, as it does `Fixed`: the scripts that plot write `PFEMlasm.Inside`.
+- **The bits for the mechanics only** (the user, 2026-11-20): the thermal and hydraulic conditions pick their vertices
+  again from the place at the initial positions `x − u` at every step, as their groups did; reading the bits for every
+  field would move the digests of the remeshed T and H cases. A later, digest-moving change.
+- **No function places yet** (the user, 2026-11-20): the conditions in force are saved in every frame (JLD2), where
+  a closure does not reload; no script needs one. `Nodes(mask; label)` is left for when one does.
+- **When a place is met:** `mechanical_table(D, c)` gives a new place its bit (`place_bits!`); `period_plan` checks
+  every period's conditions before the first is run (`check_under`), so a sequence's places are all resolved on the
+  discretum as it stands then. A case's run resolves them on the mesh `discretize` made, as `space_membership` did.
+- **The order of the pairs** is the order a field reads them, a later one setting a vertex's whole condition. The case
+  reader puts the walls first, then the drained sides, then the groups, as before (a drained side before a group).
+- `Conditions(pairs…; G)` or `Conditions(vector; G)`; `mechanical_on`, `thermal_on`, `hydraulic_on`, `walls` read it.
+  The shapes (`Block`, `Polygon`, `Ball`, `Spot`) and `Inside` compare by value (`==`, `isequal`, `hash`).
+- The tests' `target(name, shape, c)` and the `continuum`'s `groups` went; `discretum(…; sides, drained, on)`.
 
 ## The method
 

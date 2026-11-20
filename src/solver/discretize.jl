@@ -8,8 +8,8 @@ export discretize, set_properties!, property_points
 
 What `discretize` builds through: a discretum of the mesh `mesh` made of the continuum `C` (`mixed`): each quadrature
 point's properties copied from its zone (`point_properties`: the zones are the continuum's from then on; a script may
-change a point's afterwards, `set_properties!`), each particle's groups (`space_membership`; the conditions on them
-are the periods', read at each step, `mechanical_table`); `spacing`, the particles' (one per vertex, for the remesh);
+change a point's afterwards, `set_properties!`), the particles in no place yet (the periods' conditions bring their
+places, `place_bits!`); `spacing`, the particles' (one per vertex, for the remesh);
 the unknowns of the continuum's fields at their initial values (`initial_values!`). Without the displacement the
 discretum is rigid: no density, nothing held; `solve!` then refuses a period solving its displacement, and its
 temperature and pore pressure are solved through it.
@@ -17,9 +17,9 @@ temperature and pore pressure are solved through it.
 function make_discretum(mesh::TriMesh{T2}, C::Continuum, mixed::Bool; spacing=nothing) where {T2}
     space, sk = C.space, C.material.skeleton
     _, zq = initial_zones(space, mesh, nothing)              # each point's zone: translated into its properties here,
-    member = space_membership(space, mesh.x[1:mesh.nv], mesh.e2n[1:3, :])   # once (`point_properties`)
+                                                             # once (`point_properties`)
     props = sk === nothing ? Properties{T2,Nothing}(ntuple(_ -> nothing, 10)...) : point_properties(space, sk, zq)
-    D = new_discretum(mesh, State(T2, size(zq), elastic_law(sk)), props, C, mixed; spacing, member)
+    D = new_discretum(mesh, State(T2, size(zq), elastic_law(sk)), props, C, mixed; spacing)
     initial_values!(D, C, zq)
     return D
 end

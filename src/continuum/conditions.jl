@@ -1,20 +1,21 @@
-# PFEM: new in PFEMlasm. The conditions put on a space's groups and sides, one type each, grouped by the physics they
-# belong to: what a `GroupCondition` holds or applies, as data.
+# PFEM: new in PFEMlasm. The conditions put on places (a side, a shape: `Place`), one type each, grouped by the physics
+# they belong to: what a `place => what` pair of `Conditions` holds or applies, as data.
 
 export AbstractCondition, MechanicalCondition, SideCondition, LoadCondition, ThermalCondition, HydraulicCondition
 export Free, Roller, Fixed, Displacement, Force, Traction, HeldTemperature, Convection, Drained, HeldPressure,
-       HydrostaticPressure, Seepage, GroupCondition, Conditions, get_group_kinds, get_side_kinds
+       HydrostaticPressure, Seepage, Conditions, get_group_kinds, get_side_kinds
 
 """
     AbstractCondition
 
-What a group of nodes or a side of the domain holds or applies, one type per kind, under its physics:
-- `MechanicalCondition`: the skeleton's; its `SideCondition`s (`Free`, `Roller`, `Fixed`, also a side's), `Displacement`,
-  and its `LoadCondition`s (`Force`, `Traction`), which hold nothing;
+What a place (`Place`: a side, a shape) holds or applies, one type per kind, under its physics:
+- `MechanicalCondition`: the skeleton's; its `SideCondition`s (`Free`, `Roller`, `Fixed`: on a side, a wall),
+  `Displacement`, and its `LoadCondition`s (`Force`, `Traction`), which hold nothing;
 - `ThermalCondition`: `HeldTemperature`, `Convection`;
 - `HydraulicCondition`: `Drained`, `HeldPressure`, `HydrostaticPressure`, `Seepage`.
 
-Each checks its values when made. A case names them by their kind (`get_condition_kinds`, `condition`).
+Each checks its values when made; each says what it means on a side. A case names them by their kind
+(`get_condition_kinds`, `condition`).
 """
 abstract type AbstractCondition end
 abstract type MechanicalCondition <: AbstractCondition end
@@ -26,23 +27,24 @@ abstract type HydraulicCondition <: AbstractCondition end
 """
     Free()
 
-Nothing held: on a group, its nodes released from what the sides hold (a `free` group on a fixed base frees part of
-it); on a side, the default.
+Nothing held: on a shape, its nodes released from what the walls hold (a `free` shape on a fixed base frees part of
+it); on a side, a wall that holds nothing, the default.
 """
 struct Free <: SideCondition end
 
 """
     Roller()
 
-One displacement component held: on a side, its normal one; on a group, the one across the direction its nodes spread
-over most (wider in x than in z: z held; otherwise x; a stated choice, `vertex_groups`), so at least two nodes.
+One displacement component held: on a side, a wall, its normal one; on a shape, the one across the direction its nodes
+spread over most (wider in x than in z: z held; otherwise x; a stated choice, `mechanical_table`), so at least two
+nodes.
 """
 struct Roller <: SideCondition end
 
 """
     Fixed()
 
-Both displacement components held.
+Both displacement components held: on a side, a wall (what is on it now); on a shape, its nodes.
 """
 struct Fixed <: SideCondition end
 
@@ -50,7 +52,8 @@ struct Fixed <: SideCondition end
     Displacement(; ux=nothing, uz=nothing)
 
 The components given held at those displacements [m] at full load, applied with the load (`held_increment`); a
-component not given is free. At least one.
+component not given is free. At least one. On a side, not a wall: the material that started on it (its points at
+their initial positions), which it then follows.
 
 # Fields
 - `ux ::Union{Float64,Nothing}`: the horizontal displacement held [m]; `nothing`: free.
@@ -68,8 +71,9 @@ end
 """
     Force(; fx=nothing, fz=nothing)
 
-A dead load: the force [N/m, per unit thickness] on the group at full load, shared equally by its nodes (`node_force`);
-it holds nothing, so its nodes keep what the sides give them. At least one component given (the other 0).
+A dead load: the force [N/m, per unit thickness] on its place at full load, shared equally by its nodes (`node_force`);
+it holds nothing, so its nodes keep what the walls give them. At least one component given (the other 0). On a side,
+the material that started on it.
 
 # Fields
 - `fx ::Float64`: the horizontal force [N/m].
@@ -87,8 +91,8 @@ end
 """
     Traction(; tx=nothing, tz=nothing)
 
-A distributed dead load [Pa] on the group's boundary edges, as consistent nodal forces (`traction_forces!`); it holds
-nothing. At least one component given (the other 0).
+A distributed dead load [Pa] on its place's boundary edges, as consistent nodal forces (`traction_forces!`); it holds
+nothing. At least one component given (the other 0). On a side, the material that started on it.
 
 # Fields
 - `tx ::Float64`: the horizontal traction [Pa].
@@ -106,7 +110,7 @@ end
 """
     HeldTemperature(; T)
 
-The group's vertices held at a temperature.
+Its place's vertices held at a temperature (on a side, those that started on it).
 
 # Fields
 - `T ::Float64`: the temperature [K].
@@ -122,7 +126,7 @@ end
 """
     Convection(; h, Ta)
 
-The boundary edges between the group's vertices exchanging heat with the ambient temperature `Ta` [K] through the
+The boundary edges between its place's vertices (on a side, those that started on it) exchanging heat with the ambient temperature `Ta` [K] through the
 coefficient `h` (Yu et al. 2024, Eq 24).
 
 # Fields
@@ -141,14 +145,15 @@ end
 """
     Drained()
 
-The group's vertices' pore pressure held at zero (free drainage).
+Its place's vertices' pore pressure held at zero (free drainage). On a side, those that started on it: a settling
+column's top keeps draining (at the current positions, it left its side after a step and stopped draining).
 """
 struct Drained <: HydraulicCondition end
 
 """
     HeldPressure(; p)
 
-The group's vertices' pore pressure held, scaled by a period's `History` (`Loading`).
+Its place's vertices' pore pressure held (on a side, those that started on it), scaled by a period's `History` (`Loading`).
 
 # Fields
 - `p ::Float64`: the pore pressure [Pa].
@@ -164,7 +169,7 @@ end
 """
     HydrostaticPressure(; surface)
 
-Free water whose surface is at the height `surface` [m] against the group: its vertices below the surface held at the
+Free water whose surface is at the height `surface` [m] against its place (on a side, what started on it): its vertices below the surface held at the
 hydrostatic pore pressure `ρw G (surface − z)` (`z` their current height), those above it not held (no flux); the
 surface scaled by a period's `History` (a rising or falling water level). A pressure, as every hydraulic condition: the
 unknown is the pore pressure.
@@ -183,35 +188,10 @@ end
 """
     Seepage()
 
-A seepage face: the group's vertices held at zero where saturated (`pw ≥ 0` at the step's start), not held (no flux)
+A seepage face: its place's vertices (on a side, those that started on it) held at zero where saturated (`pw ≥ 0` at the step's start), not held (no flux)
 where not (Hidano et al. 2024, §5.3: their free surface, impermeable while unsaturated).
 """
 struct Seepage <: HydraulicCondition end
-
-"""
-    GroupCondition(group, condition)
-
-A condition (a `AbstractCondition`) on the group named `group` (the space's `Group`, a material target). Physics only: the
-points it applies to are the space's. The field it belongs to reads it (`Conditions`: `mechanical_groups`, `thermal_groups`, `hydraulic_groups`, by
-the condition's type).
-
-# Fields
-- `group ::String`: the group's name (`Space`'s `groups`).
-- `condition ::AbstractCondition`: what is held or applied there.
-
-# Examples
-```julia
-GroupCondition("top", HeldTemperature(263.15))               # the group "top" held at −10 °C
-GroupCondition("base", Displacement(; uz=-0.01))
-```
-"""
-struct GroupCondition
-    group     ::String
-    condition ::AbstractCondition
-end
-function GroupCondition(group::AbstractString, c::AbstractCondition)
-    return GroupCondition(String(group), c)
-end
 
 """
     get_condition_kinds() -> NamedTuple
@@ -283,9 +263,9 @@ end
 
 
 # ---- the mechanics' reading of a condition: the components it holds and the displacement it holds them at, and the
-# load it puts on its group (a force, or a traction, flagged)
+# load it puts on its place (a force, or a traction, flagged)
 
-# the components a group holds; no method for a `Roller`: its component comes from its nodes' spread (`roller_components`,
+# the components a place holds; no method for a `Roller`: its component comes from its nodes' spread (`roller_components`,
 # `mechanical_table`)
 function held_components(::Free)
     return SVector(false, false)
@@ -307,13 +287,13 @@ function held_shift(c::Displacement)
     return SVector(something(c.ux, 0.0), something(c.uz, 0.0))
 end
 # the load at full value: a force [N/m] or a traction [Pa]
-function group_load(c::MechanicalCondition)
+function place_load(c::MechanicalCondition)
     return SVector(0.0, 0.0)
 end
-function group_load(c::Force)
+function place_load(c::Force)
     return SVector(c.fx, c.fz)
 end
-function group_load(c::Traction)
+function place_load(c::Traction)
     return SVector(c.tx, c.tz)
 end
 
@@ -328,90 +308,110 @@ function side_held(::Fixed, normal::Int)
     return SVector(true, true)
 end
 
+
 """
-    Conditions(; G=9.81, groups=GroupCondition[], sides=Pair{String,AbstractCondition}[])
+    Conditions(pairs…; G=9.81)
+    Conditions(pairs::AbstractVector; G=9.81)
 
 What is held and what loads the continuum, as data, one place for every field: the gravity `G` [m/s², downwards along
-z], the conditions on the space's groups (`GroupCondition`s, typed by field: `MechanicalCondition`,
-`ThermalCondition`, `HydraulicCondition`) and on its sides (`"bottom" => Fixed()`, `"top" => Drained()`). How a load varies in time is the period's (`loading`). Each field reads
-the conditions of its type (`mechanical_groups`, `thermal_groups`, `hydraulic_groups`, `mechanical_sides`,
-`drained_sides`); `solve!` refuses one for a field the body does not have. The conditions are the evolution's
-periods' (`Period(; conditions)`), compared by value.
+z] and the conditions, each written where it applies, `place => what` (`Place`: a side as a `Symbol`, a shape,
+`Inside(shape)`; `what` an `AbstractCondition`). How a load varies in time is the period's (`loading`). Each field
+reads the conditions of its type (`MechanicalCondition`, `ThermalCondition`, `HydraulicCondition`); `solve!` refuses
+one for a field the body does not have. The conditions are the evolution's periods' (`Period(; conditions)`), compared
+by value.
 
-A side takes a `SideCondition` (`Free`, `Roller`, `Fixed`; one per side) and may be `Drained()`; other conditions on a
-side are not yet read, so refused. The two kinds read a side differently, each as its physics needs (the user's choice,
-2026-11-18): a mechanical side is a **wall**, the nodes held where they stand on it now (tested at their current
-positions, every step: a body sliding along it, or pressed by its moving particles, `Sides`); a drained side is a
-**face of the material**, its vertices drained where they started (tested at their initial positions `x − u`: a
-settling column's top keeps draining, `hydraulic_points`; at the current ones it left its side after a step and stopped
-draining).
+**Walls by the condition's type** (the user, 2026-11-18): on a side, `Free`, `Roller` and `Fixed` are a **wall**, the
+nodes held where they stand on it now (tested at their current positions, every step: a body sliding along it, or
+pressed by its moving particles, `Sides`), one per side; any other condition on a side applies to the material that
+**started** on it (tested at the initial positions `x − u`: a settling column's top keeps draining). A shape picks the
+material at the start; it then follows it (the particles' bits, `Particles`).
 
 # Fields
 - `G ::Float64`: the gravity [m/s²].
-- `groups ::Vector{GroupCondition}`: the groups' conditions, in order (a later one sets a vertex's whole condition
-  within its field; the mechanical ones add up their held components, `node_fixed`).
-- `sides ::Vector{Pair{String,AbstractCondition}}`: the sides' conditions (a wall's, a face's: above).
+- `on ::Vector{Pair{Place,AbstractCondition}}`: the conditions, in order: within a field, a later one sets a vertex's
+  whole condition (the mechanical ones on shapes add up their held components, `node_fixed`; a shape's replace the
+  walls' on its nodes).
+
+# Throws
+- `ArgumentError`: a gravity not finite; a place not a side's name, a shape or `Inside`; a `Region` (a function, not
+  data: not yet); a side given two walls.
 
 # Examples
 ```julia
-Conditions(; G=9.81, sides=["left" => Roller(), "bottom" => Fixed(), "top" => Drained()],
-           groups=[GroupCondition("load", Traction(; tz=-1e4)), GroupCondition("top", HeldTemperature(263.15))])
+Conditions(:left => Roller(), :bottom => Fixed(), :top => Drained(),
+           Block([0, 10], [2, 10]) => Traction(; tz=-1e4), Inside(Block([0, 0], [20, 10])) => HeldTemperature(; T=263.15);
+           G=9.81)
 ```
 """
 struct Conditions
-    G      ::Float64
-    groups ::Vector{GroupCondition}
-    sides  ::Vector{Pair{String,AbstractCondition}}
-    function Conditions(G::Real, groups::AbstractVector, sides)                  # checked however made (until
-        isfinite(G) || throw(ArgumentError("Conditions: a gravity of $G m/s²"))   # 2026-11-18 the keyword form only)
-        for g ∈ groups
-            g isa GroupCondition || throw(ArgumentError("Conditions: a group's is a GroupCondition, not $(typeof(g))"))
+    G  ::Float64
+    on ::Vector{Pair{Place,AbstractCondition}}
+    function Conditions(G::Real, on::AbstractVector)                       # checked however made
+        isfinite(G) || throw(ArgumentError("Conditions: a gravity of $G m/s²"))
+        pairs = Pair{Place,AbstractCondition}[]
+        for p ∈ on
+            p isa Pair && last(p) isa AbstractCondition ||
+                throw(ArgumentError("Conditions: a condition is place => what (an AbstractCondition), not $(repr(p))"))
+            push!(pairs, check_place(first(p)) => last(p))
         end
-        sd = Pair{String,AbstractCondition}[String(first(p)) => last(p) for p ∈ sides]
-        for (name, c) ∈ sd
-            name ∈ get_side_names() || throw(ArgumentError("Conditions: no side \"$name\" ($(join(get_side_names(), ", ")))"))
-            c isa SideCondition || c isa Drained ||
-                throw(ArgumentError("Conditions: a side takes Free(), Roller(), Fixed() or Drained(), not $c (not yet)"))
-        end
-        mech = [name for (name, c) ∈ sd if c isa SideCondition]
-        allunique(mech) || throw(ArgumentError("Conditions: a side given two mechanical conditions"))
-        return new(Float64(G), collect(GroupCondition, groups), sd)
+        walls = [first(p) for p ∈ pairs if is_wall(p)]
+        allunique(walls) || throw(ArgumentError("Conditions: a side given two walls ($(join(walls, ", ")))"))
+        return new(Float64(G), pairs)
     end
 end
-function Conditions(; G::Real=9.81, groups=GroupCondition[], sides=Pair{String,AbstractCondition}[])
-    return Conditions(G, groups, sides)
+function Conditions(on::Pair...; G::Real=9.81)
+    return Conditions(G, collect(Pair, on))
+end
+function Conditions(on::AbstractVector; G::Real=9.81)
+    return Conditions(G, on)
+end
+
+# a place checked: a side's name (a `Symbol`), a shape (not a `Region`: a function, which the frames would save), `Inside`
+function check_place(p)
+    p isa Symbol && (String(p) ∈ get_side_names() ||
+        throw(ArgumentError("Conditions: no side :$p ($(join(":" .* get_side_names(), ", ")))")))
+    (p isa PFEMDraw.Region || (p isa Inside && p.shape isa PFEMDraw.Region)) &&
+        throw(ArgumentError("Conditions: a Region (a function) as a place: not yet"))
+    p isa Place || throw(ArgumentError("Conditions: a place is a side (:left, :right, :bottom, :top), a shape or " *
+                                       "Inside(shape), not $(repr(p))"))
+    return p
+end
+
+# whether a condition is a wall: a `SideCondition` on a side (`Conditions`)
+function is_wall(p::Pair)
+    return first(p) isa Symbol && last(p) isa SideCondition
 end
 
 # conditions compared by value (`LoadReached`: the conditions a load was reached under, against those in force): the
-# same gravity, the same groups' and sides' conditions in the same order, each condition by its type and values. `==`
-# compares the values as numbers (0.0 == -0.0), `isequal` as `isequal` does, which `hash` agrees with (Julia's
+# same gravity, the same places and conditions in the same order, each condition and shape by its type and values.
+# `==` compares the values as numbers (0.0 == -0.0), `isequal` as `isequal` does, which `hash` agrees with (Julia's
 # contract: a `Set` or a `Dict` key). Not to be changed once given to a period: a load is reached under them.
 same_fields(eq, a::T, b::T) where {T} = all(f -> eq(getfield(a, f), getfield(b, f)), fieldnames(T))
-for T ∈ (:Conditions, :GroupCondition)
-    @eval Base.:(==)(a::$T, b::$T) = same_fields(==, a, b)
-    @eval Base.isequal(a::$T, b::$T) = same_fields(isequal, a, b)
-end
-Base.:(==)(a::C, b::C) where {C<:AbstractCondition} = same_fields(==, a, b)
-Base.isequal(a::C, b::C) where {C<:AbstractCondition} = same_fields(isequal, a, b)
-function Base.hash(c::Union{Conditions,GroupCondition,AbstractCondition}, h::UInt)
+const ByValue = Union{Conditions,AbstractCondition,Inside,Polygon,Block,Ball,Spot}
+Base.:(==)(a::T, b::T) where {T<:ByValue} = same_fields(==, a, b)
+Base.isequal(a::T, b::T) where {T<:ByValue} = same_fields(isequal, a, b)
+function Base.hash(c::ByValue, h::UInt)
     T = typeof(c)
     return foldl((h, f) -> hash(getfield(c, f), h), fieldnames(T); init=hash(nameof(T), h))
 end
 
-# the conditions of one field's type, in order
-function mechanical_groups(C::Conditions)
-    return [g for g ∈ C.groups if g.condition isa MechanicalCondition]
+# the conditions of one field's type, in order, as `place => what`: the mechanical ones but the walls, the thermal,
+# the hydraulic
+function mechanical_on(C::Conditions)
+    return [p for p ∈ C.on if last(p) isa MechanicalCondition && !is_wall(p)]
 end
-function thermal_groups(C::Conditions)
-    return [g for g ∈ C.groups if g.condition isa ThermalCondition]
+function thermal_on(C::Conditions)
+    return [p for p ∈ C.on if last(p) isa ThermalCondition]
 end
-function hydraulic_groups(C::Conditions)
-    return [g for g ∈ C.groups if g.condition isa HydraulicCondition]
+function hydraulic_on(C::Conditions)
+    return [p for p ∈ C.on if last(p) isa HydraulicCondition]
 end
-# each side's mechanical condition by name (`Free()` where none is given), and the drained sides' names
-function mechanical_sides(C::Conditions)
-    return Dict{String,SideCondition}(name => c for (name, c) ∈ C.sides if c isa SideCondition)
+# the walls: each side's `SideCondition` by name (`Free()` where none is given)
+function walls(C::Conditions)
+    return Dict{String,SideCondition}(String(first(p)) => last(p) for p ∈ C.on if is_wall(p))
 end
-function drained_sides(C::Conditions)
-    return [name for (name, c) ∈ C.sides if c isa Drained]
-end
+
+# a place, as a message reads it
+place_name(p::Symbol) = "side :$p"
+place_name(p::Inside) = "inside $(place_name(p.shape))"
+place_name(p::PFEMDraw.AbstractShape) = "$(nameof(typeof(p))) $(join([getfield(p, f) for f ∈ fieldnames(typeof(p))], ", "))"

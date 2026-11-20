@@ -20,11 +20,11 @@ file  = joinpath(d, "out", "th2_maps_h$(h).csv")
 if isfile(file)
     F = readdlm(file, ',')
 else
-    Pt = Continuum(; space=Space(; groups=[Group("left", Block([0.0, -1e3], [0.0, 1e3]))]),
+    Pt = Continuum(; space=Space(),
                    material=Material(; skeleton=Skeleton(; n=0.37, ρs=2650.0, thermal=ThermalSkeleton(; cs=835.0, κs=9.0), freezing=Freezing(; curve=ExponentialSFCC(; Sres=0.05, M=0.5))),
                                        water=Water(; ρw=1000.0, cw=4182.0, κw=0.6), ice=Ice(; ρc=920.0, cc=2060.0, κc=2.14)),
                    fields=Fields(; T=x -> 0.0))                # rigid: no mechanics; the temperature set below
-    c  = Conditions(; groups=[GroupCondition("left", HeldTemperature(; T=278.15))])
+    c  = Conditions(Block([0.0, -1e3], [0.0, 1e3]) => HeldTemperature(; T=278.15))
     th = thermal_points(Pt.space, Pt.material, c, m)
     B  = discretize(Pt, m)
     S  = sequence(Evolution([Period(; duration=maximum(times), conditions=c)]); steps=[TimeSteps(Δt)])

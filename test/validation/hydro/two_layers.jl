@@ -24,9 +24,8 @@ function run_layers(k1, k2)
     mesh   = TriMesh(rectangle_triangles((1.0, H), (1, nz))...; element=T7Element())
     top    = Block([-1e3, H], [1e3, H])
     zones  = [Zone("lower", Block([-1e3, -1e3], [1e3, h2])), Zone("upper", Block([-1e3, h2], [1e3, 1e3]))]
-    conds  = Conditions(; G=0.0, sides=["left" => Roller(), "right" => Roller(), "bottom" => Roller()],
-                        groups=[GroupCondition("load", Traction(; tz=-q)), GroupCondition("drain", Drained())])
-    space  = Space(; L=[1.0, Inf], zones, groups=[Group("load", top), Group("drain", top)])
+    conds  = Conditions(:left => Roller(), :right => Roller(), :bottom => Roller(), top => Traction(; tz=-q), top => Drained(); G=0.0)
+    space  = Space(; L=[1.0, Inf], zones)
     # the steps: one undrained step of 1e-6 tslow, then 50 steps per decade from 1e-3 tslow to the last snapshot
     periods = [(1.0e-6, 1.0e-6), (1.0e-3, 2.0e-5), (1.0e-2, 2.0e-4), (0.1, 2.0e-3), (0.3, 4.0e-3)]
     starts = [0.0; [Tend for (Tend, _) ∈ periods[1:end-1]]]

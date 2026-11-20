@@ -113,12 +113,11 @@
         # first step (−4.97e-3 m, until 2026-11-17)
         Km, Gm = get_elastic_moduli(1.0e6, 0.3)
         xv, tri = rectangle_triangles((1.0, 2.0), (2, 4))
-        top = target("top", at_z(2.0), Fixed())
-        B   = discretum(TriMesh(xv, tri), VonMises{Float64,2}(Gm, Km, 0.0, 1e12, 1e12), 2000.0; rollers(1.0)...,
-                        groups=[top], active=[])
+        top = at_z(2.0) => Fixed()
+        B   = discretum(TriMesh(xv, tri), VonMises{Float64,2}(Gm, Km, 0.0, 1e12, 1e12), 2000.0; rollers(1.0)...)
         solve_period!(B, (:u,), "dynamic"; duration=0.05, Δt=0.01, adaptive=false)
         c0  = B.progress.conditions
-        c1  = Conditions(; G=c0.G, sides=c0.sides, groups=[top.condition])
+        c1  = Conditions(c0.on..., top; G=c0.G)
         itop = [i for i ∈ eachindex(B.mesh.x) if abs((B.mesh.x[i] - B.unknowns.u.u[i])[2] - 2.0) < 1e-9]
         u1  = B.unknowns.u.u[itop]
         @test maximum(i -> abs(B.unknowns.u.v[i][2]), itop) > 0.1                 # moving when it is fixed

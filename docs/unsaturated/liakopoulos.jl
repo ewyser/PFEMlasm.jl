@@ -24,21 +24,21 @@ tprof = [300.0, 600.0, 1200.0, 1800.0, 3600.0, 7200.0]          # 5, 10, 20, 30,
 
 # ---- PFEMlasm
 mesh = TriMesh(rectangle_triangles((0.1, H), (2, nz))...; element=T7Element())
-mech_sides = ["left" => Roller(), "right" => Roller(), "bottom" => PFEMlasm.Fixed()]   # (Makie exports Fixed too)
-space = Space(; L=[0.1, Inf], groups=[Group("all", Block([-1e3, -1e3], [1e3, 1e3]); boundary=false), Group("base", Block([-1e3, 0.0], [1e3, 0.0]))])
+walls = [:left => Roller(), :right => Roller(), :bottom => PFEMlasm.Fixed()]   # (Makie exports Fixed too)
+space = Space(; L=[0.1, Inf])
 material = Material(; skeleton=Skeleton(; ρs, n=n0, deforming=true,   # the porosity from the volume change; its density
                                           mechanical=MechanicalSkeleton(; model=VonMises{Float64,2}(G, K, 0.0, 1e12, 1e12)),
                                           hydraulic=HydraulicSkeleton(; k, retention=ret)),
                       water=Water(; Kw, ρw))                    # (1 − n0)ρs + n0ρw: ρ0, saturated
-function column(drained)                                     # the conditions; drained: a group's name
-    return Conditions(; G=g, sides=mech_sides, groups=[GroupCondition(drained, Drained())])
+function column(drained)                                     # the conditions; drained: a place
+    return Conditions(walls..., drained => Drained(); G=g)
 end
 # the initial state: gravity on the saturated column over 1 s (one step), every vertex drained (pw = 0: the steady
 # downward flow)
 C    = Continuum(; space, material, fields=Fields(; u=0, pw=x -> 0.0))
 B    = discretize(C, mesh)
 nv   = B.mesh.nv
-solve!(B, sequence(Evolution([Period(; duration=1.0, conditions=column("all"))]); steps=[TimeSteps(1.0)]))
+solve!(B, sequence(Evolution([Period(; duration=1.0, conditions=column(PFEMlasm.Inside(Block([-1e3, -1e3], [1e3, 1e3]))))]); steps=[TimeSteps(1.0)]))
 t1   = B.progress.t                                                     # the drainage's start: its time from there
 B.unknowns.u.u .= Ref(zero(SVector{2,Float64}))
 X    = copy(B.mesh.x[1:nv])
@@ -55,7 +55,7 @@ after = (B, s) -> begin
     end
 end
 starts = [0.0; first.(segs)[1:end-1]]                          # the segments as periods, time running on
-base   = column("base")                                         # then drained through its base only
+base   = column(:bottom)                                       # then drained through its base only
 drain  = Evolution([Period(; duration=tend - t0, conditions=k == 1 ? base : nothing) for (k, ((tend, _), t0)) ∈ enumerate(zip(segs, starts))])
 wall = @elapsed r = solve!(B, sequence(drain; steps=[TimeSteps(Δt * scale) for (_, Δt) ∈ segs]); after)
 its  = reduce(vcat, [x.iterations for x ∈ r])

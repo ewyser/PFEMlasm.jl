@@ -11,10 +11,11 @@ function group_values(case::Case, g)
 end
 
 """
-    group_condition(case, g) -> GroupCondition
+    group_condition(case, g) -> Pair
 
-A group of the case's layout with its condition: its kind and values (`group_kind`, `group_values`) as a condition (an `AbstractCondition`)
-(`condition`, through `get_condition_kinds`, the one table of the case's strings). `head` (with `hw`) was renamed
+A group of the case's layout with its condition, `shape => what`: its shape the place (`Place`), its kind and values
+(`group_kind`, `group_values`) the condition (an `AbstractCondition`; `condition`, through `get_condition_kinds`, the
+one table of the case's strings). The group's name stays the case's: the window names what it picks. `head` (with `hw`) was renamed
 `hydrostatic` (with `surface`) on 2026-11-16 and is refused with that message.
 
 # Throws
@@ -29,7 +30,7 @@ function group_condition(case::Case, g)
         err isa ArgumentError || rethrow()
         throw(ArgumentError("group \"$(g.name)\": $(err.msg)"))
     end
-    return GroupCondition(g.name, c)
+    return g.shape => c
 end
 
 # the geometric tolerance: 1e-9 of the domain's size
@@ -125,14 +126,14 @@ end
 
 The case's groups of nodes (`case.layout.groups`, their kinds in `case.settings.groups`, `get_group_kinds`) on the
 particles (vertices `xv` of the triangles `tri`, 3 × triangles), as the discretum reads them (`mechanical_table`): `member`, each particle's mechanical
-conditions as bits (the case's `j`-th mechanical condition: bit `j`; not the space's group index), its space groups found among the boundary vertices as the window shows them
+conditions as bits (the case's `j`-th mechanical condition: bit `j`; not its place's), its places (the groups' shapes) found among the boundary vertices as the window shows them
 (`PFEMDraw.boundary_vertices`, `PFEMDraw.group_members`: a `Spot`'s nearest boundary vertex, a `Block`'s within
 round-off, a `Polygon`'s inside): a node held inside the material is not a boundary condition, so a group never holds
 one; `held`, the components each condition holds; `shift`, the displacement [m] each holds them at, at full load (zero but
 for a `displacement` group); `force`, the force [N/m] on each at full load (zero but for a `force` group), or its traction [Pa] (a `traction`
-group, flagged in `traction`): `vertex_groups` of the case's mechanical conditions (`group_condition`). A
-discretum's particles keep their space groups through every remesh (`D.particles.member`, `space_membership`), the table
-read on them again at each step: a group follows the material. A group's nodes take its condition instead of their sides' (`node_fixed`).
+group, flagged in `traction`): `vertex_table` of the case's mechanical conditions (`group_condition`). A
+discretum's particles keep their places through every remesh (`D.particles.member`, `place_bits!`), the table
+read on them again at each step: a group follows the material. A group's nodes take its condition instead of their walls' (`node_fixed`).
 
 A `free` group holds nothing, a `fixed` one both components, a `displacement` one those it has a value for (`ux`, `uz`). A `roller` group slides along the direction its nodes spread over most: wider in
 x than in z (nodes on a horizontal surface), z is held; otherwise (a vertical one) x is. A node's two components are
@@ -144,12 +145,12 @@ held separately, so a roller slides along x or z only; a group along a slope tak
   there are more than 64 groups.
 """
 function case_groups(case::Case, xv, tri)
-    length(case.layout.groups) ≤ max_groups() ||
-        throw(ArgumentError("at most $(max_groups()) groups of nodes, got $(length(case.layout.groups))"))
-    return vertex_groups(mechanical_groups(case_conditions(case)), case_space(case), xv, tri)
+    length(case.layout.groups) ≤ max_places() ||
+        throw(ArgumentError("at most $(max_places()) groups of nodes, got $(length(case.layout.groups))"))
+    return vertex_table(mechanical_on(case_conditions(case)), case_space(case), xv, tri)
 end
 
-# each side's mechanical condition by name (the `Conditions`' sides): the case's kind, else the catalog's default, as a
+# each side's wall by name (the `Conditions`' walls): the case's kind, else the catalog's default, as a
 # `SideCondition` (`condition`); a kind that is not a side's refused (until 2026-11-17 a `MethodError`: `drained`)
 function case_sides(case::Case)
     function side(sd)
@@ -168,12 +169,11 @@ end
 """
     case_space(case) -> Space
 
-The case's space: its layout's domain (`L`), zones and groups (their shapes; a group a boundary target), with the
-case's geometric tolerance (`case_tol`).
+The case's space: its layout's domain (`L`) and zones, with the case's geometric tolerance (`case_tol`). Its groups are
+places of its conditions (`case_conditions`).
 """
 function case_space(case::Case)
-    groups = [Group(g.name, g.shape) for g ∈ case.layout.groups]
-    return Space(; L=case.layout.L, zones=case.layout.zones, groups, tol=case_tol(case))
+    return Space(; L=case.layout.L, zones=case.layout.zones, tol=case_tol(case))
 end
 
 """
@@ -228,20 +228,24 @@ end
     case_conditions(case) -> Conditions
 
 The case's conditions, those of the fields switched on (`case_unknowns`; the window keeps the others, `check_case`
-warns): the gravity `G`; the sides, `case_sides`, and the drained sides `hydraulic.drained`; each group's condition by
-its kind (`group_condition`). Sides, groups and zones are found at each point's initial position, `x − u` (the
+warns): the gravity `G`; in order, the walls (`case_sides`), the drained sides (`hydraulic.drained`), each group's
+condition by its kind on its shape (`group_condition`). The drained sides, the groups and the zones are found at each
+point's initial position, `x − u` (the
 material's, as the case describes it): at the current one, a column that settled 1 cm had no vertex left on its
 drained top, which then stopped draining after the first step. The case's evolution's first period gives them
 (`case_evolution`).
 """
 function case_conditions(case::Case)
-    conditions = [group_condition(case, g) for g ∈ case.layout.groups]
     unknowns = case_unknowns(case)
-    kept     = [g for g ∈ conditions if any(n -> g.condition isa getfield(get_unknown_fields(), n).condition, unknowns)]
-    sides    = Pair{String,AbstractCondition}[]
-    :u ∈ unknowns && append!(sides, collect(case_sides(case)))
-    :pw ∈ unknowns && append!(sides, [sd => Drained() for sd ∈ String.(case_option(case, "hydraulic.drained"))])
-    return Conditions(; G=Float64(case_option(case, "G")), groups=kept, sides)
+    on       = Pair{Place,AbstractCondition}[]
+    if :u ∈ unknowns
+        w = case_sides(case)
+        append!(on, [Symbol(sd) => w[sd] for sd ∈ get_side_names()])
+    end
+    :pw ∈ unknowns && append!(on, [Symbol(sd) => Drained() for sd ∈ String.(case_option(case, "hydraulic.drained"))])
+    kept(p) = any(n -> last(p) isa getfield(get_unknown_fields(), n).condition, unknowns)
+    append!(on, filter(kept, [group_condition(case, g) for g ∈ case.layout.groups]))
+    return Conditions(on; G=Float64(case_option(case, "G")))
 end
 
 """
@@ -261,7 +265,7 @@ end
     case_discretum(case) -> Discretum
 
 The case's continuum discretized, `discretize(C, case_discretization_plan(case, C))`: its zones meshed with its element,
-each quadrature point's zone (so its material) recorded, each particle's groups; with the thermal physics, each
+each quadrature point's zone (so its material) recorded; with the thermal physics, each
 vertex's initial temperature from the zones' `T0` (`initial_values!`). It stands, at rest, under the case's conditions
 (`stand_under!`, `case_conditions`: checked as a period's are), what the window's previews and a
 script reading it before a run see; its sequence's first period gives the same (`case_sequence`).

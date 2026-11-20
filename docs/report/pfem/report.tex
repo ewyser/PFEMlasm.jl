@@ -1031,7 +1031,7 @@ The discretisation has four kinds of locations (Fig.~\ref{fig:locations}).
   displacement and everything of the same space, its increment, the velocity, the nodal forces and the residual of the
   momentum. Adjacent elements share their edge nodes, so these fields are continuous.
 \item \textbf{The vertices} (P1, continuous): the scalar fields, pore pressure $p_w$ and temperature $T$, linear in each
-  element. The vertices are PFEM's particles: they carry these values, their groups and their spacing through a remesh.
+  element. The vertices are PFEM's particles: they carry these values, their places and their spacing through a remesh.
 \item \textbf{Each element} (P1\textsuperscript{disc}): the mixed formulation's pressure $\pi$, linear inside the
   element and discontinuous between elements (each element has its own three coefficients). In the code it is held by
   its values at the element's quadrature points.
@@ -1056,7 +1056,7 @@ The discretisation has four kinds of locations (Fig.~\ref{fig:locations}).
 \begin{scope}[shift={(7.4,4.6)}]
 \fill[blue!70!black] (0,0) circle (3.2pt);
 \node[right, text width=62mm, align=left] at (0.25,0) {\textbf{vertex} = particle (P1): $\vec x$, $\vec u$, $\Delta\vec u$,
-  $\vec v$; $p_w$, $T$; groups, spacing};
+  $\vec v$; $p_w$, $T$; places, spacing};
 \fill[orange!80!black] (0,-1.3) ++(-2.6pt,-2.6pt) rectangle ++(5.2pt,5.2pt);
 \node[right, text width=62mm, align=left] at (0.25,-1.3) {\textbf{edge node} 4--6 (P2): $\vec x$, $\vec u$,
   $\Delta\vec u$, $\vec v$};
@@ -1159,13 +1159,13 @@ $k$, $S_w(p_w)$, $k_r$ & conductivity [m/s], retention & \code{HydraulicSkeleton
 $C_s$, $\kappa_s$, $\beta$, $\Delta c$, $\Delta\phi$, $\eta$ & grains' capacity and conductivity, expansivity, ice cementation & \code{ThermalSkeleton}, \code{Freezing}; at the points \code{ThermalPoints} & by zone; q.p. & run; step & given\\
 $c_l\ldots$, $L_f$, $\chi$ & water's heat and ice's constants (the ice's also the freezing curve's), latent heat, Taylor--Quinney & \code{Water}, \code{Ice}, \code{ThermalSkeleton.χ} & constants & run & given\\
 \multicolumn{6}{l}{\emph{Conditions and loads}}\\
-groups & each particle's membership of the space's groups (bits) & \code{D.particles.member} & vertices & kept & given (picked once, then following the particles)\\
---- & the conditions on the groups and the sides & \code{Conditions} (a \code{Period}'s, passed in force by \code{solve!}); on the particles \code{mechanical_table(D, c)}, \code{side_fixity(D, c)} & per group; sides & per period, or those before & given\\
+places & each particle's membership of the places conditions are put on (bits), the place behind each bit & \code{D.particles.member}, \code{.places} & vertices & kept & given (picked when first met, then following the particles)\\
+--- & the conditions, \code{place => what} & \code{Conditions.on} (a \code{Period}'s, passed in force by \code{solve!}); on the particles \code{mechanical_table(D, c)}, \code{side_fixity(D, c)} & per place; walls & per period, or those before & given\\
 fixed & held displacement components of each node & \code{S.fixed} (\code{node_fixed(D, c)}) & nodes & step & derived from the conditions in force\\
 drained, $p_w^b$ & drained vertices and the value they are held at & \code{HydraulicPoints.held}, \code{.value} & vertices & step & given\\
 held, $T^b$; $h$, $T_a$ & held temperatures; convective edges & \code{ThermalPoints.held}, \code{.value}; \code{.edges}, \code{.h}, \code{.Ta} & vertices; edges & step & given\\
 $\vec g$, $\vec f$ & gravity [m/s²], nodal forces [N/m] & \code{S.g}, \code{S.force} & ---; nodes & step & given (ramped by the driver)\\
-$g$, $f$ & the load reached: gravity [m/s²], the groups' factor & \code{D.progress.load} (\code{LoadReached}: \code{.gravity}, \code{.factor}, \code{.conditions}) & --- & kept & derived (each accepted step)\\
+$g$, $f$ & the load reached: gravity [m/s²], the places' load factor & \code{D.progress.load} (\code{LoadReached}: \code{.gravity}, \code{.factor}, \code{.conditions}) & --- & kept & derived (each accepted step)\\
 \multicolumn{6}{l}{\emph{Discretisation and solver}}\\
 $N_a$, $\nabla N_a$, $\dd\Omega$, $\vec x_q$ & shape functions, gradients, weights, point positions at the step's start & \code{FiniteElements} (\code{S.geo}) & q.p. & step & derived\\
 $h$ & each particle's target spacing [m] & \code{D.particles.spacing} & vertices & kept & given (per zone)\\
@@ -1257,12 +1257,12 @@ with the pore pressure (H). Dashed: data read; solid: written on acceptance. The
 each DR iteration (Fig.~\ref{fig:dyrel}); the momentum first, since the others read its trial state.}\label{fig:dataflow}
 \end{figure}
 
-\paragraph{Through a remesh.} The particles carry their vertex fields ($\vec u$, $p_w$, $T$, groups, spacing; an added
-particle takes the mean of its edge's ends, and the groups both are in), the quadrature-point state ($\vec\varepsilon^e$,
+\paragraph{Through a remesh.} The particles carry their vertex fields ($\vec u$, $p_w$, $T$, places, spacing; an added
+particle takes the mean of its edge's ends, and the places both are in), the quadrature-point state ($\vec\varepsilon^e$,
 $\vec\tau$, $\bar\epsilon^p$, $J$; the properties copied from the nearest old point, not fitted) is mapped from the old element containing each new point
 (Section~\ref{sec:pfem}), and the displacement and velocity of the new edge and bubble nodes are interpolated. The
 material and the conditions need no transfer: the next step reads them again, from the points and the conditions in
-force (the model at a point from its properties, the held components from the groups and sides, the porosity and properties at the points).
+force (the model at a point from its properties, the held components from the places and walls, the porosity and properties at the points).
 
 %======================================================================================================================
 \section{The particle finite element method}\label{sec:pfem}
@@ -2098,7 +2098,8 @@ concepts, each given or stored in one place only:
 \item[Material] what the body is made of: the \code{Skeleton} (the solid matrix with its pore space, by zone), the
   \code{Water} and the \code{Ice} (the same everywhere). The continuum's \code{Material}, fixed for a run; at the
   quadrature points the discretum's \code{Properties}.
-\item[Conditions] what holds and loads it: the gravity, the conditions on the groups and on the sides. The evolution's:
+\item[Conditions] what holds and loads it: the gravity and the conditions, each written where it applies (a side, a
+  shape). The evolution's:
   each period gives them, or keeps those before.
 \item[Unknowns] the fields solved: the displacement and velocity, the temperature, the pore pressure. The continuum's
   \code{Fields} name them with their initial values; the discretum carries their values, one type per field.
@@ -2239,12 +2240,9 @@ per period), and \code{solve!} runs it on the discretum.}\label{fig:data}
 (\code{src/continuum/}); nothing in it changes.
 \begin{itemize}
 \item The \code{Space} is the geometry in the reference configuration: the domain $[0,L_1]\times[0,L_2]$ (an infinite
-  size has no side there), its named zones (a point belongs to the last zone containing it) and its named groups, the
-  material targets of conditions (a group's shape picks particles once, which it then follows). The domain's sides
-  (\code{left}, \code{right}, \code{bottom}, \code{top}) are read by each field as its physics needs: for the
-  mechanics, walls where they stand, which hold a node while it is on them (tested at the current positions, every
-  step); for the pore water, faces of the material, a drained side draining the vertices that started on it (tested at
-  the initial positions, so a settling top keeps draining).
+  size has no side there) and its named zones (a point belongs to the last zone containing it). The places conditions
+  are put on are not named in it: a condition names its own (\code{Place}, below), its sides (\code{:left},
+  \code{:right}, \code{:bottom}, \code{:top}) or a shape.
 \item The \code{Material} is what it is made of: the \code{Skeleton}, by zone (a number, a \code{Dict} by zone name,
   or a vector in the zones' order), and the \code{Water} and the \code{Ice}, their intrinsic constants, the same
   everywhere (the freezing curve is bound to them when the material is made, \code{with_ice}). The skeleton's own are
@@ -2296,18 +2294,26 @@ to equilibrium under its load. With one, the body evolves over that time, with i
 period also says whether the material yields (\code{plastic}, the one material switch of the evolution), how its load
 varies (\code{loading}: a \code{Ramp}, the load risen from zero over so many seconds, only on the first period a body
 goes through; a
-\code{History}, the groups' load factor over its time, linear between; or none, in full at once), and the conditions in
+\code{History}, the places' load factor over its time, linear between; or none, in full at once), and the conditions in
 force from it on (\code{conditions}: a drained boundary opened, a support removed, a load doubled, a held displacement
 changed, which is applied from the displacement the discretum stands at; or none, those before).
 
-The \emph{conditions} are \code{Conditions(; G, groups, sides)}: the gravity, the conditions on groups and those on
-the sides. A condition is a type of its own, under its field's abstract type (\code{MechanicalCondition}:
+The \emph{conditions} are \code{Conditions(place => what\ldots; G)}: the gravity and the conditions, each written where
+it applies, in order (\code{on}). A condition is a type of its own, under its field's abstract type (\code{MechanicalCondition}:
 \code{Free}, \code{Roller}, \code{Fixed}, \code{Displacement}, \code{Force}, \code{Traction};
 \code{ThermalCondition}: \code{HeldTemperature}, \code{Convection}; \code{HydraulicCondition}: \code{Drained},
 \code{HeldPressure}, \code{HydrostaticPressure}, \code{Seepage}), checking its values when made, compared by value. A
-\code{GroupCondition} puts one on a group; a side takes a \code{SideCondition} once, or \code{Drained}. Each field reads
-the conditions of its type (\code{mechanical_groups}, \code{thermal_groups}, \code{hydraulic_groups},
-\code{mechanical_sides}, \code{drained_sides}), and the evaluation on a mesh dispatches on them. The case layer's kind
+The place (\code{Place}) is a side, as a \code{Symbol}; a shape (\code{Block}, \code{Polygon}, \code{Ball},
+\code{Spot}), the boundary points it picks at the start, which it then follows; or \code{Inside(shape)}, every point it
+picks. What a condition means on a side is told by its type (the user, 2026-11-18): \code{Free}, \code{Roller} and
+\code{Fixed} are a \emph{wall}, holding what stands on it now (tested at the current positions, every step: a body
+sliding along it), one per side; any other condition applies to the material that \emph{started} on it (tested at the
+initial positions $\vec x - \vec u$: a drained top keeps draining as the column settles). Each field reads the
+conditions of its type (\code{mechanical_on}, \code{thermal_on}, \code{hydraulic_on}, the walls apart,
+\code{walls}), and the evaluation on a mesh dispatches on them. A place gets its bits on the particles the first
+time conditions bring it to a discretum (\code{place_bits!}); the same place in a later period is the same target,
+compared by value. The thermal and hydraulic conditions pick their vertices again at every step, at their initial
+positions; the mechanical ones read the bits (\stated, as before places; one reading for all is left for later). The case layer's kind
 names (\code{free}, \code{hydrostatic}, \ldots) map to the types through one table (\code{get_condition_kinds()}). The
 conditions are the evolution's only: the material and the fields are the continuum's, fixed for a run by construction
 (a soil that wets or thaws changes through its state and its laws, not by being replaced).
@@ -2318,7 +2324,7 @@ too): in time, every field; in an equilibrium, the displacement alone, the tempe
 diffuses), unless the body holds pore water, whose equilibrium is not separated from its flow. Giving \code{evolves} is
 a modelling assumption, e.g.\ the skeleton held still while heat diffuses, \code{evolves = (:T,)}. \code{Evolution}
 refuses no period and a ramp after the first; what depends on the body (a field evolving that it has not, a condition
-for a field it has not or on a group or side its space has not) is checked by \code{solve!}, where the evolution meets
+for a field it has not or on a side its domain has not) is checked by \code{solve!}, where the evolution meets
 the discretum.
 
 \subsection{Discretising: \code{discretize}}
@@ -2358,12 +2364,13 @@ it is a solution of; no settings. Its eight fields (Fig.~\ref{fig:body}):
   has no displacement, a dry one no pore pressure, and no slot stands empty. The three differ in where they live
   (\code{lives_at}) and what a remesh carries, each a method beside its type;
 \item \code{particles}: what the particles carry of their own, their \code{spacing} (what the remesh keeps) and their
-  \code{member}ship of the space's groups (bits, one per group, picked once at their initial positions);
+  \code{member}ship of the places (bits, one per place, picked at their initial positions when the place is first
+  met), and the place behind each bit (\code{places});
 \item \code{continuum}: the continuum it discretises, a reference (its space, its material, its fields);
   \code{mixed}: the mixed formulation;
 \item \code{progress}: the \code{Progress}, what it has gone through, facts about the body: the time it has reached
   (\code{t}, moved at every step), the load it stands under (\code{load}, a \code{LoadReached}: the \code{gravity},
-  the \code{factor} of its groups' forces and held displacements, 0 at first, and the \code{conditions} it was reached
+  the \code{factor} of its places' forces and held displacements, 0 at first, and the \code{conditions} it was reached
   under, by value; every step applies the load from there, \code{step_load}, so a held displacement is applied once
   whatever the periods, and a later equilibrium starts from the load in full), the conditions in force over the last
   period it went through (\code{conditions}: what a later sequence keeps when its first period gives none; not always
@@ -2394,8 +2401,8 @@ it is a solution of; no settings. Its eight fields (Fig.~\ref{fig:body}):
   {\color{black!65}\scriptsize\itshape remesh: the particles keep theirs (an added one its edge's mean); new edge and bubble nodes: \code{u}, \code{v} interpolated}};
 \node[T=62mm] (part) at ($(unk.south west)+(0,-0.35)$) {\textbf{\code{Particles}}\hfill vertices\\
   \code{spacing}: $h$, what the remesh keeps\\
-  \code{member}: the space's groups, bits\\
-  {\color{black!65}\scriptsize\itshape remesh: kept; an added particle takes its edge's mean $h$ and the groups both ends are in}};
+  \code{member}, \code{places}: the places, bits\\
+  {\color{black!65}\scriptsize\itshape remesh: kept; an added particle takes its edge's mean $h$ and the places both ends are in}};
 \node[T=62mm] (prog) at ($(part.south west)+(0,-0.35)$) {\textbf{\code{Progress}}\hfill what it has gone through\\
   \code{t}: the time reached\\
   \code{load}: \code{LoadReached} (\code{gravity}, \code{factor}, \code{conditions})\\
@@ -2410,18 +2417,18 @@ it is a solution of; no settings. Its eight fields (Fig.~\ref{fig:body}):
   {\node[fld] at (body.west |- \n.east) {\,\t}; \draw[call] (body.west |- \n.east) -- (\n.east);}
 % right column: what it refers to, what a period passes, and what a step reads of them
 \node[R=60mm, fill=orange!12, sharp corners] (disc) at ($(bt)+(7.2,0)$) {\textbf{\code{Continuum}}\hfill a reference\\
-  \code{space}: \code{Space} (zones, groups, sides)\\
+  \code{space}: \code{Space} (domain, zones)\\
   \code{material}: \code{Skeleton} by zone, \code{Water}, \code{Ice}\\
   \code{fields}: the fields and their initial values\\
   and the discretum's own \code{mixed}};
 \node[R=60mm, fill=orange!12, sharp corners] (cond) at ($(disc.south west)+(0,-0.35)$) {\textbf{\code{Conditions}} in force\hfill passed\\
-  \code{G}, \code{groups}, \code{sides}\\
+  \code{G}, \code{on}: \code{place => what}\\
   {\color{black!65}\scriptsize\itshape the period's (\code{solve!}, \code{conditions_in_force}), or those it stands under (\code{standing})}};
 \node[R=60mm] (read) at ($(cond.south west)+(0,-0.35)$) {\textbf{read when a step needs it}\\
   \code{reference_density(D)}: $\rho_0$, Sanavia's Eq.~67\\
   \code{elastic_law(D)}: \code{skeleton.mechanical.law}\\
-  \code{mechanical_table(D, c)}: the groups' conditions\\ \quad on \code{particles.member}\\
-  \code{side_fixity(D, c)}: the sides, at the current $\vec x$\\
+  \code{mechanical_table(D, c)}: the places' conditions\\ \quad on \code{particles.member}\\
+  \code{side_fixity(D, c)}: the walls, at the current $\vec x$\\
   \code{node_fixed}, \code{node_shift}, \code{node_force}\\
   \code{thermal_points}, \code{hydraulic_points}\\
   \code{initial_positions(D)}: $\vec x - \vec u$};
@@ -2451,11 +2458,11 @@ of the conditions from those in force, when a step needs them. The material at a
 the discretum stands under (\code{conditions_in_force}); \code{solve!} passes them to the drivers in the period's run,
 and the low-level functions take them (\code{conditions=}), by default those the discretum stands under
 (\code{standing(D)}, \code{D.progress.conditions}; \code{stand_under!} sets them on a discretum at rest, for a script
-that drives the low-level functions without a sequence). The mechanical group conditions are laid on the particles'
+that drives the low-level functions without a sequence). The mechanical conditions on places are laid on the particles'
 membership (\code{mechanical_table(D, c)}: for each condition its particles, the components it holds, the displacement
 it holds them at, its force and whether it is a traction; a roller's direction from its particles' initial positions);
-the sides are \code{side_fixity(D, c)}, tested at the nodes' current positions. From these, \code{node_fixed(D, c)}
-gives each node's held components (a node in a group takes its groups', otherwise its sides'), \code{node_shift} the
+the walls are \code{side_fixity(D, c)}, tested at the nodes' current positions. From these, \code{node_fixed(D, c)}
+gives each node's held components (a node in a place takes its places' conditions', otherwise its walls'), \code{node_shift} the
 held displacements, \code{node_force} the forces. A \code{Step} reads the law, the models and the held components once
 (\code{S.law}, \code{S.models}, \code{S.fixed}), so the element loops see concrete types. So a period may change the
 conditions, and the next step follows. (Until 2026-11-17 the discretum kept its own copies of the model, the law and the
@@ -2463,7 +2470,7 @@ conditions, built once; until 2026-11-19 a whole physics in force, rebuilt with 
 
 \code{discretize} meshes the continuum and builds the discretum through \code{make_discretum}, the only way to make
 one: each quadrature point's properties from its zone (\code{point_properties}: the zones are translated there, once,
-and are the continuum's only), the particles' membership of the groups (\code{space_membership}), the unknowns of the
+and are the continuum's only), the particles in no place yet (a period's conditions bring them, \code{place_bits!}), the unknowns of the
 body's fields, then their initial values (\code{initial_values!}): a profile or a function at each vertex's initial
 position; by zone, a vertex inside one zone takes that zone's value, a vertex between zones the mean pore pressure, and
 the temperature of the zones' mean heat content \stated. The density is never stored: $\rho_0 = (1-n_0)\rho_s +
@@ -2479,7 +2486,7 @@ evaluated again at every step when they change in time.
 
 \paragraph{Through a remesh.} Each concept has its own rule (Section~\ref{sec:pfem}): the particles keep their
 displacement, temperature, pore pressure, spacing and membership (an added particle takes its edge's ends' mean, and
-the groups both are in); the new edge and bubble nodes take the old displacement and velocity interpolated; the state
+the places both are in); the new edge and bubble nodes take the old displacement and velocity interpolated; the state
 is mapped point by point (the unique element method, an element unchanged keeping its points' values, a new point
 taking its old element's fit and zone); the conditions need no transfer, being read again.
 
@@ -2534,8 +2541,8 @@ first by default), each with its index and its \code{PeriodRun}: the fields that
 the discretum's \code{mixed}, and the conditions in force
 (\code{conditions_in_force}: the last given up to it, else those the discretum stands under). It refuses, before any
 period is run: a period whose unknowns and analysis cannot be solved yet (Table~\ref{tab:unknowns}), a field evolving
-that the body has not, a condition for a field the body has not or on a group or side its space has not
-(\code{check_conditions}), a roller group without a direction, no conditions at all (none given and none stood under),
+that the body has not, a condition for a field the body has not or on a side its domain has not
+(\code{check_conditions}), a roller on a shape without a direction, no conditions at all (none given and none stood under),
 a \code{Ramp} on a discretum that has moved (a load reached or time gone by: the ramp would unload it), options it
 cannot run with (a step-size limit unknown, remeshing a step other than the mechanics', or without the particles'
 spacing), and a hydrostatic initial pore pressure under a first period's gravity other than its own. One check needs
@@ -2610,7 +2617,7 @@ zero, as ElastoPlasm's quasi-static solver; a later one, at full load already, o
 under what the period's conditions changed: a changed force is applied in full in its first load step, a changed or
 added held displacement over its steps, from the held displacements the discretum stands at (those of the conditions
 its load was reached under, \code{progress.load.conditions}, compared by value). A step accepted in no iteration (the
-body already in balance) leaves the next step's iteration cap at its default. At each step \code{step_load} gives the body force, the groups' forces at the step's factor,
+body already in balance) leaves the next step's iteration cap at its default. At each step \code{step_load} gives the body force, the places' forces at the step's factor,
 and the held displacements' increment from the discretum's factor (\code{held_increment}), which \code{relax!} takes as its
 start and which DR keeps on the held components; once accepted, the load reached is recorded (\code{reached!}). A
 refused step (an inverted element, no convergence within its cap, a residual grown \code{diverge} times) is discarded
@@ -2622,7 +2629,7 @@ secant stiffness falls below \code{soften} times the first step's.
 \paragraph{A period in time: \code{run!}.} From the period's start to its duration, step by step: a remesh first when
 the smallest angle is below \code{remesh_angle} with \code{remesh} on (the mechanics only), then \code{advance!} of the period's kind of step
 (Table~\ref{tab:unknownmethods}) from the period's time $t$ to $t + \Delta t$. Its gravity is ramped over \code{ramp},
-its groups' forces and held displacements follow \code{load} (else the ramp), its hydraulic held values follow
+its places' forces and held displacements follow \code{load} (else the ramp), its hydraulic held values follow
 \code{load}. A step that does not converge within its cap is refused: an error at a fixed step, the step halved when
 adaptive. A dynamic step keeps its held components as they start, so a held displacement that would move within a
 dynamic period is refused (it is applied in an equilibrium or a quasi-static period before).
@@ -2631,7 +2638,7 @@ dynamic period is refused (it is applied in an equilibrium or a quasi-static per
 
 A mechanical step is one call of \code{relax!} or \code{step!} on the discretum, with the period's options resolved once, before
 any period runs (\code{run_options}, \code{period_plan}), which build a \code{Step} and relax the displacement increment. The \code{Step} holds
-what the step reads of the material and the conditions in force, once: the gravity and the groups' forces, the elastic law and the model at
+what the step reads of the material and the conditions in force, once: the gravity and the places' forces, the elastic law and the model at
 each point (\code{law}, \code{models}), each node's held components (\code{fixed}); and the inertia's terms when
 dynamic, the mixed formulation's pressure when mixed, the plasticity, and the trial state it writes, copied into the discretum's \code{State} when the step is accepted. The temperature and the pore pressure are relaxed with it when they evolve
 (\code{Temperature}, \code{PorePressure}: \code{thermal}, \code{fluid}); the converged increment can still be refused by
@@ -2695,10 +2702,10 @@ duration = 5.0
 \end{verbatim}}
 \noindent The case layer (\code{src/case/}) reads a case into the objects of Section~\ref{sec:data}:
 \begin{itemize}
-\item \code{case_continuum(case)}: the body: the space (zones, groups), the material (the zones' values, the options)
+\item \code{case_continuum(case)}: the body: the space (domain, zones), the material (the zones' values, the options)
   and the fields switched on, the temperature from the zones' \code{T0};
-\item \code{case_conditions(case)}: the conditions of the fields switched on (the sides, the drained sides, the groups'
-  kinds and values, the gravity); \code{case_evolution(case)}: the periods (\code{case_periods}: no entry is one
+\item \code{case_conditions(case)}: the conditions of the fields switched on (the walls, the drained sides, each group's
+  kind and values on its shape, the gravity: the case's named groups are places, \code{shape => what}); \code{case_evolution(case)}: the periods (\code{case_periods}: no entry is one
   equilibrium), the first under the case's conditions;
 \item \code{case_discretization_plan(case, C)}: the element, the elements per zone or one size $h$, the mixed
   formulation: the plan \code{discretize} carries out, checked without meshing; \code{case_discretum(case)} the
@@ -2751,8 +2758,7 @@ vm    = VonMises{Float64,2}(G, K, 0.0, 2.0e4, 2.0e4)                 # c0 = cr =
 sk    = Skeleton(; ρs=1000.0, mechanical=MechanicalSkeleton(; model=vm))
 C     = Continuum(; space, material=Material(; skeleton=sk),         # what: the body, what it is
                 fields=Fields(; u=0))                                # made of, its fields
-cond  = Conditions(; G=10.0,                                         # what holds and loads it
-                   sides=["left" => Roller(), "bottom" => Roller()])
+cond  = Conditions(:left => Roller(), :bottom => Roller(); G=10.0)  # what holds and loads it
 E     = Evolution([Period(; plastic=true, conditions=cond)])         # how: one equilibrium
 D     = discretize(C; element=T7Element(), h=0.5)                    # in space: mesh, state
 S     = sequence(E; steps=[LoadSteps(10)])                           # in time: its steps, solver
@@ -3253,6 +3259,16 @@ made numerical by a function named for what it decides (\code{discretize} in spa
 one \code{NamedTuple} of the body's fields (no \code{nothing} slot), the load it stands under by value
 (\code{LoadReached}), no count of periods; a frame the discretum's solution in its own types, of its fields only.
 Digest-identical (the digest's frame tuple rebuilt from the new frames).
+
+\paragraph{Conditions where they apply (\code{simplify-4-places}, 2026-11-20).} A condition on a place was written
+three times, joined by a name: a \code{Group} in the space, a \code{GroupCondition} in the conditions, the sides in a
+list of their own. Now one list of pairs, \code{place => what}, the place a side, a shape or \code{Inside(shape)}
+(until then \code{boundary = false}); what a condition means on a side told by its type (a support a wall, any other
+the material that started on it), so \code{Displacement}, a held temperature or a seepage face may now be put on a
+side. A place gets its particles' bits the first time conditions bring it to a discretum, \code{solve!} resolving
+every period's before the first is run, and the discretum keeps the table (\code{Particles.places}). Places are
+compared by value (the shapes too). Digest-identical. Not done: a function as a place (scripts only, in the plan): the
+conditions in force are saved in every frame, where a closure does not reload.
 
 \paragraph{The material by field (\code{simplify-3-material}, 2026-11-20).} The \code{Skeleton}'s 17 fields, mixed
 across the fields' equations, split by the field that reads them, as the unknowns and the conditions are: its own

@@ -211,7 +211,7 @@
         @test_throws ArgumentError Conditions(; G=NaN)
         a, b = Conditions(; G=0.0), Conditions(; G=-0.0)                          # by value: == as numbers, isequal
         @test a == b && !isequal(a, b) && length(Set([a, b])) == 2                # as hash (a Set's)
-        c1() = Conditions(; sides=["left" => Roller()], groups=[GroupCondition("t", Displacement(; uz=-0.01))])
+        c1() = Conditions(:left => Roller(), Block([0.0, 1.0], [1.0, 1.0]) => Displacement(; uz=-0.01))
         @test c1() == c1() && isequal(c1(), c1()) && hash(c1()) == hash(c1()) && length(Set([c1(), c1()])) == 1
         @test_throws ArgumentError Fields(; T=Hydrostatic(; surface=1.0))
         sp  = Space(; L=[4.0, 2.0], zones=[Zone("soil", Block([0, 0], [4, 2])), Zone("core", Block([1, 0.5], [2, 1.5]))])
@@ -240,7 +240,7 @@
         @test :T ∈ available_quantities(discretize(hot(270.0; u=nothing); h=0.5)) &&
               :u ∉ available_quantities(discretize(hot(270.0; u=nothing); h=0.5))
         @test_throws ArgumentError discretize(hot(Linear(; at=0.0, value=10.0, gradient=-10.0)); h=0.5)   # −10 K on top
-        c   = Conditions(; G=9.81, sides=["bottom" => Fixed()])                              # a hydrostatic start under
+        c   = Conditions(:bottom => Fixed(); G=9.81)                              # a hydrostatic start under
         S   = sequence(Evolution([Period(; duration=1.0, conditions=c)]); steps=[TimeSteps(1.0)])   # another gravity: refused
         @test_throws "hydrostatic under g = 10.0" solve!(Bh, S)
     end

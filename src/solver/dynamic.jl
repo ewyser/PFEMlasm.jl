@@ -369,7 +369,7 @@ end
 # conditions `c`): its points then evaluated at each step of a rigid body's period, else once
 function water_varies(D::Discretum, c::Conditions, p::Period)
     has_field(D, :pw) || return false
-    return p.loading !== nothing || any(g -> g.condition isa Seepage, hydraulic_groups(c))
+    return p.loading !== nothing || any(p -> last(p) isa Seepage, hydraulic_on(c))
 end
 
 """

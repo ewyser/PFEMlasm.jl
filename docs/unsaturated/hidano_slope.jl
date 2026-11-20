@@ -90,10 +90,10 @@ function after(B, s, t)                                       # each step (t its
 end
 rise  = History([0.0, 120.0] .- t0, [0.0, 1.0])              # the tank's head over the period's time (from t0)
 wet   = Evolution([Period(; duration=t_end - t0, inertia=dyn, plastic=true, loading=rise, conditions=water([surface, inflow]))])
-solver = Solver(; itmax, outer_max=(itmax < 1000000 ? 2 : 200))
+outer = itmax < 1000000 ? 2 : 200
 tb    = B.progress.t                                                   # the body's time so far (the initial state's, if solved)
 try
-    solve!(B, sequence(wet; steps=[TimeSteps(Δt)], solver); after=(B, s) -> after(B, s, t0 + (B.progress.t - tb)))
+    solve!(B, sequence(wet; steps=[TimeSteps(Δt)], itmax, outer_max=outer); after=(B, s) -> after(B, s, t0 + (B.progress.t - tb)))
 catch err
     println("stopped: ", sprint(showerror, err))
 end

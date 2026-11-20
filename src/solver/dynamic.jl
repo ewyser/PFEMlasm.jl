@@ -148,7 +148,7 @@ function time_left(t::T2, duration, Δt) where {T2}
 end
 
 """
-    run!(D, r; t0=0, after=nothing) -> NamedTuple
+    run!(D, r; t0=0, after=nothing, verbose=false, progress=false) -> NamedTuple
 
 A period in time (`solve!` calls it for a `Period` with a duration), `r` a `PeriodRun`: the discretum `D` advanced
 over the period's `duration` from the first step `Δt` of its `TimeSteps` (and within their bounds), with or
@@ -191,32 +191,27 @@ Before each step of the mechanics, a remesh (`remesh!`) when the smallest elemen
 degrees, with `remesh`, as `load!` (not yet with the pore pressure). `after(D, TimeStepReached(k))` is called on the
 initial state and after each step, `D.progress.t` the sequence's time then (`t0` the period's start; the period's own time, from 0, sets its
 steps and its loading). A progress bar shows the time reached, the step, `Δt`, its DR
-iterations and wall time (`progress`, `show_progress()` by default). With `verbose`, also one line per step (the time
+iterations and wall time (`progress`, `solve!`'s). With `verbose`, also one line per step (the time
 reached, `Δt`, iterations, wall time, the largest node speed), per refused step and per remesh.
 
-Returns the time series `(; t, Δt, iterations, kinetic, vmax, u)`: the time [s] (the discretum's), step [s], DR
-iterations, kinetic energy [J/m], the largest node speed [m/s] (both zero when the displacement is not solved), and the
-displacement [m] of the vertex nearest each `monitor` point (one vector of `SVector{2}` per point, found at the start
-and again after a remesh).
+Returns the time series `(; t, Δt, iterations, kinetic, vmax)`: the time [s] (the discretum's), step [s], DR
+iterations, kinetic energy [J/m], the largest node speed [m/s] (both zero when the displacement is not solved). A
+displacement followed in time is an `after`'s (`monitor(points)`).
 """
-function run!(D::Discretum{T2}, r::PeriodRun; t0::Real=0, after=nothing) where {T2}
-    kind = time_kind(r.unknowns)
-    o    = run_options(r, kind)
+function run!(D::Discretum{T2}, r::PeriodRun; t0::Real=0, after=nothing, verbose::Bool=false,
+              progress::Bool=false) where {T2}
+    kind, o = r.kind, r.options
     duration, Δt = o.duration, o.Δt
     moves  = :u ∈ r.unknowns
     adaptive = o.adaptive && moves                            # the size control measures the displacement's increment
     limit, stall, itmax = o.limit, o.stall, o.itmax
     β      = something(o.β, limit === :strain ? 0.02 : 0.1)
     Δt_max, Δt_min = o.Δt_max, o.Δt_min
-    monitor, verbose, progress = o.monitor, o.verbose, o.progress
     hold_period_start!(D, r)                                  # the held values: the period's initial state there
     stepper = time_step(Val(kind), D, r, o)
-    nearest(p) = argmin([norm(D.mesh.x[i] - p) for i ∈ 1:D.mesh.nv])
     kinetic()  = moves ? kinetic_energy(D) : zero(T2)
     fastest()  = moves ? maximum(norm, D.unknowns.u.v; init=zero(T2)) : zero(T2)
-    mon  = [nearest(p) for p ∈ monitor]
-    pos  = [D.mesh.x[i] for i ∈ mon]                         # the monitored vertices' positions, to find them again
-    out  = (; t=T2[t0], Δt=T2[], iterations=Int[], kinetic=T2[kinetic()], vmax=T2[fastest()], u=[[D.unknowns.u.u[i]] for i ∈ mon])
+    out  = (; t=T2[t0], Δt=T2[], iterations=Int[], kinetic=T2[kinetic()], vmax=T2[fastest()])
     t, dt = zero(T2), T2(Δt)
     hsize() = mesher_size(FiniteElements(D.mesh))            # the mesher's h, √2 `element_size`
     λv   = power_start(SVector{2,T2}, length(D.mesh.x))     # the power iteration's start, kept between steps
@@ -226,7 +221,6 @@ function run!(D::Discretum{T2}, r::PeriodRun; t0::Real=0, after=nothing) where {
     while time_left(t, duration, Δt)
         if maybe_remesh!(D, o, r.conditions)
             verbose && @info "run!: remeshed at t = $(round(t, sigdigits=4)) s: $(D.mesh.nv) particles, $(size(D.mesh.e2n, 2)) elements"
-            mon = [nearest(p) for p ∈ pos]
             λv  = power_start(SVector{2,T2}, length(D.mesh.x))     # anew: a vector interpolated through the remesh is
                                                                     # smooth, and the measure then came out low (the
                                                                     # plastic slump took twice as long)
@@ -254,9 +248,6 @@ function run!(D::Discretum{T2}, r::PeriodRun; t0::Real=0, after=nothing) where {
         t = tn
         push!(out.t, t0 + t); push!(out.Δt, dt); push!(out.iterations, it)
         push!(out.kinetic, kinetic()); push!(out.vmax, fastest())
-        for (k, i) ∈ enumerate(mon)
-            push!(out.u[k], D.unknowns.u.u[i]); pos[k] = D.mesh.x[i]
-        end
         verbose && @info "run!: step $(length(out.Δt)) to t = $(round(t, sigdigits=4)) of $(duration) s, Δt = $(round(dt, sigdigits=3)) s: " *
                          "$it iterations, $(round(wall, digits=1)) s, vmax = $(round(out.vmax[end], sigdigits=3)) m/s"
         progress!(bar, t / T2(duration), ["iteration" => what, "step" => length(out.Δt),

@@ -67,7 +67,7 @@ println("   => at nλ=500: cold power it costs $(round(100*n_cold/500,digits=1))
 # allocations inside a DR step: relax! on a small load increment
 Bc = deepcopy(B)
 function one_relax(Bc)
-    PF.relax!(Bc, SVector(0.0, -0.5); plastic=false, solver=PF.Solver(; tol=1e-6, itmax=3000, progress=false))
+    PF.relax!(Bc, SVector(0.0, -0.5); plastic=false, solver=PF.Solver(; tol=1e-6, itmax=3000))
 end
 one_relax(Bc)
 Bc = deepcopy(B)

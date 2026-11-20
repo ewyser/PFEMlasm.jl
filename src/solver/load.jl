@@ -1,12 +1,12 @@
 # An equilibrium: the load applied in load steps (`load!`).
 
 """
-    load!(D, r; after=nothing) -> Vector{Int}
+    load!(D, r; after=nothing, verbose=false, progress=false) -> Vector{Int}
 
 An equilibrium period (`solve!` calls it for a `Period` without a duration), `r` a `PeriodRun`: its `n` load steps
 the discretization's (`LoadSteps`), the options (`split`, `stall`, `itmax`, `diverge`, `soften`, `remesh`,
-`remesh_angle`, `α`, `smooth`, `verbose`, `progress`, and the step's) the period's solver's (`Solver`, its `load`
-defaults in `get_solver_defaults`), the mixed formulation the discretization's; the gravity `G` the period's conditions',
+`remesh_angle`, `α`, `smooth`, and the step's) the period's solver's, resolved (`r.options`, its `load` defaults in
+`get_solver_defaults`), the mixed formulation the discretization's; the gravity `G` the period's conditions',
 plastic as the period says; the displacement solved, the temperature and the pore pressure held (and not read by the
 step: the skeleton's equilibrium at its strength without the temperature's softening, a dry or drained skeleton).
 
@@ -33,7 +33,7 @@ step on the step's start mesh. `mixed` (the discretization's), `γ`, `tol_c` and
 solver's options pass on to `relax!`. `after(D, LoadStepReached(k))`, if given, is called on the initial state
 (`k = 0`) and after each accepted step, the load reached the discretum's (`D.progress.load`: its gravity, its factor;
 `record_frames` gives one that records). A progress bar
-shows the load reached, the step, its DR iterations (`iteration: relax`) and time (`progress`, `show_progress()` by default). With `verbose`, also
+shows the load reached, the step, its DR iterations (`iteration: relax`) and time (`progress`, `solve!`'s). With `verbose`, also
 a line per accepted step (its gravity, iterations, time, whether it was remeshed).
 
 A step that does not converge runs to its iteration cap before it is split. Without `itmax`, the cap is `stall` times
@@ -44,16 +44,15 @@ once its residual exceeds `diverge` times its initial one (`iterate_step!`; `Inf
 step's residual stays below its start, a refused one's jumps to ~30 times it after ~3,000 iterations. Also a stated
 choice.
 """
-function load!(D::Discretum{T2}, r::PeriodRun; after=nothing) where {T2}
+function load!(D::Discretum{T2}, r::PeriodRun; after=nothing, verbose::Bool=false, progress::Bool=false) where {T2}
     c, plastic = r.conditions, r.period.plastic
     G = c.G
     g0, f0 = D.progress.load.gravity, D.progress.load.factor   # the load reached: the steps go from there to the full load
     c0     = D.progress.load.conditions                      # and the conditions it was reached under
     gravity(f) = g0 + (G - g0) * f                           # at the fraction `f` of the way
     factor(f)  = f0 + (1 - f0) * f
-    o = run_options(r, :load)
+    o = r.options
     n, split, stall, itmax, diverge, soften = o.load_steps, o.split, o.stall, o.itmax, o.diverge, o.soften
-    verbose, progress = o.verbose, o.progress
     targets = collect(T2, (1:n) ./ n)
     its     = Int[]
     Δ       = one(T2) / n                             # the nominal increment (a fraction of G)

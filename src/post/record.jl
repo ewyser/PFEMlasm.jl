@@ -1,4 +1,4 @@
-export Frame, record_frames, load_frames, animate_frames, plot_frame, video_window, available_quantities
+export Frame, record_frames, monitor, Monitor, load_frames, animate_frames, plot_frame, video_window, available_quantities
 
 """
     Frame{T2,M,ST,U}
@@ -73,6 +73,57 @@ function record_frames(file::AbstractString; every::Real=0, until::Real=Inf)
         return nothing
     end
     return after
+end
+
+"""
+    Monitor
+
+The displacements followed at some points over a run's steps in time: what `monitor(points)` gives as `after`, filled
+as the run goes (`solve!`).
+
+# Fields
+- `points ::Vector{SVector{2,Float64}}`: where each is followed from: its nearest vertex at the first step.
+- `at ::Vector{SVector{2,Float64}}`: each followed vertex's position at the last step, to find it again after a remesh
+  (its nearest vertex then).
+- `t ::Vector{Float64}`: the times recorded [s] (the discretum's, `D.progress.t`).
+- `u ::Vector{Vector{SVector{2,Float64}}}`: per point, its vertex's displacement [m] at each of those times.
+"""
+struct Monitor
+    points ::Vector{SVector{2,Float64}}
+    at     ::Vector{SVector{2,Float64}}
+    t      ::Vector{Float64}
+    u      ::Vector{Vector{SVector{2,Float64}}}
+end
+
+"""
+    monitor(points) -> Monitor
+
+An `after` for `solve!` that follows the displacement of the vertex nearest each of `points` at each step in time
+(`TimeStepReached`, the initial state included), found again after a remesh as the vertex nearest where it was: a
+ready-made `after`, as `record_frames`. A body without the displacement is refused at its first step.
+
+# Examples
+```julia
+m = monitor([SVector(0.0, 2.0)])
+solve!(D, S; after=m)
+m.t, m.u[1]                                 # the top's displacement in time
+```
+"""
+function monitor(points)
+    p = [SVector{2,Float64}(x) for x ∈ points]
+    return Monitor(p, copy(p), Float64[], [SVector{2,Float64}[] for _ ∈ p])
+end
+function (m::Monitor)(D, s)
+    s isa TimeStepReached || return nothing
+    has_field(D, :u) || throw(ArgumentError("monitor: the body has no displacement"))
+    x = D.mesh.x
+    push!(m.t, D.progress.t)
+    for k ∈ eachindex(m.at)
+        i = argmin([sum(abs2, x[j] - m.at[k]) for j ∈ 1:D.mesh.nv])
+        push!(m.u[k], D.unknowns.u.u[i])
+        m.at[k] = x[i]
+    end
+    return nothing
 end
 
 """

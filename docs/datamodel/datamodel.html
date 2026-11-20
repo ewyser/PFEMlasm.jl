@@ -206,7 +206,6 @@ classDiagram
   }
   class Sequence{
     evolution : Evolution
-    steps : Vector~LoadSteps | TimeSteps~
     solvers : Vector~Solver~
   }
   class State{
@@ -239,42 +238,11 @@ classDiagram
     interrupted : Bool
   }
   class Evolution
-  class LoadSteps{
-    n : Int64
-  }
-  class TimeSteps{
-    Δt : Float64
-    Δt_min : Float64
-    Δt_max : Float64
-    θ₁ : Float64?
-    θ₂ : Float64?
-  }
   class Solver{
-    tol : Float64?
-    itmax : Int64?
-    c_cfl : Float64?
-    c_damp : Float64?
-    ncheck : Int64?
-    nλ : Int64?
-    λmax_safety : Float64?
-    diverge : Float64?
-    γ : Float64?
-    tol_c : Float64?
-    outer_max : Int64?
-    predict : Bool?
-    adaptive : Bool?
-    limit : Symbol?
-    β : Float64?
-    stall : Float64?
-    split : Int64?
-    soften : Float64?
-    remesh : Bool?
-    remesh_angle : Float64?
-    α : Float64?
-    smooth : Float64?
-    monitor : Vector~SVector~?
-    verbose : Bool?
-    progress : Bool?
+    steps : LoadSteps | TimeSteps?
+    relaxation : Relaxation
+    control : StepControl
+    remeshing : Remeshing
   }
   class KirchhoffStress{
     p : T2
@@ -286,18 +254,59 @@ classDiagram
     conditions : Conditions?
   }
   class Conditions
+  class LoadSteps{
+    n : Int64
+  }
+  class TimeSteps{
+    Δt : Float64
+    Δt_min : Float64
+    Δt_max : Float64
+    θ₁ : Float64?
+    θ₂ : Float64?
+  }
+  class Relaxation{
+    tol : Float64?
+    itmax : Int64?
+    c_cfl : Float64?
+    c_damp : Float64?
+    ncheck : Int64?
+    nλ : Int64?
+    λmax_safety : Float64?
+    diverge : Float64?
+    γ : Float64?
+    tol_c : Float64?
+    outer_max : Int64?
+  }
+  class StepControl{
+    predict : Bool?
+    adaptive : Bool?
+    limit : Symbol?
+    β : Float64?
+    stall : Float64?
+    split : Int64?
+    soften : Float64?
+  }
+  class Remeshing{
+    on : Bool?
+    angle : Float64?
+    α : Float64?
+    smooth : Float64?
+  }
   Discretum --&gt; "1" State : state
   Discretum --&gt; "1" Properties : properties
   Discretum --&gt; "1" Particles : particles
   Discretum --&gt; "1" Continuum : continuum
   Discretum --&gt; "1" Progress : progress
   Sequence --&gt; "1" Evolution : evolution
-  Sequence --&gt; "*" LoadSteps : steps
-  Sequence --&gt; "*" TimeSteps : steps
   Sequence --&gt; "*" Solver : solvers
   State --&gt; "*" KirchhoffStress : τ
   Progress --&gt; "1" LoadReached : load
   Progress --&gt; "0..1" Conditions : conditions
+  Solver --&gt; "0..1" LoadSteps : steps
+  Solver --&gt; "0..1" TimeSteps : steps
+  Solver --&gt; "1" Relaxation : relaxation
+  Solver --&gt; "1" StepControl : control
+  Solver --&gt; "1" Remeshing : remeshing
   LoadReached --&gt; "0..1" Conditions : conditions
 </pre></div></section>
 <section id="families"><h2>The families</h2><p>The abstract types a field may hold, and their members.</p><div class="diagram"><pre class="mermaid">
@@ -450,8 +459,7 @@ classDiagram
 </tbody></table></div></article>
 <article id="t-Sequence"><h3>Sequence</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>evolution</code></td><td><code>Evolution</code></td><td>what it makes numerical, a reference.</td></tr>
-<tr><td><code>steps</code></td><td><code>VectorLoadSteps | TimeSteps</code></td><td>one per period: <code>TimeSteps</code> for a period with a duration, <code>LoadSteps</code> for an equilibrium.</td></tr>
-<tr><td><code>solvers</code></td><td><code>VectorSolver</code></td><td>one per period.</td></tr>
+<tr><td><code>solvers</code></td><td><code>VectorSolver</code></td><td>one per period, its steps <code>TimeSteps</code> for a period with a duration, <code>LoadSteps</code> for an equilibrium.</td></tr>
 </tbody></table></div></article>
 <article id="t-State"><h3>State</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>ϵ</code></td><td><code>MatrixST</code></td><td>the elastic strain: logarithmic for Hencky</td></tr>
@@ -481,6 +489,21 @@ classDiagram
 <tr><td><code>conditions</code></td><td><code>Conditions?</code></td><td>the conditions in force over the last period it went through (<code>nothing</code> before any): what a later sequence's first period without conditions keeps (<code>conditions_in_force</code>), and what the low-level functions read by default (<code>standing</code>). Not always the load's: a period of heat alone changes the conditions without reaching a load under them.</td></tr>
 <tr><td><code>interrupted</code></td><td><code>Bool</code></td><td>a period stopped by an error part way (<code>solve!</code>): the discretum has moved past where <code>t</code> says, so no <code>solve!</code> takes it any more (until 2026-11-16 that period was run again from its start on the moved discretum).</td></tr>
 </tbody></table></div></article>
+<article id="t-Solver"><h3>Solver</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
+<tr><td><code>steps</code></td><td><code>LoadSteps | TimeSteps?</code></td><td>the period's time discretization (<code>nothing</code>: not yet given, a <code>Solver</code> for the low-level functions, <code>relax!</code>, <code>step!</code>).</td></tr>
+<tr><td><code>relaxation</code></td><td><code>Relaxation</code></td><td>how a step's equations are relaxed.</td></tr>
+<tr><td><code>control</code></td><td><code>StepControl</code></td><td>how the steps are controlled.</td></tr>
+<tr><td><code>remeshing</code></td><td><code>Remeshing</code></td><td>the remeshing between steps.</td></tr>
+</tbody></table></div></article>
+<article id="t-KirchhoffStress"><h3>KirchhoffStress</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
+<tr><td><code>p</code></td><td><code>T2</code></td><td>the pressure, <code>−tr/3</code>, positive in compression [Pa].</td></tr>
+<tr><td><code>dev</code></td><td><code>SVector</code></td><td>the trace-free deviator, <code>(xx, yy, zz, yz, xz, xy)</code> [Pa].</td></tr>
+</tbody></table></div></article>
+<article id="t-LoadReached"><h3>LoadReached</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
+<tr><td><code>gravity</code></td><td><code>Float64</code></td><td>the gravity reached [m/s²].</td></tr>
+<tr><td><code>factor</code></td><td><code>Float64</code></td><td>the factor of its groups' forces and held displacements (<code>node_force</code>, <code>node_shift</code>), 0 at first. Each step applies the load from there (<code>load!</code>, <code>run!</code>): a later equilibrium starts from the full load, not from zero, and a held displacement is applied once, whatever the periods (<code>held_increment</code>).</td></tr>
+<tr><td><code>conditions</code></td><td><code>Conditions?</code></td><td>the conditions the load was reached under (<code>nothing</code> at first): the held displacements the body stands at are theirs times <code>factor</code>, so a period under other conditions applies the difference (<code>held_increment</code>). Compared by value.</td></tr>
+</tbody></table></div></article>
 <article id="t-LoadSteps"><h3>LoadSteps</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>n</code></td><td><code>Int64</code></td><td>the number of load steps (at least 1).</td></tr>
 </tbody></table></div></article>
@@ -491,7 +514,7 @@ classDiagram
 <tr><td><code>θ₁</code></td><td><code>Float64?</code></td><td>the θ-scheme's parameters, or <code>nothing</code>.</td></tr>
 <tr><td><code>θ₂</code></td><td><code>Float64?</code></td><td>the θ-scheme's parameters, or <code>nothing</code>.</td></tr>
 </tbody></table></div></article>
-<article id="t-Solver"><h3>Solver</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
+<article id="t-Relaxation"><h3>Relaxation</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>tol</code></td><td><code>Float64?</code></td><td>the residual's tolerance, relative to its scale.</td></tr>
 <tr><td><code>itmax</code></td><td><code>Int64?</code></td><td>the iteration cap of a solve</td></tr>
 <tr><td><code>c_cfl</code></td><td><code>Float64?</code></td><td>the pseudo-time step's safety factor and the damping's.</td></tr>
@@ -500,32 +523,24 @@ classDiagram
 <tr><td><code>nλ</code></td><td><code>Int64?</code></td><td>the iterations between two power iterations measuring <code>λmax</code>, and its factor.</td></tr>
 <tr><td><code>λmax_safety</code></td><td><code>Float64?</code></td><td>the iterations between two power iterations measuring <code>λmax</code>, and its factor.</td></tr>
 <tr><td><code>diverge</code></td><td><code>Float64?</code></td><td>a step refused once its residual exceeds this times its start (<code>Inf</code>: never).</td></tr>
-<tr><td><code>γ</code></td><td><code>Float64?</code></td><td>its penalty [Pa](<code>nothing</code>: <code>10 G_max</code></td></tr>
+<tr><td><code>γ</code></td><td><code>Float64?</code></td><td>the mixed formulation's penalty [Pa](<code>nothing</code>: <code>10 G_max</code></td></tr>
 <tr><td><code>tol_c</code></td><td><code>Float64?</code></td><td>its continuity tolerance and its outer iteration cap.</td></tr>
 <tr><td><code>outer_max</code></td><td><code>Int64?</code></td><td>its continuity tolerance and its outer iteration cap.</td></tr>
-<tr><td><code>predict</code></td><td><code>Bool?</code></td><td>a dynamic step's iteration starts from <code>vₙΔt</code>.</td></tr>
-<tr><td><code>adaptive</code></td><td><code>Bool?</code></td><td>the step-size control (within the time steps' bounds, <code>TimeSteps</code>) and the iteration cap's factor (<code>run!</code>, <code>load!</code>).</td></tr>
-<tr><td><code>limit</code></td><td><code>Symbol?</code></td><td>the step-size control (within the time steps' bounds, <code>TimeSteps</code>) and the iteration cap's factor (<code>run!</code>, <code>load!</code>).</td></tr>
-<tr><td><code>β</code></td><td><code>Float64?</code></td><td>the step-size control (within the time steps' bounds, <code>TimeSteps</code>) and the iteration cap's factor (<code>run!</code>, <code>load!</code>).</td></tr>
-<tr><td><code>stall</code></td><td><code>Float64?</code></td><td>the step-size control (within the time steps' bounds, <code>TimeSteps</code>) and the iteration cap's factor (<code>run!</code>, <code>load!</code>).</td></tr>
-<tr><td><code>split</code></td><td><code>Int64?</code></td><td>how many times a refused step may be halved below its nominal size</td></tr>
-<tr><td><code>soften</code></td><td><code>Float64?</code></td><td>the secant stiffness, relative to the first step's, below which a warning says a limit load nears.</td></tr>
-<tr><td><code>remesh</code></td><td><code>Bool?</code></td><td>remesh before a step when the smallest element angle is below <code>remesh_angle</code>. Off by default in a <code>Solver</code> (scripts and tests remesh only when asked)</td></tr>
-<tr><td><code>remesh_angle</code></td><td><code>Float64?</code></td><td>that angle [°], in (0°, 90°]</td></tr>
+</tbody></table></div></article>
+<article id="t-StepControl"><h3>StepControl</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
+<tr><td><code>predict</code></td><td><code>Bool?</code></td><td>a dynamic step's iteration starts from <code>vₙΔt</code> (<code>step!</code>).</td></tr>
+<tr><td><code>adaptive</code></td><td><code>Bool?</code></td><td>the step-size control in time (within the time steps' bounds, <code>TimeSteps</code></td></tr>
+<tr><td><code>limit</code></td><td><code>Symbol?</code></td><td>the step-size control in time (within the time steps' bounds, <code>TimeSteps</code></td></tr>
+<tr><td><code>β</code></td><td><code>Float64?</code></td><td>the step-size control in time (within the time steps' bounds, <code>TimeSteps</code></td></tr>
+<tr><td><code>stall</code></td><td><code>Float64?</code></td><td>the iteration cap's factor (<code>run!</code>, <code>load!</code>).</td></tr>
+<tr><td><code>split</code></td><td><code>Int64?</code></td><td>how many times a refused load step may be halved below its nominal size (<code>load!</code>).</td></tr>
+<tr><td><code>soften</code></td><td><code>Float64?</code></td><td>the secant stiffness, relative to the first load step's, below which a warning says a limit load nears (<code>load!</code>).</td></tr>
+</tbody></table></div></article>
+<article id="t-Remeshing"><h3>Remeshing</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
+<tr><td><code>on</code></td><td><code>Bool?</code></td><td>remesh before a step when the smallest element angle is below <code>angle</code> (flat: <code>remesh</code>). Off by default (scripts and tests remesh only when asked)</td></tr>
+<tr><td><code>angle</code></td><td><code>Float64?</code></td><td>that angle [°], in (0°, 90°] (flat: <code>remesh_angle</code>)</td></tr>
 <tr><td><code>α</code></td><td><code>Float64?</code></td><td>the alpha shape's factor and the smoothing. The particles' spacing is the discretum's (<code>D.particles.spacing</code>, from <code>discretize</code>).</td></tr>
 <tr><td><code>smooth</code></td><td><code>Float64?</code></td><td>the alpha shape's factor and the smoothing. The particles' spacing is the discretum's (<code>D.particles.spacing</code>, from <code>discretize</code>).</td></tr>
-<tr><td><code>monitor</code></td><td><code>VectorSVector?</code></td><td>points whose nearest vertex's displacement <code>run!</code> records.</td></tr>
-<tr><td><code>verbose</code></td><td><code>Bool?</code></td><td>a line per step</td></tr>
-<tr><td><code>progress</code></td><td><code>Bool?</code></td><td>a line per step</td></tr>
-</tbody></table></div></article>
-<article id="t-KirchhoffStress"><h3>KirchhoffStress</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>p</code></td><td><code>T2</code></td><td>the pressure, <code>−tr/3</code>, positive in compression [Pa].</td></tr>
-<tr><td><code>dev</code></td><td><code>SVector</code></td><td>the trace-free deviator, <code>(xx, yy, zz, yz, xz, xy)</code> [Pa].</td></tr>
-</tbody></table></div></article>
-<article id="t-LoadReached"><h3>LoadReached</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>gravity</code></td><td><code>Float64</code></td><td>the gravity reached [m/s²].</td></tr>
-<tr><td><code>factor</code></td><td><code>Float64</code></td><td>the factor of its groups' forces and held displacements (<code>node_force</code>, <code>node_shift</code>), 0 at first. Each step applies the load from there (<code>load!</code>, <code>run!</code>): a later equilibrium starts from the full load, not from zero, and a held displacement is applied once, whatever the periods (<code>held_increment</code>).</td></tr>
-<tr><td><code>conditions</code></td><td><code>Conditions?</code></td><td>the conditions the load was reached under (<code>nothing</code> at first): the held displacements the body stands at are theirs times <code>factor</code>, so a period under other conditions applies the difference (<code>held_increment</code>). Compared by value.</td></tr>
 </tbody></table></div></article>
 </div></section><section id="drift"><h2>Docstrings against fields</h2>
 <p>Every field of every type shown is described in its docstring, and no docstring describes a field that does not exist.</p>

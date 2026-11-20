@@ -1170,7 +1170,7 @@ $g$, $f$ & the load reached: gravity [m/s²], the groups' factor & \code{D.progr
 $N_a$, $\nabla N_a$, $\dd\Omega$, $\vec x_q$ & shape functions, gradients, weights, point positions at the step's start & \code{FiniteElements} (\code{S.geo}) & q.p. & step & derived\\
 $h$ & each particle's target spacing [m] & \code{D.particles.spacing} & vertices & kept & given (per zone)\\
 --- & the fields that evolve, solved for & \code{Period}'s \code{evolves} (\code{period_unknowns}) & --- & per period & given (or derived)\\
-$\Delta t$, $n$ & a period's first time step, or an equilibrium's load steps & \code{TimeSteps}, \code{LoadSteps} (\code{S.steps}, the sequence's) & --- & per period & given\\
+$\Delta t$, $n$ & a period's first time step, or an equilibrium's load steps & \code{TimeSteps}, \code{LoadSteps} (\code{S.solvers[k].steps}, the sequence's) & --- & per period & given\\
 $\vec r$, $\vec r_0$, $\vec p$ & residual, its last value, DR momentum & \code{Relaxing} & as the field & solve & derived\\
 $\vec d$, $n_f$, $\Delta\tilde t$, $\alpha$, $\beta$ & Jacobi diagonal, scale, pseudo-time step, coefficients & \code{Relaxing} & as the field & solve & derived\\
 \end{longtable}}
@@ -2125,7 +2125,7 @@ code's.
 \node[mod, text width=58mm] (disc) at (0,-2.3) {\code{discretize(C; element, h, mixed)}: in space};
 \node[mod, text width=58mm] (seqf) at (8.4,-2.3) {\code{sequence(E; steps, solver)}: in time};
 \node[dat, fill=orange!28, text width=58mm] (D) at (0,-4.5) {\textbf{\code{Discretum}}\\ {\footnotesize the solution: \code{mesh}, \code{state}, \code{properties}, \code{unknowns} (one per field), \code{particles}, \code{progress}; no settings}};
-\node[dat, text width=58mm] (S) at (8.4,-4.5) {\textbf{\code{Sequence}}\\ {\footnotesize each period's steps and \code{Solver}}};
+\node[dat, text width=58mm] (S) at (8.4,-4.5) {\textbf{\code{Sequence}}\\ {\footnotesize each period's \code{Solver}: its steps, its options}};
 \node[mod, text width=78mm] (solve) at (4.2,-7.0) {\code{solve!(D, S)}: each period with its \code{Solver} under its conditions in force; the discretum moves, the descriptions and the sequence do not};
 \node[dat, text width=50mm] (F) at (4.2,-9.0) {\textbf{\code{Frame}}\\ {\footnotesize a snapshot of the solution, in the discretum's types}};
 \draw[call] (C.south) -- node[lab, right]{\code{C}} (disc.north);
@@ -2482,8 +2482,9 @@ taking its old element's fit and zone); the conditions need no transfer, being r
 %----------------------------------------------------------------------------------------------------------------------
 \section{Solving a sequence}\label{sec:pipeline}
 
-\code{sequence(E; steps, solver)} makes the evolution $E$ numerical, in time: one entry of \code{steps} per period, of
-the period's kind, and one \code{Solver} per period (one for all, or a vector), returned as a \code{Sequence}. A period
+\code{sequence(E; steps, options)} makes the evolution $E$ numerical, in time: one \code{Solver} per period, which
+holds its steps (one entry of \code{steps} per period, of the period's kind) and its options, returned as a
+\code{Sequence}. A period
 in time takes a \code{TimeSteps(Δt; Δt_min=Δt/1024, Δt_max=Δt, θ₁, θ₂)}: its first step, the bounds an adaptive step
 stays within, and the $\theta$-scheme's parameters, which default by the kind of step (\code{step_theta}:
 $\tfrac12$ for the mechanics, 0.6 for a consolidation); an equilibrium takes \code{LoadSteps(n)}, its load in $n$
@@ -2525,7 +2526,8 @@ ends in a dynamic relaxation of the fields it solves.}\label{fig:solve}
 
 \paragraph{The plan and its checks.} \code{period_plan(D, S; from)} lists the sequence's periods from \code{from} (the
 first by default), each with its index and its \code{PeriodRun}: the fields that evolve over it
-(\code{period_unknowns}), its solver, the period, its steps, the discretum's \code{mixed}, and the conditions in force
+(\code{period_unknowns}), the period, its kind of step and its solver's options resolved for it (with its steps),
+the discretum's \code{mixed}, and the conditions in force
 (\code{conditions_in_force}: the last given up to it, else those the discretum stands under). It refuses, before any
 period is run: a period whose unknowns and analysis cannot be solved yet (Table~\ref{tab:unknowns}), a field evolving
 that the body has not, a condition for a field the body has not or on a group or side its space has not
@@ -2560,14 +2562,23 @@ water.}\label{tab:unknowns}
 discretum has reached, \code{t0 = D.progress.t}, moved at each step; the period's end exactly, \code{t0} plus its
 duration, once it is gone through). \code{after(D, s)} is called on each period's initial state and after each step,
 \code{s} the step reached (\code{LoadStepReached}, \code{TimeStepReached}: its number; the time and the load the
-discretum's, \code{D.progress}). The result is each period's, as many as it solved: \code{load!}'s DR iterations per
-load step, \code{run!}'s time series (time, step, iterations, kinetic energy, largest speed, monitored displacements).
+discretum's, \code{D.progress}); \code{monitor(points)} is a ready-made one, following the displacement of the vertices
+nearest some points in time. What a run reports goes with the call, as \code{after} does: \code{solve!(D, S; after,
+from, verbose, progress)}; it changes nothing in the solution. The result is each period's: \code{load!}'s DR
+iterations per load step, \code{run!}'s time series (time, step, iterations, kinetic energy, largest speed).
 A period stopped by an error marks the discretum \code{interrupted}, the error rethrown.
 
-\paragraph{The options.} A \code{Solver} holds plain values, \code{nothing} for those not given; each kind of step
-reads its own defaults (\code{get_solver_defaults()}, Table~\ref{tab:unknownmethods}) through \code{solver_options},
-and an option a kind does not use is ignored by it. \code{run_options(r, kind)} adds the period's duration and its
-steps' sizes and $\theta$, or its number of load steps.
+\paragraph{The options.} A \code{Solver} holds a period's steps and its options in three groups: how a step's
+equations are relaxed (\code{Relaxation}: the DR's tolerance, caps and factors, the mixed formulation's penalty and
+outer iterations), how the steps are controlled (\code{StepControl}: the predictor, the adaptive step, the iteration
+cap's factor, the load steps' splitting) and remeshed (\code{Remeshing}). They may be given flat
+(\code{sequence(E; tol=1e-8, remesh=true)}, each name unique, \code{get_solver_options}), each one value or a vector of
+one per period. An option not given is \code{nothing}, the default of the kind of step the period takes
+(\code{get_solver_defaults()}, Table~\ref{tab:unknownmethods}); the kind depends on the fields that evolve, which a
+period may leave to the body's, so the defaults are resolved where the sequence meets the discretum: \code{period_plan}
+gives each \code{PeriodRun} its kind and its options resolved (\code{run_options}: with the period's duration and its
+steps' sizes and $\theta$, or its number of load steps); one sequence serves bodies of different fields. An option a
+kind does not use is ignored by it.
 
 \begin{table}[!htbp]\centering\small\setlength{\tabcolsep}{5pt}
 \begin{tabular}{llllll}
@@ -2614,8 +2625,8 @@ dynamic period is refused (it is applied in an equilibrium or a quasi-static per
 
 \subsection{Inside a step}
 
-A mechanical step is one call of \code{relax!} or \code{step!} on the discretum, with the period's options resolved once by
-the driver (\code{run_options}), which build a \code{Step} and relax the displacement increment. The \code{Step} holds
+A mechanical step is one call of \code{relax!} or \code{step!} on the discretum, with the period's options resolved once, before
+any period runs (\code{run_options}, \code{period_plan}), which build a \code{Step} and relax the displacement increment. The \code{Step} holds
 what the step reads of the material and the conditions in force, once: the gravity and the groups' forces, the elastic law and the model at
 each point (\code{law}, \code{models}), each node's held components (\code{fixed}); and the inertia's terms when
 dynamic, the mixed formulation's pressure when mixed, the plasticity, and the trial state it writes, copied into the discretum's \code{State} when the step is accepted. The temperature and the pore pressure are relaxed with it when they evolve
@@ -3238,6 +3249,15 @@ made numerical by a function named for what it decides (\code{discretize} in spa
 one \code{NamedTuple} of the body's fields (no \code{nothing} slot), the load it stands under by value
 (\code{LoadReached}), no count of periods; a frame the discretum's solution in its own types, of its fields only.
 Digest-identical (the digest's frame tuple rebuilt from the new frames).
+
+\paragraph{The 2026-11-19 audit, and the solver grouped (\code{simplify-2-solver}, 2026-11-19).} Five read-only reviews
+of the first branch found a ramp on a moved body unloading it (refused), a second equilibrium in balance stopped on a
+false limit load (the iteration cap after a step of no iteration), unchecked conditions in \code{stand_under!} and an
+unchecked \code{Sequence}; fixed, with 34 tests, digest-identical. Then the second branch: the \code{Solver} a
+period's steps and three groups of options (\code{Relaxation}, \code{StepControl}, \code{Remeshing}), given flat or
+grouped to \code{sequence}; the defaults resolved where the sequence meets the discretum (\code{period_plan}: a kind
+of step depends on the body's fields); the run's reporting with the call (\code{solve!(D, S; verbose, progress)},
+\code{monitor(points)} an \code{after}). Digest-identical.
 
 \paragraph{The 2026-11-17 audit (\code{fix-audit2-s1}, \code{-s2}, \code{refactor-audit2-model}, \code{test-audit2},
 \code{docs-audit2}).} Seven read-only reviews (the solver's logic, the data model, the case layer, the tests and docs, the

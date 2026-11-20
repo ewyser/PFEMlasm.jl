@@ -295,7 +295,7 @@
         Bn = case_discretum(cn)
         err = nothing                                        # the capped attempts (the step, its two halves) are refused,
         @test_logs min_level=Base.CoreLogging.Warn begin     # not warned of (dyrel!'s cap at @debug since 2026-11-16)
-            err = try solve!(Bn, plain_sequence(cn; solver=Solver(; itmax=5, split=2))); nothing catch e; e end
+            err = try solve!(Bn, plain_sequence(cn; itmax=5, split=2)); nothing catch e; e end
         end
         @test err isa ErrorException && occursin("no static equilibrium found beyond g = 0.0", err.msg) &&
               occursin("dynamic", err.msg) && occursin("not converged in 5 iterations", err.msg)
@@ -376,10 +376,10 @@
         c0  = Conditions(; G=10.0, sides=rollers(1.0).sides)
         mat = Material(; skeleton=Skeleton(; model=vm, ρs=1000.0, cs=2000.0, κs=2.0))
         mk(F=Fields(; u=0)) = discretize(continuum(mat, F; L=[1.0, Inf]), TriMesh(rectangle_triangles((1.0, 2.0), (2, 4))...))
-        seq(periods, steps=[TimeSteps(1.0)]; solver=Solver()) = sequence(Evolution(periods); steps, solver)
+        seq(periods, steps=[TimeSteps(1.0)]; options...) = sequence(Evolution(periods); steps, options...)
         @test_throws ArgumentError P.period_plan(mk(), seq([Period(; duration=1.0, conditions=c0, evolves=(:u, :T))]))   # no temperature
         @test_throws ArgumentError solve!(mk(), seq([Period(; duration=1.0)]))                  # no conditions at all
-        @test_throws ArgumentError seq([Period(; duration=1.0)]; solver=[Solver(), Solver()])  # one solver per period
+        @test_throws ArgumentError seq([Period(; duration=1.0)]; tol=[1.0e-6, 1.0e-6])         # one per period
         @test_throws ArgumentError Solver(; analysis="static")                                   # the period's now
         @test_throws ArgumentError Period(; duration=1.0, conditions=mat.skeleton)               # not a Conditions
         @test_throws ArgumentError Solver(; lstep=2)                                              # not an option
@@ -412,7 +412,7 @@
         @test Dm.meshing isa P.GivenMesh && Dm.meshing.spacing === nothing
         @test_throws ArgumentError P.zone_sizes(Cg.space, Dm.meshing)                             # no element count asked
         B1 = mk()
-        S1 = seq([Period(; conditions=c0), Period(; duration=0.2)], [LoadSteps(2), TimeSteps(0.1)]; solver=[Solver(), Solver(; tol=1.0e-6)])
+        S1 = seq([Period(; conditions=c0), Period(; duration=0.2)], [LoadSteps(2), TimeSteps(0.1)]; tol=[nothing, 1.0e-6])
         r  = solve!(B1, S1)
         @test length(r[1]) == 2 && r[2].t ≈ [0.0, 0.1, 0.2] && maximum(norm, B1.unknowns.u.u) > 0
         @test B1.progress.t ≈ 0.2 && B1.progress.conditions === c0 && B1.progress.load.conditions == c0   # what it stands under
@@ -429,12 +429,27 @@
         r2 = solve!(B2, seq([Period(; conditions=c0), Period()], [LoadSteps(2), LoadSteps(2)]))   # in balance at once (its
         @test r2[2] == [0, 0] && !B2.progress.interrupted                                      # steps not capped at 0)
         nospace = seq([Period(; conditions=c0), Period(; duration=0.1)], [LoadSteps(2), TimeSteps(0.1)];
-                      solver=[Solver(), Solver(; remesh=true)])                                 # options it cannot run
+                      remesh=[nothing, true])                                 # options it cannot run
         B3 = mk()                                                                               # with: refused before the
         @test_throws ArgumentError solve!(B3, nospace)                                          # first period runs
         @test !P.has_moved(B3) && !B3.progress.interrupted
-        @test_throws ArgumentError Sequence(Evolution([Period(), Period()]), [LoadSteps()], [Solver()])   # checked however
-        @test_throws ArgumentError Sequence(Evolution([Period()]), [TimeSteps(1.0)], [Solver()])          # made
+        @test_throws ArgumentError Sequence(Evolution([Period(), Period()]), [Solver(; steps=LoadSteps())])   # checked however
+        @test_throws ArgumentError Sequence(Evolution([Period()]), [Solver(; steps=TimeSteps(1.0))])          # made
+        s = Solver(; tol=1.0e-8, remesh=true, split=3)                                          # flat, each in its group
+        @test s.relaxation.tol == 1.0e-8 && s.remeshing.on && s.control.split == 3 && s.steps === nothing
+        @test P.with(s; tol=nothing).relaxation.tol === nothing && P.with(s; tol=nothing).control.split == 3   # back to the default
+        @test_throws ArgumentError Relaxation(; remesh=true)                                     # not its group's
+        @test_throws ArgumentError Remeshing(; angle=0.0)
+        g0 = Conditions(; G=10.0)                                                                # one sequence, two bodies:
+        S0 = seq([Period(; duration=1.0, conditions=g0)])                                        # its defaults resolved by
+        rigid = discretize(continuum(mat, Fields(; T=270.0); L=[1.0, Inf]), TriMesh(rectangle_triangles((1.0, 2.0), (2, 4))...))
+        @test only(P.period_plan(mk(), S0)).run.options.tol == 1.0e-6                            # each one's kind of step:
+        @test only(P.period_plan(rigid, S0)).run.options.tol == 1.0e-9                           # run, heat
+        @test only(P.period_plan(mk(), S0)).run.kind === :run && only(P.period_plan(rigid, S0)).run.kind === :heat
+        m  = monitor([SVector(0.5, 2.0)])                                                        # a displacement followed:
+        Bm = mk()                                                                                # a ready-made `after`
+        solve!(Bm, seq([Period(; conditions=c0), Period(; duration=0.2)], [LoadSteps(2), TimeSteps(0.1)]); after=m)
+        @test m.t ≈ [0.0, 0.1, 0.2] && length(only(m.u)) == 3 && only(m.u)[end][2] < 0           # in time only
         @test_throws ArgumentError stand_under!(mk(), Conditions(; sides=["top" => Fixed()]))   # no top: L = [1, Inf]
         @test_throws ArgumentError stand_under!(mk(), Conditions(; sides=["left" => Drained()]))   # no pore water
         @test_throws ArgumentError P.condition("traction", Dict("tz" => "x"))                  # a value not a number
@@ -497,7 +512,7 @@
         for (c2, ux) ∈ ((cond(-0.02), nothing), (cond(-0.02; extra=[GroupCondition("right", Displacement(; ux=0.01))]), 0.01))
             D = discretize(Continuum(; space, material=Material(; skeleton=sk), fields=Fields(; u=0)); h=0.25, element=T6Element())
             E = Evolution([Period(; conditions=cond(-0.01)), Period(; conditions=c2)])
-            solve!(D, sequence(E; steps=[LoadSteps(2), LoadSteps(2)], solver=Solver(; verbose=false, progress=false)))
+            solve!(D, sequence(E; steps=[LoadSteps(2), LoadSteps(2)]); verbose=false, progress=false)
             @test all(i -> D.unknowns.u.u[i][2] ≈ -0.02, initial(D, 2))           # the top at period 2's value
             if ux !== nothing                                                       # the added group: moved by its
                 right = initial(D, 1)                                               # value from where it stood
@@ -508,7 +523,7 @@
         D  = mk()                                                                   # the same conditions, built twice:
         @test_throws ArgumentError standing(D)                                      # (none stood under yet)
         E  = Evolution([Period(; conditions=cond(-0.01)), Period(; conditions=cond(-0.01))])
-        solve!(D, sequence(E; steps=[LoadSteps(2), LoadSteps(2)], solver=Solver(; verbose=false, progress=false)))
+        solve!(D, sequence(E; steps=[LoadSteps(2), LoadSteps(2)]); verbose=false, progress=false)
         @test cond(-0.01) !== cond(-0.01) && D.progress.load.conditions == cond(-0.01)   # equal by value, so the held
         @test all(i -> D.unknowns.u.u[i][2] ≈ -0.01, initial(D, 2))                # displacement applied once, not twice
         @test_throws ArgumentError stand_under!(D, cond(-0.01))                     # moved: its conditions its periods'

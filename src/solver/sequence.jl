@@ -6,60 +6,72 @@ export Sequence, sequence, solve!, get_solvable_periods, LoadStepReached, TimeSt
 """
     Sequence
 
-An evolution made numerical, in time: each of its periods with its steps and its solver. What `solve!(D, S)` runs on a
-discretum; the discretum is not changed by it, so the same discretum can be run with another sequence (a smaller step,
-a tighter tolerance), and going on from where a run stopped is another sequence.
+An evolution made numerical, in time: each of its periods with its solver, which holds its steps (`Solver`). What
+`solve!(D, S)` runs on a discretum; the discretum is not changed by it, so the same discretum can be run with another
+sequence (a smaller step, a tighter tolerance), and going on from where a run stopped is another sequence. The
+options a solver leaves to the defaults are resolved by `solve!`, which sees the body (`period_plan`): the defaults
+depend on the kind of step, so on the fields that evolve, which a period may leave to the body's.
 
 # Fields
 - `evolution ::Evolution`: what it makes numerical, a reference.
-- `steps ::Vector{Union{TimeSteps,LoadSteps}}`: one per period: `TimeSteps` for a period with a duration, `LoadSteps`
-  for an equilibrium.
-- `solvers ::Vector{Solver}`: one per period.
+- `solvers ::Vector{Solver}`: one per period, its steps `TimeSteps` for a period with a duration, `LoadSteps` for an
+  equilibrium.
 
 # Constructors
-- `sequence(E; steps, solver)`; `Sequence(E, steps, solvers)`, checked the same.
+- `sequence(E; steps, options…)`; `Sequence(E, solvers)`, checked the same.
 
 # Throws
-- `ArgumentError`: not one entry of `steps` or of `solvers` per period, or a step of the wrong kind.
+- `ArgumentError`: not one solver per period, or a solver without steps or with steps of the wrong kind.
 """
 struct Sequence
     evolution ::Evolution
-    steps     ::Vector{Union{TimeSteps,LoadSteps}}
     solvers   ::Vector{Solver}
-    function Sequence(E::Evolution, steps::AbstractVector, solvers::AbstractVector)
+    function Sequence(E::Evolution, solvers::AbstractVector)
         n = length(E.periods)
         length(solvers) == n || throw(ArgumentError("sequence: $(length(solvers)) solver(s) for $n period(s)"))
-        length(steps) == n ||
-            throw(ArgumentError("sequence: $(length(steps)) entries of steps for $n period(s)"))
-        for (k, (p, s)) ∈ enumerate(zip(E.periods, steps))
+        for (k, (p, s)) ∈ enumerate(zip(E.periods, solvers))
             want = p.duration === nothing ? LoadSteps : TimeSteps
-            s isa want ||
-                throw(ArgumentError("sequence: period $k is $(period_analysis(p)): its steps are a $want, not $(typeof(s))"))
+            s.steps isa want || throw(ArgumentError("sequence: period $k is $(period_analysis(p)): its steps are a " *
+                                                    "$want, not $(s.steps === nothing ? "none" : typeof(s.steps))"))
         end
-        return new(E, collect(Union{TimeSteps,LoadSteps}, steps), collect(Solver, solvers))
+        return new(E, collect(Solver, solvers))
     end
 end
 
 """
-    sequence(E; steps=nothing, solver=Solver()) -> Sequence
+    sequence(E; steps=nothing, relaxation, control, remeshing, options...) -> Sequence
 
-The evolution `E` made numerical, in time: one entry of `steps` per period (`TimeSteps` for a period with a duration,
-`LoadSteps` for an equilibrium; without, `LoadSteps()` for every equilibrium, and a period in time refused: its step
-is not guessed) and its `solver`, one `Solver` for every period or a vector of one per period. Named for what it
-decides, as `discretize` is: how in time (the choices in space make the unknowns, so they are the discretum's).
+The evolution `E` made numerical, in time: each period's `Solver`. `steps`: one entry per period (`TimeSteps` for a
+period with a duration, `LoadSteps` for an equilibrium), or one for all when the periods are of one kind; without,
+`LoadSteps()` for every equilibrium, and a period in time refused (its step is not guessed). The options: flat
+(`tol=1e-8`, `remesh=true`, the names of `get_solver_options`) or as groups (`relaxation=Relaxation(…)`,
+`control=StepControl(…)`, `remeshing=Remeshing(…)`), each one value for every period or a vector of one per period
+(`tol=[nothing, 1.0e-6]`: the first period's default), a flat option set over its group's. Named for what it decides,
+as `discretize` is: how in time (the choices in space make the unknowns, so they are the discretum's).
 
 # Throws
-- `ArgumentError`: not one entry of `steps` or of `solver` per period, or a step of the wrong kind.
+- `ArgumentError`: not one entry per period, a step of the wrong kind, an option that is not one.
 
 # Examples
 ```julia
-S = sequence(E; steps=[LoadSteps(10), TimeSteps(10.0)], solver=Solver(; tol=1.0e-8))
-solve!(D, S)
+S = sequence(E; steps=[LoadSteps(10), TimeSteps(10.0)], tol=1.0e-8)
+solve!(D, S; verbose=true)
 ```
 """
-function sequence(E::Evolution; steps=nothing, solver=Solver())
-    solvers = solver isa Solver ? fill(solver, length(E.periods)) : solver
-    return Sequence(E, steps === nothing ? default_steps(E.periods) : steps, solvers)
+function sequence(E::Evolution; steps=nothing, relaxation=Relaxation(), control=StepControl(), remeshing=Remeshing(),
+                  options...)
+    n = length(E.periods)
+    function each(v, what)                                   # one per period: given so, or one for all
+        v isa AbstractVector || return fill(v, n)
+        length(v) == n || throw(ArgumentError("sequence: $(length(v)) entries of $what for $n period(s)"))
+        return v
+    end
+    st = steps === nothing ? default_steps(E.periods) : each(steps, "steps")
+    rel, ctl, rem = each(relaxation, "relaxation"), each(control, "control"), each(remeshing, "remeshing")
+    flat = Dict(k => each(v, k) for (k, v) ∈ pairs(options))
+    solvers = [set_options(Solver(st[k], rel[k], ctl[k], rem[k]), (; (o => v[k] for (o, v) ∈ flat)...), "sequence")
+               for k ∈ 1:n]
+    return Sequence(E, solvers)
 end
 
 # an equilibrium's `LoadSteps()` per period, when no steps are given; a period in time refused (its step not guessed)
@@ -100,39 +112,38 @@ const StepReached = Union{LoadStepReached,TimeStepReached}
     PeriodRun
 
 A period with what solves it, as the drivers (`load!`, `run!`) and the kinds of step in time take it; built by
-`solve!`.
+`solve!` (`period_plan`), its options resolved for its kind of step.
 
 # Fields
 - `unknowns ::Tuple{Vararg{Symbol}}`: the fields that evolve, solved for (`period_unknowns`).
-- `solver ::Solver`: how.
 - `period ::Period`: the period solved.
-- `steps ::Union{TimeSteps,LoadSteps}`: its time discretization.
+- `kind ::Symbol`: its kind of step: `:load` (an equilibrium, `load!`), else `time_kind`'s.
+- `options ::NamedTuple`: its solver's options resolved for its kind (`run_options`).
 - `mixed ::Bool`: the mixed formulation (the discretum's, `discretize`'s).
 - `conditions ::Conditions`: the conditions in force over it (`conditions_in_force`): read, not copied.
 """
 struct PeriodRun
     unknowns   ::Tuple{Vararg{Symbol}}
-    solver     ::Solver
     period     ::Period
-    steps      ::Union{TimeSteps,LoadSteps}
+    kind       ::Symbol
+    options    ::NamedTuple
     mixed      ::Bool
     conditions ::Conditions
 end
 
 """
-    run_options(r, kind) -> NamedTuple
+    run_options(s, p, kind) -> NamedTuple
 
-The options of a period run for the kind of step `kind` (`solver_options`), with the period's `duration` and its
-steps': `Δt`, `Δt_min`, `Δt_max` and the θ-scheme (`θ₁`, `θ₂`, `step_theta`) for a period in time, `load_steps` for an
-equilibrium. The mixed formulation is read from the run (`r.mixed`).
+The options of the solver `s` for period `p` taking the kind of step `kind` (`solver_options`), with the period's
+`duration` and its steps': `Δt`, `Δt_min`, `Δt_max` and the θ-scheme (`θ₁`, `θ₂`, `step_theta`) for a period in
+time, `load_steps` for an equilibrium.
 """
-function run_options(r::PeriodRun, kind::Symbol)
-    o = solver_options(r.solver, kind)
-    s = r.steps
-    time = if s isa TimeSteps
-        (; duration=r.period.duration, s.Δt, s.Δt_min, s.Δt_max, step_theta(s, kind)...)
+function run_options(s::Solver, p::Period, kind::Symbol)
+    o, st = solver_options(s, kind), s.steps
+    time = if st isa TimeSteps
+        (; duration=p.duration, st.Δt, st.Δt_min, st.Δt_max, step_theta(st, kind)...)
     else
-        (; load_steps=s.n)
+        (; load_steps=st.n)
     end
     return merge(o, time)
 end
@@ -167,8 +178,9 @@ end
     period_plan(D, S; from=1) -> Vector{NamedTuple}
 
 The periods of the sequence `S` from `from` on, as `solve!` runs them on `D`, each `(; index, run)`: its index in the
-evolution and its `PeriodRun` (the fields that evolve, `period_unknowns`; the solver, the period, its steps; the
-discretum's `mixed`; the conditions in force, `conditions_in_force`), each checked against the discretum: a period it
+evolution and its `PeriodRun` (the fields that evolve, `period_unknowns`; the period; its kind of step and its
+solver's options resolved for it, `run_options`, the defaults of the kind its fields call for; the discretum's `mixed`;
+the conditions in force, `conditions_in_force`), each checked against the discretum: a period it
 can solve (`get_solvable_periods`), a ramp only on a discretum that has not moved, conditions for the fields it has on
 the targets its space has (`check_conditions`; a roller group with a direction, `mechanical_table`), and a hydrostatic
 initial pore pressure assuming the gravity of the conditions it starts under.
@@ -189,7 +201,8 @@ function period_plan(D::Discretum, S::Sequence; from::Int=1)
                                 "or time gone by): a ramp only on the first period a body goes through"))
         c = conditions_in_force(D, E, k)
         check_under(D, c; who="solve!")
-        run = PeriodRun(U, S.solvers[k], p, S.steps[k], D.mixed, c)
+        kind = p.duration === nothing ? :load : time_kind(U)
+        run  = PeriodRun(U, p, kind, run_options(S.solvers[k], p, kind), D.mixed, c)
         check_options(D, run, k)
         push!(plan, (; index=k, run))
     end
@@ -201,8 +214,7 @@ end
 # through a sequence then marking the discretum interrupted though that period had not moved it): the step-size limit
 # a known one, remeshing only the mechanics' steps (`:load`, `:run`), and with the particles' spacing
 function check_options(D::Discretum, r::PeriodRun, k::Int)
-    kind = r.period.duration === nothing ? :load : time_kind(r.unknowns)
-    o = run_options(r, kind)
+    kind, o = r.kind, r.options
     kind === :load || o.limit ∈ (:displacement, :strain) ||
         throw(ArgumentError("solve!: period $k: limit is :displacement or :strain, not :$(o.limit)"))
     o.remesh && kind ∉ (:load, :run) &&
@@ -248,7 +260,7 @@ function get_period_kinds()
 end
 
 """
-    solve!(D, S; after=nothing, from=1) -> Vector{Any}
+    solve!(D, S; after=nothing, from=1, verbose=false, progress=show_progress()) -> Vector{Any}
 
 The sequence `S` run on the discretum `D`: its periods from `from` on (`period_plan`, every one checked before the
 first is run), in order, each with its solver: an equilibrium by `load!` in its load steps, a period in time by `run!`
@@ -256,7 +268,9 @@ in its time steps, for the fields that evolve over it, under the conditions in f
 state the previous one left, time running on from the time the discretum has reached (`D.progress.t`, moved at each
 step; each period's steps and loading on its own time). `after(D, s)` is called on each period's initial state and
 after each step (`record_frames`), `s` the step reached (`LoadStepReached`, `TimeStepReached`), the time and the load
-the discretum's (`D.progress`). Returns each period's result (`load!`'s DR iterations per load step, `run!`'s time
+the discretum's (`D.progress`; `monitor(points)` a ready-made one). What a run reports goes with the call, as `after`
+does, not with the sequence: it changes nothing in the solution: `verbose`, a line per step; `progress`, a progress
+bar. Returns each period's result (`load!`'s DR iterations per load step, `run!`'s time
 series). A period stopped by an error marks the discretum `interrupted` (the error rethrown): its accepted steps have
 moved it part way through the period, so no `solve!` takes it again. Going on from where a run stopped is another
 call, `solve!(D, sequence(E2))`, its first period without a `Ramp`.
@@ -272,8 +286,9 @@ D = discretize(C; h=0.05, mixed=true)
 solve!(D, sequence(E; steps=[LoadSteps(10), TimeSteps(10.0)]); after=record_frames("dump/frames.jld2"))
 ```
 """
-function solve!(D::Discretum, S::Sequence; after=nothing, from::Int=1)
+function solve!(D::Discretum, S::Sequence; after=nothing, from::Int=1, verbose::Bool=false, progress=nothing)
     no_interruption(D, "solve!")
+    progress = something(progress, show_progress())
     plan, results = period_plan(D, S; from), Any[]
     n = length(S.evolution.periods)
     for q ∈ plan
@@ -283,10 +298,10 @@ function solve!(D::Discretum, S::Sequence; after=nothing, from::Int=1)
         D.progress.conditions = r.conditions                 # in force from now on
         try
             if p.duration === nothing
-                push!(results, load!(D, r; after))
+                push!(results, load!(D, r; after, verbose, progress))
             else
                 t0 = D.progress.t
-                push!(results, run!(D, r; t0, after))
+                push!(results, run!(D, r; t0, after, verbose, progress))
                 D.progress.t = t0 + p.duration               # the period's end, exactly (its steps' sum may round)
             end
         catch

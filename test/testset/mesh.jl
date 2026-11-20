@@ -251,13 +251,13 @@
         @test_throws ArgumentError sequence(E)                                                   # the period in time has no steps
         @test_throws ArgumentError sequence(E; steps=[TimeSteps(0.1)])                           # one entry for two periods
         @test_throws ArgumentError sequence(E; steps=[TimeSteps(0.1), TimeSteps(0.1)])           # an equilibrium in time steps
-        @test_throws ArgumentError sequence(E; steps=[LoadSteps(), TimeSteps(0.1)], solver=[Solver()])   # one solver per period
+        @test_throws ArgumentError sequence(E; steps=[LoadSteps(), TimeSteps(0.1)], tol=[1.0e-9])   # one per period
         @test_throws ArgumentError discretize(C; h=0.5, element=T6Element(), mixed=true)        # mixed: a P2+ element
         @test_throws ArgumentError TimeSteps(0.0)
         @test_throws ArgumentError LoadSteps(0)
         S  = sequence(E; steps=[LoadSteps(5), TimeSteps(0.1; Δt_max=0.2)])
-        @test S.steps[1].n == 5 && S.steps[2].Δt_max == 0.2 && S.evolution === E && length(S.solvers) == 2
-        @test sequence(Evolution([Period()])).steps[1].n == 10                                  # an equilibrium's default
+        @test S.solvers[1].steps.n == 5 && S.solvers[2].steps.Δt_max == 0.2 && S.evolution === E && length(S.solvers) == 2
+        @test sequence(Evolution([Period()])).solvers[1].steps.n == 10                                  # an equilibrium's default
         D  = discretize(C; h=0.5, mixed=true)
         @test D.mixed && D.continuum === C
         mesh = TriMesh(rectangle_triangles((4.0, 2.0), (4, 2))...)

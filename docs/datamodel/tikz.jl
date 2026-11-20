@@ -33,7 +33,7 @@ boxes() = [
     (:evo,   P.Evolution,  :dat, 17.9,   -4.3, 26, nothing),
     # made numerical
     (:disc,  nothing,      :fun,  5.6,   -6.0, 70, "\\code{discretize(C; element, elements | h, min_angle, mixed)}: in space; the zones meshed, the material to the points, the initial values"),
-    (:seqf,  nothing,      :fun, 17.9,   -6.0, 50, "\\code{sequence(E; steps, solver)}: in time; one entry per period"),
+    (:seqf,  nothing,      :fun, 17.9,   -6.0, 50, "\\code{sequence(E; steps, options)}: in time; a solver per period"),
     (:D,     P.Discretum,  :mut,  5.6,   -8.1, 110, nothing),
     (:seq,   P.Sequence,   :dat, 17.9,   -8.1, 40, nothing),
     (:state, P.State,      :mut,  0.9,  -10.5, 20, nothing),
@@ -42,8 +42,8 @@ boxes() = [
     (:part,  P.Particles,  :dat, 10.85,  -10.5, 20, nothing),
     (:prog,  P.Progress,   :mut, 13.6,  -10.5, 24, nothing),
     (:lr,    P.LoadReached,:mut, 13.6,  -12.6, 30, nothing),
-    (:solv,  nothing,      :dat, 17.9,  -10.5, 44, "\\textbf{\\code{Solver}}\\\\ $(nfields(P.Solver)) options: the iteration (\\code{tol}, \\code{itmax}, \\ldots), the step control, the remeshing; \\code{nothing}: the kind of step's default"),
-    (:solve, nothing,      :fun,  9.6,  -14.4, 140, "\\code{solve!(D, S; after, from)}: each period a \\textbf{\\code{PeriodRun}} ($(fields(P.PeriodRun))) under its conditions in force, solved by \\code{load!} (an equilibrium) or \\code{run!} (in time); \\code{after(D, s)} at each step; the discretum moves, the descriptions and the sequence do not"),
+    (:solv,  nothing,      :dat, 17.9,  -10.5, 44, "\\textbf{\\code{Solver}}\\\\ {\\footnotesize $(fields(P.Solver))}\\\\ the groups' options not given: the kind of step's defaults, resolved by \\code{solve!}"),
+    (:solve, nothing,      :fun,  9.6,  -14.4, 140, "\\code{solve!(D, S; after, from, verbose, progress)}: each period a \\textbf{\\code{PeriodRun}} ($(fields(P.PeriodRun))) under its conditions in force, solved by \\code{load!} (an equilibrium) or \\code{run!} (in time); \\code{after(D, s)} at each step; the discretum moves, the descriptions and the sequence do not"),
 ]
 
 # ---- the arrows: (from, to, the field it is (from's type), the type it holds or `nothing` (not checked: a type

@@ -344,7 +344,18 @@
         @test_throws ArgumentError Conditions(:bottom => Fixed(), :bottom => Roller())   # two walls on one side
         @test_throws ArgumentError Conditions("bottom" => Fixed())                       # a side is a Symbol
         @test_throws ArgumentError Conditions(:bottom => 1.0)                            # what: a condition
-        @test_throws ArgumentError Conditions(PFEMlasm.PFEMDraw.Region(x -> true) => Fixed())     # a function: not yet
+        @test_throws ArgumentError Conditions((x -> true) => Fixed())                    # a function: as a Region(f)
+        # a function as a place (since 2026-11-20): a Region picks what the shape it stands for picks, the boundary
+        # points where it holds, Inside(Region) every point; the same place only with the same function
+        mr = TriMesh(rectangle_triangles((1.0, 1.0), (4, 4))...; element=T3Element())
+        base, low = Region(x -> x[2] < 1e-9), Region(x -> x[2] < 0.3)
+        fixed(on) = P.node_fixed(discretum(mr, vm, 1000.0; L=[1.0, 1.0], on))
+        @test fixed([base => Fixed()]) == fixed([Block([0.0, 0.0], [1.0, 0.0]) => Fixed()]) && any(any, fixed([base => Fixed()]))
+        held(on) = P.thermal_points(discretum(mr, vm, 1000.0; L=[1.0, 1.0], on, skeleton=(; cs=2e6, κs=2.0), fields=(:u, :T))).held
+        @test held([Inside(low) => HeldTemperature(; T=270.0)]) == held([Inside(Block([0.0, 0.0], [1.0, 0.29])) => HeldTemperature(; T=270.0)])
+        @test count(held([Inside(low) => HeldTemperature(; T=270.0)])) == 10    # two rows of five, the inner ones too
+        @test Conditions(base => Fixed()) == Conditions(base => Fixed()) &&
+              Conditions(Region(x -> x[2] < 1e-9) => Fixed()) != Conditions(Region(x -> x[2] < 1e-9) => Fixed())   # two closures
         # walls by the condition's type: on a side Free, Roller, Fixed a wall, any other the material that started on it
         @test [P.is_wall(p) for p ∈ Conditions(:bottom => Fixed(), :bottom => HeldTemperature(1.0), :top => Displacement(; uz=0.0),
                                                   Block([0.0, 0.0], [1.0, 0.0]) => Roller()).on] == [true, false, false, false]

@@ -334,8 +334,7 @@ draining). A shape picks the material at the start. Either then follows it, for 
   walls' on its nodes).
 
 # Throws
-- `ArgumentError`: a gravity not finite; a place not a side's name, a shape or `Inside`; a `Region` (a function, not
-  data: not yet); a side given two walls.
+- `ArgumentError`: a gravity not finite; a place not a side's name, a shape or `Inside`; a side given two walls.
 
 # Examples
 ```julia
@@ -367,12 +366,12 @@ function Conditions(on::AbstractVector; G::Real=9.81)
     return Conditions(G, on)
 end
 
-# a place checked: a side's name (a `Symbol`), a shape (not a `Region`: a function, which the frames would save), `Inside`
+# a place checked: a side's name (a `Symbol`), a shape (a `Region` among them: a function of the position), `Inside`
 function check_place(p)
     p isa Symbol && (String(p) ∈ get_side_names() ||
         throw(ArgumentError("Conditions: no side :$p ($(join(":" .* get_side_names(), ", ")))")))
-    (p isa PFEMDraw.Region || (p isa Inside && p.shape isa PFEMDraw.Region)) &&
-        throw(ArgumentError("Conditions: a Region (a function) as a place: not yet"))
+    p isa Function && throw(ArgumentError("Conditions: a function as a place is a Region(f) (the boundary points where " *
+                                          "f holds) or Inside(Region(f)) (every point), not a bare function"))
     p isa Place || throw(ArgumentError("Conditions: a place is a side (:left, :right, :bottom, :top), a shape or " *
                                        "Inside(shape), not $(repr(p))"))
     return p

@@ -3287,6 +3287,13 @@ one \code{NamedTuple} of the body's fields (no \code{nothing} slot), the load it
 (\code{LoadReached}), no count of periods; a frame the discretum's solution in its own types, of its fields only.
 Digest-identical (the digest's frame tuple rebuilt from the new frames).
 
+\paragraph{A function as a place (\code{simplify-9-function-places}, 2026-11-20).} With the frames holding no
+conditions, a \code{Region(f)} (PFEMDraw's shape of a function of the position) is a place in scripts: the boundary
+points where \code{f} holds, or every point with \code{Inside(Region(f))}; called once, when the place is first met,
+then followed by the particles' bits. The same place only with the same function (Julia's identity: two closures
+alike are two places). A bare function is refused, naming \code{Region}; a case file holds no function. No plain-data
+stand-in (\code{Nodes(mask)}, in the plan): nothing saves a discretum's conditions any more. Digest-identical.
+
 \paragraph{One reading of the places (\code{simplify-8-bits}, 2026-11-20).} The thermal and hydraulic conditions
 picked their vertices anew at every step, at the initial positions; the mechanical ones read the particles' bits. Now
 every field reads the bits (\code{place_picks}): a place follows the material through every remesh, for every field.
@@ -3320,8 +3327,8 @@ list of their own. Now one list of pairs, \code{place => what}, the place a side
 the material that started on it), so \code{Displacement}, a held temperature or a seepage face may now be put on a
 side. A place gets its particles' bits the first time conditions bring it to a discretum, \code{solve!} resolving
 every period's before the first is run, and the discretum keeps the table (\code{Particles.places}). Places are
-compared by value (the shapes too). Digest-identical. Not done: a function as a place (scripts only, in the plan): the
-conditions in force are saved in every frame, where a closure does not reload.
+compared by value (the shapes too). Digest-identical. Not done then: a function as a place (scripts only, in the plan): the
+conditions in force were saved in every frame, where a closure does not reload.
 
 \paragraph{The material by field (\code{simplify-3-material}, 2026-11-20).} The \code{Skeleton}'s 17 fields, mixed
 across the fields' equations, split by the field that reads them, as the unknowns and the conditions are: its own

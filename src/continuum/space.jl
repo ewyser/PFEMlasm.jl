@@ -1,7 +1,7 @@
 # The continuum's space: the domain, its named zones, the reference configuration the material refers to by zone name,
 # and the places conditions are put on (`Place`: a side, a shape, `Inside`). Geometry only: no values, no mesh.
 
-export Space, Inside, Place, get_side_names, Zone, Polygon, Block, Ball, Spot   # the shapes (PFEMDraw's)
+export Space, Inside, Place, get_side_names, Zone, Polygon, Block, Ball, Spot, Region   # the shapes (PFEMDraw's)
 
 """
     Inside(shape)
@@ -30,11 +30,15 @@ Where a condition applies (`Conditions(place => what…)`), given instead of a n
 - a side, by its name as a `Symbol` (`:left`, `:right`, `:bottom`, `:top`, `get_side_names`): with `Free`, `Roller`,
   `Fixed` a **wall**, what is on it now held (`Sides`); with any other condition, the material that **started** on it
   (its points at their initial positions `x − u`), which it then follows;
-- a shape (`Block`, `Polygon`, `Ball`, `Spot`): the boundary points it picks in the reference configuration (a `Spot`
-  the nearest one, a `Block` those within round-off, a `Polygon` those inside), which then follow the material;
+- a shape (`Block`, `Polygon`, `Ball`, `Spot`, `Region`): the boundary points it picks in the reference configuration
+  (a `Spot` the nearest one, a `Block` those within round-off, a `Polygon` those inside, a `Region(f)` those where
+  `f(x)` holds), which then follow the material;
 - `Inside(shape)`: every point the shape picks, inside and on the boundary.
 
-Places are compared by value: the same place in two periods is the same target.
+Places are compared by value: the same place in two periods is the same target. A `Region` holds a function, the
+same place only with the same function (`f === g`: give the same function to both periods, not two closures alike);
+in scripts only, a case file holds no function. Its function is called once, when the place is first met (its bits
+set, `place_bits!`), on each particle's initial position `(x, z)`.
 """
 const Place = Union{Symbol,PFEMDraw.AbstractShape,Inside}
 

@@ -40,7 +40,7 @@ Load order, a strict stack: `constitutive` → `continuum` → `fem` → `solver
   described, then made numerical (`discretize`: in space; `sequence`: in time); `solve!(D, S)` runs one on the other.
 - `src/continuum/`: no mesh. `Continuum(; space, material, fields)`, `Evolution(periods)`.
   - `Space(; L, zones, tol)`: domain, named zones. Conditions name their own places (`Place`: a side `:bottom`, a
-    shape, `Inside(shape)`).
+    shape, `Region(f)` in scripts, `Inside(shape)`).
   - `Material(; skeleton, water, ice)`: `Skeleton(; ρs, n, deforming, mechanical, thermal, hydraulic, freezing)` by
     zone via `ByZone`, its parts `MechanicalSkeleton`, `ThermalSkeleton`, `HydraulicSkeleton`, `Freezing` (`nothing`:
     not given; a field present needs its part), `Water`, `Ice`.
@@ -88,8 +88,7 @@ structure changes.
 - **Pending:** the full validation rerun at the final code on an idle machine (with cost per run), the report's
   implementation-environment section (needs: is the code public, licence?), figures redrawn (K on axes, Figs 10–11
   legends); `solution.tex` read line by line against the code.
-- **Data model:** from branch 4 of `docs/design/simplify-data-model.md`, a function
-  as a place (scripts only; the frames no longer save the conditions).
+- **Data model:** conditions per period in case files (a case gives its conditions once, for the first period).
 - **Bugs:** `run_case(block_case())` inverts an element after a remesh near g ≈ 6 (fine without remeshing).
 - **Cost:** DR iterations ∝ 1/h; a better preconditioner than Jacobi is the main lever (find the published scheme
   first). Cheap levers: warm λmax start across load steps, tighter λmax/`c_damp`, threading the serial loops.

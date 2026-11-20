@@ -79,8 +79,8 @@ solve!(D, S; after=record_frames("dump/frames.jld2"))
 
 ## The parts, in the order of work
 
-Five branches, each from `dev` and merged before the next; three after them (the digests' tuple, the
-frame's progress, one reading of the places). Each is digest-identical ("The method", below).
+Five branches, each from `dev` and merged before the next; four after them (the digests' tuple, the
+frame's progress, one reading of the places, a function as a place). Each is digest-identical ("The method", below).
 
 | branch | parts | what |
 |---|---|---|
@@ -92,6 +92,7 @@ frame's progress, one reading of the places). Each is digest-identical ("The met
 | 6 | 5's digest | the digest's frame tuple: the frame's own arrays, the references saved again (the user, 2026-11-20) |
 | 7 | 5's frame | the frame's progress: its time, gravity and load factor only (the user, 2026-11-20) |
 | 8 | 8's bits | the thermal and hydraulic conditions read the particles' bits, as the mechanical ones (the user, 2026-11-20) |
+| 9 | 8's functions | a function as a place, `Region(f)`, in scripts (the user, 2026-11-20) |
 
 ### 1. The conditions are the evolution's only
 
@@ -416,6 +417,22 @@ positions `x − u`; the mechanical ones read the particles' bits.
   interpolated `x − u` may have picked it or not; and a shape picks among the boundary vertices once, not among
   each step's.
 - Two tests: a particle taken out of a place's bit is no longer drained, nor held at a temperature.
+
+## Branch 9, as done (`simplify-9-function-places`, 2026-11-20)
+
+Part 8's test as a place, which branch 4 left: the frames saved the conditions; since branch 7 they do not.
+
+- **`Region(f)`, not a bare function:** PFEMDraw's shape of a function already is one, so a function place is a shape
+  like the others: `Region(f)` the boundary points where `f(x)` holds, `Inside(Region(f))` every point. A bare
+  function is refused, naming both (which points it should pick is not obvious). Exported with the other shapes.
+- **No `Nodes(mask; label)` stand-in** (departs from part 8): it was for a discretum keeping no closure, needed while
+  the frames saved the conditions, and for `LoadReached`'s comparison by value. A `Region` compares by its function's
+  identity (Julia's default for an immutable struct), which is what a period's conditions given again are: the same
+  place only with the same function; two closures alike are two places (stated in `Place`'s docstring).
+- The function is called once on a discretum, when the place is first met (`place_bits!`), at the particles' initial
+  positions; then the bits follow the material.
+- Tests: a `Region` fixes what the `Block` it stands for fixes, `Inside(Region)` holds the temperature where
+  `Inside(Block)` does, the comparison by identity, a bare function refused.
 
 ## The method
 

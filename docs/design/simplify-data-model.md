@@ -84,7 +84,7 @@ Five branches, each from `dev` and merged before the next. Each is digest-identi
 | branch | parts | what |
 |---|---|---|
 | 1 | 1–5, and 6's call | the body and its evolution: they rewrite the same constructors (`Physics` → `Material` + `Fields`, `Time` → `Fields` + `Evolution`); apart, every test and the case reader would be rewritten twice. With part 6's call (`sequence`, `Sequence`, `solve!(D, S)`, the steps out of `discretize`; the user, 2026-11-19): without `Time` in the continuum the periods reach the solve only through it |
-| 2 | 6, the solver | the `Solver`'s groups (`Relaxation`, `StepControl`, `Remeshing`), concrete; the steps into it; output with the call |
+| 2 | 6, the solver | the `Solver`'s groups (`Relaxation`, `StepControl`, `Remeshing`), resolved at `solve!` (the user, 2026-11-19); the steps into it; output with the call |
 | 3 | 7 | the material |
 | 4 | 8 | places: after part 1, the places resolved where the sequence meets the discretum |
 | 5 | 9 | case files: last, once the structure they mirror is in place |
@@ -290,6 +290,24 @@ evolution and the sequence; the frames), the tests rewritten (607 checks). Where
   (`rest`). A field without an initial value is not given: every field present has one.
 - **Not done here:** `InitialValue`, `Loading` named and documented, but `reflect.jl`'s `FAMILIES` lists the abstract
   types only (the named unions in branch 5's diagrams); the digest's frame tuple, to simplify in a commit of its own.
+
+## Branch 2, as done (`simplify-2-solver`, 2026-11-19)
+
+Part 6, digest-identical. Where it departs from part 6 above:
+
+- **The defaults resolved at `solve!`, not by `sequence`** (the user, 2026-11-19). A kind of step's defaults depend on
+  the fields that evolve, which a period without `evolves` takes from the body, and `sequence(E)` does not see the
+  body. So a `Solver`'s groups keep `nothing` for an option not given, and `period_plan` resolves them: each
+  `PeriodRun` holds its `kind` and its `options` (`run_options`), and the drivers read those, resolved once before any
+  period runs. One sequence serves bodies of different fields. The concrete objects are the run's, not the user's.
+- **`Solver(steps, relaxation, control, remeshing)`**, `steps` `nothing` for a `Solver` given to the low-level
+  functions (`relax!`, `step!`); `Sequence(evolution, solvers)` checks each solver's steps against its period.
+  `sequence(E; steps, options…)` takes the options flat (the names of `get_solver_options`, the remeshing's `on` and
+  `angle` as `remesh` and `remesh_angle`) or as groups, each one value or a vector of one per period; no `solver=`.
+- **Output with the call:** `solve!(D, S; after, from, verbose, progress)`, `run_case(case; verbose, progress, …)`;
+  `monitor(points)` an `after` (a `Monitor`, its `t` and `u`), and `run!`'s result without `u`. No script used it.
+- **Inside, the resolved options stay a flat `NamedTuple`** (`o.tol`, `o.remesh`): the grouping is the user's and the
+  reader's; the kernels' reading is unchanged.
 
 ## The method
 

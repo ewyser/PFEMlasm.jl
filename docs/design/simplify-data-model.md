@@ -85,7 +85,7 @@ Five branches, each from `dev` and merged before the next. Each is digest-identi
 |---|---|---|
 | 1 | 1–5, and 6's call | the body and its evolution: they rewrite the same constructors (`Physics` → `Material` + `Fields`, `Time` → `Fields` + `Evolution`); apart, every test and the case reader would be rewritten twice. With part 6's call (`sequence`, `Sequence`, `solve!(D, S)`, the steps out of `discretize`; the user, 2026-11-19): without `Time` in the continuum the periods reach the solve only through it |
 | 2 | 6, the solver | the `Solver`'s groups (`Relaxation`, `StepControl`, `Remeshing`), resolved at `solve!` (the user, 2026-11-19); the steps into it; output with the call |
-| 3 | 7 | the material |
+| 3 | 7 | the material: `ρs`, `n`, `deforming` the skeleton's own (the user, 2026-11-20); `Properties` kept flat |
 | 4 | 8 | places: after part 1, the places resolved where the sequence meets the discretum |
 | 5 | 9 | case files: last, once the structure they mirror is in place |
 
@@ -308,6 +308,23 @@ Part 6, digest-identical. Where it departs from part 6 above:
   `monitor(points)` an `after` (a `Monitor`, its `t` and `u`), and `run!`'s result without `u`. No script used it.
 - **Inside, the resolved options stay a flat `NamedTuple`** (`o.tol`, `o.remesh`): the grouping is the user's and the
   reader's; the kernels' reading is unchanged.
+
+## Branch 3, as done (`simplify-3-material`, 2026-11-20)
+
+Part 7, digest-identical. Where it departs from part 7 above:
+
+- **`ρs`, `n` and `deforming` on the `Skeleton` itself, not in `MechanicalSkeleton`** (the user, 2026-11-20). The heat
+  reads `ρs` (`ρs·cs`) and `n`, the pore pressure `n`: in the mechanical part, a rigid thermal or hydraulic body would
+  give a `MechanicalSkeleton` without a model. So `Skeleton(; ρs, n, deforming, mechanical, thermal, hydraulic,
+  freezing)`, and the parts hold what one field reads: `MechanicalSkeleton(; model, law)`, `ThermalSkeleton(; cs, κs,
+  β, χ)`, `HydraulicSkeleton(; k, kJ, retention)`, `Freezing(; curve, dc, dφ, ηc, impedance)`. The rule:
+  `get_skeleton_needs()`, the displacement `mechanical` and `ρs`, the temperature `thermal` and `ρs`, the pore
+  pressure `hydraulic`; no freezing part, no freezing (`freezing_curve`, `ice_impedance`: none).
+- **`Properties` kept flat** (a stated choice): one array per name, as `set_properties!` takes them; grouping them at
+  the points would only add a level, and a part not given already leaves its arrays `nothing` (the thermal step then
+  takes no cementation).
+- The case reader builds every part (a case describes its whole material); the tests' `discretum` helper keeps a
+  flat `skeleton=(; n, k, cs, …)`, put in the parts by `skeleton_of`.
 
 ## The method
 

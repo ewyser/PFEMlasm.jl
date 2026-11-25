@@ -33,8 +33,8 @@ else
     Te = mean_enthalpy_temperature(th, 0.37, 2650 * 835.0, [268.15, 278.15])
     T  = [onedge(x) ? Te : inside(x) ? 268.15 : 278.15 for x ∈ m.x[1:m.nv]]
     F  = hcat(getindex.(m.x[1:m.nv], 1), getindex.(m.x[1:m.nv], 2), T)
-    B.unknowns.T.T .= T
-    solve!(B, S; after=(B, s) -> s.step > 0 && any(abs.(B.progress.t .- times[2:end]) .< Δt / 2) && (global F = hcat(F, B.unknowns.T.T)))
+    B.unknowns.T .= T
+    solve!(B, S; after=(B, s) -> s.step > 0 && any(abs.(B.progress.t .- times[2:end]) .< Δt / 2) && (global F = hcat(F, B.unknowns.T)))
     writedlm(file, F, ',')
 end
 x, z = F[:, 1], F[:, 2]

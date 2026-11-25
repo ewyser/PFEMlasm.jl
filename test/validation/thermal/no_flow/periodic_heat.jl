@@ -35,7 +35,7 @@ function run_heat(steps)
     E      = Evolution([Period(; duration=dt, conditions=heat_conditions(surface(j * dt))) for j ∈ 1:n])
     B      = discretize(Continuum(; space, material=Material(; skeleton=Skeleton(; ρs=1.0, thermal=ThermalSkeleton(; cs=C, κs=κ))), fields=Fields(; T=T0)), mesh)
     t, T   = Float64[], Vector{Float64}[]
-    solve!(B, sequence(E; steps=fill(TimeSteps(dt), n)); after=(B, s) -> s.step == 0 || (push!(t, B.progress.t); push!(T, copy(B.unknowns.T.T))))
+    solve!(B, sequence(E; steps=fill(TimeSteps(dt), n)); after=(B, s) -> s.step == 0 || (push!(t, B.progress.t); push!(T, copy(B.unknowns.T))))
     return (; t, T, z=getindex.(mesh.x[1:mesh.nv], 2))
 end
 

@@ -1,26 +1,22 @@
-export Solver, Relaxation, StepControl, Remeshing, get_solver_defaults
-
-# a group of options: each field the value given (converted to its type) or `nothing`, the kind of step's default
-# (`get_solver_defaults`), resolved when `solve!` plans the periods (`period_plan`, `solver_options`)
-abstract type OptionGroup end
-
-# a group made from keywords: each a field of `G`, the others `nothing` (`who` names it in the message)
-function option_group(::Type{G}, options) where {G<:OptionGroup}
-    names = fieldnames(G)
-    for k ∈ keys(options)
-        k ∈ names || throw(ArgumentError("$(nameof(G)): $k is not an option ($(join(names, ", ")))"))
-    end
-    return G((get(options, n, nothing) for n ∈ names)...)
-end
+export Solver, get_solver_defaults
 
 """
-    Relaxation(; tol, itmax, c_cfl, c_damp, ncheck, nλ, λmax_safety, diverge, γ, tol_c, outer_max)
+    Solver(; steps=nothing, options...)
 
-How a step's equations are relaxed: the dynamic relaxation's options (`dyrel!`, `iterate_step!`) and the mixed
-formulation's iterations (`relax!`; the formulation itself is the discretum's, `D.mixed`). A field not given is
-`nothing`, the default of the kind of step the period takes (`get_solver_defaults`).
+How a period is solved: its time or load steps (`TimeSteps`, `LoadSteps`) and its options, each a field, given by
+name (`Solver(; steps=TimeSteps(0.01), tol=1e-8, remesh=true)`). An option not given is `nothing`: the default of the
+kind of step the period takes (`get_solver_defaults`), which depends on the fields that evolve over it, so on the body;
+`solve!` resolves it (`period_plan`, `solver_options`), so one `Solver` serves any period. An option a kind of step
+does not use is ignored by it. Only what decides the solution: what a run reports goes with the call (`solve!(D, S;
+after, verbose, progress)`); what a period is (its duration, inertia, plasticity, loading) is the evolution's
+(`Period`), the mixed formulation the discretum's (`D.mixed`). A sequence holds one per period (`sequence(E; steps,
+options…)`).
 
 # Fields
+- `steps ::Union{TimeSteps,LoadSteps,Nothing}`: the period's time discretization (`nothing`: not yet given, a
+  `Solver` for the low-level functions, `relax!`, `step!`).
+
+How a step's equations are relaxed (`dyrel!`, `iterate_step!`, `relax!`):
 - `tol ::Union{Float64,Nothing}`: the residual's tolerance, relative to its scale.
 - `itmax ::Union{Int,Nothing}`: the iteration cap of a solve; `nothing` in `load!`/`run!`: `stall` times the most an
   accepted step took.
@@ -35,29 +31,8 @@ formulation's iterations (`relax!`; the formulation itself is the discretum's, `
   `hydro_penalty`).
 - `tol_c ::Union{Float64,Nothing}`, `outer_max ::Union{Int,Nothing}`: its continuity tolerance and its outer iteration
   cap.
-"""
-struct Relaxation <: OptionGroup
-    tol         ::Union{Float64,Nothing}
-    itmax       ::Union{Int,Nothing}
-    c_cfl       ::Union{Float64,Nothing}
-    c_damp      ::Union{Float64,Nothing}
-    ncheck      ::Union{Int,Nothing}
-    nλ          ::Union{Int,Nothing}
-    λmax_safety ::Union{Float64,Nothing}
-    diverge     ::Union{Float64,Nothing}
-    γ           ::Union{Float64,Nothing}
-    tol_c       ::Union{Float64,Nothing}
-    outer_max   ::Union{Int,Nothing}
-end
-Relaxation(; options...) = option_group(Relaxation, options)
 
-"""
-    StepControl(; predict, adaptive, limit, β, stall, split, soften)
-
-How the steps are controlled: a dynamic step's predictor, the step size in time, the iteration cap, the load steps'
-splitting. A field not given is `nothing`, the kind of step's default (`get_solver_defaults`).
-
-# Fields
+How the steps are controlled:
 - `predict ::Union{Bool,Nothing}`: a dynamic step's iteration starts from `vₙΔt` (`step!`).
 - `adaptive ::Union{Bool,Nothing}`, `limit ::Union{Symbol,Nothing}` (`:displacement` or `:strain`), `β
   ::Union{Float64,Nothing}`: the step-size control in time (within the time steps' bounds, `TimeSteps`; `run!`).
@@ -65,86 +40,19 @@ splitting. A field not given is `nothing`, the kind of step's default (`get_solv
 - `split ::Union{Int,Nothing}`: how many times a refused load step may be halved below its nominal size (`load!`).
 - `soften ::Union{Float64,Nothing}`: the secant stiffness, relative to the first load step's, below which a warning
   says a limit load nears (`load!`).
-"""
-struct StepControl <: OptionGroup
-    predict  ::Union{Bool,Nothing}
-    adaptive ::Union{Bool,Nothing}
-    limit    ::Union{Symbol,Nothing}
-    β        ::Union{Float64,Nothing}
-    stall    ::Union{Float64,Nothing}
-    split    ::Union{Int,Nothing}
-    soften   ::Union{Float64,Nothing}
-end
-StepControl(; options...) = option_group(StepControl, options)
 
-"""
-    Remeshing(; on, angle, α, smooth)
-
-The remeshing between the steps of a period (`remesh!`, from `load!` and `run!`, the displacement alone or with the
-temperature). In time, though `α` and `smooth` are spatial in kind: it acts while a period runs and may differ between
-periods. A field not given is `nothing`, the kind of step's default (`get_solver_defaults`).
-
-# Fields
-- `on ::Union{Bool,Nothing}`: remesh before a step when the smallest element angle is below `angle` (flat: `remesh`).
-  Off by default (scripts and tests remesh only when asked); a drawn case's `mesh.remesh` is on by default (PFEM
+How the particles are remeshed between steps (`remesh!`, from `load!` and `run!`; in time, though `α` and `smooth` are
+spatial in kind: it acts while a period runs and may differ between periods):
+- `remesh ::Union{Bool,Nothing}`: remesh before a step when the smallest element angle is below `remesh_angle`. Off by
+  default (scripts and tests remesh only when asked); a drawn case's `sequence.remesh` is on by default (PFEM
   remeshes), a stated difference.
-- `angle ::Union{Float64,Nothing}`: that angle [°], in (0°, 90°] (flat: `remesh_angle`); 20° by default, ESPFEM2D's
-  criterion; 90° remeshes before every step.
+- `remesh_angle ::Union{Float64,Nothing}`: that angle [°], in (0°, 90°]; 20° by default, ESPFEM2D's criterion; 90°
+  remeshes before every step.
 - `α ::Union{Float64,Nothing}`, `smooth ::Union{Float64,Nothing}`: the alpha shape's factor and the smoothing. The
   particles' spacing is the discretum's (`D.particles.spacing`, from `discretize`).
 
 # Throws
-- `ArgumentError`: an angle not in (0°, 90°].
-"""
-struct Remeshing <: OptionGroup
-    on     ::Union{Bool,Nothing}
-    angle  ::Union{Float64,Nothing}
-    α      ::Union{Float64,Nothing}
-    smooth ::Union{Float64,Nothing}
-    function Remeshing(on, angle, α, smooth)
-        angle === nothing || 0 < angle ≤ 90 ||
-            throw(ArgumentError("Remeshing: angle = $(angle)° is not in (0°, 90°] (to remesh never, on = false)"))
-        return new(on, angle, α, smooth)
-    end
-end
-Remeshing(; options...) = option_group(Remeshing, options)
-
-"""
-    get_solver_options() -> NamedTuple
-
-The `Solver`'s options by their flat names, each its group and its field there: `sequence(E; tol=1e-8, remesh=true)`,
-`Solver(; …)` and `with` take them flat (each name unique) and put each in its group (`Relaxation`, `StepControl`,
-`Remeshing`); the remeshing's `on` and `angle` are `remesh` and `remesh_angle` flat. The one table of the names.
-"""
-function get_solver_options()
-    flat(g, rename=(;)) = (; (get(rename, f, f) => (g, f) for f ∈ fieldnames(group_type(g)))...)
-    return (; flat(:relaxation)..., flat(:control)..., flat(:remeshing, (; on=:remesh, angle=:remesh_angle))...)
-end
-# the field names of each group by the group's name in `Solver`
-group_type(g::Symbol) = (; relaxation=Relaxation, control=StepControl, remeshing=Remeshing)[g]
-
-"""
-    Solver(; steps=nothing, relaxation=Relaxation(), control=StepControl(), remeshing=Remeshing(), options...)
-
-How a period is solved: its time or load steps (`TimeSteps`, `LoadSteps`), how its steps are relaxed (`Relaxation`),
-controlled (`StepControl`) and remeshed (`Remeshing`). Only what decides the solution: what a run reports goes with the
-call (`solve!(D, S; after, verbose, progress)`). An option not given is `nothing`, the default of the kind of step the
-period takes (`get_solver_defaults`), which depends on the fields that evolve over it, so on the body: resolved when
-`solve!` plans the periods (`period_plan`, `solver_options`), so one `Solver` serves any period. An option a kind of
-step does not use is ignored by it. The options may be given flat (`Solver(; tol=1e-8, remesh=true)`, the names of
-`get_solver_options`), each put in its group over the groups given. What a period is (its duration, inertia,
-plasticity, loading) is the evolution's (`Period`), the mixed formulation the discretum's (`D.mixed`). A sequence holds
-one per period (`sequence(E; steps, options…)`).
-
-# Fields
-- `steps ::Union{TimeSteps,LoadSteps,Nothing}`: the period's time discretization (`nothing`: not yet given, a
-  `Solver` for the low-level functions, `relax!`, `step!`).
-- `relaxation ::Relaxation`: how a step's equations are relaxed.
-- `control ::StepControl`: how the steps are controlled.
-- `remeshing ::Remeshing`: the remeshing between steps.
-
-# Throws
-- `ArgumentError`: an option that is not one, naming the valid ones.
+- `ArgumentError`: an option that is not one, naming the valid ones; a `remesh_angle` not in (0°, 90°].
 
 # Examples
 ```julia
@@ -155,42 +63,56 @@ s = with(s; split=10)                       # a copy, `split` changed
 See also `sequence`, `get_solver_defaults`, `solver_options`.
 """
 struct Solver
-    steps      ::Union{TimeSteps,LoadSteps,Nothing}
-    relaxation ::Relaxation
-    control    ::StepControl
-    remeshing  ::Remeshing
+    steps        ::Union{TimeSteps,LoadSteps,Nothing}
+    tol          ::Union{Float64,Nothing}
+    itmax        ::Union{Int,Nothing}
+    c_cfl        ::Union{Float64,Nothing}
+    c_damp       ::Union{Float64,Nothing}
+    ncheck       ::Union{Int,Nothing}
+    nλ           ::Union{Int,Nothing}
+    λmax_safety  ::Union{Float64,Nothing}
+    diverge      ::Union{Float64,Nothing}
+    γ            ::Union{Float64,Nothing}
+    tol_c        ::Union{Float64,Nothing}
+    outer_max    ::Union{Int,Nothing}
+    predict      ::Union{Bool,Nothing}
+    adaptive     ::Union{Bool,Nothing}
+    limit        ::Union{Symbol,Nothing}
+    β            ::Union{Float64,Nothing}
+    stall        ::Union{Float64,Nothing}
+    split        ::Union{Int,Nothing}
+    soften       ::Union{Float64,Nothing}
+    remesh       ::Union{Bool,Nothing}
+    remesh_angle ::Union{Float64,Nothing}
+    α            ::Union{Float64,Nothing}
+    smooth       ::Union{Float64,Nothing}
+    function Solver(steps, options...)
+        s = new(steps, options...)
+        s.remesh_angle === nothing || 0 < s.remesh_angle ≤ 90 ||
+            throw(ArgumentError("Solver: remesh_angle = $(s.remesh_angle)° is not in (0°, 90°] (to remesh never, remesh = false)"))
+        return s
+    end
 end
-function Solver(; steps=nothing, relaxation::Relaxation=Relaxation(), control::StepControl=StepControl(),
-                remeshing::Remeshing=Remeshing(), options...)
-    return set_options(Solver(steps, relaxation, control, remeshing), options, "Solver")
+function Solver(; steps=nothing, options...)
+    names = solver_option_names()
+    for k ∈ keys(options)
+        k ∈ names || throw(ArgumentError("Solver: $k is not an option ($(join(names, ", ")))"))
+    end
+    return Solver(steps, (get(options, n, nothing) for n ∈ names)...)
 end
 
-# the solver `s` with the flat options `options` set in their groups (`get_solver_options`; `nothing` returns one to
-# the kind of step's default); `who` names the caller in the message
-function set_options(s::Solver, options, who::AbstractString)
-    table = get_solver_options()
-    for k ∈ keys(options)
-        haskey(table, k) || throw(ArgumentError("$who: $k is not an option ($(join(keys(table), ", ")))"))
-    end
-    groups = map((:relaxation, :control, :remeshing)) do g
-        G = getfield(s, g)
-        set = Dict{Symbol,Any}(f => getfield(G, f) for f ∈ fieldnames(typeof(G)))
-        for (k, v) ∈ pairs(options)
-            table[k][1] === g && (set[table[k][2]] = v)
-        end
-        return group_type(g)((set[f] for f ∈ fieldnames(typeof(G)))...)
-    end
-    return Solver(s.steps, groups...)
-end
+# the options' names: every field of `Solver` but its steps
+solver_option_names() = fieldnames(Solver)[2:end]
 
 """
     with(solver; steps, options...) -> Solver
 
-A copy of `solver` with its `steps` (if given) and the flat options `options` set (an option given as `nothing`
-returns to the kind of step's default).
+A copy of `solver` with its `steps` (if given) and the options `options` set (an option given as `nothing` returns to
+the kind of step's default).
 """
 function with(s::Solver; steps=s.steps, options...)
-    return set_options(Solver(steps, s.relaxation, s.control, s.remeshing), options, "with")
+    given = NamedTuple{solver_option_names()}(map(n -> getfield(s, n), solver_option_names()))
+    return Solver(; steps, merge(given, values(options))...)
 end
 
 """
@@ -225,19 +147,14 @@ end
 """
     solver_options(solver, kind) -> NamedTuple
 
-Every option of `solver` for the kind of step `kind` (a key of `get_solver_defaults()`), by its flat name
-(`get_solver_options`): its value, else that kind's default, else `nothing`. What a period's steps read, resolved once
-(`period_plan`, for the kind its fields call for; `relax!` and `step!` called directly, for theirs).
+Every option of `solver` for the kind of step `kind` (a key of `get_solver_defaults()`), by name: its value, else that
+kind's default, else `nothing`. What a period's steps read, resolved once (`period_plan`, for the kind its fields call
+for; `relax!` and `step!` called directly, for theirs).
 """
 function solver_options(s::Solver, kind::Symbol)
-    d     = getfield(get_solver_defaults(), kind)
-    table = get_solver_options()
-    vals  = map(keys(table)) do n
-        g, f = table[n]
-        v = getfield(getfield(s, g), f)
-        return v === nothing ? get(d, n, nothing) : v
-    end
-    return NamedTuple{keys(table)}(vals)
+    d = getfield(get_solver_defaults(), kind)
+    names = solver_option_names()
+    return NamedTuple{names}(map(n -> something(getfield(s, n), get(d, n, nothing), Some(nothing)), names))
 end
 
 """

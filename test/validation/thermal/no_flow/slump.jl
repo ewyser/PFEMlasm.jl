@@ -25,4 +25,4 @@ case.settings.sequence[2]["steps"]["dt"] = dt
 println(check_case(case))
 t = @elapsed B, res = run_case(case)
 println("done in $(round(t, digits=1)) s: max |u| ", round(maximum(norm, B.unknowns.u.u), sigdigits=3), " m, max ϵp ", round(maximum(B.state.ϵp), sigdigits=3),
-        ", T in ", extrema(B.unknowns.T.T))
+        ", T in ", extrema(B.unknowns.T))

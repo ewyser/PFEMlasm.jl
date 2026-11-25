@@ -137,8 +137,8 @@ function initial_values!(D::Discretum{T2}, C::Continuum, zq::AbstractMatrix{Int}
     end
     if ini.T !== nothing
         if !(ini.T isa ByZone)
-            D.unknowns.T.T[1:nv] .= [T2(value_at(ini.T, X[i], M.water.ρw)) for i ∈ 1:nv]
-            ini.T isa Linear && (Tmin = minimum(view(D.unknowns.T.T, 1:nv))) ≤ 0 &&   # a profile, where the body is
+            D.unknowns.T[1:nv] .= [T2(value_at(ini.T, X[i], M.water.ρw)) for i ∈ 1:nv]
+            ini.T isa Linear && (Tmin = minimum(view(D.unknowns.T, 1:nv))) ≤ 0 &&   # a profile, where the body is
                 throw(ArgumentError("discretize: the initial temperature (Linear) falls to $Tmin K in the body: positive (in K)"))
         else                                                 # the material's curves at the points (no condition)
             th = thermal_points(C.space, M, nothing, D.mesh, D.properties; u=nodal_displacement(D), D.state.J)
@@ -151,15 +151,15 @@ function initial_values!(D::Discretum{T2}, C::Continuum, zq::AbstractMatrix{Int}
                 mean(v) = sum(k -> v[k], z) / length(z)
                 return mean_enthalpy_temperature(th, mean(nz), mean(Cz), [Tz[k] for k ∈ z])
             end
-            D.unknowns.T.T[1:nv] .= [vertex_temperature(z) for z ∈ zs]
+            D.unknowns.T[1:nv] .= [vertex_temperature(z) for z ∈ zs]
         end
     end
     if ini.pw !== nothing
         if !(ini.pw isa ByZone)
-            D.unknowns.pw.pw[1:nv] .= [T2(value_at(ini.pw, X[i], M.water.ρw)) for i ∈ 1:nv]
+            D.unknowns.pw[1:nv] .= [T2(value_at(ini.pw, X[i], M.water.ρw)) for i ∈ 1:nv]
         else
             pz = zone_values(ini.pw, C.space.zones, "Fields pw")
-            D.unknowns.pw.pw[1:nv] .= [isempty(z) ? 0.0 : sum(k -> pz[k], z) / length(z) for z ∈ zs]
+            D.unknowns.pw[1:nv] .= [isempty(z) ? 0.0 : sum(k -> pz[k], z) / length(z) for z ∈ zs]
         end
     end
     return D

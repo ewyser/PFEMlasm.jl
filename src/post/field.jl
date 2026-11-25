@@ -20,8 +20,8 @@ function get_quantities()
               σxz = (; data=D -> stress(D, 1, 2), name="shear stress σxz", unit="kPa", scale=1.0e-3, colormap=:balance, centred=true),
               ϵp  = (; data=D -> copy(D.state.ϵp), name="plastic strain ϵp", unit="-", scale=1.0, colormap=:inferno, centred=false),
               J   = (; data=D -> copy(D.state.J), name="volume ratio J", unit="-", scale=1.0, colormap=:viridis, centred=false),
-              T   = (; data=D -> p1_at_points(D, D.unknowns.T.T), name="temperature", unit="K", scale=1.0, colormap=:thermal, centred=false),
-              pw  = (; data=D -> p1_at_points(D, D.unknowns.pw.pw), name="pore pressure pw", unit="kPa", scale=1.0e-3, colormap=:Blues, centred=false),
+              T   = (; data=D -> p1_at_points(D, D.unknowns.T), name="temperature", unit="K", scale=1.0, colormap=:thermal, centred=false),
+              pw  = (; data=D -> p1_at_points(D, D.unknowns.pw), name="pore pressure pw", unit="kPa", scale=1.0e-3, colormap=:Blues, centred=false),
               u   = (; data=D -> norm.(displacement(D)), name="displacement", unit="m", scale=1.0, colormap=:viridis, centred=false),
               ux  = (; data=D -> getindex.(displacement(D), 1), name="horizontal displacement", unit="m", scale=1.0, colormap=:balance, centred=true),
               uz  = (; data=D -> getindex.(displacement(D), 2), name="vertical displacement", unit="m", scale=1.0, colormap=:balance, centred=true))

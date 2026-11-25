@@ -51,7 +51,7 @@ after = (B, s) -> begin
     t = B.progress.t - t1
     global hist = vcat(hist, [t B.unknowns.u.u[top][2]])
     for tp ∈ tprof
-        abs(t - tp) < 1e-6 && (prof[tp] = B.unknowns.pw.pw[col])
+        abs(t - tp) < 1e-6 && (prof[tp] = B.unknowns.pw[col])
     end
 end
 starts = [0.0; first.(segs)[1:end-1]]                          # the segments as periods, time running on

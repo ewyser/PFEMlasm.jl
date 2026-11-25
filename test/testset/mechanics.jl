@@ -321,12 +321,12 @@
         @test_throws ArgumentError Period(; evolves=(:u, :u))         # twice
         @test_throws ArgumentError Period(; evolves=())               # none
         B  = discretum(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...), vm, 1000.0; rollers(1.0)...)
-        @test keys(B.unknowns) == (:u,) && B.unknowns.u isa MechanicalUnknown && P.lives_at(B.unknowns.u) === :nodes
-        @test_throws ArgumentError P.relax!(B, SVector(0.0, -10.0); thermal=true)                # no duration
-        @test_throws ArgumentError P.relax!(B, SVector(0.0, -10.0); thermal=true, Δt=1.0, fluid=true)   # THM: not solved
+        @test keys(B.unknowns) == (:u,) && B.unknowns.u isa MechanicalUnknown
         Bt = discretum(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...), vm, 1000.0; rollers(1.0)...,
                   skeleton=(; n=0.3, k=1e-6, cs=2000.0, κs=2.0), fields=(:u, :T, :pw))
-        @test keys(Bt.unknowns) == (:u, :T, :pw) && P.lives_at(Bt.unknowns.pw) === :vertices
+        @test keys(Bt.unknowns) == (:u, :T, :pw) && Bt.unknowns.pw isa Vector{Float64}
+        @test_throws ArgumentError P.relax!(Bt, SVector(0.0, -10.0); coupled=P.thermal_points(Bt))   # no duration
+        @test_throws ArgumentError P.relax!(Bt, SVector(0.0, -10.0); coupled=:T, Δt=1.0)            # not a field's physics
         @test_throws ArgumentError solve_period!(Bt, nothing, "quasi-static"; duration=1.0, Δt=1.0)   # all three: THM, not yet
         Bt = discretum(TriMesh(rectangle_triangles((1.0, 1.0), (1, 1))...), vm, 1000.0; rollers(1.0)...,
                   skeleton=(; cs=2000.0, κs=2.0), fields=(:u, :T))
@@ -457,11 +457,11 @@
         @test !P.has_moved(B3) && !B3.progress.interrupted
         @test_throws ArgumentError Sequence(Evolution([Period(), Period()]), [Solver(; steps=LoadSteps())])   # checked however
         @test_throws ArgumentError Sequence(Evolution([Period()]), [Solver(; steps=TimeSteps(1.0))])          # made
-        s = Solver(; tol=1.0e-8, remesh=true, split=3)                                          # flat, each in its group
-        @test s.relaxation.tol == 1.0e-8 && s.remeshing.on && s.control.split == 3 && s.steps === nothing
-        @test P.with(s; tol=nothing).relaxation.tol === nothing && P.with(s; tol=nothing).control.split == 3   # back to the default
-        @test_throws ArgumentError Relaxation(; remesh=true)                                     # not its group's
-        @test_throws ArgumentError Remeshing(; angle=0.0)
+        s = Solver(; tol=1.0e-8, remesh=true, split=3)                                          # by name
+        @test s.tol == 1.0e-8 && s.remesh && s.split == 3 && s.steps === nothing && s.c_cfl === nothing
+        @test P.with(s; tol=nothing).tol === nothing && P.with(s; tol=nothing).split == 3       # back to the default
+        @test_throws ArgumentError Solver(; tolerance=1.0e-8)                                    # not an option
+        @test_throws ArgumentError Solver(; remesh_angle=0.0)
         g0 = Conditions(; G=10.0)                                                                # one sequence, two bodies:
         S0 = seq([Period(; duration=1.0, conditions=g0)])                                        # its defaults resolved by
         rigid = discretize(continuum(mat, Fields(; T=270.0); L=[1.0, Inf]), TriMesh(rectangle_triangles((1.0, 2.0), (2, 4))...))
@@ -477,7 +477,7 @@
         @test_throws ArgumentError P.condition("traction", Dict("tz" => "x"))                  # a value not a number
         Bt  = mk(Fields(; u=0, T=270.0))                                                        # a field held:
         @test only(solve!(Bt, seq([Period(; duration=0.1, conditions=c0, evolves=(:u,))], [TimeSteps(0.1)]))).t ≈ [0.0, 0.1] &&
-              all(==(270.0), Bt.unknowns.T.T)                                                   # the temperature as it was
+              all(==(270.0), Bt.unknowns.T)                                                   # the temperature as it was
         h = History([0.0, 1.0, 2.0], [0.0, 2.0, 2.0])                                      # data: linear, then held
         @test h(-1.0) == 0.0 && h(0.5) == 1.0 && h(3.0) == 2.0
         @test_throws ArgumentError History([1.0, 0.0], [0.0, 1.0])
@@ -504,7 +504,7 @@
         @test_throws ArgumentError solve_period!(rigid(), nothing, "static")                    # an equilibrium: u alone
         Br = rigid()
         solve_period!(Br, (:T,), "quasi-static"; duration=1.0e12, Δt=1.0e12)                        # one step: the steady state
-        @test all(T -> isapprox(T, 1.0; atol=1e-6), Br.unknowns.T.T) && !haskey(Br.unknowns, :u)                   # heated through, still
+        @test all(T -> isapprox(T, 1.0; atol=1e-6), Br.unknowns.T) && !haskey(Br.unknowns, :u)                   # heated through, still
     end
 
     @testset "a period changes the conditions: the body reads those in force" begin
@@ -659,7 +659,7 @@
         vg = VanGenuchten(; pref=1.0e4, λ=0.5)
         Bw = discretum(TriMesh(xv, tri; element=T7Element()), VonMises{Float64,2}(5e6, 1e7, 0.0, 2.0e4, 2.0e4), 2000.0;
                        fields=(:u, :pw), skeleton=(; n=0.3, k=1e-6, deforming=true, retention=vg))
-        Bw.unknowns.pw.pw .= -5.0e3
+        Bw.unknowns.pw .= -5.0e3
         Bw.state.J .= 0.98
         Sw = saturation(vg, -5.0e3)
         @test PFEMlasm.reference_density(Bw)[1] ≈ (1 - 0.3) * 2000 + (0.98 - 1 + 0.3) * Sw * 1000

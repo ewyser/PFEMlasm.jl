@@ -51,7 +51,7 @@ after = (B, s) -> begin
     T = B.progress.t * cv / H^2
     global hist = vcat(hist, [T -B.unknowns.u.u[top][2]])
     for (j, Tj) ∈ enumerate(Tvs)
-        abs(T - Tj) < ΔTv / 2 + 1e-12 && !haskey(prof, j) && (prof[j] = B.unknowns.pw.pw[col] ./ q)
+        abs(T - Tj) < ΔTv / 2 + 1e-12 && !haskey(prof, j) && (prof[j] = B.unknowns.pw[col] ./ q)
     end
 end
 t = @elapsed its = only(solve!(B, S; after)).iterations

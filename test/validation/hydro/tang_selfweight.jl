@@ -35,11 +35,11 @@ function qdev(B)
 end
 t0 = time()
 after = (B, s) -> s.step > 0 && begin
-    global out = vcat(out, [B.progress.t B.unknowns.pw.pw[i1] B.unknowns.pw.pw[i2]])
+    global out = vcat(out, [B.progress.t B.unknowns.pw[i1] B.unknowns.pw[i2]])
     for ts ∈ (0.05, 0.1, 0.3, 0.5)
-        abs(B.progress.t - ts) < Δt / 2 && (snaps[ts] = (x=copy(B.mesh.x), pw=copy(B.unknowns.pw.pw), u=copy(B.unknowns.u.u), q=qdev(B)))
+        abs(B.progress.t - ts) < Δt / 2 && (snaps[ts] = (x=copy(B.mesh.x), pw=copy(B.unknowns.pw), u=copy(B.unknowns.u.u), q=qdev(B)))
     end
-    s.step % 10 == 0 && (println("t $(round(B.progress.t, digits=3)) P1 $(round(B.unknowns.pw.pw[i1] / 1e3, sigdigits=4)) kPa P2 $(round(B.unknowns.pw.pw[i2] / 1e3, sigdigits=4)) kPa, max|u| $(round(maximum(norm.(B.unknowns.u.u)), sigdigits=3)) m, $(round(time() - t0)) s"); flush(stdout))
+    s.step % 10 == 0 && (println("t $(round(B.progress.t, digits=3)) P1 $(round(B.unknowns.pw[i1] / 1e3, sigdigits=4)) kPa P2 $(round(B.unknowns.pw[i2] / 1e3, sigdigits=4)) kPa, max|u| $(round(maximum(norm.(B.unknowns.u.u)), sigdigits=3)) m, $(round(time() - t0)) s"); flush(stdout))
     writedlm(joinpath(@__DIR__, "out", "selfweight_$(mode)_dt$(Δt).csv"), out, ',')
 end
 its = only(solve!(B, S; after)).iterations

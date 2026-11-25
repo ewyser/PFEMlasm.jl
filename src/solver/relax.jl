@@ -167,7 +167,7 @@ function continuity_error(models, geo::FiniteElements{T2}, mx) where {T2}
 end
 
 """
-    relax!(D, g; conditions=standing(D), dynamic, admissible, guess, thermal, fluid, Δt, plastic, force, λstart,
+    relax!(D, g; conditions=standing(D), dynamic, admissible, guess, coupled, Δt, plastic, force, λstart,
            mixed=false, solver=Solver(), options=solver_options(solver, :relax), geo) -> (iterations, status, outer)
 
 One step: solve it under gravity `g` (`iterate_step!`) and accept it, solved as `solver` says (`Solver`, its `relax` defaults
@@ -194,22 +194,22 @@ the steps without inertia that follow it (it did until the audit of 2026-11-11, 
 quasi-static one started from the velocities of the dynamic period before).
 `guess`, if given, is the iteration's starting `Δu` (only the start: the solution is the same to the tolerance).
 `admissible(Δu, geo)`, if given, may refuse the converged increment (`D` unchanged; the dynamic time step's size control).
-What is solved is the displacement, with the temperature `D.unknowns.T.T` when its physics `thermal` is given (thermo-mechanics,
-a `ThermalPoints`, or `true`: the discretum's material under `conditions`, `thermal_points(D, conditions)`) or the pore pressure `D.unknowns.pw.pw`
-when `fluid` is (hydro-mechanics, a `HydraulicPoints`, or `true`, `hydraulic_points(D, conditions)`), each relaxed with the displacement (`Temperature`, `PorePressure`; `iterate_step!(Δu, D, S, x)`) and accepted
-with it, over the step's duration (`dynamic`'s, else `Δt`): the fields that evolve over the period decide which is given (`run!`). Both,
-or one without a duration, is an `ArgumentError`.
+What is solved is the displacement, with the field `coupled` gives the physics of, if any: the temperature `D.unknowns.T`
+(thermo-mechanics, a `ThermalPoints`, `thermal_points(D)`) or the pore pressure `D.unknowns.pw` (hydro-mechanics, a
+`HydraulicPoints`, `hydraulic_points(D)`), relaxed with the displacement (`Temperature`, `PorePressure`;
+`iterate_step!(Δu, D, S, x)`) and accepted with it, over the step's duration (`dynamic`'s, else `Δt`): the fields that
+evolve over the period decide which is given (`run!`). One without a duration is an `ArgumentError`.
 `γ` defaults to `10 G_max`, a stated choice (Duretz et al. take 15 times the mean viscosity, §6.1.1, whose elastic
 counterpart would be `15⟨G⟩`). `iterations` sums the inner DR iterations; `outer` counts the Powell–Hestenes
 iterations (1 without `mixed`).
 """
 function relax!(D::Discretum{T2}, g::SVector{2,T2}; conditions::Conditions=standing(D), dynamic=nothing, admissible=nothing,
-                guess=nothing, thermal=nothing, fluid=nothing, Δt=nothing, plastic::Bool=false, force=nothing, λstart=nothing, mixed::Bool=false,
+                guess=nothing, coupled=nothing, Δt=nothing, plastic::Bool=false, force=nothing, λstart=nothing, mixed::Bool=false,
                 solver::Solver=Solver(), options=solver_options(solver, :relax), geo=FiniteElements(D.mesh)) where {T2}
     o       = options
     γ, tol_c, outer_max, itmax = o.γ, o.tol_c, o.outer_max, o.itmax
     Δu      = guess === nothing ? zeros(SVector{2,T2}, length(D.mesh.x)) : copy(guess)
-    others  = step_unknowns(D, geo, thermal, fluid, dynamic === nothing ? Δt : dynamic.Δt, conditions)   # besides u
+    others  = step_unknowns(D, geo, coupled, dynamic === nothing ? Δt : dynamic.Δt)   # besides u
     dv      = Ref(false)                                     # set by the solve's `stop` when the residual diverges
     kernel  = kernel_options(o, dv, λstart)
     r       = similar(Δu)
@@ -248,7 +248,7 @@ end
 
 How a step's iteration ended: `:inverted` (an iterate inverted a quadrature point), `:diverged` (the residual grew
 `diverge` times its start), `:capped` (the iteration cap reached), else `:converged`, in that order. What `relax!`
-and the steps in time (`advance!`) return, with `:outer` (the mixed pressure not converged in `outer_max` outer
+and the steps in time (`time_step`) return, with `:outer` (the mixed pressure not converged in `outer_max` outer
 iterations) and `:inadmissible` (`admissible` refused the increment); `load!` and `run!` refuse every status but
 `:converged` and say which.
 """
@@ -274,28 +274,15 @@ function kernel_options(o, diverged, λstart)
     return (; o.tol, o.itmax, o.c_cfl, o.c_damp, o.ncheck, o.nλ, o.λmax_safety, o.diverge, diverged, λstart)
 end
 
-# the unknowns a step solves besides the displacement, from the points given for them (`true`: evaluated under the
-# conditions `c`), over `Δt`
-function step_unknowns(D::Discretum, geo, thermal, fluid, Δt, c::Conditions)
-    thermal !== nothing && fluid !== nothing &&
-        throw(ArgumentError("relax!: the temperature and the pore pressure together are not solved"))
-    (thermal !== nothing || fluid !== nothing) && Δt === nothing &&
-        throw(ArgumentError("relax!: the temperature or the pore pressure needs the step's duration Δt"))
-    thermal !== nothing && !has_field(D, :T) &&
-        throw(ArgumentError("relax!: the discretum has no temperature (not among its fields)"))
-    fluid !== nothing && !has_field(D, :pw) &&
-        throw(ArgumentError("relax!: the discretum has no pore pressure (not among its fields)"))
-    thermal === true && (thermal = thermal_points(D, c))   # the discretum's material under the conditions: its
-    fluid === true && (fluid = hydraulic_points(D, c))      # only one
-    thermal === false && (thermal = nothing)
-    fluid === false && (fluid = nothing)
-    thermal isa Union{Nothing,ThermalPoints} ||
-        throw(ArgumentError("relax!: thermal is true (the discretum's material) or a ThermalPoints, not a $(typeof(thermal))"))
-    fluid isa Union{Nothing,HydraulicPoints} ||
-        throw(ArgumentError("relax!: fluid is true (the discretum's material) or a HydraulicPoints, not a $(typeof(fluid))"))
-    thermal !== nothing && return (Temperature(D, thermal, Δt),)
-    fluid !== nothing && return (PorePressure(D, geo, fluid, Δt),)
-    return ()
+# the unknowns a step solves besides the displacement: that whose physics `coupled` is (a `ThermalPoints`, a
+# `HydraulicPoints`), over `Δt`; none without
+function step_unknowns(D::Discretum, geo, coupled, Δt)
+    coupled === nothing && return ()
+    Δt === nothing && throw(ArgumentError("relax!: the temperature or the pore pressure needs the step's duration Δt"))
+    coupled isa ThermalPoints && has_field(D, :T) && return (Temperature(D, coupled, Δt),)
+    coupled isa HydraulicPoints && has_field(D, :pw) && return (PorePressure(D, geo, coupled, Δt),)
+    throw(ArgumentError("relax!: coupled is a ThermalPoints or a HydraulicPoints of a field the discretum has, not a " *
+                        "$(typeof(coupled))"))
 end
 # what the momentum's residual reads of the other unknowns (`coupling`, one per unknown), as keyword arguments
 function couplings(others::Tuple)

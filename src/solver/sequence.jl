@@ -39,14 +39,13 @@ struct Sequence
 end
 
 """
-    sequence(E; steps=nothing, relaxation, control, remeshing, options...) -> Sequence
+    sequence(E; steps=nothing, options...) -> Sequence
 
 The evolution `E` made numerical, in time: each period's `Solver`. `steps`: one entry per period (`TimeSteps` for a
 period with a duration, `LoadSteps` for an equilibrium), or one for all when the periods are of one kind; without,
-`LoadSteps()` for every equilibrium, and a period in time refused (its step is not guessed). The options: flat
-(`tol=1e-8`, `remesh=true`, the names of `get_solver_options`) or as groups (`relaxation=Relaxation(…)`,
-`control=StepControl(…)`, `remeshing=Remeshing(…)`), each one value for every period or a vector of one per period
-(`tol=[nothing, 1.0e-6]`: the first period's default), a flat option set over its group's. Named for what it decides,
+`LoadSteps()` for every equilibrium, and a period in time refused (its step is not guessed). The options
+(`tol=1e-8`, `remesh=true`, the fields of `Solver`): each one value for every period or a vector of one per period
+(`tol=[nothing, 1.0e-6]`: the first period's default). Named for what it decides,
 as `discretize` is: how in time (the choices in space make the unknowns, so they are the discretum's).
 
 # Throws
@@ -58,8 +57,7 @@ S = sequence(E; steps=[LoadSteps(10), TimeSteps(10.0)], tol=1.0e-8)
 solve!(D, S; verbose=true)
 ```
 """
-function sequence(E::Evolution; steps=nothing, relaxation=Relaxation(), control=StepControl(), remeshing=Remeshing(),
-                  options...)
+function sequence(E::Evolution; steps=nothing, options...)
     n = length(E.periods)
     function each(v, what)                                   # one per period: given so, or one for all
         v isa AbstractVector || return fill(v, n)
@@ -67,11 +65,8 @@ function sequence(E::Evolution; steps=nothing, relaxation=Relaxation(), control=
         return v
     end
     st = steps === nothing ? default_steps(E.periods) : each(steps, "steps")
-    rel, ctl, rem = each(relaxation, "relaxation"), each(control, "control"), each(remeshing, "remeshing")
-    flat = Dict(k => each(v, k) for (k, v) ∈ pairs(options))
-    solvers = [set_options(Solver(st[k], rel[k], ctl[k], rem[k]), (; (o => v[k] for (o, v) ∈ flat)...), "sequence")
-               for k ∈ 1:n]
-    return Sequence(E, solvers)
+    per = Dict(k => each(v, k) for (k, v) ∈ pairs(options))
+    return Sequence(E, [Solver(; steps=st[k], (o => v[k] for (o, v) ∈ per)...) for k ∈ 1:n])
 end
 
 # an equilibrium's `LoadSteps()` per period, when no steps are given; a period in time refused (its step not guessed)

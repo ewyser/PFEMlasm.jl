@@ -159,7 +159,7 @@ for (`time_kind`, `get_solver_defaults`). One time loop for every physics; each 
   rate); thermo-mechanical with the temperature (the temperature's physics evaluated on the discretum at each step,
   `thermal_points`: the porosity follows the volume change, and a remeshed body needs its own), the temperature
   relaxed with the displacement;
-- the displacement and the pore pressure (`consolidate`, a `ConsolidationStep`, `hydro.jl`): a mixed element's three fields;
+- the displacement and the pore pressure (`consolidate`, `hydro.jl`): a mixed element's three fields;
 - the temperature alone (`heat`, `heat_step!`), the pore pressure alone (`darcy`, `darcy_step!`), the two together
   (`thermo_flow`, `thermo_flow_step!`): through the rigid body, its material evaluated once.
 The load (the mechanics): the gravity `G` of the conditions in force and the groups' forces (`node_force`), ramped
@@ -208,7 +208,7 @@ function run!(D::Discretum{T2}, r::PeriodRun; t0::Real=0, after=nothing, verbose
     β      = something(o.β, limit === :strain ? 0.02 : 0.1)
     Δt_max, Δt_min = o.Δt_max, o.Δt_min
     hold_period_start!(D, r)                                  # the held values: the period's initial state there
-    stepper = time_step(Val(kind), D, r, o)
+    step    = time_step(Val(kind), D, r)
     kinetic()  = moves ? kinetic_energy(D) : zero(T2)
     fastest()  = moves ? maximum(norm, D.unknowns.u.v; init=zero(T2)) : zero(T2)
     out  = (; t=T2[t0], Δt=T2[], iterations=Int[], kinetic=T2[kinetic()], vmax=T2[fastest()])
@@ -235,7 +235,7 @@ function run!(D::Discretum{T2}, r::PeriodRun; t0::Real=0, after=nothing, verbose
         end
         wall   = time()
         cap    = iteration_cap(itmax, out.iterations, stall; least=20_000)
-        it, status, what = advance!(stepper, t, dt, cap, ok_size, λv)
+        it, status, what = step(t, dt, cap, ok_size, λv)
         wall   = time() - wall
         if status !== :converged
             why = status_text(status, it, o.diverge)
@@ -276,11 +276,11 @@ start, as here).
 function hold_period_start!(D::Discretum, r::PeriodRun)
     if :T ∈ r.unknowns
         th = thermal_points(D, r.conditions)
-        hold!(D.unknowns.T.T, th.held, th.value)
+        hold!(D.unknowns.T, th.held, th.value)
     end
     if :pw ∈ r.unknowns
         d = hydraulic_points(D, r.conditions, r.period, 0.0)
-        hold!(D.unknowns.pw.pw, d.held, d.value)
+        hold!(D.unknowns.pw, d.held, d.value)
     end
     return D
 end
@@ -290,7 +290,7 @@ end
 
 The kind of step a period in time takes, by the fields it solves: `:run` (the displacement, with the temperature or
 not), `:consolidate` (with the pore pressure), `:heat`, `:darcy`, `:thermo_flow` (through the rigid body); the key of
-its defaults in `get_solver_defaults()` and of its step (`time_step`, `advance!`).
+its defaults in `get_solver_defaults()` and of its step (`time_step`).
 """
 function time_kind(U::Tuple)
     k = findfirst(((n, a, _),) -> n == U && a != "static", get_period_kinds())   # the table's (`get_period_kinds`)
@@ -373,57 +373,37 @@ function water_varies(D::Discretum, c::Conditions, p::Period)
 end
 
 """
-    MechanicsStep
+    time_step(Val(kind), D, r) -> step
 
-A time step of the displacement, with the temperature or not (`time_kind` `:run`): `step!` with the inertia (a dynamic
-period), `relax!` over `Δt` without it; the gravity ramped and the groups' forces scaled as the period says
-(`ramp_factor`, `load_factor`), the temperature's physics evaluated on the discretum at each step (`thermal_points`). What
-`run!` advances by (`advance!`).
+The step of a period in time of the kind `kind` (`time_kind`), for the period run `r` on the discretum `D`: a function
+`step(t, dt, cap, admissible, λv) -> (iterations, status, text)` advancing the discretum over `dt` from the period's
+time `t` (`run!`'s loop), `cap` the iteration cap, `admissible` the step-size test (`run!`'s `ok_size`), `λv` the power
+iteration's start kept between steps; `status` as `relax!`'s (`step_status`: `:converged` accepted, the discretum
+advanced; else the discretum unchanged); `text` what the progress bar shows. What a kind evaluates once for the period
+is made here, before the function. A method per kind: `:run` here, `:consolidate` and `:darcy` (`hydro.jl`), `:heat`
+(`thermal.jl`), `:thermo_flow` (`thermohydro.jl`).
 
-# Fields
-- `discretum ::DT`: the discretum.
-- `run ::R`: its period run (a `PeriodRun`).
-- `o ::O`: the period's options, resolved (`run_options`, its `run` defaults: the DR tolerance 1e-6, the θ-scheme's
-  parameters the steps').
-- `inertia ::Bool`: the period dynamic.
-- `thermal ::Bool`: the temperature solved with the displacement.
-
-`DT`, `R`, `O` are the fields' types.
+`:run`: the displacement, with the temperature or not: `step!` with the inertia (a dynamic period), `relax!` over `Δt`
+without it; the gravity ramped and the groups' forces scaled as the period says (`ramp_factor`, `load_factor`), the
+temperature's physics evaluated on the discretum at each step (`thermal_points`); the options the period's, resolved
+(`run_options`, its `run` defaults: the DR tolerance 1e-6, the θ-scheme's parameters the steps').
 """
-struct MechanicsStep{DT,R,O}
-    discretum ::DT
-    run       ::R
-    o         ::O
-    inertia   ::Bool
-    thermal   ::Bool
-end
-function time_step(::Val{:run}, D::Discretum, r::PeriodRun, o)
-    return MechanicsStep(D, r, o, r.period.inertia, :T ∈ r.unknowns)
-end
-
-"""
-    advance!(step, t, dt, cap, admissible, λv) -> (iterations, status, text)
-
-One step of a period in time over `dt` from the period's time `t` (`run!`'s loop): `cap` the iteration cap, `admissible`
-the step-size test (`run!`'s `ok_size`), `λv` the power iteration's start kept between steps; `status` as `relax!`'s
-(`step_status`: `:converged` accepted, the discretum advanced; else the discretum unchanged); `text` what the progress bar shows. A method per kind of step (`MechanicsStep`, `ConsolidationStep`, `HeatStep`, `DarcyStep`,
-`ThermoFlowStep`).
-"""
-function advance!(k::MechanicsStep{<:Discretum{T2}}, t, dt, cap, admissible, λv) where {T2}
-    D, r = k.discretum, k.run
-    p  = r.period
-    tn = t + dt
-    c  = r.conditions
-    gravity, f = c.G * ramp_factor(p, tn), load_factor(p, tn)
-    ld = step_load(D, c, gravity, f)
-    th = k.thermal ? thermal_points(D, c) : nothing
-    options = merge(k.o, (; itmax=cap))
-    geo = FiniteElements(D.mesh)                              # the step's start configuration, built once for it
-    k.inertia && no_held_change(ld.held)
-    it, status = k.inertia ? step!(D, ld.g, dt; conditions=c, k.o.θ₁, k.o.θ₂, options, geo, admissible, λstart=λv,
-                                   ld.force, thermal=th, plastic=p.plastic, mixed=r.mixed) :
-                             relax!(D, ld.g; conditions=c, options, geo, admissible, λstart=λv, ld.force, thermal=th,
-                                    Δt=dt, plastic=p.plastic, mixed=r.mixed, guess=ld.held)
-    status === :converged && reached!(D, c, gravity, f)
-    return it, status, "relax $it"
+function time_step(::Val{:run}, D::Discretum{T2}, r::PeriodRun) where {T2}
+    p, c, o = r.period, r.conditions, r.options
+    thermal = :T ∈ r.unknowns
+    return function (t, dt, cap, admissible, λv)
+        tn = t + dt
+        gravity, f = c.G * ramp_factor(p, tn), load_factor(p, tn)
+        ld = step_load(D, c, gravity, f)
+        th = thermal ? thermal_points(D, c) : nothing
+        options = merge(o, (; itmax=cap))
+        geo = FiniteElements(D.mesh)                          # the step's start configuration, built once for it
+        p.inertia && no_held_change(ld.held)
+        it, status = p.inertia ? step!(D, ld.g, dt; conditions=c, o.θ₁, o.θ₂, options, geo, admissible, λstart=λv,
+                                       ld.force, coupled=th, plastic=p.plastic, mixed=r.mixed) :
+                                 relax!(D, ld.g; conditions=c, options, geo, admissible, λstart=λv, ld.force, coupled=th,
+                                        Δt=dt, plastic=p.plastic, mixed=r.mixed, guess=ld.held)
+        status === :converged && reached!(D, c, gravity, f)
+        return it, status, "relax $it"
+    end
 end

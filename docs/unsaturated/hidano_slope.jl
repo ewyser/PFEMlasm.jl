@@ -50,12 +50,12 @@ C0 = Continuum(; space, material, fields=Fields(; u=0, pw=p0))
 B  = discretize(C0, PFEMlasm.case_discretization_plan(case, C0))   # meshed as the case says; ρ₀: Sw(p0)
 nv = B.mesh.nv
 println("mesh: $nv vertices, $(size(B.mesh.e2n, 2)) elements, Sw0 = $(round(Sw0, digits=4))")
-B.unknowns.pw.pw .= p0
+B.unknowns.pw .= p0
 surface = Block([1e-4, 1e-4], [0.6 - 1e-4, 1.0]) => Seepage()
 inflow  = Block([-1.0, -1.0], [0.0, 0.05]) => HydrostaticPressure(0.62)
 # the initial state: gravity ramped over 2 s on the unsaturated sand, every vertex held at p0
 init = @sprintf("hidano_init_h%.3f.jls", h)                  # cached: ~2 min
-state(B) = (B.mesh.x, B.unknowns.u.u, B.unknowns.u.v, B.unknowns.pw.pw, B.state.ϵ, B.state.τ, B.state.ϵp, B.state.J, B.state.ρ₀)   # the arrays only
+state(B) = (B.mesh.x, B.unknowns.u.u, B.unknowns.u.v, B.unknowns.pw, B.state.ϵ, B.state.τ, B.state.ϵp, B.state.J, B.state.ρ₀)   # the arrays only
 if isfile(init)
     foreach(copyto!, state(B), deserialize(init))
 else
@@ -69,7 +69,7 @@ end
 B.unknowns.u.u .= Ref(zero(SVector{2,Float64}))
 B.unknowns.u.v .= Ref(zero(SVector{2,Float64}))
 
-snap(B, t) = (; t, x=copy(B.mesh.x), e2n=copy(B.mesh.e2n), nv=B.mesh.nv, pw=copy(B.unknowns.pw.pw), ϵp=copy(B.state.ϵp), u=copy(B.unknowns.u.u))
+snap(B, t) = (; t, x=copy(B.mesh.x), e2n=copy(B.mesh.e2n), nv=B.mesh.nv, pw=copy(B.unknowns.pw), ϵp=copy(B.state.ϵp), u=copy(B.unknowns.u.u))
 t0 = parse(Float64, get(ARGS, 5, "0"))                        # a restart from a saved state
 t0 > 0 && foreach(copyto!, state(B), deserialize("hidano_$(tag)_t$(round(Int, t0)).jls"))
 snaps = [snap(B, t0)]
@@ -77,7 +77,7 @@ io = open("hidano_$(tag).log", "w")
 wall = Ref(time())
 function after(B, s, t)                                       # each step (t its time from the restart's t0): a line, a
     s.step == 0 && return                                     # snapshot every minute, a state every 5
-    sw = saturation.(Ref(ret), B.unknowns.pw.pw[1:B.mesh.nv])
+    sw = saturation.(Ref(ret), B.unknowns.pw[1:B.mesh.nv])
     line = @sprintf("t %7.1f  %6.1f s  max|u| %8.3g mm  max|v| %8.3g mm/s  max ϵp %8.3g  saturated %4d of %d",
                     t, time() - wall[], 1e3 * maximum(norm, B.unknowns.u.u), 1e3 * maximum(norm, B.unknowns.u.v), maximum(B.state.ϵp),
                     count(>(0.999), sw), B.mesh.nv)

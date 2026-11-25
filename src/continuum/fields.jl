@@ -9,8 +9,8 @@ export Fields, Hydrostatic, Linear, InitialValue, get_unknown_fields
 The fields a body may have, in the order they are solved, each with the type of the conditions it reads
 (`Conditions`) and how a set of them is named (`fields_name`): `u` the displacement (the discretum's
 `D.unknowns.u`, a `MechanicalUnknown`, the mesh moving with it; `MechanicalCondition`), `T` the temperature
-(`D.unknowns.T`, a `ThermalUnknown`; `ThermalCondition`), `pw` the pore pressure (`D.unknowns.pw`, a
-`HydraulicUnknown`; `HydraulicCondition`). The one table of the fields: the checks, the derived unknowns and the names
+(`D.unknowns.T`, a vector at the vertices; `ThermalCondition`), `pw` the pore pressure (`D.unknowns.pw`, a vector at
+the vertices; `HydraulicCondition`). The one table of the fields: the checks, the derived unknowns and the names
 read it.
 """
 function get_unknown_fields()

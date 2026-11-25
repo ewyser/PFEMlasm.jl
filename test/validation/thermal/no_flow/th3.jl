@@ -15,7 +15,7 @@ only(case_periods(case))["duration"] = 3.6e5; get!(only(case_periods(case)), "st
 B   = case_discretum(case)                                         # the mesh, the thermal properties (top and base held at
 m   = B.mesh                                                  # 268.15 K, corners too; the left at 278.15 K), the initial field
 th  = thermal_points(B)                                   # (the discs −5, the talik 5, shared vertices at the mean heat
-T   = copy(B.unknowns.T.T)                                               # content, `case_temperature`)
+T   = copy(B.unknowns.T)                                               # content, `case_temperature`)
 for i ∈ 1:m.nv
     th.held[i] && (T[i] = th.value[i])
 end
@@ -27,12 +27,12 @@ prof = [zs sample(m, T, loc)]
 hist = [0.0 sample(m, T, locA)[1]]
 snaps = Dict{Int,Vector{Float64}}()
 t0   = time()
-B.unknowns.T.T .= T
+B.unknowns.T .= T
 S    = sequence(case_evolution(case); steps=[PFEMlasm.case_time_steps(case, p) for p ∈ case_periods(case)])   # the case's steps, the default solver
 its  = only(solve!(B, S;
                          after=function (B, s)
     s.step > 0 || return
-    T = B.unknowns.T.T
+    T = B.unknowns.T
     global hist = vcat(hist, [B.progress.t sample(m, T, locA)[1]])
     k = findfirst(t -> abs(B.progress.t - t) < Δt / 2, marks)
     if k !== nothing
@@ -40,7 +40,7 @@ its  = only(solve!(B, S;
     end
     s.step % 500 == 0 && println("t = $(B.progress.t) s: T_A = $(round(hist[end, 2], digits=3)) K, $(round(time() - t0, digits=1)) s")
 end)).iterations
-T = B.unknowns.T.T
+T = B.unknowns.T
 println("$(m.nv) vertices, $(size(m.e2n, 2)) elements; DR iterations per step: mean $(round(Int, sum(its) / length(its))), max $(maximum(its)); ",
         "$(round(time() - t0, digits=1)) s")
 tag = "h$(h)_dt$(Int(Δt))"

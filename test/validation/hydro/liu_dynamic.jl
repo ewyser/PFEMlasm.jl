@@ -28,8 +28,8 @@ iA = argmin([norm(x - SVector(1.0, 10.0)) for x ∈ B.mesh.x[1:nv]])
 iB = argmin([norm(x - SVector(1.0, 0.0)) for x ∈ B.mesh.x[1:nv]])
 out = [0.0 0.0 0.0]
 t0 = time()
-t = @elapsed its = only(solve!(B, S; after=(B, s) -> s.step > 0 && (global out = vcat(out, [B.progress.t B.unknowns.u.u[iA][2] B.unknowns.pw.pw[iB]]);
-                                    println(s.step, " t ", round(B.progress.t, digits=3), " uA ", round(1e3 * B.unknowns.u.u[iA][2], sigdigits=4), " mm pB ", round(B.unknowns.pw.pw[iB], sigdigits=4), " Pa ", round(time() - t0, digits=1), " s"); flush(stdout);
+t = @elapsed its = only(solve!(B, S; after=(B, s) -> s.step > 0 && (global out = vcat(out, [B.progress.t B.unknowns.u.u[iA][2] B.unknowns.pw[iB]]);
+                                    println(s.step, " t ", round(B.progress.t, digits=3), " uA ", round(1e3 * B.unknowns.u.u[iA][2], sigdigits=4), " mm pB ", round(B.unknowns.pw[iB], sigdigits=4), " Pa ", round(time() - t0, digits=1), " s"); flush(stdout);
                                     writedlm(joinpath(@__DIR__, "out", "liu_$(mode)_Kw$(Kw)_dt$(Δt)_th$(θ).csv"), out, ',')))).iterations
 writedlm(joinpath(@__DIR__, "out", "liu_$(mode)_Kw$(Kw)_dt$(Δt)_th$(θ).csv"), out, ',')
 println("$mode Kw = $Kw Δt = $Δt: $(length(its)) steps, $(round(t)) s, mean DR its $(round(Int, sum(its)/length(its))); ",

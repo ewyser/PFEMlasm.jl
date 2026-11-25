@@ -21,9 +21,9 @@ xs   = collect(range(0, 3, 301))
 loc  = locate(m, [SVector(x, 0.5) for x ∈ xs])
 marks = 100 .* (k == 3 ? [10, 60, 120, 180, 240, 300, 360, 420, 480, 540, 600] :
                k == 2 ? [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000] : [20, 200, 400, 600, 800, 1000, 1200, 1320, 1500, 1700, 1900])
-prof = [xs sample(m, B.unknowns.T.T, loc)]
-maps = hcat(getindex.(m.x[1:m.nv], 1), getindex.(m.x[1:m.nv], 2), B.unknowns.T.T)
-hist = [0.0 minimum(B.unknowns.T.T) liquid_volume(m, th, B.unknowns.T.T; geo) 0]
+prof = [xs sample(m, B.unknowns.T, loc)]
+maps = hcat(getindex.(m.x[1:m.nv], 1), getindex.(m.x[1:m.nv], 2), B.unknowns.T)
+hist = [0.0 minimum(B.unknowns.T) liquid_volume(m, th, B.unknowns.T; geo) 0]
 t0   = time()
 function record(T, pw, s)
     global hist = vcat(hist, [B.progress.t minimum(T) liquid_volume(m, th, T; geo) 0])
@@ -35,12 +35,12 @@ function record(T, pw, s)
 end
 # the run (t_end, Δt) and Ω: the case's (its steps; the default solver)
 S     = sequence(case_evolution(case); steps=[PFEMlasm.case_time_steps(case, p) for p ∈ case_periods(case)])
-its   = only(solve!(B, S; after=(B, s) -> s.step > 0 && record(B.unknowns.T.T, B.unknowns.pw.pw, s))).iterations
+its   = only(solve!(B, S; after=(B, s) -> s.step > 0 && record(B.unknowns.T, B.unknowns.pw, s))).iterations
 hist[2:end, 4] .= its
 println("Case $k: $(m.nv) vertices; DR iterations per step: mean $(round(Int, sum(its) / length(its))), max $(maximum(its)); $(round(time() - t0, digits=1)) s")
 tag = "case$(k)_h$(h)_dt$(Int(Δt))"
 writedlm(joinpath(@__DIR__, "out", "th2_hist_$tag.csv"), hist, ',')
 writedlm(joinpath(@__DIR__, "out", "th2_prof_$tag.csv"), prof, ',')
 writedlm(joinpath(@__DIR__, "out", "th2_maps_$tag.csv"), maps, ',')
-writedlm(joinpath(@__DIR__, "out", "th2_pw_$tag.csv"), hcat(getindex.(m.x[1:m.nv], 1), getindex.(m.x[1:m.nv], 2), B.unknowns.pw.pw), ',')
+writedlm(joinpath(@__DIR__, "out", "th2_pw_$tag.csv"), hcat(getindex.(m.x[1:m.nv], 1), getindex.(m.x[1:m.nv], 2), B.unknowns.pw), ',')
 writedlm(joinpath(@__DIR__, "out", "th2_tri_$tag.csv"), Matrix{Int}(m.e2n[1:3, :]'), ',')

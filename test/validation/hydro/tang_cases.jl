@@ -15,5 +15,5 @@ B0 = case_discretum(c); i1, i2 = nearest(B0, [1.0, 0.0]), nearest(B0, [1.0, 1.0]
 for te ∈ (0.1, 0.5)
     c.settings.sequence[1]["duration"] = te
     t = @elapsed B, r = run_case(c)
-    println("self-weight, t = $te s: P1 $(round(B.unknowns.pw.pw[i1] / 1e3, digits=1)) kPa, P2 $(round(B.unknowns.pw.pw[i2] / 1e3, digits=1)) kPa, $(round(t)) s")
+    println("self-weight, t = $te s: P1 $(round(B.unknowns.pw[i1] / 1e3, digits=1)) kPa, P2 $(round(B.unknowns.pw[i2] / 1e3, digits=1)) kPa, $(round(t)) s")
 end

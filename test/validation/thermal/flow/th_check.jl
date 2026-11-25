@@ -22,7 +22,7 @@ Ba = mesh_discretum(m, Continuum(; space=ends, material=wet(Water(; Kw=1e8)), fi
 Bb = mesh_discretum(m, Continuum(; space=ends, material=wet(Water(; Kw=1e8)), fields=rest((:T, :pw))), Conditions(th...; G=0.0))
 solve_period!(Ba, (:T,), "quasi-static"; duration=2e4, Δt=1e3)
 solve_period!(Bb, (:T, :pw), "quasi-static"; duration=2e4, Δt=1e3)
-Ta, Tb = Ba.unknowns.T.T, Bb.unknowns.T.T
+Ta, Tb = Ba.unknowns.T, Bb.unknowns.T
 println("(a) no flow: max |T(T + H) − T(T)| = ", maximum(abs.(Ta .- Tb)), " K")
 record_result(d, "th_check"; no_flow=maximum(abs.(Ta .- Tb)))
 # (b) the inlet at 2648.7 Pa (9 % over 3 m, Interfrost's Case 3 gradient, here over L): q = K Δp/(ρw g₀ L)
@@ -46,7 +46,7 @@ for (nx, nt) ∈ ((400, 50), (400, 100), (400, 200), (400, 400))
     hy = [Block([L, -1e3], [L, 1e3]) => Drained(), Block([0.0, -1e3], [0.0, 1e3]) => HeldPressure(; p=p1)]
     B  = mesh_discretum(m, Continuum(; space=ends, material=wet(Water(; Kw=1e8, cw=4200.0)), fields=rest((:T, :pw))), Conditions(th..., hy...; G=0.0))
     its = solve_period!(B, (:T, :pw), "quasi-static"; duration=tend, Δt=tend / nt).iterations
-    T, pw = B.unknowns.T.T, B.unknowns.pw.pw
+    T, pw = B.unknowns.T, B.unknowns.pw
     x = getindex.(m.x[1:m.nv], 1)
     ep = maximum(abs.(pw .- p1 .* (1 .- x ./ L)))
     e  = maximum(abs.(T .- ob.(x, tend)))

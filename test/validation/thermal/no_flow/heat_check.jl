@@ -22,7 +22,7 @@ for (nz, el) ∈ ((10, T6Element()), (20, T6Element()), (20, T7Element()), (20, 
     B  = mesh_discretum(m, th, Conditions(top))            # rigid: no mechanics
     snaps = Dict{Float64,Vector{Float64}}()
     its = solve_period!(B, (:T,), "quasi-static"; duration=0.3H^2 / D, Δt=0.002H^2 / D,
-                       after=(B, s) -> for τ ∈ τs; abs(B.progress.t - τ * H^2 / D) < 1e-6 * H^2 / D && (snaps[τ] = copy(B.unknowns.T.T)); end).iterations
+                       after=(B, s) -> for τ ∈ τs; abs(B.progress.t - τ * H^2 / D) < 1e-6 * H^2 / D && (snaps[τ] = copy(B.unknowns.T)); end).iterations
     z = getindex.(m.x[1:m.nv], 2)
     for τ ∈ τs
         e = maximum(abs.(snaps[τ] .- (1 .- series.(H .- z, τ))))
@@ -46,7 +46,7 @@ for dτ ∈ (0.01, 0.005, 0.0025, 0.00125)
     th = continuum(Material(; skeleton=Skeleton(; ρs=1.0, thermal=ThermalSkeleton(; cs=C, κs=κ))), (:T,))
     B  = mesh_discretum(m, th, Conditions(top))
     solve_period!(B, (:T,), "quasi-static"; duration=0.1H^2 / D, Δt=dτ * H^2 / D)
-    T  = B.unknowns.T.T
+    T  = B.unknowns.T
     push!(dts, dτ); push!(errs, maximum(abs.(T .- (1 .- series.(H .- z, 0.1)))))
     println("Δτ = $dτ: error $(round(errs[end], sigdigits=3))")
 end
@@ -61,7 +61,7 @@ base, conv = Block([-1e3, 0.0], [1e3, 0.0]) => HeldTemperature(; T=0.0), Block([
 th = continuum(Material(; skeleton=Skeleton(; ρs=1.0, thermal=ThermalSkeleton(; cs=C, κs=κ))), (:T,))
 B  = mesh_discretum(m, th, Conditions(base, conv))
 its = solve_period!(B, (:T,), "quasi-static"; duration=1.0e12, Δt=1.0e12).iterations
-T  = B.unknowns.T.T
+T  = B.unknowns.T
 z  = getindex.(m.x[1:m.nv], 2)
 println("(b) steady convective top: max |T − exact| = ", maximum(abs.(T .- Ta * hc .* z ./ (κ + hc * H))), " K, ", its, " iterations")
 record_result(@__DIR__, "heat_check"; steady=maximum(abs.(T .- Ta * hc .* z ./ (κ + hc * H))))
@@ -78,7 +78,7 @@ th  = thermal_points(Pc.space, Pc.material, cc, m)
 geo = FiniteElements(m)
 W   = p1_weights(Val(6), Float64)
 Bc  = mesh_discretum(m, Pc, cc)
-T   = Bc.unknowns.T.T
+T   = Bc.unknowns.T
 Δt  = 2000.0
 ts, Es, Qs = Float64[0.0], Float64[0.0], Float64[0.0]
 for k ∈ 1:60

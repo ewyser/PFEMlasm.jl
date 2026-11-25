@@ -6,7 +6,7 @@ export Frame, record_frames, monitor, Monitor, load_frames, animate_frames, plot
 A snapshot of a discretum's solution at one step of a run, what its plots need: written by `record_frames`, read by
 `load_frames`, drawn as a discretum is (`plot_fields`, `quadrature_field`, `recover`, `animate_frames`). The discretum
 without its properties, particles, continuum or settings, made of its own types: a field is added once, and the
-quantities read a frame as they read a discretum (`F.state.τ`, `F.unknowns.T.T`), only those of the fields the body
+quantities read a frame as they read a discretum (`F.state.τ`, `F.unknowns.T`), only those of the fields the body
 has (`available_quantities`). The mesh is the frame's own: a remesh changes it. `load_frames` refuses files of an
 older layout (frames are scratch output, remade by a rerun).
 

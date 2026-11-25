@@ -24,7 +24,7 @@ end
 # Before 2026-11-20 the tuple was that of the frame until 2026-11-19 (zeros for a field the body had not, `NaN` for a
 # load step's time); the references were saved again then, from the same runs.
 function frame_tuple(f)
-    arrays(x) = Tuple(getfield(x, k) for k ∈ fieldnames(typeof(x)))
+    arrays(x) = x isa AbstractArray ? (x,) : Tuple(getfield(x, k) for k ∈ fieldnames(typeof(x)))   # a field one array, or a struct of them
     unknowns = Tuple((k, arrays(f.unknowns[k])) for k ∈ keys(f.unknowns))
     return (f.mesh.x, f.mesh.e2n, arrays(f.state), unknowns, nameof(typeof(f.step)), f.step.step, f.t, f.gravity,
             f.factor)

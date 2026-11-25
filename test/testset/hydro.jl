@@ -15,16 +15,16 @@
         top = at_z(H) => Drained()
         Bw = mesh_discretum(m, continuum(Material(; skeleton=Skeleton(; n, hydraulic=HydraulicSkeleton(; k)), water=Water(; Kw)), (:pw,)),
                             Conditions(top; G=0.0))   # rigid
-        Bw.unknowns.pw.pw .= p0
+        Bw.unknowns.pw .= p0
         solve_period!(Bw, (:pw,), "quasi-static"; duration=0.2H^2 / c, Δt=0.002H^2 / c)
-        pw = Bw.unknowns.pw.pw
+        pw = Bw.unknowns.pw
         z  = getindex.(m.x[1:m.nv], 2)
         @test maximum(abs.(pw .- series.(H .- z, 0.2))) < 2.0e-3 * p0       # measured 7.5e-4 (Δt's: first order)
         pd = copy(pw)
         Bw = mesh_discretum(m, continuum(Material(; skeleton=Skeleton(; n, hydraulic=HydraulicSkeleton(; k)), water=Water(; Kw=Inf)), (:pw,)),
                             Conditions(top; G=9.81))   # gravity, incompressible:
         solve_period!(Bw, (:pw,), "quasi-static"; duration=1.0, Δt=1.0)                       # hydrostatic
-        pw = Bw.unknowns.pw.pw
+        pw = Bw.unknowns.pw
         @test maximum(abs.(pw .- 1000 * 9.81 .* (H .- z))) < 1.0e-6 * 1000 * 9.81 * H
         test_figure("darcy", "Darcy flow on a rigid column (T6, 20 elements high), left: diffusion out of a drained top at " *
                              "T = 0.2 against Terzaghi's series (within 0.2 % of p₀); right: incompressible water under " *
@@ -114,7 +114,7 @@
         @test_throws ArgumentError solve_period!(terzaghi(TriMesh(rectangle_triangles((1.0, H), (1, 2))...; element=T6Element())),
                                                 (:u, :pw), "quasi-static"; duration=1.0, Δt=1.0)   # no total pressure
         solve_period!(Bt, (:u, :pw), "quasi-static"; duration=1e-4 * H^2 / cv, Δt=1e-4 * H^2 / cv)
-        pw = Bt.unknowns.pw.pw
+        pw = Bt.unknowns.pw
         @test isapprox(pw[argmin(z)], q; rtol=1e-3)                   # undrained: the water takes the load (B = 1)
         pu = copy(pw)
         solve_period!(Bt, (:u, :pw), "quasi-static"; duration=0.2 * H^2 / cv, Δt=0.02 * H^2 / cv)
@@ -143,11 +143,11 @@
                   VonMises{Float64,2}(Gc, Kc, 0.0, 1e12, 1e12), 2000.0; G=10.0, L=[1.0, 2.0],
                   sides=[:left => Roller(), :right => Roller(), :bottom => Roller()],
                   skeleton=(; n=0.3, k=1.0e-5), water=Water(; Kw=Inf), fields=(:u, :pw), drained=[:top])
-        state = deepcopy((Bc.mesh.x, Bc.unknowns.u.u, Bc.unknowns.pw.pw, Bc.state.τ, Bc.state.J))
+        state = deepcopy((Bc.mesh.x, Bc.unknowns.u.u, Bc.unknowns.pw, Bc.state.τ, Bc.state.J))
         flip  = [SVector(0.0, -2x[2]) for x ∈ Bc.mesh.x]             # every element turned upside down
-        it, ok, _ = P.relax!(Bc, SVector(0.0, -10.0); fluid=P.hydraulic_points(Bc), Δt=1.0, mixed=true, guess=flip)
+        it, ok, _ = P.relax!(Bc, SVector(0.0, -10.0); coupled=P.hydraulic_points(Bc), Δt=1.0, mixed=true, guess=flip)
         @test ok === :inverted
-        @test (Bc.mesh.x, Bc.unknowns.u.u, Bc.unknowns.pw.pw, Bc.state.τ, Bc.state.J) == state
+        @test (Bc.mesh.x, Bc.unknowns.u.u, Bc.unknowns.pw, Bc.state.τ, Bc.state.J) == state
     end
 
     @testset "consolidation driven by a held displacement: Mandel's plate, undrained" begin
@@ -164,7 +164,7 @@
         dt  = 1.0                                                    # 0.01 a²/c: drained near x = a only
         solve_period!(Bm, (:u, :pw), "quasi-static"; duration=dt, Δt=dt, loading=History([0.0, dt], [0.0, 1.0]))
         @test all(u -> isapprox(u[2], h * εu; rtol=1e-6), Bm.unknowns.u.u[top])   # the plate followed its load
-        @test maximum(abs.(Bm.unknowns.pw.pw[x .≤ 0.4a] ./ (q / 2) .- 1)) < 0.005   # p0 = q/2 inside (Mandel's undrained value)
+        @test maximum(abs.(Bm.unknowns.pw[x .≤ 0.4a] ./ (q / 2) .- 1)) < 0.005   # p0 = q/2 inside (Mandel's undrained value)
     end
 
     @testset "dynamic consolidation: Liu et al. (2024) §4.1 (hydro step 4)" begin
@@ -231,9 +231,9 @@
         fl = hydraulic_points(Bg)
         @test all(i -> fl.held[i] == (Bg.mesh.x[i][2] > 10 - 1e-9 || Bg.mesh.x[i][2] < 1e-9), 1:Bg.mesh.nv)
         Br = case_discretum(tz)                                          # the remesh keeps each particle's pore pressure
-        Br.unknowns.pw.pw .= [1.0e3 * x[2] for x ∈ Br.mesh.x[1:Br.mesh.nv]]
+        Br.unknowns.pw .= [1.0e3 * x[2] for x ∈ Br.mesh.x[1:Br.mesh.nv]]
         remesh!(Br; smooth=0.0)
-        @test maximum(abs(Br.unknowns.pw.pw[i] - 1.0e3 * Br.mesh.x[i][2]) for i ∈ 1:Br.mesh.nv) < 1e-9
+        @test maximum(abs(Br.unknowns.pw[i] - 1.0e3 * Br.mesh.x[i][2]) for i ∈ 1:Br.mesh.nv) < 1e-9
         tz.settings.sequence[1]["evolution"]["duration"], tz.settings.sequence[1]["sequence"]["dt"] = 982.0, 98.2   # T = 0.1 in 10 steps, against the series
         set_option!(tz, "output.status", "off")
         Bt, r = run_case(tz)
@@ -242,14 +242,14 @@
         p0 = 1.0e4 * 1.0e-7 / (0.3 / 2.2e9 + 1.0e-7)
         se(ζ) = sum(2p0 / m * sin(m * ζ / 10) * exp(-m^2 * 982 * cv / 100) for m ∈ (π * (2j + 1) / 2 for j ∈ 0:400))
         Z  = [Bt.mesh.x[i][2] - Bt.unknowns.u.u[i][2] for i ∈ 1:Bt.mesh.nv]
-        @test length(its) == 10 && maximum(abs.(Bt.unknowns.pw.pw .- se.(10 .- Z))) < 0.02 * 1.0e4   # ΔT = 0.01 (backward Euler)
+        @test length(its) == 10 && maximum(abs.(Bt.unknowns.pw .- se.(10 .- Z))) < 0.02 * 1.0e4   # ΔT = 0.01 (backward Euler)
         test_figure("terzaghi_case", "The Terzaghi case file (test/case/terzaghi) through run_case, to T = 0.1 in 10 steps: " *
                                      "the pore pressure against the series with a compressible fluid (within 2 % of q).") do
             fig = Figure(size=(560, 440))
             zz  = range(0, 10, 200)
             ax  = Axis(fig[1, 1]; xlabel="pw [kPa]", ylabel="z [m]")
             lines!(ax, se.(10 .- zz) ./ 1e3, zz; color=:black, label="series")
-            scatter!(ax, Bt.unknowns.pw.pw ./ 1e3, Z; color=:orangered, markersize=5, label="PFEMlasm")
+            scatter!(ax, Bt.unknowns.pw ./ 1e3, Z; color=:orangered, markersize=5, label="PFEMlasm")
             axislegend(ax; position=:lb)
             fig
         end
@@ -278,14 +278,14 @@
         B  = column(all_)                                            # drained everywhere: the weight on the skeleton
         nv = B.mesh.nv
         solve_period!(B, (:u, :pw), "quasi-static"; duration=1.0, Δt=1.0)
-        @test maximum(abs, B.unknowns.pw.pw) == 0
+        @test maximum(abs, B.unknowns.pw) == 0
         mass = body_mass(B)
         base = column(base_).progress.conditions           # then through its base only: the period's conditions
         solve_period!(B, (:u, :pw), "quasi-static"; duration=600.0, Δt=120.0, conditions=base)
         @test B.progress.conditions === base && B.progress.load.conditions == base   # in force, and the load reached under them
         top = argmax(i -> B.mesh.x[i][2], 1:nv)
-        @test -6e3 < B.unknowns.pw.pw[top] < -2e3                        # the 1D reference: −4.2 kPa at 5 min, −5.3 at 10
-        @test saturation(m, B.unknowns.pw.pw[top]) < 1 && B.unknowns.u.u[top][2] < 0
+        @test -6e3 < B.unknowns.pw[top] < -2e3                        # the 1D reference: −4.2 kPa at 5 min, −5.3 at 10
+        @test saturation(m, B.unknowns.pw[top]) < 1 && B.unknowns.u.u[top][2] < 0
         @test body_mass(B) < mass
         test_figure("unsaturated", "Retention: saturation and relative conductivity of the three models against suction " *
                                    "(Liakopoulos: Liu et al. Eq 60); and Liakopoulos's column after 10 minutes of drainage " *
@@ -303,7 +303,7 @@
             ylims!(ax, 0, 1.02)                                     # Liakopoulos's fit goes negative past its range
             axislegend(ax; position=:lb)
             ax3 = Axis(fig[1, 3]; xlabel="pw [kPa]", ylabel="z [m]", title="column after 10 min")
-            scatter!(ax3, B.unknowns.pw.pw ./ 1e3, getindex.(B.mesh.x[1:nv], 2); markersize=6)
+            scatter!(ax3, B.unknowns.pw ./ 1e3, getindex.(B.mesh.x[1:nv], 2); markersize=6)
             fig
         end
     end
@@ -315,7 +315,7 @@
                         skeleton=(; n=0.3, k=1e-6), on=[top])
         itop = [i for i ∈ 1:B.mesh.nv if B.mesh.x[i][2] > 1 - 1e-9]
         seen = Dict{Float64,Float64}()
-        after(D, s) = (seen[round(D.progress.t; digits=6)] = D.unknowns.pw.pw[itop[1]])
+        after(D, s) = (seen[round(D.progress.t; digits=6)] = D.unknowns.pw[itop[1]])
         solve_period!(B, (:pw,), "quasi-static"; duration=3.0, Δt=1.0, loading=Ramp(2.0), after, adaptive=false)
         @test seen[1.0] ≈ 5.0e3 && seen[2.0] ≈ 1.0e4 && seen[3.0] ≈ 1.0e4
     end
@@ -331,6 +331,6 @@
         set_properties!(B; k=map(x -> x[2] < 1 ? k1 : k2, property_points(B)))
         solve_period!(B, (:pw,), "quasi-static"; duration=200.0, Δt=20.0, adaptive=false)
         mid = findfirst(i -> abs(B.mesh.x[i][2] - 1.0) < 1e-9, 1:B.mesh.nv)
-        @test B.unknowns.pw.pw[mid] ≈ 1.0e4 * (1 / k1) / (1 / k1 + 1 / k2) rtol=1e-3
+        @test B.unknowns.pw[mid] ≈ 1.0e4 * (1 / k1) / (1 / k1 + 1 / k2) rtol=1e-3
     end
 end

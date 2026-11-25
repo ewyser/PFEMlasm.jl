@@ -18,7 +18,7 @@ const VIEWS = [
      roots=[P.Discretum, P.Sequence], leaves=Type[P.Continuum, P.Evolution, P.Conditions]),
 ]
 # the families of types a field may hold (shown with their members)
-const FAMILIES = [P.AbstractCondition, P.AbstractUnknown, P.AbstractTriangleElement, P.AbstractElasticLaw,
+const FAMILIES = [P.AbstractCondition, P.AbstractTriangleElement, P.AbstractElasticLaw,
                   P.AbstractSFCC, P.Retention]
 
 ours(T) = parentmodule(T) ∈ (P, P.PFEMDraw)

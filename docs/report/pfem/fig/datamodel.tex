@@ -20,11 +20,11 @@
 \node[dt=40mm] (seq) at (17.9,-8.1) {\textbf{\code{Sequence}}\\ {\footnotesize \code{evolution}, \code{solvers}}};
 \node[dm=20mm] (state) at (0.9,-10.5) {\textbf{\code{State}}\\ {\footnotesize \code{ϵ}, \code{τ}, \code{ϵp}, \code{J}}};
 \node[dt=28mm] (props) at (3.8,-10.5) {\textbf{\code{Properties}}\\ {\footnotesize \code{model}, \code{ρs}, \code{n}, \code{cs}, \code{κs}, \code{β}, \code{k}, \code{dc}, \code{dφ}, \code{ηc}}};
-\node[dm=36mm] (unk) at (7.6,-10.5) {{\footnotesize \textbf{\code{AbstractUnknown}}, one per field\\ \code{MechanicalUnknown}: \code{u}, \code{v}\\ \code{ThermalUnknown}: \code{T}\\ \code{HydraulicUnknown}: \code{pw}}};
+\node[dm=36mm] (unk) at (7.6,-10.5) {{\footnotesize \textbf{\code{unknowns}}, one per field\\ \code{u}: \code{MechanicalUnknown}, \code{u}, \code{v}\\ \code{T}, \code{pw}: a vector each}};
 \node[dt=20mm] (part) at (10.85,-10.5) {\textbf{\code{Particles}}\\ {\footnotesize \code{spacing}, \code{member}, \code{places}}};
 \node[dm=24mm] (prog) at (13.6,-10.5) {\textbf{\code{Progress}}\\ {\footnotesize \code{t}, \code{load}, \code{conditions}, \code{interrupted}}};
 \node[dm=30mm] (lr) at (13.6,-12.6) {\textbf{\code{LoadReached}}\\ {\footnotesize \code{gravity}, \code{factor}, \code{conditions}}};
-\node[dt=44mm] (solv) at (17.9,-10.5) {{\footnotesize \textbf{\code{Solver}}\\ {\footnotesize \code{steps}, \code{relaxation}, \code{control}, \code{remeshing}}\\ the groups' options not given: the kind of step's defaults, resolved by \code{solve!}}};
+\node[dt=44mm] (solv) at (17.9,-10.5) {{\footnotesize \textbf{\code{Solver}}\\ \code{steps} and 22 options by name (\code{tol}, \code{remesh}, \ldots)\\ those not given: the kind of step's defaults, resolved by \code{solve!}}};
 \node[st=140mm] (solve) at (9.6,-14.4) {\code{solve!(D, S; after, from, verbose, progress)}: each period a \textbf{\code{PeriodRun}} (\code{unknowns}, \code{period}, \code{kind}, \code{options}, \code{mixed}, \code{conditions}) under its conditions in force, solved by \code{load!} (an equilibrium) or \code{run!} (in time); \code{after(D, s)} at each step; the discretum moves, the descriptions and the sequence do not};
 \draw[call] (mat.north -| skel.south) -- node[lab, right]{skeleton} (skel.south);
 \draw[call] (mat.north -| wi.south) -- node[lab, right]{water, ice} (wi.south);

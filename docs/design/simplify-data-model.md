@@ -79,8 +79,8 @@ solve!(D, S; after=record_frames("dump/frames.jld2"))
 
 ## The parts, in the order of work
 
-Five branches, each from `dev` and merged before the next; four after them (the digests' tuple, the
-frame's progress, one reading of the places, a function as a place). Each is digest-identical ("The method", below).
+Five branches, each from `dev` and merged before the next; five after them (the digests' tuple, the
+frame's progress, one reading of the places, a function as a place, the solver's path). Each is digest-identical ("The method", below).
 
 | branch | parts | what |
 |---|---|---|
@@ -93,6 +93,7 @@ frame's progress, one reading of the places, a function as a place). Each is dig
 | 7 | 5's frame | the frame's progress: its time, gravity and load factor only (the user, 2026-11-20) |
 | 8 | 8's bits | the thermal and hydraulic conditions read the particles' bits, as the mechanical ones (the user, 2026-11-20) |
 | 9 | 8's functions | a function as a place, `Region(f)`, in scripts (the user, 2026-11-20) |
+| 10 | the solver's path | readability (the user, 2026-11-25): a flat `Solver`, a step function per kind, `T` and `pw` plain vectors, one `coupled` argument |
 
 ### 1. The conditions are the evolution's only
 
@@ -433,6 +434,25 @@ Part 8's test as a place, which branch 4 left: the frames saved the conditions; 
   positions; then the bits follow the material.
 - Tests: a `Region` fixes what the `Block` it stands for fixes, `Inside(Region)` holds the temperature where
   `Inside(Block)` does, the comparison by identity, a bare function refused.
+
+## Branch 10, as done (`simplify-10-solver-path`, 2026-11-25)
+
+A fresh read of the package for readability (2026-11-25) found the description layer simple and the path from
+`solve!` to `dyrel!` not: options regrouped four times, a struct per kind of step, wrappers of one vector. Each removed:
+
+- **A flat `Solver`:** its 22 options its fields, by name, `nothing` the kind of step's default. `Relaxation`,
+  `StepControl`, `Remeshing`, `OptionGroup`, `get_solver_options`, `set_options` go; `remesh` and `remesh_angle` are
+  one name each (not `on` and `angle` in a group). `solver_options(s, kind)` resolves them, as before.
+- **A step function per kind:** `time_step(Val(kind), D, r)` makes what the period evaluates once and returns
+  `step(t, dt, cap, admissible, λv)`; `MechanicsStep`, `ConsolidationStep`, `DarcyStep`, `HeatStep`,
+  `ThermoFlowStep` and `advance!` go.
+- **`T` and `pw` plain vectors:** `D.unknowns.T`, not `D.unknowns.T.T`; `AbstractUnknown`, `ThermalUnknown`,
+  `HydraulicUnknown`, `lives_at`, `remesh_values`, `with_values` go. `u` keeps `MechanicalUnknown(u, v)`.
+- **One `coupled`:** `relax!` and `step!` take the physics of the field relaxed with the displacement, a
+  `ThermalPoints` or a `HydraulicPoints`, not `thermal`/`fluid` as `true`, `false`, `nothing` or points; both at once
+  can no longer be asked.
+- 12 types and 6 exports fewer, about 250 lines fewer in `src/`. Digest-identical (the digest hashes a vector unknown
+  as the one-field struct it was).
 
 ## The method
 

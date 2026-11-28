@@ -1,14 +1,13 @@
-# P1 fields on the elements: a field given at the vertices, linear in each element whatever its nodes (the pore
-# pressure, the temperature), its corners and its values at the quadrature points.
+# P1 fields: a field given at the vertices (the temperature, the pore pressure), linear in each element whatever its
+# nodes, read at an element's corners and at its quadrature points.
 
-export p1_weights
 
 """
     p1_weights(Val(NN), T2) -> SMatrix{3,NN,T2}
 
-The values of the three corner linear functions `Lᵢ` at an element's `NN` nodes (corners 1–3, then the edge nodes
-4 = (1,2), 5 = (2,3), 6 = (3,1), then the bubble 7): `N̂ = W * N` interpolates `Lᵢ` by the element's own nodal basis,
-which reproduces it exactly (it lies in the element's space), on straight and curved elements alike, and `∇N̂ = W * ∇N`.
+The values `W` of the three corner linear functions `Lᵢ` at an element's `NN` nodes (FEMTools' order, see
+`AbstractTriangleElement`). `N̂ = W * N` gives `Lᵢ` from the element's own shape functions, exactly since `Lᵢ` lies in
+the element's space, on straight and curved elements alike; likewise `∇N̂ = W * ∇N`.
 """
 function p1_weights(::Val{3}, ::Type{T2}) where {T2}
     return SMatrix{3,3,T2}(I)
@@ -27,7 +26,7 @@ end
     return SVector(x[e2n[1, e]], x[e2n[2, e]], x[e2n[3, e]])
 end
 
-# the field `x` (`xₙ` given: its change over the step) at quadrature point `q` of element `e`, linear from its corners
+# the field `x` at quadrature point `q` of element `e`, linear from its corners; with `xₙ`, its change `x − xₙ`
 @inline function point_value(x, xₙ, e2n, geo::FiniteElements{T2,NN}, e, q) where {T2,NN}
     return dot(p1_weights(Val(NN), T2) * geo.N[q], corners(x, e2n, e) - corners(xₙ, e2n, e))
 end
@@ -43,7 +42,7 @@ function hold!(x, held, value)
     return x
 end
 
-# a vertex field's residual with nothing at the held vertices
+# a vertex field's residual zeroed at the held vertices
 function release!(r, held)
     for i ∈ eachindex(r)
         held[i] && (r[i] = zero(eltype(r)))

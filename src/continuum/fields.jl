@@ -1,17 +1,18 @@
 # The body's fields (`Fields`): which of the displacement, the temperature and the pore pressure it has, each with its
 # initial value, and the profiles an initial value may be given as (`Hydrostatic`, `Linear`).
 
-export Fields, Hydrostatic, Linear, InitialValue, get_unknown_fields
+export Fields, Hydrostatic, Linear
 
 """
     get_unknown_fields() -> NamedTuple
 
-The fields a body may have, in the order they are solved, each with the type of the conditions it reads
-(`Conditions`) and how a set of them is named (`fields_name`): `u` the displacement (the discretum's
-`D.unknowns.u`, a `MechanicalUnknown`, the mesh moving with it; `MechanicalCondition`), `T` the temperature
-(`D.unknowns.T`, a vector at the vertices; `ThermalCondition`), `pw` the pore pressure (`D.unknowns.pw`, a vector at
-the vertices; `HydraulicCondition`). The one table of the fields: the checks, the derived unknowns and the names
-read it.
+The fields a body may have, in the order they are solved. Each comes with the type of conditions it reads and with
+its letter and word for `fields_name`:
+- `u`, the displacement (`MechanicalCondition`). `D.unknowns.u` is a `MechanicalUnknown`; the mesh moves with it.
+- `T`, the temperature (`ThermalCondition`). `D.unknowns.T` is a vector at the vertices.
+- `pw`, the pore pressure (`HydraulicCondition`). `D.unknowns.pw` is a vector at the vertices.
+
+This is the one table of the fields: the checks, the derived unknowns and the names read it.
 """
 function get_unknown_fields()
     return (; u =(; condition=MechanicalCondition, letter="M", word="mechanical"),
@@ -22,8 +23,9 @@ end
 """
     fields_name(names) -> String
 
-Fields in words, from their names: `"M (mechanical)"`, `"M + T (mechanical, thermal)"`,
-`"T + H (thermal, hydraulic)"`, …, `"THM (thermo-hydro-mechanical)"` (`get_unknown_fields`' letters and words).
+The fields `names` in words, from the letters and words of `get_unknown_fields`: `"M (mechanical)"`,
+`"M + T (mechanical, thermal)"`, `"T + H (thermal, hydraulic)"`, …, `"THM (thermo-hydro-mechanical)"`, or
+`"no field"`.
 """
 function fields_name(names)
     isempty(names) && return "no field"
@@ -32,8 +34,8 @@ function fields_name(names)
     return join([getfield(f, n).letter for n ∈ names], " + ") * " (" * join([getfield(f, n).word for n ∈ names], ", ") * ")"
 end
 
-# field names checked and put in `get_unknown_fields()`'s order: only fields, each once, at least one (`who` for the
-# message); a period's `evolves`
+# a period's `evolves`, checked and put in `get_unknown_fields()`'s order: only fields, each once, at least one; `who`
+# names the caller in the message
 function field_tuple(names, who::AbstractString)
     fields = keys(get_unknown_fields())
     for n ∈ names
@@ -47,15 +49,16 @@ end
 """
     Hydrostatic(; surface, g=9.81)
 
-A pore pressure in hydrostatic equilibrium with a free water surface at the height `surface` [m]: `ρw g (surface − z)`
-at the height `z` of a point's initial position, positive in compression below the surface and a suction above it,
-`ρw` the material's `Water`. `g` [m/s²] is the gravity it assumes: 9.81 by default (a stated choice), and `solve!`
-refuses a hydrostatic start under a first period whose gravity `G` is another (the continuum does not see the
-gravity: it is a condition, ramped, possibly off).
+A pore pressure in hydrostatic equilibrium with a free water surface at the height `surface`: `ρw g (surface − z)`,
+where `z` is the height of a point's initial position and `ρw` the density of the material's `Water`. It is positive
+(compression) below the surface and a suction above it.
+
+`g` is the gravity it assumes, 9.81 by default (a stated choice). The continuum does not know the gravity, which is a
+condition (ramped, possibly off), so `solve!` refuses a hydrostatic start under a first period whose `G` differs.
 
 # Fields
-- `surface ::Float64`: the water surface's height [m].
-- `g ::Float64`: the gravity assumed [m/s²].
+- `surface ::Float64`: the height of the water surface [m].
+- `g ::Float64`: the gravity it assumes [m/s²].
 """
 struct Hydrostatic
     surface ::Float64
@@ -73,12 +76,12 @@ end
 """
     Linear(; at, value, gradient)
 
-An initial value linear in the height `z` of a point's initial position: `value + gradient (z − at)`, `value` at the
-height `at` [m], changing by `gradient` per metre upwards (a temperature [K], a pore pressure [Pa]).
+An initial value linear in the height `z` of a point's initial position: `value + gradient (z − at)`. It is a
+temperature [K] or a pore pressure [Pa].
 
 # Fields
-- `at ::Float64`: the height [m] where it is `value`.
-- `value ::Float64`: its value there.
+- `at ::Float64`: the height where it is `value` [m].
+- `value ::Float64`: its value at `at`.
 - `gradient ::Float64`: its change per metre upwards.
 """
 struct Linear
@@ -97,21 +100,21 @@ end
 """
     InitialValue
 
-What a field's initial value may be (`Fields`): a number or a value by zone (`ByZone`: a number, a `Dict` by zone name,
-a vector in the zones' order), a profile in height (`Hydrostatic`, `Linear`: plain data, checked when made, writable in
-a case file), or a function of the initial position in scripts, `x -> value`, for anything else (used once by
-`discretize`, never kept). Typed profiles first, a function as the escape (the user's decision, 2026-11-18).
+What the initial value of a field may be (`Fields`): a number or a value by zone (`ByZone`), a profile in height
+(`Hydrostatic`, `Linear`), or a function of the initial position, `x -> value`, for anything else. A profile is plain
+data, checked when made, and a case file can hold it. A function is for scripts only; `discretize` calls it once and
+does not keep it.
 """
 const InitialValue = Union{ByZone{Float64},Hydrostatic,Linear,Function}
 
-# an initial value as given, checked: a profile or a function as it is, anything else by zone
+# an initial value as given: a profile or a function kept as it is, anything else made a `ByZone`
 function initial_value(v, what::AbstractString)
     (v === nothing || v isa Union{Hydrostatic,Linear,Function}) && return v
     return by_zone(v, what)
 end
 
-# an initial value at the initial position `X` (a profile, a function; by zone it is read by zone, `initial_values!`);
-# `ρw` the water's density for a hydrostatic one
+# the value of a profile or a function at the initial position `X`, `ρw` the water's density (for `Hydrostatic`); a
+# value by zone is read by `initial_values!`
 function value_at(v::Hydrostatic, X, ρw)
     return ρw * v.g * (v.surface - X[2])
 end
@@ -125,12 +128,12 @@ end
 """
     Fields(; u=nothing, T=nothing, pw=nothing)
 
-The fields a body has, each with its initial value; a field not given the body has not. The displacement `u` is given
-as `0`: the body at rest (its initial stress is found by an equilibrium period); without it the body is rigid, its
-mesh never moving. The temperature `T` [K] and the pore pressure `pw` [Pa] take an `InitialValue`: a number or by
-zone, `Hydrostatic`, `Linear`, or a function `x -> value` of the initial position. A part of the `Continuum`, beside
-the `Space` (where it is) and the `Material` (what it is made of); once discretized, each field's values are the
-discretum's unknowns (`D.unknowns`). Which fields evolve over a period is the period's (`Period(; evolves)`).
+The fields the body has, each with its initial value; a field not given is absent. The displacement `u` is given as
+`0`, the body at rest, and an equilibrium period finds its initial stress. Without `u` the body is rigid and its mesh
+never moves. The temperature `T` [K] and the pore pressure `pw` [Pa] each take an `InitialValue`.
+
+Once discretized, the values of the fields are the discretum's unknowns (`D.unknowns`). Each period says which fields
+evolve over it (`Period(; evolves)`).
 
 # Fields
 - `u ::Union{Float64,Nothing}`: `0.0` (at rest) when the body deforms, else `nothing` (rigid).
@@ -138,9 +141,9 @@ discretum's unknowns (`D.unknowns`). Which fields evolve over a period is the pe
 - `pw ::Union{InitialValue,Nothing}`: the initial pore pressure [Pa], positive in compression, or `nothing` (dry).
 
 # Throws
-- `ArgumentError`: a displacement other than 0; a temperature not positive (a number, by zone; a `Linear` profile
-  where the body is, checked by `discretize`; a function taken as given); a value neither a number, by zone, a profile
-  nor a function.
+- `ArgumentError`: a displacement other than 0; a hydrostatic temperature; a temperature not positive (checked here
+  for a number or by zone, by `discretize` for a `Linear` one, not at all for a function); a pore pressure not
+  finite; a value that is not a number, by zone, a profile or a function.
 
 # Examples
 ```julia
@@ -170,7 +173,7 @@ end
 """
     field_names(F) -> Tuple{Vararg{Symbol}}
 
-The fields the body has (`Fields`), in `get_unknown_fields()`'s order; none, an empty tuple.
+The names of the fields the body has (`Fields`), in `get_unknown_fields()`'s order; an empty tuple if none.
 """
 function field_names(F::Fields)
     return Tuple(n for n ∈ keys(get_unknown_fields()) if getfield(F, n) !== nothing)

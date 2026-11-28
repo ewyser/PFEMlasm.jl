@@ -3,6 +3,7 @@ mkpath(joinpath(@__DIR__, "out"))
 # Step 1 checks: the P1 functions from the element's basis; 1D pore-pressure diffusion out of a column through its
 # drained top against the series solution; a hydrostatic steady state under gravity.
 using PFEMlasm, StaticArrays, LinearAlgebra, CairoMakie
+using PFEMlasm: p1_weights   # not exported
 include(joinpath(@__DIR__, "..", "common", "results.jl"))
 const P = PFEMlasm
 # (a) P1 weights: partition of unity and the corner linear functions reproduced at the quadrature points

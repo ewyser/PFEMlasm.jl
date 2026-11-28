@@ -6,6 +6,7 @@ mkpath(joinpath(@__DIR__, "out"))
 # Σ_q |σzz,q − σzzᵃ(Z_q)| V_q⁰ / (ρ₀ g l₀ V₀) over the quadrature points. One cell across (a stated choice: the paper
 # does not give it), nz cells up. Usage: julia -t 8 --project=<PFEMlasm> coombs.jl. Writes coombs.jld2.
 using PFEMlasm, StaticArrays, LinearAlgebra, JLD2
+using PFEMlasm: get_elements   # not exported
 const P = PFEMlasm
 
 W, l0, E, ν, ρ0, g = 2.0, 50.0, 1.0e6, 0.0, 80.0, 10.0

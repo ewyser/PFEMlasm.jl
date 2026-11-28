@@ -1,6 +1,7 @@
 # Writes the validation cases that the case layer expresses into test/case/<name>/, each from its script's setup (the
 # script named in the file's header). The TH2/TH3 cases: make_th.jl. julia --project=../validation make_cases.jl
 using PFEMlasm
+using PFEMlasm: case_periods, case_unknowns, period_option   # not exported
 root = @__DIR__
 band(lo, hi) = Block(lo, hi)
 period(a; kw...) = Dict{String,Any}("evolution.analysis" => a, (period_key(k) => v for (k, v) ∈ kw)...)

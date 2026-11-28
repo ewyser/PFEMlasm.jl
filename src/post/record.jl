@@ -1,29 +1,30 @@
-export Frame, record_frames, monitor, Monitor, load_frames, animate_frames, plot_frame, video_window, available_quantities
+export Frame, record_frames, monitor, load_frames, animate_frames, plot_frame, video_window, available_quantities
 
 """
     Frame{T2,M,ST,U}
 
-A snapshot of a discretum's solution at one step of a run, what its plots need: written by `record_frames`, read by
-`load_frames`, drawn as a discretum is (`plot_fields`, `quadrature_field`, `recover`, `animate_frames`). The discretum
-without its properties, particles, continuum or settings, made of its own types: a field is added once, and the
-quantities read a frame as they read a discretum (`F.state.τ`, `F.unknowns.T`), only those of the fields the body
-has (`available_quantities`). The mesh is the frame's own: a remesh changes it. `load_frames` refuses files of an
-older layout (frames are scratch output, remade by a rerun).
+A snapshot of a discretum at one step of a run, with what its plots need. `record_frames` writes frames,
+`load_frames` reads them back. A frame is the discretum without its properties, particles, continuum and settings,
+made of the same types, so the quantities and the plots read it as they read a discretum (`F.state.τ`,
+`F.unknowns.T`), and a new field needs no change here. The mesh is the frame's own, since a remesh changes it.
+
+Of the discretum's progress, a frame keeps only `t`, `gravity` and `factor`, as plain numbers (a stated choice): the
+plots read nothing else, and without the conditions (they follow from the case or the script) a frame holds no
+closure. `load_frames` refuses files of an older layout; frames are scratch output, remade by a rerun.
 
 # Fields
-- `mesh ::M`: the mesh (`TriMesh`), its nodes where they are then.
+- `mesh ::M`: the mesh (`TriMesh`), its nodes where they were at that step.
 - `state ::State{T2,ST}`: the history at the quadrature points (`ϵ`, `τ`, `ϵp`, `J`).
-- `unknowns ::U`: the unknowns of the body's fields, by name (`D.unknowns`'s, whole: the velocity and the mixed
-  pressure with the displacement, a stated choice, the simplest: one shape; smaller than the state at the points).
-- `t ::Float64`: the time the body had reached [s] (`D.progress.t`).
+- `unknowns ::U`: a copy of `D.unknowns`, whole, velocity and mixed pressure included (a stated choice, the simplest:
+  one shape, and smaller than the state at the points).
+- `t ::Float64`: the time reached [s] (`D.progress.t`).
 - `gravity ::Float64`: the gravity reached [m/s²] (`D.progress.load.gravity`).
-- `factor ::Float64`: the factor of the groups' forces and held displacements reached (`D.progress.load.factor`).
-  Of the discretum's progress only these three, plain numbers (a stated choice: what the plots read; no conditions,
-  which follow from the case or the script, so a frame holds no closure and depends on no condition's layout).
-- `step ::StepReached`: the step (`LoadStepReached` or `TimeStepReached`, its number; 0 the initial state of a period).
+- `factor ::Float64`: the load factor of the forces and held displacements reached (`D.progress.load.factor`).
+- `step ::StepReached`: the step, a `LoadStepReached` or a `TimeStepReached` with its number (0: a period's
+  initial state).
 
 # Constructors
-- `Frame(D, s)`: the discretum `D` after the step `s`, the one `load!`/`run!` pass to `after`.
+- `Frame(D, s)`: a copy of the discretum `D` after the step `s` (what `load!` and `run!` pass to `after`).
 """
 struct Frame{T2,M,ST,U}
     mesh     ::M
@@ -42,11 +43,11 @@ end
 """
     record_frames(file; every=0, until=Inf) -> Function
 
-What `solve!`'s `after` (`solve!(D, S; after)`) is to record the run into `file` (JLD2, written anew), one `Frame` per
-call: every load step, and of the time steps the first at or past each multiple of `every` seconds (0: every one) and
-the last (`t ≥ until`), so that a video's frames are about evenly spaced in time although the steps are not (they are
-not exactly: a frame's time is its step's, up to one step past the mark). A period in time's initial state, the same as
-the equilibrium's last, is not recorded twice. Read it back with `load_frames`; make a video with `animate_frames`.
+Returns an `after` for `solve!` (`solve!(D, S; after)`) that records the run into `file` (JLD2, written anew), one
+`Frame` per step kept. It keeps every load step and, of the time steps, the first at or past each multiple of `every`
+seconds (0: every step) and the last (`t ≥ until`). A video's frames are then about evenly spaced in time although the
+steps are not; a frame's time is its step's, up to one step past the mark. A period's initial state, the previous
+period's last, is not recorded again. Read the file back with `load_frames`, make a video with `animate_frames`.
 
 # Examples
 ```julia
@@ -62,10 +63,10 @@ function record_frames(file::AbstractString; every::Real=0, until::Real=Inf)
     n    = Ref(0)
     next = Ref(0.0)
     function after(D, s)
-        t = D.progress.t                                     # the time reached
+        t = D.progress.t
         s.step == 0 && s isa TimeStepReached && (next[] = t + every)   # a period's start: the next frame one interval on
-        s.step == 0 && n[] > 0 && return nothing             # and its state the last period's last frame, already
-        if s isa TimeStepReached                             # (until 2026-11-18 recorded again for a load period)
+        s.step == 0 && n[] > 0 && return nothing             # its initial state is the last period's last frame
+        if s isa TimeStepReached
             last = t ≥ until - 1.0e-9 * max(abs(until), 1)
             if every > 0 && !last && s.step > 0
                 t ≥ next[] - 1.0e-9 * every || return nothing
@@ -84,14 +85,14 @@ end
 """
     Monitor
 
-The displacements followed at some points over a run's steps in time: what `monitor(points)` gives as `after`, filled
-as the run goes (`solve!`).
+The displacements at some points over a run's steps in time, filled as the run goes. `monitor(points)` makes one, to
+pass to `solve!` as `after`.
 
 # Fields
-- `points ::Vector{SVector{2,Float64}}`: where each is followed from: its nearest vertex at the first step.
+- `points ::Vector{SVector{2,Float64}}`: the points given, each followed by the vertex nearest it at the first step.
 - `at ::Vector{SVector{2,Float64}}`: each followed vertex's position at the last step, to find it again after a remesh
-  (its nearest vertex then).
-- `t ::Vector{Float64}`: the times recorded [s] (the discretum's, `D.progress.t`).
+  (as the vertex nearest it then).
+- `t ::Vector{Float64}`: the times recorded [s] (`D.progress.t`).
 - `u ::Vector{Vector{SVector{2,Float64}}}`: per point, its vertex's displacement [m] at each of those times.
 """
 struct Monitor
@@ -104,9 +105,9 @@ end
 """
     monitor(points) -> Monitor
 
-An `after` for `solve!` that follows the displacement of the vertex nearest each of `points` at each step in time
-(`TimeStepReached`, the initial state included), found again after a remesh as the vertex nearest where it was: a
-ready-made `after`, as `record_frames`. A body without the displacement is refused at its first step.
+Returns an `after` for `solve!` that records, at each step in time (`TimeStepReached`, the initial state included),
+the displacement of the vertex nearest each of `points`. After a remesh, the vertex is found again as the one nearest
+where it was. A body without displacement is refused at its first step.
 
 # Examples
 ```julia
@@ -138,8 +139,8 @@ end
 The frames `record_frames` wrote into `file`, in order.
 
 # Throws
-- `ArgumentError`: a file whose frames are not `Frame`s (recorded before 2026-11-20, or by another version: JLD2 then
-  rebuilds them as other types): rerun the case.
+- `ArgumentError`: a file whose frames are not this version's `Frame`s (recorded before 2026-11-20, or by another
+  version, which JLD2 rebuilds as other types): rerun the case.
 """
 function load_frames(file::AbstractString)
     frames = jldopen(file, "r") do f
@@ -155,36 +156,41 @@ end
 """
     animate_frames(file; what=[:p, :ϵp], out=<file>.mp4, framerate=10, size, limits, ranges, logscale=[], raw=[], mean=[], edges=true) -> String
 
-A video of the frames `record_frames` wrote into `file`: the quantities `what` (`get_quantities`) side by side on the
-frame's mesh, as `plot_fields` draws them, each with one colour range over all frames (so that a colour means the same
-throughout; symmetric about zero for a signed quantity; `ranges` sets some, by quantity, in its shown unit; for one in
-`logscale`, a log colour scale, by default the three decades below its largest value, lower values in its lowest
-colour; for one in `raw`, drawn per element, not smoothed, and for one in `mean`, one colour per element: `plot_fields`) and the axes fixed to `limits` (`(x0, x1, z0, z1)` [m]; by
-default the extent of all frames with a 3% margin), titled with the
-step and the gravity or the time. The format follows `out`'s extension (`.mp4`, `.gif`, … what Makie's `record`
-writes). Returns `out`. Needs a Makie backend loaded (`using CairoMakie` or `GLMakie`).
+Makes a video of the frames `record_frames` wrote into `file` and returns `out`. Each frame shows the quantities
+`what` (`get_quantities`) side by side, as `plot_fields` draws them, titled with the step and the gravity or the time.
+The format follows `out`'s extension (`.mp4`, `.gif`, or another that Makie's `record` writes). Needs a Makie backend
+loaded (`using CairoMakie` or `GLMakie`).
+
+Each quantity has one colour range over all frames, so that a colour means the same throughout; `ranges` sets some, by
+quantity, in its shown unit. On a log scale the default range is the three decades below the largest value.
+`logscale`, `raw`, `mean` and `edges` are as in `plot_fields`. The axes are fixed to `limits` (`(x0, x1, z0, z1)`
+[m]), by default the extent of all frames with a 3% margin.
 """
 function animate_frames end
 
 """
     plot_frame(file, k; what=[:p, :ϵp]) -> Figure
 
-Frame `k` of a recorded run (`record_frames`) drawn as `plot_fields` draws a discretum. Needs a Makie backend loaded.
+Draws frame `k` of a recorded run (`record_frames`) as `plot_fields` draws a discretum. Needs a Makie backend loaded.
 """
 function plot_frame end
 
 """
     video_window(file; what=[:p, :ϵp], framerate=10, show=true, logscale=[], raw=[], mean=[], edges=true) -> Figure
 
-A window to make the video of a recorded run (`record_frames`'s `file`), drawing what the video will show: the frame
-(a slider, ◀ ▶, Play), the quantities (a checkbox each, `get_quantities`), each one's colour range (typed in its shown
-unit, or over all frames), scale (linear, or log: `logscale` at the start) and drawing (a menu: smoothed across elements;
-per element, each element's own fit, `raw` at the start; element mean, one colour per element, `mean` at the start: both
-keep a jump such as a shear band's pressure), the elements' edges (on or
-off for all panels: `edges` at the start), the extent (drawn on the plot: drag a box to zoom in, scroll to zoom, right-drag to pan,
-the panels together; or typed; **Fit all frames**), and **Save video** (`mp4` or `gif`, the frame rate): `animate_frames`
-with these, into `video.<format>` beside `file`. Needs an interactive Makie backend (`using GLMakie`); with
-`show=false` the figure is only built (to save a picture of it, any backend).
+Opens a window to make the video of a recorded run (`record_frames`'s `file`), drawing what the video will show. The
+keywords set its controls at the start:
+- the frame: a slider, ◀ ▶ and Play;
+- the quantities shown, a checkbox each;
+- each quantity's colour range (typed in its shown unit, or over all frames), scale (linear or log) and drawing
+  (smoothed, per element or element mean, as in `plot_fields`);
+- the elements' edges, on or off for all panels;
+- the extent: drag a box to zoom in, scroll to zoom, right-drag to pan, or type it; **Fit all frames** resets it;
+- **Save video** (`mp4` or `gif`, the frame rate): `animate_frames` with these settings, into `video.<format>` beside
+  `file`.
+
+Needs an interactive Makie backend (`using GLMakie`). With `show=false` the figure is only built, to save a picture of
+it with any backend.
 
 # Examples
 ```julia

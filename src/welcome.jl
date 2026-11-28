@@ -1,11 +1,10 @@
-export welcome_log
 
 """
     welcome_log(; io=stdout) -> Nothing
 
-The greeting `using PFEMlasm` prints, as ElastoPlasm's: the slump, the whole way from its case to its video. With GLMakie
-loaded, `draw_case` opens its window in another Julia process (GLMakie and Qt share macOS's event loop). Not printed in
-that process (`PFEMLASM_QUIET=1`). Without the drawing window, `run_case(slump_case())` runs the case as written, into `./run`.
+Prints the greeting of `using PFEMlasm`, as ElastoPlasm does: the slump, from its case to its video. With GLMakie
+loaded, `draw_case` opens its window in another Julia process (GLMakie and Qt share macOS's event loop), which does
+not print it (`PFEMLASM_QUIET=1`). Without the window, `run_case(slump_case())` runs the case as written, into `./run`.
 """
 function welcome_log(; io::IO=stdout)
     bar(c) = printstyled(io, c; color=:green, bold=true)

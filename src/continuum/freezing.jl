@@ -1,14 +1,15 @@
 # PFEM: new in PFEMlasm. The soil freezing characteristic curves of Yu, Zhao, Zhao & Liang (2024, NAG): the liquid
-# water's share of the pores as a function of the temperature, a law of the material (the `Skeleton`'s `freezing`), moved
-# from `solver/thermal.jl`, where the heat transfer that uses them stays.
+# water's share of the pores as a function of the temperature, a law of the material (the `Skeleton`'s `freezing`). The
+# heat transfer that uses them is in `solver/thermal.jl`.
 
-export AbstractSFCC, NoFreezing, ExponentialSFCC, VanGenuchtenSFCC, liquid_saturation, saturation_slope
+export NoFreezing, ExponentialSFCC, VanGenuchtenSFCC, liquid_saturation
 
 """
     AbstractSFCC
 
-A soil freezing characteristic curve: the liquid water's share of the pores, `S_l`, as a function of the temperature
-[K] (`liquid_saturation`), and its slope `∂S_l/∂T` (`saturation_slope`). The ice's share is `S_c = 1 − S_l`.
+A soil freezing characteristic curve: the share of the pores filled with liquid water, `S_l`, as a function of the
+temperature [K] (`liquid_saturation`), and its slope `∂S_l/∂T` (`saturation_slope`). Ice fills the rest,
+`S_c = 1 − S_l`.
 
 See also `NoFreezing`, `ExponentialSFCC`, `VanGenuchtenSFCC`.
 """
@@ -24,21 +25,21 @@ struct NoFreezing <: AbstractSFCC end
 """
     ExponentialSFCC{T2}
 
-The exponential freezing curve of the Interfrost benchmarks as Yu et al. (2024, Eq B15) give it:
-`S_l = S_res + (1 − S_res) exp(−((T − T_f)/M)²)` below `T_f`, and 1 at and above it (the paper prints the
-exponential alone, which falls below 1 above `T_f` too; frozen water above its freezing point is not meant, so
-the piecewise reading is a stated one).
+The exponential freezing curve of the Interfrost benchmarks, as Yu et al. (2024, Eq B15) give it:
+`S_l = S_res + (1 − S_res) exp(−((T − T_f)/M)²)` below `T_f`, and 1 at and above it. The paper prints the exponential
+alone, which also falls below 1 above `T_f`. Reading it piecewise, so that no water freezes above its freezing point,
+is a stated choice.
 
 # Fields
 - `Sres ::T2`: the residual liquid saturation.
-- `Tf ::T2`: the freezing point [K]: the water's melting temperature (`Water.Tm`), bound by `with_ice` (the
-  default water's until then); given once, by the water.
+- `Tf ::T2`: the freezing point [K], the water's melting temperature `Water.Tm`, set by `with_ice` (the default
+  water's until then).
 - `M ::T2`: the curve's width [K].
 
 # Constructors
     ExponentialSFCC(; Sres=0.05, M=0.5)
 
-The defaults are the paper's (Appendix B.1): the water freezes between 273.15 and about 272.15 K.
+The defaults are the paper's (Appendix B.1): the water freezes between 273.15 K and about 272.15 K.
 """
 struct ExponentialSFCC{T2} <: AbstractSFCC
     Sres ::T2
@@ -54,22 +55,23 @@ end
 """
     VanGenuchtenSFCC{T2}
 
-The van Genuchten-type freezing curve of Yu et al. (2024, Eq 25) with no liquid pressure (`p_l = 0`, no fluid here):
-`S_l = [1 + X^{1/(1−λ)}]^{−λ}`, `X = −(ρ_c L_f/P₀) ln(T/T_m)`, below the water's melting temperature `T_m`, and 1
-above. The ice's density `ρ_c` and latent heat `L_f` are the material's `Ice`, `T_m` its `Water`'s: `Material` binds
-the skeleton's curve to them (`with_ice`), so they are given once.
+The van Genuchten-type freezing curve of Yu et al. (2024, Eq 25), with the liquid pressure `p_l` taken as zero (the
+curve does not read the pore pressure): `S_l = [1 + X^{1/(1−λ)}]^{−λ}` with `X = −(ρ_c L_f/P₀) ln(T/T_m)` below the
+water's melting temperature `T_m`, and 1 above. The ice's density `ρ_c` and latent heat `L_f` come from the material's
+`Ice`, and `T_m` from its `Water`. `Material` binds the curve to them (`with_ice`), so each is given once.
 
 # Fields
 - `λ ::T2`: the curve's shape (larger: steeper).
 - `P0 ::T2`: the reference pressure [Pa].
-- `Tm ::T2`: the water's melting temperature [K] (`Water.Tm`), `NaN` until bound.
-- `a ::T2`: `ρ_c L_f/P₀`, the ice's density times the latent heat over `P₀`; `NaN` until bound to the ice (`with_ice`).
-- `Tp ::T2`: where the curve is steepest [K] (`peak_slope`), found when bound.
+- `Tm ::T2`: the water's melting temperature [K] (`Water.Tm`); `NaN` until bound.
+- `a ::T2`: `ρ_c L_f/P₀`; `NaN` until bound.
+- `Tp ::T2`: the temperature where the curve is steepest [K] (`peak_slope`), found when bound.
 
 # Constructors
     VanGenuchtenSFCC(; λ=0.5, P0=1.0e5)
 
-The curve without the ice and the water: evaluated only once bound, `with_ice(c, ice, water)` (what `Material` does).
+Makes the curve without the ice and the water. It can be evaluated only once bound by `with_ice(c, ice, water)`, which
+`Material` does.
 """
 struct VanGenuchtenSFCC{T2} <: AbstractSFCC
     λ  ::T2
@@ -87,23 +89,23 @@ end
 """
     with_ice(sfcc, ice, water) -> AbstractSFCC
 
-The freezing curve bound to the ice (`Ice`: its density `ρc` [kg/m³] and latent heat `Lf` [J/kg]) and the water
-(`Water`: its melting temperature `Tm` [K]): a `VanGenuchtenSFCC` gets `a = ρc Lf/P₀`, `Tm`, and its steepest point
-`Tp` (a golden-section search below `Tm`, where its slope is unimodal); the other curves do not read them and are
-returned as they are.
+Binds the freezing curve to the ice (`Ice`: its density `ρc` [kg/m³] and latent heat `Lf` [J/kg]) and the water
+(`Water`: its melting temperature `Tm` [K]). A `VanGenuchtenSFCC` gets `a = ρc Lf/P₀`, `Tm` and its steepest point
+`Tp`, found by a golden-section search below `Tm`, where its slope is unimodal. An `ExponentialSFCC` gets its freezing
+point `Tf = Tm`. Other curves are returned as they are.
 """
 function with_ice(c::AbstractSFCC, ice, water)
     return c
 end
-function with_ice(c::ExponentialSFCC, ice, water)           # its freezing point the water's melting temperature
+function with_ice(c::ExponentialSFCC, ice, water)           # its freezing point is the water's melting temperature
     return ExponentialSFCC{Float64}(c.Sres, water.Tm, c.M)
 end
 function with_ice(c::VanGenuchtenSFCC, ice, water)
     Tm = water.Tm
     a  = ice.ρc * ice.Lf / c.P0
     b  = VanGenuchtenSFCC{Float64}(c.λ, c.P0, Tm, a, 0.0)
-    lo, hi = Tm - 100.0, Tm                                  # the slope's peak (unimodal below T_m): golden section
-    for _ ∈ 1:200
+    lo, hi = Tm - 100.0, Tm                                  # the slope's peak (unimodal below T_m): golden section,
+    for _ ∈ 1:200                                            # over 100 K, 200 times (a stated choice)
         m1, m2 = hi - 0.618 * (hi - lo), lo + 0.618 * (hi - lo)
         saturation_slope(b, m1) < saturation_slope(b, m2) ? (lo = m1) : (hi = m2)
     end
@@ -119,7 +121,7 @@ end
 """
     liquid_saturation(sfcc, T) -> S_l
 
-The liquid water's share of the pores at temperature `T` [K].
+The share of the pores filled with liquid water at the temperature `T` [K].
 """
 function liquid_saturation(::NoFreezing, T::T2) where {T2}
     return one(T2)
@@ -161,9 +163,10 @@ end
 """
     peak_slope(sfcc) -> s
 
-The freezing curve's steepest slope `∂S_l/∂T` [1/K]: both curves' slopes rise from nothing to one peak below the
-freezing point and fall again (unimodal), at `T_f − M/√2` for the exponential one, at `Tp` for the van Genuchten one. It
-bounds the latent heat's secant capacity between any two temperatures (the DR diagonal, `heat_operator`).
+The steepest slope `∂S_l/∂T` of the freezing curve [1/K]. Each curve's slope rises from zero to a single peak below
+the freezing point and falls again: at `T_f − M/√2` for the exponential curve, at `Tp` for the van Genuchten one. The
+peak bounds the latent heat's secant capacity between any two temperatures, which the DR diagonal needs
+(`heat_operator`).
 """
 function peak_slope(::NoFreezing)
     return 0.0

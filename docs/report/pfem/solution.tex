@@ -37,7 +37,7 @@ there. Part~III (Section~\ref{sec:pipeline}) describes the same code by its data
   corner $i$, $\frac12$ at its two edge nodes, $\frac13$ at the bubble); then $\phi_q = \sum_i\hat N_i(\vec\xi_q)\phi_i$
   and $\nabla\phi_q = \sum_i\phi_i\nabla_n\hat N_i$ for $\phi = p_w, T$.
 \item \textbf{Held values.} $\mathcal H_u$ is the set of held displacement components (\code{node_fixed}, from the
-  groups and the sides in force, the sides tested at the nodes' positions at the step's start), $\mathcal H_T$ and
+  places and the sides in force, the sides tested at the nodes' positions at the step's start), $\mathcal H_T$ and
   $\mathcal H_p$ the held vertices of the temperature and the pore pressure (\code{ThermalPoints.held},
   \code{HydraulicPoints.held}), with their values $T^b_i$, $p^b_i$.
 \item \textbf{Signs.} Each residual is the pseudo-transient one (Section~\ref{sec:fem}): positive where its unknown
@@ -80,14 +80,14 @@ only when $p_w$ is a field of the step (Bishop's $\chi = S_w$, $S_w = 1$ saturat
 the iterate ($\rho\dd\Omega = \rho_0\dd\Omega_0$). The consistent mass is integrated by the element's rule, except on
 T6straight, whose 3-point rule is rank-deficient for it: there $M^e = m^e\hat{\vec M}_{P2}$, the element's mass times
 the exact matrix of a straight quadratic triangle (\code{element_mass}, \code{p2_unit_mass}). $\vec f^{int}_n$ is the
-internal force of the stored state at the step's start (\code{internal_force}, read only if $\theta_1 < 1$). The groups'
+internal force of the stored state at the step's start (\code{internal_force}, read only if $\theta_1 < 1$). The places'
 loads $\vec f^F$ (\code{node_force}) are the consistent nodal forces of a traction $\vec t$ on each boundary edge of
-current length $L$ whose two vertices are in a traction group, $\vec tL\,(\frac16, \frac46, \frac16)$ on its corner,
+current length $L$ whose two vertices are in a place with a traction, $\vec tL\,(\frac16, \frac46, \frac16)$ on its corner,
 mid-edge and corner nodes ($\frac12, \frac12$ on T3), and a point load $\vec F_g$ shared equally by the $n_g$ nodes of
-its group, $\vec F_g/n_g$ \stated; both are dead loads, computed at the step's start. In a dynamic step the loads enter
+its place, $\vec F_g/n_g$ \stated; both are dead loads, computed at the step's start. In a dynamic step the loads enter
 divided by $\theta_1$ and only the stresses are $\theta$-weighted: \citet[§4.1, Eqs.~6--9]{zhang2013} write the body
 force unweighted, $\nabla^\T[\theta_1\vec\sigma_{n+1} + (1-\theta_1)\vec\sigma_n] + \vec b = \rho(\vec v_{n+1}-\vec v_n)/
-\Delta t$, which is \eqref{eq:sol-ru} divided by $\theta_1$; the code treats the groups' forces as it treats the body
+\Delta t$, which is \eqref{eq:sol-ru} divided by $\theta_1$; the code treats the places' forces as it treats the body
 force. Held components receive $r_{u,a} = 0$ (\code{masked}); without the mask the same function returns the reactions
 there (used for a scale, §\ref{sec:sol-algorithms}).
 
@@ -192,7 +192,7 @@ incremental gradient & $\Delta\vec F_q$, $j_q$, $J_q$ \eqref{eq:sol-dF} & q.p.\ 
 internal force & $\sum\vec\sigma_q\Delta\vec F_q^{-\T}\nabla_nN_a\,j_q\dd\Omega^n_q$ \eqref{eq:sol-fint} & q.p., current configuration & \code{residual!}, \code{internal_force}\\
 body force & $\sum N_a\rho_{0,q}J_{n,q}^{-1}\vec g\dd\Omega^n_q$ \eqref{eq:sol-fg} & q.p.\ & \code{residual!}, \code{external_norm}\\
 traction & $\vec tL(\frac16,\frac46,\frac16)$ per boundary edge & exact for a uniform $\vec t$ & \code{traction_forces!}\\
-point load & $\vec F_g/n_g$ on each node of the group & --- & \code{node_force}\\
+point load & $\vec F_g/n_g$ on each node of the place & --- & \code{node_force}\\
 consistent mass & $M^e_{ab}$ \eqref{eq:sol-fM}; T6straight $m^e\hat{\vec M}_{P2}$ & q.p.; exact & \code{element_mass}\\
 inertia & $\vec f^M$ \eqref{eq:sol-fM} & --- & \code{residual!}\\
 \multicolumn{4}{@{}l}{\emph{Mixed pressure, per element}}\\
@@ -229,11 +229,11 @@ and what is held fixed meanwhile (Table~\ref{tab:sol-steps}).
 \paragraph{Load step (an equilibrium, \code{load!} $\to$ \code{relax!}).} Find $\Delta\vec u$ with
 $\vec r_u(\Delta\vec u) = \vec 0$, \eqref{eq:sol-ru} with $\theta_1 = 1$ and no inertia, under the load at the step's
 fraction $s_k$ of the way from the load reached, $g_k = g_0 + (G - g_0)s_k$ for the gravity and
-$f_k = f_0 + (1 - f_0)s_k$ for the groups' forces and held displacements (\code{step_load}); the held displacements'
+$f_k = f_0 + (1 - f_0)s_k$ for the places' forces and held displacements (\code{step_load}); the held displacements'
 increment $(f_k - f_{reached})\vec U$ is the starting iterate on $\mathcal H_u$ (\code{held_increment}). $T$ and $p_w$
 are neither solved nor read. The velocity is set to zero on acceptance.
 
-\paragraph{Quasi-static step in time (the \code{run} step without inertia).} The same equation, the load at the step's
+\paragraph{Quasi-static step in time (the \code{mechanics} step without inertia).} The same equation, the load at the step's
 end time $t_{n+1}$ (gravity times the period's ramp, or in full under a load history; forces and held displacements times its ramp or its history), and the velocity set to
 $\Delta\vec u/\Delta t$ on acceptance.
 
@@ -264,7 +264,7 @@ mixed (a P2+ element), whatever the discretum's \code{mixed}. Quasi-static, or d
 internal force with $p_{w,n}$). The hydraulic properties at the points are evaluated at each step from the discretum
 (\code{hydraulic_points}: the porosity follows $J_n$).
 
-\paragraph{Thermo-mechanics (the \code{run} step with a \code{ThermalPoints}).} $\Delta\vec u$ and $T$ relaxed together in one
+\paragraph{Thermo-mechanics (the \code{mechanics} step with a \code{ThermalPoints}).} $\Delta\vec u$ and $T$ relaxed together in one
 DR loop (monolithic): $\vec r_u$ with the thermal strain and the cemented strength, $r_T$ with $\chi w_p$. The
 temperature starts from a heat-only predictor (the mechanics frozen, no source), relaxed once per step. Quasi-static or
 dynamic as the mechanics; with the mixed formulation the Powell--Hestenes loop is around both.
@@ -350,15 +350,15 @@ so a value held from $t = 0^+$ is the state there.
   zero for a load step; zero on held components;
 \item the nodes moved, $\vec x\leftarrow\vec x + \Delta\vec u$, the straight elements' edge and bubble nodes put back
   at their edges' midpoints and centroid (\code{straighten!}), and $\vec u\leftarrow\vec u + \Delta\vec u$;
-\item the load reached (\code{reached!}: the gravity, the groups' factor and the conditions in force);
+\item the load reached (\code{reached!}: the gravity, the places' factor and the conditions in force);
 \item the driver's \code{after(D, …)}, e.g.\ a recorded frame.
 \end{enumerate}
 A refused step changes nothing: the trial state lives on the step, the vertex fields of the rigid-body steps are
 relaxed on copies, and the discretum is written only here.
 
 \paragraph{Through a remesh} (\code{remesh!}, before a step, §\ref{sec:sol-stability} for when). The particles carry
-their positions, displacements, spacing, groups, temperature and pore pressure (an added particle at an edge's midpoint:
-the mean of the two ends, the groups both are in); the quadrature-point state ($\vec\varepsilon^e$, $\vec\tau$,
+their positions, displacements, spacing, places, temperature and pore pressure (an added particle at an edge's midpoint:
+the mean of the two ends, the places both are in); the quadrature-point state ($\vec\varepsilon^e$, $\vec\tau$,
 $\bar\epsilon^p$, $J$) is copied where an element survives and otherwise fitted linearly over the old
 element containing the new point (\code{map_state}, $\bar\epsilon^p\ge0$ kept, deviators made trace-free); the points'
 properties (\code{Properties}) are copied, from the nearest old point of that element (no fit); the
@@ -423,7 +423,7 @@ $c_{\text{from}}$'s gravity \Comment{\code{period_plan}}
   \State $s\gets$ the next target if $s_0 + \delta$ reaches it, else $s_0 + \delta$
   \State \code{remesh!} if \code{remesh} and the smallest angle $<$ \code{remesh_angle} \Comment{§\ref{sec:sol-secondary}}
   \State cap $\gets$ \code{itmax}, else \code{stall}$\,\times$ the most iterations an accepted step took ($10^6$ before the first)
-  \State $g\gets g_0 + (G - g_0)s$, $f\gets f_0 + (1 - f_0)s$; forces $f\vec F$; held increment $(f - f_{reached})\vec U$ \Comment{\code{step_load}}
+  \State $g\gets g_0 + (G - g_0)s$, $f\gets f_0 + (1 - f_0)s$; forces $f\vec F$; held increment $(f - f_{reached})\vec U$ \Comment{\code{step_load}, \code{held_increment}}
   \State (it, status) $\gets$ \code{relax!}$(D, \vec g;$ forces, start $=$ held increment, plastic, mixed, cap$)$ \Comment{Algorithm~\ref{alg:relax}, \code{diverge} $= 10$}
   \If{status $=$ converged}
     \State \code{reached!}$(D, g, f)$; drop the target if reached; warn once if $\Delta s/\Delta\max|\vec u| <$ \code{soften} $\times$ the first step's
@@ -439,13 +439,13 @@ $c_{\text{from}}$'s gravity \Comment{\code{period_plan}}
 \caption{A period in time (\code{run!}, \code{time_step}, \code{dynamic.jl}).}\label{alg:time}
 \begin{algorithmic}[1]
 \Require $D$, the period (duration, loading: a ramp or a history, inertia, plastic, its conditions in force), its \code{TimeSteps} ($\Delta t_0$, $\Delta t_{min}$, $\Delta t_{max}$, $\theta_1$, $\theta_2$)
-\State kind $\gets$ \code{time_kind}$(U)$: \code{run}, \code{consolidate}, \code{heat}, \code{darcy} or \code{thermo_flow}; adaptive only if $\vec u$ evolves
+\State kind $\gets$ \code{time_kind}$(U)$: \code{mechanics}, \code{consolidate}, \code{heat}, \code{darcy} or \code{thermo_flow}; adaptive only if $\vec u$ evolves
 \State held values of the evolving fields set on $D$ (\code{hold_period_start!}); $t\gets0$, $\Delta t\gets\Delta t_0$; power vector $\vec v_\lambda\gets$ a fixed start
 \While{duration $- t > 10^{-6}\Delta t_0$} \Comment{\code{time_left}}
-  \State \code{remesh!} if \code{remesh} (kind \code{run} only) and the smallest angle $<$ \code{remesh_angle}; then $\vec v_\lambda$ anew
+  \State \code{remesh!} if \code{remesh} (kind \code{mechanics} only) and the smallest angle $<$ \code{remesh_angle}; then $\vec v_\lambda$ anew
   \State $\Delta t\gets\min(\Delta t, \text{duration} - t)$; $h\gets\sqrt{2\,\overline{|\Omega^e|}}$; cap $\gets\max(20\,000, \code{stall}\times\max\text{it})$
   \State $g\gets G\cdot$ ramp$(t+\Delta t)$, $f\gets$ load$(t+\Delta t)$ \Comment{the step's end}
-  \If{kind $=$ \code{run}}
+  \If{kind $=$ \code{mechanics}}
     \State inertia: \code{step!} ($\theta$-scheme, predictor $\vec v_n\Delta t$, retry from 0); else \code{relax!} over $\Delta t$ \Comment{Alg.~\ref{alg:relax}}
   \ElsIf{kind $=$ \code{consolidate}}
     \State \code{hydraulic_points} at $t + \Delta t$; $\gamma\gets$ \code{hydro_penalty}; \code{relax!} mixed, with $p_w$ \Comment{Alg.~\ref{alg:coupled}}

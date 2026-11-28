@@ -3,8 +3,8 @@ export FiniteElements
 """
     FiniteElements{T2,NN,NQ,L}
 
-What the element integrals need on a configuration (in the updated Lagrangian solve, the load step's start), per element
-and quadrature point `q` of the element's rule (`quadrature_rule`).
+What the element integrals need on one configuration (in the updated Lagrangian solve, the step's start), per element
+and per quadrature point `q` of the element's rule (`quadrature_rule`).
 
 # Fields
 - `N ::NTuple{NQ,SVector{NN,T2}}`: the shape functions at each quadrature point (the same in every element).
@@ -15,8 +15,8 @@ and quadrature point `q` of the element's rule (`quadrature_rule`).
 `NN` is the number of nodes per element (3, 6, 7), `NQ` the number of quadrature points (3, 6, 7), `L = 2NN`.
 
 # Constructors
-- `FiniteElements(mesh)`: on `mesh.x`, for `mesh.element`. An isoparametric element maps its geometry from all its nodes, a
-  straight one (`is_straight`) from its corners (the linear map).
+- `FiniteElements(mesh)`: on `mesh.x`, for `mesh.element`. An isoparametric element maps its geometry from all its
+  nodes, a straight one (`is_straight`) from its corners.
 
 # Throws
 - `ArgumentError` for an element of non-positive area (inverted or degenerate).
@@ -63,8 +63,7 @@ function geometry(mesh::TriMesh{T2}, sf, ip, ::Val{NN}, ::Val{NQ}) where {T2,NN,
     return FiniteElements{T2,NN,NQ,2NN}(N, ∇N, dΩ, xq)
 end
 
-# the shape functions at the quadrature points of `element` (`FiniteElements`' `N`, the same in every element), without
-# a mesh's geometry: what interpolating nodal values at the points needs
+# the shape functions at the quadrature points of `element` (`FiniteElements`' `N`), without a mesh
 function quadrature_shapes(element::AbstractTriangleElement, ::Type{T2}) where {T2}
     return shape_function_values(ReferenceElement(shape_element(element, T2)), quadrature_rule(element, T2))
 end
@@ -73,8 +72,7 @@ end
 @inline function element_coordinates(mesh::TriMesh{T2}, e::Int, ::Val{NN}) where {T2,NN}
     return element_values(mesh.x, mesh.e2n, e, Val(NN))
 end
-# the NN × 2 matrix of a nodal vector field `v` (positions, an increment, a velocity) on element `e`'s nodes (`e2n`):
-# the one gather
+# the NN × 2 matrix of a nodal vector field `v` (positions, an increment, a velocity) on element `e`'s nodes
 @inline function element_values(v::AbstractVector{SVector{2,T2}}, e2n, e::Int, ::Val{NN}) where {T2,NN}
     return SMatrix{NN,2,T2,2NN}(ntuple(k -> v[e2n[(k - 1) % NN + 1, e]][(k - 1) ÷ NN + 1], Val(2NN)))
 end

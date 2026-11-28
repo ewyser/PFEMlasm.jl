@@ -6,6 +6,7 @@ mkpath(joinpath(@__DIR__, "out"))
 # Fig 5's times (×100 s: Case 2 100…1000, Case 3 60…600), and the pore pressure. `h` overrides the case's mesh.h.
 # julia -t 4 --project=.. th2_flow.jl k [h] [Δt]
 using PFEMlasm, StaticArrays, DelimitedFiles
+using PFEMlasm: case_evolution, case_periods, liquid_volume, period_option   # not exported
 include(joinpath(@__DIR__, "..", "..", "common", "sample.jl"))
 k    = parse(Int, ARGS[1])
 case = load_case(joinpath(@__DIR__, "..", "..", "..", "case", "th2", "th2_case$(k)_case.toml"))

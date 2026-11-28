@@ -1,15 +1,17 @@
-# How the body evolves (`Evolution`): the periods it goes through, each its duration, how its load varies (`Ramp`,
-# `History`), its conditions and the fields that evolve, as data (no time step: the sequence's).
+# How the body evolves (`Evolution`): the periods it goes through, each with its duration, how its load varies (`Ramp`,
+# `History`), its conditions and the fields that evolve. Plain data; the time steps are the sequence's.
 
-export History, Ramp, Loading, Period, Evolution
+export History, Ramp, Period, Evolution
 
 """
     History(t, f)
 
-A load's factor over a period's time, as data: the factors `f` at the times `t` [s] (increasing, from the period's
-start), linear in between and held beyond the last (before the first, its value). Callable: `h(t)`. A `Period` whose
-`loading` it is scales the groups' forces and held displacements by it, and the held pore pressures' heads (Liu et
-al.'s ramped, then cyclic load, sampled finely); the gravity is not scaled.
+A load factor over a period: the factors `f` at the times `t`, counted from the period's start. It is linear in
+between and held before the first time and after the last. Call it as `h(t)`.
+
+A period whose `loading` is a `History` scales by it the loads (`Force`, `Traction`), the held displacements, the held
+pore pressures and the height of a hydrostatic water surface. It does not scale the gravity. Liu et al. load this way:
+ramped, then cyclic, sampled finely.
 
 # Fields
 - `t ::Vector{Float64}`: the times [s], increasing.
@@ -43,10 +45,12 @@ end
 """
     Ramp(duration)
 
-A load rising from zero to its value over `duration` [s] from a period's start, linearly, then held: the gravity, the
-groups' forces and held displacements, the held pore pressures. Only on the first period a body goes through (the
-load is in full once one has been gone through): `Evolution` refuses it on a later period, `solve!` on a discretum that
-has moved.
+A load that rises linearly from zero to its full value over `duration` from the period's start, then is held. It
+ramps the gravity (and with it a hydrostatic head), the loads (`Force`, `Traction`), the held displacements and the
+held pore pressures.
+
+Only the first period a body goes through may ramp, since the load is in full after it. `Evolution` refuses a `Ramp`
+on a later period, and `solve!` refuses one on a discretum that has already moved.
 
 # Fields
 - `duration ::Float64`: the time over which the load rises [s], positive.
@@ -62,37 +66,36 @@ end
 """
     Loading
 
-How a period's load varies in time: `Ramp` (risen from zero over so many seconds), `History` (the groups' forces'
-factor over time), or `nothing` (in full from the start). One field says it once.
+How a period's load varies in time: `Ramp` (rising from zero over a duration), `History` (a factor over time) or
+`nothing` (in full from the start).
 """
 const Loading = Union{Ramp,History,Nothing}
 
 """
     Period(; duration=nothing, inertia=false, plastic=false, loading=nothing, conditions=nothing, evolves=nothing)
 
-One period of the body's evolution: how long it lasts, how its load varies, the conditions that hold during it and
-which fields evolve over it. Without a `duration` it is an **equilibrium**: no time passes, the body is brought to
-equilibrium under its load (gravity and the groups' forces and displacements, in full at its end), as a static
-analysis; with one, the body evolves over that time, with or without its `inertia` (dynamic, quasi-static). How
-finely it is followed (the time steps, the load steps) is the sequence's (`sequence`).
+One period of the body's evolution: how long it lasts, how its load varies, the conditions in force and which fields
+evolve. Without a `duration` it is an **equilibrium**, as in a static analysis: no time passes, and the body is brought
+to equilibrium under its load (the gravity, the loads, the held displacements), in full at its end. With a `duration`
+the body evolves over that time, with its inertia (dynamic) or without (quasi-static). The time steps and load steps
+are the sequence's (`sequence`).
 
 # Fields
-- `duration ::Union{Float64,Nothing}`: how long it lasts [s]; `nothing`: an equilibrium.
-- `inertia ::Bool`: the inertia accounted for (in time only).
-- `plastic ::Bool`: whether the material yields (its return map; `false`: elastic). The one material switch of the
-  evolution, a modelling step: a slope's initial stress found elastically, then let yield.
-- `loading ::Loading`: how the load varies over it (`Ramp`, `History`; `nothing`: in full at once).
-- `conditions ::Union{Conditions,Nothing}`: the conditions in force from this period on (a drained boundary opened, a
-  held temperature or displacement changed, a load, the gravity), or `nothing`: those before (the body stands under
-  them, `LoadReached`). The conditions are the evolution's only: the material and the fields are the continuum's.
-- `evolves ::Union{Tuple{Vararg{Symbol}},Nothing}`: the fields that evolve over it, the others held (a modelling
-  assumption: the skeleton held still while heat diffuses), in `get_unknown_fields()`'s order; `nothing`: derived
-  from the body's fields (`period_unknowns`).
+- `duration ::Union{Float64,Nothing}`: how long it lasts [s]; `nothing` for an equilibrium.
+- `inertia ::Bool`: whether inertia is accounted for (in time only).
+- `plastic ::Bool`: whether the material yields (its return map); `false`: elastic. A modelling step, for example a
+  slope's initial stress found elastically, then let yield.
+- `loading ::Loading`: how the load varies over the period.
+- `conditions ::Union{Conditions,Nothing}`: the conditions in force from this period on, for example a drained
+  boundary opened or a held temperature changed; `nothing` keeps those before, which the body stands under
+  (`LoadReached`).
+- `evolves ::Union{Tuple{Vararg{Symbol}},Nothing}`: the fields that evolve, in `get_unknown_fields()`'s order. The
+  others are held, a modelling assumption (the skeleton held still while heat diffuses). `nothing`: derived from the
+  body's fields (`period_unknowns`).
 
 # Throws
 - `ArgumentError`: a duration that is not positive; inertia or a loading in an equilibrium; `evolves` naming something
-  that is not a field, one twice, or none. What depends on the body (the fields, the conditions' targets) is checked by
-  `solve!`.
+  that is not a field, a field twice, or none. `solve!` checks what depends on the body (its fields, the places).
 
 # Examples
 ```julia
@@ -131,22 +134,23 @@ end
 """
     Evolution(periods)
 
-How the body evolves: the periods it goes through, in order, each from the state the previous one left, time running
-on across those with a duration. A description, as the `Continuum` is: `sequence` makes it numerical (the steps, the
-solvers), `solve!(D, S)` runs it on a discretum. Going on from where a run stopped is another evolution, its first
-period's conditions those the body stands under unless it gives others.
+How the body evolves: the periods it goes through, in order, each starting from the state the previous one left.
+Time runs on across the periods that have a duration. Like the `Continuum`, it is a description: `sequence` makes it
+numerical, and `solve!(D, S)` runs it on a discretum.
+
+To go on from where a run stopped, solve another evolution. Its first period keeps the conditions the body stands
+under, unless it gives others.
 
 # Fields
-- `periods ::Vector{Period}`: the periods, at least one; not to be changed once made (the checks are the
-  constructor's, and a sequence holds one step and one solver per period).
+- `periods ::Vector{Period}`: the periods, at least one. Do not change them once made: the constructor checks them,
+  and a sequence holds one solver per period.
 
 # Throws
-- `ArgumentError`: no period; a `Ramp` on a period after the first (the load is in full once one has been gone through;
-  `solve!` also refuses one on a discretum that has moved, a later sequence's first period).
+- `ArgumentError`: no period; a `Ramp` on a period after the first (see `Ramp`).
 
 # Examples
 ```julia
-E = Evolution([Period(; conditions=Conditions(; sides=["bottom" => Fixed()])), Period(; duration=1.0)])
+E = Evolution([Period(; conditions=Conditions(:bottom => Fixed())), Period(; duration=1.0)])
 ```
 """
 struct Evolution
@@ -166,11 +170,11 @@ end
 """
     period_unknowns(p, names; who="period_unknowns") -> Tuple{Vararg{Symbol}}
 
-The fields that evolve over period `p` of a body whose fields are `names`: its `evolves` if given (each one of
-`names`), else derived (`derived_unknowns`).
+The fields that evolve over the period `p` of a body whose fields are `names`: the period's `evolves` if given, else
+those of `derived_unknowns`.
 
 # Throws
-- `ArgumentError`: a field evolving that the body has not; a body with no field.
+- `ArgumentError`: an evolving field the body does not have; a body with no field.
 """
 function period_unknowns(p::Period, names::Tuple; who::AbstractString="period_unknowns")
     if p.evolves !== nothing
@@ -187,11 +191,12 @@ end
 """
     derived_unknowns(names, in_time) -> Tuple{Vararg{Symbol}}
 
-What evolves over a period of a body whose fields are `names`, when not given: in time (`in_time`) every one; in an
-equilibrium the displacement alone, the temperature held (no time passes, so nothing diffuses), unless the body holds
-pore water: its equilibrium is not separated from the flow (an undrained or a drained one is a modelling choice not
-made), so all its fields, which cannot be solved yet (`get_solvable_periods`). The rule `period_unknowns` and the case
-layer (`check_case`) both follow.
+The fields that evolve over a period that does not name them, for a body whose fields are `names`. In time
+(`in_time`) every field evolves. In an equilibrium only the displacement does, and the temperature is held, since no
+time passes for heat to diffuse. A body without displacement evolves all its fields. So does a body with pore water,
+since its equilibrium is not separated from the flow (undrained or drained is a modelling choice not made); such a
+period cannot be solved yet (`get_solvable_periods`). `period_unknowns` and the case layer (`check_case`) follow this
+rule.
 """
 function derived_unknowns(names::Tuple, in_time::Bool)
     (in_time || :pw ∈ names || :u ∉ names) && return names
@@ -202,23 +207,23 @@ end
     period_analysis(p) -> String
 
 The kind of analysis a period is: `"static"` (an equilibrium), `"quasi-static"` (in time, without inertia) or
-`"dynamic"` (with it).
+`"dynamic"` (in time, with inertia).
 """
 function period_analysis(p::Period)
     p.duration === nothing && return "static"
     return p.inertia ? "dynamic" : "quasi-static"
 end
 
-# the gravity's factor at the time `t` of a period (its `Ramp`), and the groups' forces' (its `History`, else the
-# gravity's)
+# the factors at the time `t` of the period `p`: the gravity's (`ramp_factor`, from a `Ramp`), and that of the loads,
+# held displacements and held pressures (`load_factor`: a `History`, else the gravity's)
 function ramp_factor(p::Period, t::T2) where {T2}
     return p.loading isa Ramp ? min(t / T2(p.loading.duration), one(T2)) : one(T2)
 end
 function load_factor(p::Period, t::T2) where {T2}
     return p.loading isa History ? T2(p.loading(t)) : ramp_factor(p, t)
 end
-# the heads' surface factor (`hydraulic_points`' `f`): the period's `History`, else 1 (held as given); the held
-# pressures follow `load_factor`, the heads the ramped gravity (`hydraulic_points(D, c, p, t)`)
+# the factor on the height of a hydrostatic surface (`f` of `hydraulic_points`): the period's `History`, else 1. Under
+# a `Ramp` the head follows the ramped gravity instead (`hydraulic_points(D, c, p, t)`)
 function water_factor(p::Period, t)
     return p.loading isa History ? p.loading(t) : 1.0
 end

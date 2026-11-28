@@ -3,12 +3,11 @@
 """
     element_preview(case) -> NamedTuple
 
-What the drawing window's Mesh page draws of the case's element (PFEMDraw's `MeshPage`, its `element` hook), without
-meshing: its name, a few lines, its nodes on the reference triangle, its quadrature points, and, for an element with a
-pressure (T7, T7straight), the discontinuous linear pressure's three points (where it is drawn, not nodes): `mixed`
-whether the formulation uses it (with the displacement formulation it is drawn faded; it used to be left out, which
-hid the Crouzeix–Raviart pair's pressure); `allowed`, the elements (`get_elements`'s names) the formulation can use:
-all of them, or for the mixed one those with a pressure (the page offers only these).
+What the drawing window's Mesh page draws of the case's element, without meshing (PFEMDraw's `MeshPage`, its
+`element` hook): its name, a few lines of text, its nodes on the reference triangle and its quadrature points. For an
+element with a pressure (T7, T7straight) it adds the three points where the discontinuous linear pressure is drawn,
+faded when the formulation does not use it (`mixed`). `allowed` lists the elements the page offers
+(`get_elements`'s names): those with a pressure for the mixed formulation, else all.
 """
 function element_preview(case::Case)
     el   = case_element(case)
@@ -22,8 +21,8 @@ function element_preview(case::Case)
               allowed=[string(k) for (k, x) ∈ pairs(get_elements()) if !mix || has_pressure(x)])
 end
 
-# the mesh's degrees of freedom: two displacement components per node (those not held by the sides and groups: free),
-# and with the mixed formulation the pressure's three per element (discontinuous, `P1disc`)
+# the line on the mesh's degrees of freedom: two displacement components per node, the free ones those the sides and
+# groups do not hold, and with the mixed formulation three pressure ones per element (discontinuous, `P1disc`)
 function dofs_line(case::Case, m::TriMesh, xv, tri)
     n    = 2length(m.x)
     free = try
@@ -43,7 +42,7 @@ end
     mesh_preview(case) -> NamedTuple
 
 What the drawing window's Mesh page shows once **Generate mesh** is clicked (PFEMDraw's `MeshPage`, its `mesh` hook):
-the case's mesh (`case_mesh`) with its element's edge and bubble nodes, and its numbers.
+the case's mesh (`case_mesh`), its element's edge and bubble nodes, and lines on its size and quality.
 """
 function mesh_preview(case::Case)
     xv, tri, zone, _ = case_mesh(case)
@@ -66,11 +65,12 @@ function mesh_preview(case::Case)
 end
 
 """
-    boundary_preview(case, mesh) -> Vector{NTuple{2,Bool}}
+    boundary_preview(case, mesh) -> (; held, kinds)
 
 What the drawing window's Boundaries page draws on each vertex of its mesh (`mesh_preview`'s `vertices` and
-`triangles`, PFEMDraw's `boundary` hook): the components held, `(x, z)`, by the rule `case_discretum` builds the discretum with
-(`node_fixed`): a vertex in a group of nodes takes its groups' (`case_groups`), else its sides' (`side_fixity`).
+`triangles`; PFEMDraw's `boundary` hook). `held` gives the components held, `(x, z)`, by the discretum's rule
+(`node_fixed`): a vertex in a group takes its groups' (`case_groups`), else its sides' (`side_fixity`). `kinds` gives
+each vertex's other conditions by kind (`node_kinds`).
 
 # Throws
 - `ArgumentError`: as `case_groups` (a roller group of one node, an unknown kind).
@@ -82,9 +82,8 @@ function boundary_preview(case::Case, mesh)
     held = held_by(g.member, xv, g.held, g.force, side_fixity(case_space(case), case_sides(case)))
     return (; held=[(h[1], h[2]) for h ∈ held], kinds=node_kinds(case, xv, tri))
 end
-# each vertex's conditions other than a held displacement, by the group kind's name (`get_group_kinds`): a load
-# (`force`, `traction`), a held temperature or convection (with the thermal physics), a drained node (with the
-# hydraulic one: a `drained` group or a side in `evolution.drained`)
+# each vertex's conditions other than a held displacement, by kind (`get_group_kinds`): a load (`force`, `traction`),
+# and with their physics the thermal and hydraulic ones; a boundary vertex on a side in `evolution.drained` is `drained`
 function node_kinds(case::Case, xv, tri)
     kinds = [String[] for _ ∈ xv]
     bnd   = PFEMDraw.boundary_vertices(tri, length(xv))
@@ -105,24 +104,25 @@ function node_kinds(case::Case, xv, tri)
 end
 
 """
-    draw_case(case=block_case(); kwargs...) -> Case or nothing
+    draw_case(case=block_case(); separate=glmakie_loaded(), kwargs...) -> Case or nothing
 
-PFEMDraw's window on a case, with PFEMlasm's catalog (`get_catalog`), checks (`check_case`), mesh (`mesh_preview`) and
-boundary conditions on the mesh (`boundary_preview`): the pages Layout, Physics, Mesh (the element picked and drawn,
-`element_preview`; the mesh on the canvas once generated), Boundaries, Options, Workflow (the periods and their steps) and Create. `kwargs` go to
-`PFEMDraw.draw` (`shots`, `startdir`, …).
+Opens PFEMDraw's window on a case, with PFEMlasm's catalog (`get_catalog`), checks (`check_case`), mesh
+(`mesh_preview`), element (`element_preview`) and boundary conditions on the mesh (`boundary_preview`). Its pages are
+Layout, Physics, Mesh, Boundaries, Options, Workflow (the periods and their steps) and Create. Returns the case
+Create… made, or `nothing` after Cancel or when the window is closed. `kwargs` go to `PFEMDraw.draw` (`shots`,
+`startdir`, …).
+
+With GLMakie loaded, `separate` is true by default and the window opens in another Julia process: GLMakie and Qt
+share macOS's event loop, and in one process the window hung or Qt's script engine overflowed its stack ("Maximum call
+stack size exceeded"). The case goes there as a TOML file (`save_case`) and comes back as the file Create… wrote, so
+its folder is the one chosen. That process takes about 20 s to start, and `kwargs` must then be written as Julia
+literals (strings, numbers, tuples, vectors of symbols).
 
 # Examples
 ```julia
 case = draw_case()            # the §4.3 block to start from
 D, its = run_case(case)
 ```
-
-With GLMakie loaded (`separate`, by default then), the window opens in another Julia process: GLMakie and Qt share
-macOS's event loop, and in one process the window hung or Qt's script engine overflowed its stack ("Maximum call stack
-size exceeded"). The case goes there as a TOML file (`save_case`) and comes back as the file Create… wrote, so its
-folder is the one chosen; it takes that process's start (~20 s, the first window's). `kwargs` must then be written as
-Julia literals (strings, numbers, tuples, vectors of symbols).
 """
 function draw_case(case::Case=block_case(); separate::Bool=glmakie_loaded(), kwargs...)
     separate && return draw_apart(case; kwargs...)
@@ -132,7 +132,8 @@ end
 function glmakie_loaded()
     return any(id -> id.name == "GLMakie", keys(Base.loaded_modules))
 end
-# draw_case in another Julia process, of this project: the case written there and the case file Create… wrote read back
+# `draw_case` in another Julia process of this project: the case written to a file for it, and the case file Create…
+# wrote read back
 function draw_apart(case::Case; kwargs...)
     dir = mktempdir()
     src, res = joinpath(dir, "case.toml"), joinpath(dir, "created.txt")

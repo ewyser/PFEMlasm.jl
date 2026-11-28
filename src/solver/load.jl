@@ -3,51 +3,42 @@
 """
     load!(D, r; after=nothing, verbose=false, progress=false) -> Vector{Int}
 
-An equilibrium period (`solve!` calls it for a `Period` without a duration), `r` a `PeriodRun`: its `n` load steps
-the discretization's (`LoadSteps`), the options (`split`, `stall`, `itmax`, `diverge`, `soften`, `remesh`,
-`remesh_angle`, `α`, `smooth`, and the step's) the period's solver's, resolved (`r.options`, its `load` defaults in
-`get_solver_defaults`), the mixed formulation the discretization's; the gravity `G` the period's conditions',
-plastic as the period says; the displacement solved, the temperature and the pore pressure held (and not read by the
-step: the skeleton's equilibrium at its strength without the temperature's softening, a dry or drained skeleton).
+Solves an equilibrium period (a `Period` without a duration; `solve!` calls it) on the discretum `D` and returns the DR
+iterations of each accepted load step. `r` is the `PeriodRun`: its conditions give the gravity `G`, its options the
+number of load steps `n` and the controls below (defaults: `get_solver_defaults().load`). Only the displacement is
+solved. The temperature and the pore pressure are held and not read: the skeleton without the temperature's softening,
+dry or drained.
 
-The load in `n` uniform steps from the load the discretum has reached (`D.progress.load`; none at first) to the full
-load: the first equilibrium applies the self-weight as ElastoPlasm's `elastoquasistatic!`, `g = (k/n)·G` downwards
-along z; a later one, at full load already, only brings the discretum to equilibrium under what changed (a period's conditions,
-its gravity). The iterations of each accepted step (`relax!`). The groups' forces and held displacements follow the
-same fraction (`step_load`): the forces (`node_force`: a case's `force` groups) at that fraction of their full value
-(Coombs & Augarde's cantilever, `test/case/cantilever/`), the held displacements (`node_shift`: a case's
-`displacement` groups) by their increment from the discretum's (`held_increment`), given to `relax!` as the start, which DR
-keeps on the held components; with `G = 0` they are the only load (Duretz et al.'s pure shear, `test/case/duretz/`). Before each step, PFEM's
-remesh (`remesh!`, with `α`, `smooth` and the particles' spacing `D.particles.spacing`, the discretization's) when the smallest element angle is below
-`remesh_angle` degrees, with `remesh` (ESPFEM2D's criterion, 20°; 90 = every step). A step that `relax!` does not
-accept (an iterate inverted an element, or no convergence within `itmax`) is discarded and the load increment halved;
-after an accepted step it doubles again, up to the nominal `G/n` (it used to jump back to the next target at once,
-which near a limit load retried a step too large, stalled, and crept on for minutes). Once the increment falls below
-the nominal one over `2^split`, an `ErrorException`: no static equilibrium is found beyond the gravity reached, a limit
-load (the slope fails; its collapse is a dynamic analysis, `run!`, `analysis = "dynamic"`). `D` stays at the last
-accepted step. Before that, a warning (once) when the secant stiffness, the gravity gained over the largest
-displacement gained, falls below `soften` (0.3) times the first step's: the discretum is yielding towards a limit load, and
-each step costs more (the static plastic slump: 30% at g ≈ 3.4 m/s², where its steps went from ~3,000 to ~13,000
-iterations, `dump/limit/`). A stated choice, after Bergan et al.'s current stiffness parameter, not transcribed. Near the collapse load a small load increment can slide material by more than an element within one
-step on the step's start mesh. `mixed` (the discretization's), `γ`, `tol_c` and the
-solver's options pass on to `relax!`. `after(D, LoadStepReached(k))`, if given, is called on the initial state
-(`k = 0`) and after each accepted step, the load reached the discretum's (`D.progress.load`: its gravity, its factor;
-`record_frames` gives one that records). A progress bar
-shows the load reached, the step, its DR iterations (`iteration: relax`) and time (`progress`, `solve!`'s). With `verbose`, also
-a line per accepted step (its gravity, iterations, time, whether it was remeshed).
+The load goes from the load reached (`D.progress.load`; none at first) to the full load in `n` equal steps, each solved
+by `relax!`. The first equilibrium applies the self-weight, `g = (k/n) G` downwards, as ElastoPlasm's
+`elastoquasistatic!`; a later one brings the discretum to equilibrium under what changed. The forces and held
+displacements of the conditions follow the same fraction (`step_load`). Coombs & Augarde's cantilever
+(`test/case/cantilever/`) is loaded by forces alone, Duretz et al.'s pure shear (`test/case/duretz/`) by held
+displacements alone. Before each step the particles are remeshed if the options ask for it (`maybe_remesh!`;
+`remesh_angle` 20°, ESPFEM2D's criterion).
 
-A step that does not converge runs to its iteration cap before it is split. Without `itmax`, the cap is `stall` times
-the most iterations an accepted step has taken so far (1e6 before one that iterated is accepted): a step too large
-often stalls rather than inverts an element (T6straight, `CLAUDE.md`), and at 200k iterations such stalls took 3/4 of the §4.3
-block's run. A stated choice, not from a reference. A given `itmax` is a fixed cap, as before. A step is also refused
-once its residual exceeds `diverge` times its initial one (`iterate_step!`; `Inf` turns it off): on the §4.3 block an accepted
-step's residual stays below its start, a refused one's jumps to ~30 times it after ~3,000 iterations. Also a stated
-choice.
+A step that `relax!` does not accept is discarded and the increment halved. After an accepted step the increment
+doubles again, up to `G/n`, so that near a limit load a step too large is not retried at once. Once the increment falls
+below the nominal one over `2^split`, `load!` throws an `ErrorException`: a limit load, whose collapse is a dynamic
+analysis (`run!`). `D` stays at the last accepted step. Before that, a warning (once) says a limit load nears, when the
+secant stiffness (the gravity gained over the largest displacement gained) falls below `soften` (0.3) times the first
+step's. On the static plastic slump that is at g ≈ 3.4 m/s², where the steps went from ~3,000 to ~13,000 iterations
+(`dump/limit/`). A stated choice, after Bergan et al.'s current stiffness parameter, not transcribed.
+
+Without `itmax`, a step's iteration cap is `stall` times the most iterations an accepted step has taken
+(`iteration_cap`). A step too large often stalls rather than inverts an element (T6straight, `CLAUDE.md`), and with a
+cap of 200k such stalls took 3/4 of the block case's run (`block_case`). A stated choice, not from a reference. A
+step is also refused once its residual exceeds `diverge` times its initial one (`iterate_step!`; `Inf`: never). On
+the block case an accepted step's residual stays below its start, a refused one's jumps to ~30 times it after ~3,000
+iterations. Also a stated choice.
+
+`after(D, LoadStepReached(k))`, if given, is called on the initial state (`k = 0`) and after each accepted step.
+`progress` shows a progress bar, `verbose` logs a line per accepted step.
 """
 function load!(D::Discretum{T2}, r::PeriodRun; after=nothing, verbose::Bool=false, progress::Bool=false) where {T2}
     c, plastic = r.conditions, r.period.plastic
     G = c.G
-    g0, f0 = D.progress.load.gravity, D.progress.load.factor   # the load reached: the steps go from there to the full load
+    g0, f0 = D.progress.load.gravity, D.progress.load.factor   # the load reached: the steps start there
     c0     = D.progress.load.conditions                      # and the conditions it was reached under
     gravity(f) = g0 + (G - g0) * f                           # at the fraction `f` of the way
     factor(f)  = f0 + (1 - f0) * f
@@ -55,17 +46,17 @@ function load!(D::Discretum{T2}, r::PeriodRun; after=nothing, verbose::Bool=fals
     n, split, stall, itmax, diverge, soften = o.load_steps, o.split, o.stall, o.itmax, o.diverge, o.soften
     targets = collect(T2, (1:n) ./ n)
     its     = Int[]
-    Δ       = one(T2) / n                             # the nominal increment (a fraction of G)
+    Δ       = one(T2) / n                                    # the nominal increment (a fraction of the way)
     inc     = Δ                                              # the increment tried
     done    = zero(T2)
     umax()  = maximum(u -> sqrt(sum(abs2, u)), D.unknowns.u.u; init=zero(T2))
-    u0, k1, warned = umax(), T2(NaN), false                   # the secant stiffness: its first step's, warned once
-    isnothing(after) || after(D, LoadStepReached(0))         # the load it stands under (g = 0 until 2026-11-16, at a
-                                                             # later equilibrium too)
-    at(f) = iszero(G) ? "$(round(100f, sigdigits=4))% of the load" : "g = $(round(gravity(f), sigdigits=4))"   # for the messages
+    u0, k1, warned = umax(), T2(NaN), false                  # the secant stiffness: its first step's, warned once
+    isnothing(after) || after(D, LoadStepReached(0))         # the initial state, under the load it stands under
+    # the load at the fraction `f`, for the messages
+    at(f) = iszero(G) ? "$(round(100f, sigdigits=4))% of the load" : "g = $(round(gravity(f), sigdigits=4))"
     bar     = progress_bar("load!", progress)
     while !isempty(targets)
-        f  = done + inc ≥ first(targets) - T2(1.0e-9) ? first(targets) : done + inc
+        f  = done + inc ≥ first(targets) - T2(1.0e-9) ? first(targets) : done + inc   # 1e-9: round-off, a stated choice
         rm  = maybe_remesh!(D, o, c)
         cap = iteration_cap(itmax, its, stall)
         ld = step_load(D, c, gravity(f), factor(f))
@@ -107,11 +98,10 @@ function load!(D::Discretum{T2}, r::PeriodRun; after=nothing, verbose::Bool=fals
     return its
 end
 
-# a step's iteration cap (`load!`, `run!`): `itmax` when given, else `stall` times the most iterations an accepted
-# step took so far (`its`), at least `least`; the kernel's `itmax` before a step that iterated is accepted (stated
-# choices, in their docstrings). A step accepted in 0 iterations (the body already in balance: a second equilibrium
-# under the same load) tells nothing of the next one's cost; until 2026-11-19 it capped every later step at 0, each
-# then refused and halved down to a false limit load.
+# a step's iteration cap (`load!`, `run!`): `itmax` when given, else `stall` times the most iterations an accepted step
+# took so far (`its`), at least `least`, and `relax`'s default `itmax` before a step that iterated is accepted (stated
+# choices, in the drivers' docstrings). A step accepted in 0 iterations (a body already in balance, as at a second
+# equilibrium under the same load) says nothing of the next one's cost: counted, it would cap every later step at 0.
 function iteration_cap(itmax, its, stall; least::Int=0)
     itmax === nothing || return itmax
     most = maximum(its; init=0)
@@ -119,8 +109,8 @@ function iteration_cap(itmax, its, stall; least::Int=0)
     return max(least, ceil(Int, stall * most))
 end
 
-# remesh the discretum before a step (`remesh!`, under the conditions `c` in force) when the options `o` ask for it
-# (`remesh`) and its smallest element angle is below `remesh_angle`; whether it did
+# remeshes the discretum before a step (`remesh!`, under the conditions `c` in force) when the options `o` ask for it
+# (`remesh`) and its smallest element angle is below `remesh_angle`; returns whether it did
 function maybe_remesh!(D::Discretum, o, c::Conditions)
     (o.remesh && min_angle(D.mesh) < o.remesh_angle) || return false
     remesh!(D; conditions=c, o.α, o.smooth)

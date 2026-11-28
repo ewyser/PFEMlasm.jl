@@ -1,23 +1,19 @@
-# The continuum discretized: `discretize` meshes its space (`discretization_plan`, `mesh_space`) and makes the discretum
-# on it (`make_discretum`), its density, its initial state.
+# `discretize`: the continuum's space meshed (`discretization_plan`, `mesh_space`) and the discretum made on it
+# (`make_discretum`), with its points' properties and its fields' initial values.
 
 export discretize, set_properties!, property_points
 
 """
     make_discretum(mesh, C, mixed; spacing=nothing) -> Discretum
 
-What `discretize` builds through: a discretum of the mesh `mesh` made of the continuum `C` (`mixed`): each quadrature
-point's properties copied from its zone (`point_properties`: the zones are the continuum's from then on; a script may
-change a point's afterwards, `set_properties!`), the particles in no place yet (the periods' conditions bring their
-places, `place_bits!`); `spacing`, the particles' (one per vertex, for the remesh);
-the unknowns of the continuum's fields at their initial values (`initial_values!`). Without the displacement the
-discretum is rigid: no density, nothing held; `solve!` then refuses a period solving its displacement, and its
-temperature and pore pressure are solved through it.
+Builds the discretum of `C` on `mesh` for `discretize`: the points' properties from their zones
+(`point_properties`), the particles with their `spacing` and in no place yet, the unknowns at their initial values
+(`initial_values!`). Without the displacement the body is rigid: no density, nothing held, and the temperature and
+the pore pressure are solved on the fixed mesh.
 """
 function make_discretum(mesh::TriMesh{T2}, C::Continuum, mixed::Bool; spacing=nothing) where {T2}
     space, sk = C.space, C.material.skeleton
-    _, zq = initial_zones(space, mesh, nothing)              # each point's zone: translated into its properties here,
-                                                             # once (`point_properties`)
+    _, zq = initial_zones(space, mesh, nothing)              # each point's zone, read once here (`point_properties`)
     props = sk === nothing ? Properties{T2,Nothing}(ntuple(_ -> nothing, 10)...) : point_properties(space, sk, zq)
     D = new_discretum(mesh, State(T2, size(zq), elastic_law(sk)), props, C, mixed; spacing)
     initial_values!(D, C, zq)
@@ -27,8 +23,7 @@ end
 """
     property_points(D) -> Matrix{SVector{2,T2}}
 
-Each quadrature point's initial position `X` (`NQ × elements`, through the shape functions at the nodes' `x − u`):
-where to sample a field given in space (a random field of cohesion, conductivity, …) before `set_properties!`.
+Each quadrature point's initial position (`NQ × elements`): where to sample a random field for `set_properties!`.
 """
 function property_points(D::Discretum)
     return point_positions(D.mesh, initial_positions(D))
@@ -37,15 +32,11 @@ end
 """
     set_properties!(D; c₀, ϕ₀, ψ₀, cᵣ, Hp, pT, Gc, Kc, E, ν, ρs, n, cs, κs, β, k, dc, dφ, ηc) -> D
 
-The points' properties overwritten (`D.properties`): each value a number (every point) or an `NQ × elements` array
-(point by point: `property_points` gives where they are), after `discretize` copied each zone's and before the discretum
-moves (refused once a period has been solved: the properties are fixed for a run, as the continuum's material). A
-model's parameter is set by rebuilding each point's model through its own constructor (`with_parameters`, so its
-checks run, e.g. `CappedDruckerPrager`'s), `E` and `ν` converted to `Gc`, `Kc` (`get_elastic_moduli`; the one not given
-from the point's model), and `c₀` alone also setting `cᵣ` (no softening: the case layer's convention); every
-property is range-checked as the skeleton's (`check_model`, positive densities, `0 ≤ n < 1`, …). The density
-follows, derived (`reference_density`). What the zones gave stays in the continuum, which no longer describes these
-points: a random field lives on the discretum only.
+Overwrites the points' properties (`D.properties`) before the discretum moves, each value a number or an
+`NQ × elements` array (at `property_points`). A model parameter is set through each point's model constructor
+(`with_parameters`), so its checks run. `E` and `ν` become `Gc` and `Kc`, the one not given taken from the point's
+model, and `c₀` alone also sets `cᵣ` (no softening, as in the case layer). Every property is range-checked as the
+skeleton's (`check_model`).
 
 # Throws
 - `ArgumentError`: a discretum that has moved; a property that is not one, or not of the point's model; an array not
@@ -115,17 +106,11 @@ end
 """
     initial_values!(D, C, zq) -> D
 
-The continuum's fields' initial values (`C.fields`: the temperature's and the pore pressure's; the displacement's is
-rest) set on the discretum's vertices. Given as a profile in height (`Hydrostatic`, `Linear`) or a function, its value
-at the vertex's initial position (`value_at`; a hydrostatic one with the material's water). Given by zone, each vertex
-takes the zones of
-its elements' points (`zq`, the points' zones `make_discretum` translated: it runs inside `discretize`, before any
-property is changed): one zone, its value; between zones, for the pore pressure the mean
-of theirs, for the temperature that of their mean heat content, one value per zone whatever the number of its
-elements, with the zones' mean porosity and grains' heat capacity (`mean_enthalpy_temperature`, a stated choice: a
-vertex on a frozen inclusion's edge then holds half its share of ice, so the inclusion holds its own ice,
-`dump/thermal/th2.jl`). (In the case layer until the continuum had a time, with the mean of the grains' density times
-the mean of their specific heat; the same where the zones' grains agree, as in every case file.)
+Sets the temperature and the pore pressure at the vertices to their initial values (`C.fields`); a profile or a
+function is evaluated at the vertex's initial position (`value_at`). A value by zone takes the zones of the vertex's
+elements' points (`zq`). Between zones a vertex takes their mean pore pressure, and the temperature of their mean heat
+content, each zone counted once (`mean_enthalpy_temperature`, a stated choice): a vertex on a frozen inclusion's edge
+then holds half its share of ice, so the inclusion holds its own ice (`dump/thermal/th2.jl`).
 """
 function initial_values!(D::Discretum{T2}, C::Continuum, zq::AbstractMatrix{Int}) where {T2}
     ini, M = C.fields, C.material
@@ -169,14 +154,12 @@ end
     discretize(C::Continuum; element=T7Element(), elements=nothing, h=nothing, min_angle=25.0, mixed=false) -> Discretum
     discretize(C::Continuum, mesh; spacing=nothing, mixed=false) -> Discretum
 
-The continuum `C` made numerical in space: its zones meshed into elements `element` (each zone asked for `elements`, a
-number for every zone, a `Dict` by zone name or a vector in the zones' order, or one element size `h` [m], each zone's
-count `2A/h²` from its area `A`; no angle below `min_angle`, `triangulate_zones`), or the mesh given (`mesh`, a
-`TriMesh`, its particles' `spacing` given or none). With `mixed`, the P2+/P1disc mixed formulation for the mechanics'
-periods (a `T7Element`/`T7StraightElement`; a consolidation always takes it): a choice in space, since it makes the
-pressure an unknown. Named for what it decides, as `sequence` is (in time). Everything is checked before meshing
-(`discretization_plan`); the discretum keeps the continuum and `mixed` (`D.continuum`, `D.mixed`), its unknowns at the
-fields' initial values.
+Makes the continuum `C` numerical in space, as `sequence` makes the evolution numerical in time. The zones are meshed
+into elements `element` with no angle below `min_angle`, each asked for `elements` (a number, a `Dict` by zone name,
+or a vector) or, from one element size `h` [m], `2A/h²` elements for its area `A`; or the mesh is given. `mixed`
+selects the P2+/P1disc mixed formulation for the mechanics (a `T7Element` or `T7StraightElement`; a consolidation
+always takes it), a choice in space since it makes the pressure an unknown. Everything is checked before meshing
+(`discretization_plan`).
 
 # Throws
 - `ArgumentError`: as `discretization_plan` (the sizes, the domain, `mixed` without a P2+ element).

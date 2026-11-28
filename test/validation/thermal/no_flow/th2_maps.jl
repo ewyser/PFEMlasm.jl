@@ -5,6 +5,7 @@ mkpath(joinpath(@__DIR__, "out"))
 # Setup as th2.jl; the fields at Fig 4a's times are kept in th2_maps_h<h>.csv (x, z, then T per time), reused if present.
 # julia -t 4 --project=.. th2_maps.jl [h=0.02] [Δt=200]
 using PFEMlasm, StaticArrays, DelimitedFiles, CairoMakie
+using PFEMlasm: case_mesh, mean_enthalpy_temperature   # not exported
 const load = CairoMakie.FileIO.load
 d  = @__DIR__
 h  = length(ARGS) ≥ 1 ? parse(Float64, ARGS[1]) : 0.02

@@ -344,14 +344,14 @@ classDiagram
 | field | type | meaning |
 |---|---|---|
 | `L` | `Vector~Float64~` | the domain's size [m]. |
-| `zones` | `Vector~Zone~` | named shapes, in order: a point belongs to the last zone containing it, else to the first (none: the whole body one zone). |
-| `tol` | `Float64` | the geometric tolerance [m] of the sides and the places' shapes. |
+| `zones` | `Vector~Zone~` | named shapes, in order. A point belongs to the last zone that contains it, else to the first. With no zones the whole body is one zone. |
+| `tol` | `Float64` | the geometric tolerance of the sides and of the places' shapes [m]. |
 
 ### `Material`
 
 | field | type | meaning |
 |---|---|---|
-| `skeleton` | `Skeleton~MechanicalSkeleton?, ThermalSkeleton?, HydraulicSkeleton?, Freezing?~?` | the solid matrix and its pore space, by zone (needed by any field). |
+| `skeleton` | `Skeleton~MechanicalSkeleton?, ThermalSkeleton?, HydraulicSkeleton?, Freezing?~?` | the solid matrix and its pore space, by zone |
 | `water` | `Water` | what fills the pores (real water and ice by default). |
 | `ice` | `Ice` | what fills the pores (real water and ice by default). |
 
@@ -374,13 +374,13 @@ classDiagram
 
 | field | type | meaning |
 |---|---|---|
-| `ρs` | `ByZone~Float64~?` | the grains' density [kg/m³] by zone |
-| `n` | `ByZone~Float64~` | the porosity by zone (with `deforming`, the initial porosity `n₀`, then `n = 1 − (1 − n₀)/J`). |
+| `ρs` | `ByZone~Float64~?` | the grains' density [kg/m³]. The mixture's density is derived from it, `(1 − n₀)ρs + n J S_w ρw` (`reference_density`, Sanavia et al. 2002, Eq 67), the water counted only when the body has water in its pores. |
+| `n` | `ByZone~Float64~` | the porosity |
 | `deforming` | `Bool` | whether the porosity follows the volume change (incompressible grains). |
-| `mechanical` | `MechanicalSkeleton~AbstractElasticLaw, ByZone~?` | the parts, each read by one field (above), or `nothing`. |
-| `thermal` | `ThermalSkeleton?` | the parts, each read by one field (above), or `nothing`. |
-| `hydraulic` | `HydraulicSkeleton~Retention~?` | the parts, each read by one field (above), or `nothing`. |
-| `freezing` | `Freezing~AbstractSFCC~?` | the parts, each read by one field (above), or `nothing`. |
+| `mechanical` | `MechanicalSkeleton~AbstractElasticLaw, ByZone~?` | the part the displacement reads. |
+| `thermal` | `ThermalSkeleton?` | the part the temperature reads. |
+| `hydraulic` | `HydraulicSkeleton~Retention~?` | the part the pore pressure reads. |
+| `freezing` | `Freezing~AbstractSFCC~?` | how the pore water freezes |
 
 ### `Water`
 
@@ -405,15 +405,15 @@ classDiagram
 
 | field | type | meaning |
 |---|---|---|
-| `surface` | `Float64` | the water surface's height [m]. |
-| `g` | `Float64` | the gravity assumed [m/s²]. |
+| `surface` | `Float64` | the height of the water surface [m]. |
+| `g` | `Float64` | the gravity it assumes [m/s²]. |
 
 ### `Linear`
 
 | field | type | meaning |
 |---|---|---|
-| `at` | `Float64` | the height [m] where it is `value`. |
-| `value` | `Float64` | its value there. |
+| `at` | `Float64` | the height where it is `value` [m]. |
+| `value` | `Float64` | its value at `at`. |
 | `gradient` | `Float64` | its change per metre upwards. |
 
 ### `MechanicalSkeleton`
@@ -427,45 +427,45 @@ classDiagram
 
 | field | type | meaning |
 |---|---|---|
-| `cs` | `ByZone~Float64~` | the grains' specific heat [J/(kg K)] and conductivity [W/(m K)] by zone. |
-| `κs` | `ByZone~Float64~` | the grains' specific heat [J/(kg K)] and conductivity [W/(m K)] by zone. |
-| `β` | `ByZone~Float64~` | the skeleton's linear thermal expansivity [1/K] by zone (Yu et al. 2024, Eq 29). |
+| `cs` | `ByZone~Float64~` | the grains' specific heat [J/(kg K)] and conductivity [W/(m K)]. |
+| `κs` | `ByZone~Float64~` | the grains' specific heat [J/(kg K)] and conductivity [W/(m K)]. |
+| `β` | `ByZone~Float64~` | the skeleton's linear thermal expansivity [1/K](Yu et al. 2024, Eq 29). |
 | `χ` | `Float64` | the share of the plastic work turned into heat (Taylor–Quinney |
 
 ### `HydraulicSkeleton`
 
 | field | type | meaning |
 |---|---|---|
-| `k` | `ByZone~Float64~` | the hydraulic conductivity [m/s] by zone, times `J^kJ`. |
+| `k` | `ByZone~Float64~` | the hydraulic conductivity [m/s], multiplied by `J^kJ`. |
 | `kJ` | `Int64` | the exponent of `J` on the conductivity (0: constant |
-| `retention` | `Retention` | the soil–water retention (`Saturated()` by default). |
+| `retention` | `Retention` | the soil–water retention model. |
 
 ### `Freezing`
 
 | field | type | meaning |
 |---|---|---|
-| `curve` | `AbstractSFCC` | the freezing curve, bound to the material's ice and water (`with_ice`, by `Material`). |
-| `dc` | `ByZone~Float64~` | the ice cementation's largest added cohesion [Pa] and friction angle [rad] and its shape factor, by zone (Yu et al. 2024, Eqs 34, 36). |
-| `dφ` | `ByZone~Float64~` | the ice cementation's largest added cohesion [Pa] and friction angle [rad] and its shape factor, by zone (Yu et al. 2024, Eqs 34, 36). |
-| `ηc` | `ByZone~Float64~` | the ice cementation's largest added cohesion [Pa] and friction angle [rad] and its shape factor, by zone (Yu et al. 2024, Eqs 34, 36). |
-| `impedance` | `Float64` | the ice's impedance on the conductivity (`ice_conductivity`, Yu et al. 2024, Eq B16 |
+| `curve` | `AbstractSFCC` | the freezing curve, bound to the material's ice and water by `Material` (`with_ice`). |
+| `dc` | `ByZone~Float64~` | the ice cementation's largest added cohesion [Pa], its largest added friction angle [rad] and its shape factor (Yu et al. 2024, Eqs 34, 36). |
+| `dφ` | `ByZone~Float64~` | the ice cementation's largest added cohesion [Pa], its largest added friction angle [rad] and its shape factor (Yu et al. 2024, Eqs 34, 36). |
+| `ηc` | `ByZone~Float64~` | the ice cementation's largest added cohesion [Pa], its largest added friction angle [rad] and its shape factor (Yu et al. 2024, Eqs 34, 36). |
+| `impedance` | `Float64` | the ice's impedance on the conductivity, 0 for none (`ice_conductivity`, Yu et al. 2024, Eq B16). |
 
 ### `Evolution`
 
 | field | type | meaning |
 |---|---|---|
-| `periods` | `Vector~Period~` | the periods, at least one |
+| `periods` | `Vector~Period~` | the periods, at least one. Do not change them once made: the constructor checks them, and a sequence holds one solver per period. |
 
 ### `Period`
 
 | field | type | meaning |
 |---|---|---|
 | `duration` | `Float64?` | how long it lasts [s] |
-| `inertia` | `Bool` | the inertia accounted for (in time only). |
-| `plastic` | `Bool` | whether the material yields (its return map |
-| `loading` | `Ramp | History?` | how the load varies over it (`Ramp`, `History` |
-| `conditions` | `Conditions?` | the conditions in force from this period on (a drained boundary opened, a held temperature or displacement changed, a load, the gravity), or `nothing`: those before (the body stands under them, `LoadReached`). The conditions are the evolution's only: the material and the fields are the continuum's. |
-| `evolves` | `Tuple?` | the fields that evolve over it, the others held (a modelling assumption: the skeleton held still while heat diffuses), in `get_unknown_fields()`'s order |
+| `inertia` | `Bool` | whether inertia is accounted for (in time only). |
+| `plastic` | `Bool` | whether the material yields (its return map) |
+| `loading` | `Ramp | History?` | how the load varies over the period. |
+| `conditions` | `Conditions?` | the conditions in force from this period on, for example a drained boundary opened or a held temperature changed |
+| `evolves` | `Tuple?` | the fields that evolve, in `get_unknown_fields()`'s order. The others are held, a modelling assumption (the skeleton held still while heat diffuses). `nothing`: derived from the body's fields (`period_unknowns`). |
 
 ### `History`
 
@@ -485,39 +485,39 @@ classDiagram
 | field | type | meaning |
 |---|---|---|
 | `G` | `Float64` | the gravity [m/s²]. |
-| `on` | `Vector~Pair~` | the conditions, in order: within a field, a later one sets a vertex's whole condition (the mechanical ones on shapes add up their held components, `node_fixed` |
+| `on` | `Vector~Pair~` | the conditions, in order. Within a field, a later condition on a vertex replaces an earlier one. In the mechanics, the held components of several shapes on one node add up (`node_fixed`), and a shape's condition replaces the walls' on its nodes. |
 
 ### `Inside`
 
 | field | type | meaning |
 |---|---|---|
-| `shape` | `AbstractShape` | what picks the points. |
+| `shape` | `AbstractShape` | the shape that picks the points. |
 
 ### `Discretum`
 
 | field | type | meaning |
 |---|---|---|
-| `mesh` | `M` | the current configuration, a `TriMesh` of one element. |
-| `state` | `State~T2, ST~` | the history at the quadrature points (`ϵ`, `τ`, `ϵp`, `J`). |
-| `properties` | `Properties~T2, MD~` | the material at the quadrature points (the model, `ρs`, `n`, `cs`, `κs`, `β`, `k`, the ice cementation's), copied from the zones by `discretize`, changed point by point by `set_properties!`. |
-| `unknowns` | `NamedTuple~names, Tuple~` | the values of the continuum's fields by field name, exactly those it has (`( |
-| `particles` | `Particles~T2~` | what the particles carry of their own (`spacing`, `member`, `places`). |
-| `continuum` | `Continuum` | what it is a discretization of, a reference: its space (the domain, its zones), its material and its fields. |
-| `mixed` | `Bool` | the mixed formulation of its mechanics' periods (`discretize`'s: a choice in space, it makes the pressure an unknown). |
-| `progress` | `Progress` | what it has gone through: the time, the load it stands under, the conditions in force, whether a period stopped part way (`interrupted`). |
+| `mesh` | `M` | the current configuration, a `TriMesh`. |
+| `state` | `State~T2, ST~` | the history at the quadrature points. |
+| `properties` | `Properties~T2, MD~` | the material at the quadrature points. |
+| `unknowns` | `NamedTuple~names, Tuple~` | the continuum's fields by name, exactly those it has: `u` a `MechanicalUnknown`, `T` and `pw` vectors at the vertices (a rigid body has no `u`, a dry one no `pw`). |
+| `particles` | `Particles~T2~` | what the particles carry of their own. |
+| `continuum` | `Continuum` | the continuum it discretizes, a reference. |
+| `mixed` | `Bool` | whether the mechanics takes the mixed formulation (a choice in space: `discretize`'s). |
+| `progress` | `Progress` | what it has gone through. |
 
 ### `Sequence`
 
 | field | type | meaning |
 |---|---|---|
-| `evolution` | `Evolution` | what it makes numerical, a reference. |
-| `solvers` | `Vector~Solver~` | one per period, its steps `TimeSteps` for a period with a duration, `LoadSteps` for an equilibrium. |
+| `evolution` | `Evolution` | the evolution it makes numerical, a reference. |
+| `solvers` | `Vector~Solver~` | one per period (`TimeSteps` for a period in time, `LoadSteps` for an equilibrium). |
 
 ### `State`
 
 | field | type | meaning |
 |---|---|---|
-| `ϵ` | `Matrix~ST~` | the elastic strain: logarithmic for Hencky |
+| `ϵ` | `Matrix~ST~` | the elastic strain (logarithmic for Hencky |
 | `τ` | `Matrix~KirchhoffStress~` | the Kirchhoff stress [Pa]. |
 | `ϵp` | `Matrix~T2~` | the equivalent plastic strain. |
 | `J` | `Matrix~T2~` | `det F`, from the initial configuration. |
@@ -526,61 +526,61 @@ classDiagram
 
 | field | type | meaning |
 |---|---|---|
-| `model` | `MD` | the constitutive model (`Gc`, `Kc`, `Hp`, `c₀`, `cᵣ`, `ϕ₀`, …) at each point, a `Matrix` |
-| `ρs` | `Matrix~T2~?` | the grains' density [kg/m³] and the initial porosity `n₀` (the `Skeleton`'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its `ThermalSkeleton`'s), the hydraulic conductivity [m/s](its `HydraulicSkeleton`'s, times `J^kJ` when read), the ice cementation's (its `Freezing`'s) |
-| `n` | `Matrix~T2~?` | the grains' density [kg/m³] and the initial porosity `n₀` (the `Skeleton`'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its `ThermalSkeleton`'s), the hydraulic conductivity [m/s](its `HydraulicSkeleton`'s, times `J^kJ` when read), the ice cementation's (its `Freezing`'s) |
-| `cs` | `Matrix~T2~?` | the grains' density [kg/m³] and the initial porosity `n₀` (the `Skeleton`'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its `ThermalSkeleton`'s), the hydraulic conductivity [m/s](its `HydraulicSkeleton`'s, times `J^kJ` when read), the ice cementation's (its `Freezing`'s) |
-| `κs` | `Matrix~T2~?` | the grains' density [kg/m³] and the initial porosity `n₀` (the `Skeleton`'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its `ThermalSkeleton`'s), the hydraulic conductivity [m/s](its `HydraulicSkeleton`'s, times `J^kJ` when read), the ice cementation's (its `Freezing`'s) |
-| `β` | `Matrix~T2~?` | the grains' density [kg/m³] and the initial porosity `n₀` (the `Skeleton`'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its `ThermalSkeleton`'s), the hydraulic conductivity [m/s](its `HydraulicSkeleton`'s, times `J^kJ` when read), the ice cementation's (its `Freezing`'s) |
-| `k` | `Matrix~T2~?` | the grains' density [kg/m³] and the initial porosity `n₀` (the `Skeleton`'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its `ThermalSkeleton`'s), the hydraulic conductivity [m/s](its `HydraulicSkeleton`'s, times `J^kJ` when read), the ice cementation's (its `Freezing`'s) |
-| `dc` | `Matrix~T2~?` | the grains' density [kg/m³] and the initial porosity `n₀` (the `Skeleton`'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its `ThermalSkeleton`'s), the hydraulic conductivity [m/s](its `HydraulicSkeleton`'s, times `J^kJ` when read), the ice cementation's (its `Freezing`'s) |
-| `dφ` | `Matrix~T2~?` | the grains' density [kg/m³] and the initial porosity `n₀` (the `Skeleton`'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its `ThermalSkeleton`'s), the hydraulic conductivity [m/s](its `HydraulicSkeleton`'s, times `J^kJ` when read), the ice cementation's (its `Freezing`'s) |
-| `ηc` | `Matrix~T2~?` | the grains' density [kg/m³] and the initial porosity `n₀` (the `Skeleton`'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its `ThermalSkeleton`'s), the hydraulic conductivity [m/s](its `HydraulicSkeleton`'s, times `J^kJ` when read), the ice cementation's (its `Freezing`'s) |
+| `model` | `MD` | the constitutive model at each point, a `Matrix` |
+| `ρs` | `Matrix~T2~?` | the grains' density [kg/m³] and the initial porosity `n₀` (the `Skeleton`'s). |
+| `n` | `Matrix~T2~?` | the grains' density [kg/m³] and the initial porosity `n₀` (the `Skeleton`'s). |
+| `cs` | `Matrix~T2~?` | the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](the `ThermalSkeleton`'s). |
+| `κs` | `Matrix~T2~?` | the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](the `ThermalSkeleton`'s). |
+| `β` | `Matrix~T2~?` | the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](the `ThermalSkeleton`'s). |
+| `k` | `Matrix~T2~?` | the hydraulic conductivity [m/s](the `HydraulicSkeleton`'s |
+| `dc` | `Matrix~T2~?` | the ice cementation's largest added cohesion [Pa], friction angle [rad] and shape factor (the `Freezing`'s). |
+| `dφ` | `Matrix~T2~?` | the ice cementation's largest added cohesion [Pa], friction angle [rad] and shape factor (the `Freezing`'s). |
+| `ηc` | `Matrix~T2~?` | the ice cementation's largest added cohesion [Pa], friction angle [rad] and shape factor (the `Freezing`'s). |
 
 ### `Particles`
 
 | field | type | meaning |
 |---|---|---|
-| `spacing` | `Vector~T2~` | each particle's spacing [m], what the remesh keeps (`remesh!`) |
-| `member` | `Vector~UInt64~` | the places each particle belongs to, bit `g` for `places[g]`, whatever its position: a place follows the material. The conditions on the places are the periods', those in force read at each step, by every field (`mechanical_table`, `thermal_points`, `hydraulic_points`: `place_picks`). |
-| `places` | `Vector~Symbol | AbstractShape | Inside~` | the place behind each bit, in the order met: a place gets its bit the first time conditions bring it to the discretum (`place_bits!`: `solve!` resolves every period's before the first is run), its particles picked at their initial positions `x − u`. For a particle a remesh added, that position is interpolated, so a place first brought after a remesh may pick slightly other particles than had it been met at the start (accepted, a stated choice: requiring every place at `discretize` would bind the discretum to its evolution). |
+| `spacing` | `Vector~T2~` | each particle's spacing [m](NaN until `discretize` sets it). |
+| `member` | `Vector~UInt64~` | the places each particle belongs to, bit `g` for `places[g]` |
+| `places` | `Vector~Symbol | AbstractShape | Inside~` | the place behind each bit, given when conditions first name it (`place_bits!`). |
 
 ### `Progress`
 
 | field | type | meaning |
 |---|---|---|
-| `t` | `Float64` | the time it has reached [s](the periods in time gone through). |
-| `load` | `LoadReached` | the load it stands under, and the conditions it was reached under. |
-| `conditions` | `Conditions?` | the conditions in force over the last period it went through (`nothing` before any): what a later sequence's first period without conditions keeps (`conditions_in_force`), and what the low-level functions read by default (`standing`). Not always the load's: a period of heat alone changes the conditions without reaching a load under them. |
-| `interrupted` | `Bool` | a period stopped by an error part way (`solve!`): the discretum has moved past where `t` says, so no `solve!` takes it any more (until 2026-11-16 that period was run again from its start on the moved discretum). |
+| `t` | `Float64` | the time reached [s]. |
+| `load` | `LoadReached` | the load the body stands under. |
+| `conditions` | `Conditions?` | the conditions in force over the last period (`nothing` before any), which `standing` returns |
+| `interrupted` | `Bool` | whether an error stopped a period part way |
 
 ### `Solver`
 
 | field | type | meaning |
 |---|---|---|
-| `steps` | `LoadSteps | TimeSteps?` | the period's time discretization (`nothing`: not yet given, a `Solver` for the low-level functions, `relax!`, `step!`). |
+| `steps` | `LoadSteps | TimeSteps?` | the period's steps (`nothing` for the low-level `relax!`, `step!`). |
 | `tol` | `Float64?` | the residual's tolerance, relative to its scale. |
-| `itmax` | `Int64?` | the iteration cap of a solve |
-| `c_cfl` | `Float64?` | the pseudo-time step's safety factor and the damping's. |
-| `c_damp` | `Float64?` | the pseudo-time step's safety factor and the damping's. |
-| `ncheck` | `Int64?` | the iterations between two convergence checks (and the temperature's operator refresh). |
-| `nλ` | `Int64?` | the iterations between two power iterations measuring `λmax`, and its factor. |
-| `λmax_safety` | `Float64?` | the iterations between two power iterations measuring `λmax`, and its factor. |
-| `diverge` | `Float64?` | a step refused once its residual exceeds this times its start (`Inf`: never). |
-| `γ` | `Float64?` | the mixed formulation's penalty [Pa](`nothing`: `10 G_max` |
-| `tol_c` | `Float64?` | its continuity tolerance and its outer iteration cap. |
-| `outer_max` | `Int64?` | its continuity tolerance and its outer iteration cap. |
+| `itmax` | `Int64?` | a step's iteration cap (`nothing` in `load!`, `run!`: `stall` times the most taken). |
+| `c_cfl` | `Float64?` | the pseudo-time step's and the damping's safety factors. |
+| `c_damp` | `Float64?` | the pseudo-time step's and the damping's safety factors. |
+| `ncheck` | `Int64?` | the iterations between convergence checks (and the temperature's operator refreshes). |
+| `nλ` | `Int64?` | the iterations between measures of `λmax`, and its factor. |
+| `λmax_safety` | `Float64?` | the iterations between measures of `λmax`, and its factor. |
+| `diverge` | `Float64?` | refuse a step once its residual exceeds this times its initial one (`Inf`: never). |
+| `γ` | `Float64?` | the mixed formulation's penalty [Pa](`nothing`: `10 G_max`, or `hydro_penalty`). |
+| `tol_c` | `Float64?` | its continuity tolerance and outer-iteration cap. |
+| `outer_max` | `Int64?` | its continuity tolerance and outer-iteration cap. |
 | `predict` | `Bool?` | a dynamic step's iteration starts from `vₙΔt` (`step!`). |
-| `adaptive` | `Bool?` | the step-size control in time (within the time steps' bounds, `TimeSteps` |
-| `limit` | `Symbol?` | the step-size control in time (within the time steps' bounds, `TimeSteps` |
-| `β` | `Float64?` | the step-size control in time (within the time steps' bounds, `TimeSteps` |
-| `stall` | `Float64?` | the iteration cap's factor (`run!`, `load!`). |
+| `adaptive` | `Bool?` | the step-size control in time (`run!`): on or off, the measure limited (`:displacement` or `:strain`) and its bound. |
+| `limit` | `Symbol?` | the step-size control in time (`run!`): on or off, the measure limited (`:displacement` or `:strain`) and its bound. |
+| `β` | `Float64?` | the step-size control in time (`run!`): on or off, the measure limited (`:displacement` or `:strain`) and its bound. |
+| `stall` | `Float64?` | the factor of the iteration cap (`load!`, `run!`). |
 | `split` | `Int64?` | how many times a refused load step may be halved below its nominal size (`load!`). |
-| `soften` | `Float64?` | the secant stiffness, relative to the first load step's, below which a warning says a limit load nears (`load!`). |
-| `remesh` | `Bool?` | remesh before a step when the smallest element angle is below `remesh_angle`. Off by default (scripts and tests remesh only when asked) |
+| `soften` | `Float64?` | the secant stiffness, relative to the first load step's, that warns of a limit load (`load!`). |
+| `remesh` | `Bool?` | remesh before a step when the smallest element angle is below `remesh_angle` |
 | `remesh_angle` | `Float64?` | that angle [°], in (0°, 90°] |
-| `α` | `Float64?` | the alpha shape's factor and the smoothing. The particles' spacing is the discretum's (`D.particles.spacing`, from `discretize`). |
-| `smooth` | `Float64?` | the alpha shape's factor and the smoothing. The particles' spacing is the discretum's (`D.particles.spacing`, from `discretize`). |
+| `α` | `Float64?` | the alpha shape's factor and the smoothing. |
+| `smooth` | `Float64?` | the alpha shape's factor and the smoothing. |
 
 ### `KirchhoffStress`
 
@@ -594,8 +594,8 @@ classDiagram
 | field | type | meaning |
 |---|---|---|
 | `gravity` | `Float64` | the gravity reached [m/s²]. |
-| `factor` | `Float64` | the factor of its groups' forces and held displacements (`node_force`, `node_shift`), 0 at first. Each step applies the load from there (`load!`, `run!`): a later equilibrium starts from the full load, not from zero, and a held displacement is applied once, whatever the periods (`held_increment`). |
-| `conditions` | `Conditions?` | the conditions the load was reached under (`nothing` at first): the held displacements the body stands at are theirs times `factor`, so a period under other conditions applies the difference (`held_increment`). Compared by value. |
+| `factor` | `Float64` | the factor reached of the places' forces and held displacements, 0 at first. |
+| `conditions` | `Conditions?` | the conditions it was reached under (`nothing` at first). |
 
 ### `LoadSteps`
 

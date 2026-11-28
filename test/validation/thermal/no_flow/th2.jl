@@ -7,6 +7,7 @@ mkpath(joinpath(@__DIR__, "out"))
 # Outputs: the profiles along z = 0.5 m (Fig 4a), the minimum temperature and the liquid water volume (Fig 10a–b).
 # julia -t 4 --project=.. th2.jl [h=0.04] [Δt=200]
 using PFEMlasm, StaticArrays, LinearAlgebra, DelimitedFiles
+using PFEMlasm: case_evolution, case_periods, p1_weights   # not exported
 include(joinpath(@__DIR__, "..", "..", "common", "sample.jl"))
 const P = PFEMlasm
 h  = length(ARGS) ≥ 1 ? parse(Float64, ARGS[1]) : 0.04

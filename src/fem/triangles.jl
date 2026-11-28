@@ -1,12 +1,11 @@
-export AbstractTriangleElement, T3Element, T6Element, T6StraightElement, T7Element, T7StraightElement, get_elements
-export nodes_per_element, is_straight, has_pressure
+export T3Element, T6Element, T6StraightElement, T7Element, T7StraightElement
 
 """
     AbstractTriangleElement
 
-The triangle a `TriMesh` is made of: its nodes, its shape functions, its quadrature rule and how its geometry is mapped.
-`FiniteElements`, the solver and the plots dispatch on it. Every element's nodes are FEMTools' (`shape_functions.jl`): corners
-1–3 anticlockwise, edge nodes 4 (on 1–2), 5 (on 2–3), 6 (on 3–1), the bubble node 7 at the centroid.
+The triangle a `TriMesh` is made of: its nodes, shape functions, quadrature rule and geometric map. `FiniteElements`,
+the solver and the plots dispatch on it. The nodes are numbered as in FEMTools (`shape_functions.jl`): corners 1–3
+anticlockwise, edge nodes 4 (on 1–2), 5 (on 2–3) and 6 (on 3–1), and the bubble node 7 at the centroid.
 
 See also `get_elements`, `nodes_per_element`, `is_straight`, `has_pressure`.
 """
@@ -15,37 +14,38 @@ abstract type AbstractTriangleElement end
 """
     T3Element()
 
-The linear triangle: 3 corner nodes, FEMTools' 3-point rule (degree 2). Displacement only: it locks as `ν → 0.5`.
+The linear triangle: 3 corner nodes and FEMTools' 3-point rule (degree 2). Displacement only; it locks as `ν → 0.5`.
 """
 struct T3Element <: AbstractTriangleElement end
 
 """
     T6Element()
 
-The quadratic triangle: corners and edge nodes, FEMTools' 6-point Dunavant rule (degree 4), isoparametric (the edge
-nodes move with the displacement, so edges curve). Displacement only: P2 with a discontinuous linear pressure is not a
-stable pair, which the bubble of `T7Element` makes one.
+The quadratic triangle: corner and edge nodes, with FEMTools' 6-point Dunavant rule (degree 4). It is isoparametric:
+the edge nodes move with the displacement, so the edges curve. Displacement only: P2 with a discontinuous linear
+pressure is not a stable pair (the bubble of `T7Element` makes it one).
 """
 struct T6Element <: AbstractTriangleElement end
 
 """
     T6StraightElement()
 
-The quadratic triangle on straight edges (subparametric: the geometry from the corners; the edge nodes put back at the
-midpoints after each step, `straighten!`), with the 3-point rule (degree 2), exact for a straight element's stiffness
-and gravity load (their integrands are of degree 2) and enough for a full-rank element stiffness (3 points × 3 strain
-components = the 12 − 3 non-rigid modes). Half the quadrature points of `T7StraightElement` and no bubble node: the
-displacement formulation's cheaper element. The mass, whose integrand is of degree 4, is integrated exactly instead
-(`element_mass`). Displacement only.
+The quadratic triangle on straight edges, with the 3-point rule (degree 2): the cheapest quadratic element.
+Displacement only.
+
+It is subparametric: the geometry comes from the corners, and `straighten!` puts the edge nodes back at the midpoints
+after each step. The 3-point rule is exact for a straight element's stiffness and gravity load (integrands of degree
+2) and gives a full-rank stiffness (3 points × 3 strain components = the 12 − 3 non-rigid modes). The mass, of degree
+4, is integrated exactly instead (`element_mass`).
 """
 struct T6StraightElement <: AbstractTriangleElement end
 
 """
     T7Element()
 
-The quadratic triangle enriched with a cubic bubble (P2+, FEMTools' `QuadraticElement{2,7}`), the 7-point Dunavant rule
-(degree 5), isoparametric: the edge and bubble nodes move with the displacement, so edges curve. Displacement only, or
-mixed with a discontinuous linear pressure (Crouzeix & Raviart's stable pair, `discretize(…; mixed=true)`).
+The quadratic triangle enriched with a cubic bubble (P2+, FEMTools' `QuadraticElement{2,7}`), 7-point Dunavant rule
+(degree 5). It is isoparametric: the edge and bubble nodes move with the displacement, so the edges curve. Displacement
+only, or mixed with a discontinuous linear pressure (Crouzeix & Raviart's stable pair, `discretize(…; mixed=true)`).
 """
 struct T7Element <: AbstractTriangleElement end
 
@@ -53,18 +53,20 @@ struct T7Element <: AbstractTriangleElement end
     T7StraightElement()
 
 The Crouzeix–Raviart element as Popov, Berlie & Kaus (2025, GMD 18:7035, §3.7 and Fig 4) use it: P2+ displacement on
-straight edges (subparametric: the geometry is mapped from the corners only; the edge and bubble nodes are put back at
-the edges' midpoints and the centroid after each load step), the 6-point Dunavant rule (degree 4, exact for the
-stiffness of a straight element), mixed with a discontinuous linear pressure or displacement only. They keep edges
-straight because isoparametric elements with curved edges lose accuracy (Lee & Bathe 1993).
+straight edges, with the 6-point Dunavant rule (degree 4, exact for a straight element's stiffness). Mixed with a
+discontinuous linear pressure, or displacement only.
+
+It is subparametric: the geometry comes from the corners only, and `straighten!` puts the edge and bubble nodes back
+at the midpoints and the centroid after each step. Popov et al. keep the edges straight because isoparametric elements
+with curved edges lose accuracy (Lee & Bathe 1993).
 """
 struct T7StraightElement <: AbstractTriangleElement end
 
 """
     get_elements() -> NamedTuple
 
-The elements by name, in the order offered: `T3`, `T6`, `T6straight`, `T7` (curved edges) and `T7straight` (Popov et
-al.).
+The elements by name, in the order offered: `T3`, `T6`, `T6straight`, `T7` (curved edges) and `T7straight`
+(Popov et al.).
 """
 function get_elements()
     return (; T3=T3Element(), T6=T6Element(), T6straight=T6StraightElement(), T7=T7Element(), T7straight=T7StraightElement())
@@ -73,7 +75,7 @@ end
 """
     nodes_per_element(element) -> Int
 
-3, 6 or 7.
+The element's number of nodes: 3, 6 or 7.
 """
 function nodes_per_element(::T3Element)
     return 3
@@ -88,8 +90,8 @@ end
 """
     is_straight(element) -> Bool
 
-Whether the element's geometry is mapped from its corners only (its edges straight): `T3Element`, `T6StraightElement`,
-`T7StraightElement`.
+Whether the element's geometry is mapped from its corners only, so that its edges stay straight: `T3Element`,
+`T6StraightElement`, `T7StraightElement`.
 """
 function is_straight(::Union{T3Element,T6StraightElement,T7StraightElement})
     return true
@@ -101,7 +103,7 @@ end
 """
     has_pressure(element) -> Bool
 
-Whether the element takes the mixed formulation's discontinuous linear pressure (a stable pair): the P2+ elements.
+Whether the element makes a stable pair with the mixed formulation's discontinuous linear pressure: the P2+ elements.
 """
 function has_pressure(::Union{T7Element,T7StraightElement})
     return true
@@ -110,7 +112,7 @@ function has_pressure(::Union{T3Element,T6Element,T6StraightElement})
     return false
 end
 
-# FEMTools' element tag of the shape functions, and of the quadrature rule
+# FEMTools' element tags: one for the shape functions, one for the quadrature rule
 function shape_element(::T3Element, ::Type{T2}) where {T2}
     return LinearElement{2,3,T2}()
 end
@@ -173,7 +175,7 @@ end
 """
     element_text(element) -> Vector{String}
 
-What the element is, in a few lines (the drawing window's Mesh page).
+What the element is, in a few lines, for the drawing window's Mesh page.
 """
 function element_text(::T3Element)
     return ["3 nodes, linear displacement; 3 quadrature points (degree 2).",

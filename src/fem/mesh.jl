@@ -1,23 +1,20 @@
-export TriMesh, rectangle_triangles, boundary_edges
+export TriMesh, rectangle_triangles
 
 """
     TriMesh{T2,K}
 
-A mesh of triangles of one element (`K<:AbstractTriangleElement`): FEMTools' node order, corners 1–3 anticlockwise, edge
-nodes 4 (on 1–2), 5 (on 2–3), 6 (on 3–1), the bubble node 7 at the centroid, as many as the element has.
+A mesh of triangles of one element `K`, each element's nodes in FEMTools' order (see `AbstractTriangleElement`).
 
 # Fields
-- `x ::Vector{SVector{2,T2}}`: node coordinates [m], x then z (vertical): the `nv` vertices first (PFEM's particles),
-  then the edge nodes (6- and 7-node elements), then the bubble nodes (7-node elements).
-- `e2n ::Matrix{Int}`: the nodes of each element, local nodes in rows, elements in columns (FEMTools' `el2n`
-  convention), `nodes_per_element × elements`.
+- `x ::Vector{SVector{2,T2}}`: the node coordinates [m], x then z (vertical), the `nv` vertices (the particles) first,
+  then the edge nodes, then the bubble nodes.
+- `e2n ::Matrix{Int}`: the nodes of each element, `nodes_per_element × elements` (FEMTools' `el2n` convention).
 - `nv ::Int`: the number of vertices.
-- `element ::K`: the element (`get_elements`: `T3Element`, `T6Element`, `T6StraightElement`, `T7Element`,
-  `T7StraightElement`).
+- `element ::K`: the element (`get_elements`).
 
 # Constructors
-- `TriMesh(xv, tri; element=T7Element())`: from vertex coordinates and triangles (3 × elements, vertex indices, either
-  orientation); edge and bubble nodes are placed on straight edges and at the centroid.
+- `TriMesh(xv, tri; element=T7Element())`: from the vertex coordinates and the triangles (`3 × elements` vertex
+  indices, either orientation). The edge nodes go at the edges' midpoints, the bubble nodes at the centroids.
 
 # Examples
 ```julia
@@ -67,15 +64,14 @@ end
 """
     straighten!(mesh) -> mesh
 
-For an element with straight edges (`is_straight`), its edge nodes put back at the midpoints of the corners and its
-bubble node at the centroid, after the nodes moved by a displacement; nothing for the others.
+For an element with straight edges (`is_straight`), puts the edge nodes back at the midpoints of the corners and the
+bubble node at the centroid after the nodes have moved. Does nothing for the other elements.
 
-Our extension: Popov et al. (2025, §3.7) keep the edges straight on a mesh that does not follow the material; here the
-mesh moves with it (updated Lagrangian), so each step's quadratic displacement is straightened away. The geometry of a
-straight element comes from its corners only, so the next step's reference is the straight triangle while the step
-balanced the curved one: it starts slightly out of balance, by an amount that grows with the curvature. Measured on
-the elastic §4.3 block (h = 1 m, one step, `dump/audit/straighten.jl`): ‖r‖/‖fᵉˣᵗ‖ at the next step's start 8e-4 after
-g = 2 and 4e-3 after g = 10 (T7, curved: 1e-9, the solver's tolerance).
+This extends Popov et al. (2025, §3.7), who keep the edges straight on a mesh that does not follow the material. Here
+the mesh moves with it (updated Lagrangian), so each step's quadratic displacement is straightened away. The step
+balanced the curved element and the next one starts from the straight one, slightly out of balance, more so the more
+the edges curved. On the elastic §4.3 block (h = 1 m, one step, `dump/audit/straighten.jl`), ‖r‖/‖fᵉˣᵗ‖ at the next
+step's start is 8e-4 after g = 2 and 4e-3 after g = 10 (T7, curved: 1e-9, the solver's tolerance).
 """
 function straighten!(mesh::TriMesh)
     is_straight(mesh.element) || return mesh
@@ -99,8 +95,8 @@ end
 """
     rectangle_triangles(L, nel) -> (xv, tri)
 
-Vertices on a regular grid over `[0, L[1]] × [0, L[2]]` with `nel` cells per axis, each cell split into two triangles
-along a diagonal that alternates from cell to cell (a checkerboard), so that the mesh has no preferred direction.
+Vertices on a regular grid over `[0, L[1]] × [0, L[2]]` with `nel` cells per axis, and triangles: each cell split in
+two along a diagonal that alternates from cell to cell, so that the mesh has no preferred direction.
 """
 function rectangle_triangles(L::NTuple{2,Real}, nel::NTuple{2,Int})
     nx, nz = nel
@@ -128,16 +124,14 @@ end
 """
     boundary_edges(mesh) -> Vector{NTuple{2,Int}}
 
-The edges between corners that belong to one element only (the boundary), as vertex pairs in the element's
-anticlockwise order (`boundary_slots`).
+The boundary edges, those that belong to one element only, as vertex pairs in the element's anticlockwise order.
 """
 function boundary_edges(mesh::TriMesh)
     return [(a, b) for (_, _, a, b) ∈ boundary_slots(mesh)]
 end
 
-# the boundary edges as `(e, k, a, b)`: the element `e` holding the edge, its edge `k` (1: corners 1–2, 2: 2–3, 3: 3–1;
-# its edge node `3 + k`), its corners `a`, `b` in the element's anticlockwise order; element by element. What
-# `boundary_edges` and the tractions' consistent forces (`traction_forces!`) read
+# the boundary edges as `(e, k, a, b)`, element by element: the element `e`, its edge `k` (1: corners 1–2, 2: 2–3,
+# 3: 3–1, its edge node `3 + k`) and the corners `a`, `b` in anticlockwise order. Read by `traction_forces!`
 function boundary_slots(mesh::TriMesh)
     cnt = Dict{NTuple{2,Int},Int}()
     for e ∈ axes(mesh.e2n, 2), (i, j) ∈ ((1, 2), (2, 3), (3, 1))

@@ -361,11 +361,11 @@ classDiagram
 </tbody></table></div></article>
 <article id="t-Space"><h3>Space</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>L</code></td><td><code>VectorFloat64</code></td><td>the domain's size [m].</td></tr>
-<tr><td><code>zones</code></td><td><code>VectorZone</code></td><td>named shapes, in order: a point belongs to the last zone containing it, else to the first (none: the whole body one zone).</td></tr>
-<tr><td><code>tol</code></td><td><code>Float64</code></td><td>the geometric tolerance [m] of the sides and the places' shapes.</td></tr>
+<tr><td><code>zones</code></td><td><code>VectorZone</code></td><td>named shapes, in order. A point belongs to the last zone that contains it, else to the first. With no zones the whole body is one zone.</td></tr>
+<tr><td><code>tol</code></td><td><code>Float64</code></td><td>the geometric tolerance of the sides and of the places' shapes [m].</td></tr>
 </tbody></table></div></article>
 <article id="t-Material"><h3>Material</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>skeleton</code></td><td><code>SkeletonMechanicalSkeleton?, ThermalSkeleton?, HydraulicSkeleton?, Freezing??</code></td><td>the solid matrix and its pore space, by zone (needed by any field).</td></tr>
+<tr><td><code>skeleton</code></td><td><code>SkeletonMechanicalSkeleton?, ThermalSkeleton?, HydraulicSkeleton?, Freezing??</code></td><td>the solid matrix and its pore space, by zone</td></tr>
 <tr><td><code>water</code></td><td><code>Water</code></td><td>what fills the pores (real water and ice by default).</td></tr>
 <tr><td><code>ice</code></td><td><code>Ice</code></td><td>what fills the pores (real water and ice by default).</td></tr>
 </tbody></table></div></article>
@@ -379,13 +379,13 @@ classDiagram
 <tr><td><code>shape</code></td><td><code>AbstractShape</code></td><td>its [<code>Polygon</code>](@ref), [<code>Block</code>](@ref), [<code>Ball</code>](@ref) or [<code>Region</code>](@ref).</td></tr>
 </tbody></table></div></article>
 <article id="t-Skeleton"><h3>Skeleton</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>ρs</code></td><td><code>ByZoneFloat64?</code></td><td>the grains' density [kg/m³] by zone</td></tr>
-<tr><td><code>n</code></td><td><code>ByZoneFloat64</code></td><td>the porosity by zone (with <code>deforming</code>, the initial porosity <code>n₀</code>, then <code>n = 1 − (1 − n₀)/J</code>).</td></tr>
+<tr><td><code>ρs</code></td><td><code>ByZoneFloat64?</code></td><td>the grains' density [kg/m³]. The mixture's density is derived from it, <code>(1 − n₀)ρs + n J S_w ρw</code> (<code>reference_density</code>, Sanavia et al. 2002, Eq 67), the water counted only when the body has water in its pores.</td></tr>
+<tr><td><code>n</code></td><td><code>ByZoneFloat64</code></td><td>the porosity</td></tr>
 <tr><td><code>deforming</code></td><td><code>Bool</code></td><td>whether the porosity follows the volume change (incompressible grains).</td></tr>
-<tr><td><code>mechanical</code></td><td><code>MechanicalSkeletonAbstractElasticLaw, ByZone?</code></td><td>the parts, each read by one field (above), or <code>nothing</code>.</td></tr>
-<tr><td><code>thermal</code></td><td><code>ThermalSkeleton?</code></td><td>the parts, each read by one field (above), or <code>nothing</code>.</td></tr>
-<tr><td><code>hydraulic</code></td><td><code>HydraulicSkeletonRetention?</code></td><td>the parts, each read by one field (above), or <code>nothing</code>.</td></tr>
-<tr><td><code>freezing</code></td><td><code>FreezingAbstractSFCC?</code></td><td>the parts, each read by one field (above), or <code>nothing</code>.</td></tr>
+<tr><td><code>mechanical</code></td><td><code>MechanicalSkeletonAbstractElasticLaw, ByZone?</code></td><td>the part the displacement reads.</td></tr>
+<tr><td><code>thermal</code></td><td><code>ThermalSkeleton?</code></td><td>the part the temperature reads.</td></tr>
+<tr><td><code>hydraulic</code></td><td><code>HydraulicSkeletonRetention?</code></td><td>the part the pore pressure reads.</td></tr>
+<tr><td><code>freezing</code></td><td><code>FreezingAbstractSFCC?</code></td><td>how the pore water freezes</td></tr>
 </tbody></table></div></article>
 <article id="t-Water"><h3>Water</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>ρw</code></td><td><code>Float64</code></td><td>its density [kg/m³].</td></tr>
@@ -401,12 +401,12 @@ classDiagram
 <tr><td><code>Lf</code></td><td><code>Float64</code></td><td>the latent heat of fusion [J/kg].</td></tr>
 </tbody></table></div></article>
 <article id="t-Hydrostatic"><h3>Hydrostatic</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>surface</code></td><td><code>Float64</code></td><td>the water surface's height [m].</td></tr>
-<tr><td><code>g</code></td><td><code>Float64</code></td><td>the gravity assumed [m/s²].</td></tr>
+<tr><td><code>surface</code></td><td><code>Float64</code></td><td>the height of the water surface [m].</td></tr>
+<tr><td><code>g</code></td><td><code>Float64</code></td><td>the gravity it assumes [m/s²].</td></tr>
 </tbody></table></div></article>
 <article id="t-Linear"><h3>Linear</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>at</code></td><td><code>Float64</code></td><td>the height [m] where it is <code>value</code>.</td></tr>
-<tr><td><code>value</code></td><td><code>Float64</code></td><td>its value there.</td></tr>
+<tr><td><code>at</code></td><td><code>Float64</code></td><td>the height where it is <code>value</code> [m].</td></tr>
+<tr><td><code>value</code></td><td><code>Float64</code></td><td>its value at <code>at</code>.</td></tr>
 <tr><td><code>gradient</code></td><td><code>Float64</code></td><td>its change per metre upwards.</td></tr>
 </tbody></table></div></article>
 <article id="t-MechanicalSkeleton"><h3>MechanicalSkeleton</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
@@ -414,33 +414,33 @@ classDiagram
 <tr><td><code>law</code></td><td><code>AbstractElasticLaw</code></td><td><code>HenckySolid()</code> (finite strain) or <code>HypoelasticSolid()</code>.</td></tr>
 </tbody></table></div></article>
 <article id="t-ThermalSkeleton"><h3>ThermalSkeleton</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>cs</code></td><td><code>ByZoneFloat64</code></td><td>the grains' specific heat [J/(kg K)] and conductivity [W/(m K)] by zone.</td></tr>
-<tr><td><code>κs</code></td><td><code>ByZoneFloat64</code></td><td>the grains' specific heat [J/(kg K)] and conductivity [W/(m K)] by zone.</td></tr>
-<tr><td><code>β</code></td><td><code>ByZoneFloat64</code></td><td>the skeleton's linear thermal expansivity [1/K] by zone (Yu et al. 2024, Eq 29).</td></tr>
+<tr><td><code>cs</code></td><td><code>ByZoneFloat64</code></td><td>the grains' specific heat [J/(kg K)] and conductivity [W/(m K)].</td></tr>
+<tr><td><code>κs</code></td><td><code>ByZoneFloat64</code></td><td>the grains' specific heat [J/(kg K)] and conductivity [W/(m K)].</td></tr>
+<tr><td><code>β</code></td><td><code>ByZoneFloat64</code></td><td>the skeleton's linear thermal expansivity [1/K](Yu et al. 2024, Eq 29).</td></tr>
 <tr><td><code>χ</code></td><td><code>Float64</code></td><td>the share of the plastic work turned into heat (Taylor–Quinney</td></tr>
 </tbody></table></div></article>
 <article id="t-HydraulicSkeleton"><h3>HydraulicSkeleton</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>k</code></td><td><code>ByZoneFloat64</code></td><td>the hydraulic conductivity [m/s] by zone, times <code>J^kJ</code>.</td></tr>
+<tr><td><code>k</code></td><td><code>ByZoneFloat64</code></td><td>the hydraulic conductivity [m/s], multiplied by <code>J^kJ</code>.</td></tr>
 <tr><td><code>kJ</code></td><td><code>Int64</code></td><td>the exponent of <code>J</code> on the conductivity (0: constant</td></tr>
-<tr><td><code>retention</code></td><td><code>Retention</code></td><td>the soil–water retention (<code>Saturated()</code> by default).</td></tr>
+<tr><td><code>retention</code></td><td><code>Retention</code></td><td>the soil–water retention model.</td></tr>
 </tbody></table></div></article>
 <article id="t-Freezing"><h3>Freezing</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>curve</code></td><td><code>AbstractSFCC</code></td><td>the freezing curve, bound to the material's ice and water (<code>with_ice</code>, by <code>Material</code>).</td></tr>
-<tr><td><code>dc</code></td><td><code>ByZoneFloat64</code></td><td>the ice cementation's largest added cohesion [Pa] and friction angle [rad] and its shape factor, by zone (Yu et al. 2024, Eqs 34, 36).</td></tr>
-<tr><td><code>dφ</code></td><td><code>ByZoneFloat64</code></td><td>the ice cementation's largest added cohesion [Pa] and friction angle [rad] and its shape factor, by zone (Yu et al. 2024, Eqs 34, 36).</td></tr>
-<tr><td><code>ηc</code></td><td><code>ByZoneFloat64</code></td><td>the ice cementation's largest added cohesion [Pa] and friction angle [rad] and its shape factor, by zone (Yu et al. 2024, Eqs 34, 36).</td></tr>
-<tr><td><code>impedance</code></td><td><code>Float64</code></td><td>the ice's impedance on the conductivity (<code>ice_conductivity</code>, Yu et al. 2024, Eq B16</td></tr>
+<tr><td><code>curve</code></td><td><code>AbstractSFCC</code></td><td>the freezing curve, bound to the material's ice and water by <code>Material</code> (<code>with_ice</code>).</td></tr>
+<tr><td><code>dc</code></td><td><code>ByZoneFloat64</code></td><td>the ice cementation's largest added cohesion [Pa], its largest added friction angle [rad] and its shape factor (Yu et al. 2024, Eqs 34, 36).</td></tr>
+<tr><td><code>dφ</code></td><td><code>ByZoneFloat64</code></td><td>the ice cementation's largest added cohesion [Pa], its largest added friction angle [rad] and its shape factor (Yu et al. 2024, Eqs 34, 36).</td></tr>
+<tr><td><code>ηc</code></td><td><code>ByZoneFloat64</code></td><td>the ice cementation's largest added cohesion [Pa], its largest added friction angle [rad] and its shape factor (Yu et al. 2024, Eqs 34, 36).</td></tr>
+<tr><td><code>impedance</code></td><td><code>Float64</code></td><td>the ice's impedance on the conductivity, 0 for none (<code>ice_conductivity</code>, Yu et al. 2024, Eq B16).</td></tr>
 </tbody></table></div></article>
 <article id="t-Evolution"><h3>Evolution</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>periods</code></td><td><code>VectorPeriod</code></td><td>the periods, at least one</td></tr>
+<tr><td><code>periods</code></td><td><code>VectorPeriod</code></td><td>the periods, at least one. Do not change them once made: the constructor checks them, and a sequence holds one solver per period.</td></tr>
 </tbody></table></div></article>
 <article id="t-Period"><h3>Period</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>duration</code></td><td><code>Float64?</code></td><td>how long it lasts [s]</td></tr>
-<tr><td><code>inertia</code></td><td><code>Bool</code></td><td>the inertia accounted for (in time only).</td></tr>
-<tr><td><code>plastic</code></td><td><code>Bool</code></td><td>whether the material yields (its return map</td></tr>
-<tr><td><code>loading</code></td><td><code>Ramp | History?</code></td><td>how the load varies over it (<code>Ramp</code>, <code>History</code></td></tr>
-<tr><td><code>conditions</code></td><td><code>Conditions?</code></td><td>the conditions in force from this period on (a drained boundary opened, a held temperature or displacement changed, a load, the gravity), or <code>nothing</code>: those before (the body stands under them, <code>LoadReached</code>). The conditions are the evolution's only: the material and the fields are the continuum's.</td></tr>
-<tr><td><code>evolves</code></td><td><code>Tuple?</code></td><td>the fields that evolve over it, the others held (a modelling assumption: the skeleton held still while heat diffuses), in <code>get_unknown_fields()</code>'s order</td></tr>
+<tr><td><code>inertia</code></td><td><code>Bool</code></td><td>whether inertia is accounted for (in time only).</td></tr>
+<tr><td><code>plastic</code></td><td><code>Bool</code></td><td>whether the material yields (its return map)</td></tr>
+<tr><td><code>loading</code></td><td><code>Ramp | History?</code></td><td>how the load varies over the period.</td></tr>
+<tr><td><code>conditions</code></td><td><code>Conditions?</code></td><td>the conditions in force from this period on, for example a drained boundary opened or a held temperature changed</td></tr>
+<tr><td><code>evolves</code></td><td><code>Tuple?</code></td><td>the fields that evolve, in <code>get_unknown_fields()</code>'s order. The others are held, a modelling assumption (the skeleton held still while heat diffuses). <code>nothing</code>: derived from the body's fields (<code>period_unknowns</code>).</td></tr>
 </tbody></table></div></article>
 <article id="t-History"><h3>History</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>t</code></td><td><code>VectorFloat64</code></td><td>the times [s], increasing.</td></tr>
@@ -451,78 +451,78 @@ classDiagram
 </tbody></table></div></article>
 <article id="t-Conditions"><h3>Conditions</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>G</code></td><td><code>Float64</code></td><td>the gravity [m/s²].</td></tr>
-<tr><td><code>on</code></td><td><code>VectorPair</code></td><td>the conditions, in order: within a field, a later one sets a vertex's whole condition (the mechanical ones on shapes add up their held components, <code>node_fixed</code></td></tr>
+<tr><td><code>on</code></td><td><code>VectorPair</code></td><td>the conditions, in order. Within a field, a later condition on a vertex replaces an earlier one. In the mechanics, the held components of several shapes on one node add up (<code>node_fixed</code>), and a shape's condition replaces the walls' on its nodes.</td></tr>
 </tbody></table></div></article>
 <article id="t-Inside"><h3>Inside</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>shape</code></td><td><code>AbstractShape</code></td><td>what picks the points.</td></tr>
+<tr><td><code>shape</code></td><td><code>AbstractShape</code></td><td>the shape that picks the points.</td></tr>
 </tbody></table></div></article>
 <article id="t-Discretum"><h3>Discretum</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>mesh</code></td><td><code>M</code></td><td>the current configuration, a <code>TriMesh</code> of one element.</td></tr>
-<tr><td><code>state</code></td><td><code>StateT2, ST</code></td><td>the history at the quadrature points (<code>ϵ</code>, <code>τ</code>, <code>ϵp</code>, <code>J</code>).</td></tr>
-<tr><td><code>properties</code></td><td><code>PropertiesT2, MD</code></td><td>the material at the quadrature points (the model, <code>ρs</code>, <code>n</code>, <code>cs</code>, <code>κs</code>, <code>β</code>, <code>k</code>, the ice cementation's), copied from the zones by <code>discretize</code>, changed point by point by <code>set_properties!</code>.</td></tr>
-<tr><td><code>unknowns</code></td><td><code>NamedTuplenames, Tuple</code></td><td>the values of the continuum's fields by field name, exactly those it has (`(</td></tr>
-<tr><td><code>particles</code></td><td><code>ParticlesT2</code></td><td>what the particles carry of their own (<code>spacing</code>, <code>member</code>, <code>places</code>).</td></tr>
-<tr><td><code>continuum</code></td><td><code>Continuum</code></td><td>what it is a discretization of, a reference: its space (the domain, its zones), its material and its fields.</td></tr>
-<tr><td><code>mixed</code></td><td><code>Bool</code></td><td>the mixed formulation of its mechanics' periods (<code>discretize</code>'s: a choice in space, it makes the pressure an unknown).</td></tr>
-<tr><td><code>progress</code></td><td><code>Progress</code></td><td>what it has gone through: the time, the load it stands under, the conditions in force, whether a period stopped part way (<code>interrupted</code>).</td></tr>
+<tr><td><code>mesh</code></td><td><code>M</code></td><td>the current configuration, a <code>TriMesh</code>.</td></tr>
+<tr><td><code>state</code></td><td><code>StateT2, ST</code></td><td>the history at the quadrature points.</td></tr>
+<tr><td><code>properties</code></td><td><code>PropertiesT2, MD</code></td><td>the material at the quadrature points.</td></tr>
+<tr><td><code>unknowns</code></td><td><code>NamedTuplenames, Tuple</code></td><td>the continuum's fields by name, exactly those it has: <code>u</code> a <code>MechanicalUnknown</code>, <code>T</code> and <code>pw</code> vectors at the vertices (a rigid body has no <code>u</code>, a dry one no <code>pw</code>).</td></tr>
+<tr><td><code>particles</code></td><td><code>ParticlesT2</code></td><td>what the particles carry of their own.</td></tr>
+<tr><td><code>continuum</code></td><td><code>Continuum</code></td><td>the continuum it discretizes, a reference.</td></tr>
+<tr><td><code>mixed</code></td><td><code>Bool</code></td><td>whether the mechanics takes the mixed formulation (a choice in space: <code>discretize</code>'s).</td></tr>
+<tr><td><code>progress</code></td><td><code>Progress</code></td><td>what it has gone through.</td></tr>
 </tbody></table></div></article>
 <article id="t-Sequence"><h3>Sequence</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>evolution</code></td><td><code>Evolution</code></td><td>what it makes numerical, a reference.</td></tr>
-<tr><td><code>solvers</code></td><td><code>VectorSolver</code></td><td>one per period, its steps <code>TimeSteps</code> for a period with a duration, <code>LoadSteps</code> for an equilibrium.</td></tr>
+<tr><td><code>evolution</code></td><td><code>Evolution</code></td><td>the evolution it makes numerical, a reference.</td></tr>
+<tr><td><code>solvers</code></td><td><code>VectorSolver</code></td><td>one per period (<code>TimeSteps</code> for a period in time, <code>LoadSteps</code> for an equilibrium).</td></tr>
 </tbody></table></div></article>
 <article id="t-State"><h3>State</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>ϵ</code></td><td><code>MatrixST</code></td><td>the elastic strain: logarithmic for Hencky</td></tr>
+<tr><td><code>ϵ</code></td><td><code>MatrixST</code></td><td>the elastic strain (logarithmic for Hencky</td></tr>
 <tr><td><code>τ</code></td><td><code>MatrixKirchhoffStress</code></td><td>the Kirchhoff stress [Pa].</td></tr>
 <tr><td><code>ϵp</code></td><td><code>MatrixT2</code></td><td>the equivalent plastic strain.</td></tr>
 <tr><td><code>J</code></td><td><code>MatrixT2</code></td><td><code>det F</code>, from the initial configuration.</td></tr>
 </tbody></table></div></article>
 <article id="t-Properties"><h3>Properties</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>model</code></td><td><code>MD</code></td><td>the constitutive model (<code>Gc</code>, <code>Kc</code>, <code>Hp</code>, <code>c₀</code>, <code>cᵣ</code>, <code>ϕ₀</code>, …) at each point, a <code>Matrix</code></td></tr>
-<tr><td><code>ρs</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³] and the initial porosity <code>n₀</code> (the <code>Skeleton</code>'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its <code>ThermalSkeleton</code>'s), the hydraulic conductivity [m/s](its <code>HydraulicSkeleton</code>'s, times <code>J^kJ</code> when read), the ice cementation's (its <code>Freezing</code>'s)</td></tr>
-<tr><td><code>n</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³] and the initial porosity <code>n₀</code> (the <code>Skeleton</code>'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its <code>ThermalSkeleton</code>'s), the hydraulic conductivity [m/s](its <code>HydraulicSkeleton</code>'s, times <code>J^kJ</code> when read), the ice cementation's (its <code>Freezing</code>'s)</td></tr>
-<tr><td><code>cs</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³] and the initial porosity <code>n₀</code> (the <code>Skeleton</code>'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its <code>ThermalSkeleton</code>'s), the hydraulic conductivity [m/s](its <code>HydraulicSkeleton</code>'s, times <code>J^kJ</code> when read), the ice cementation's (its <code>Freezing</code>'s)</td></tr>
-<tr><td><code>κs</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³] and the initial porosity <code>n₀</code> (the <code>Skeleton</code>'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its <code>ThermalSkeleton</code>'s), the hydraulic conductivity [m/s](its <code>HydraulicSkeleton</code>'s, times <code>J^kJ</code> when read), the ice cementation's (its <code>Freezing</code>'s)</td></tr>
-<tr><td><code>β</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³] and the initial porosity <code>n₀</code> (the <code>Skeleton</code>'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its <code>ThermalSkeleton</code>'s), the hydraulic conductivity [m/s](its <code>HydraulicSkeleton</code>'s, times <code>J^kJ</code> when read), the ice cementation's (its <code>Freezing</code>'s)</td></tr>
-<tr><td><code>k</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³] and the initial porosity <code>n₀</code> (the <code>Skeleton</code>'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its <code>ThermalSkeleton</code>'s), the hydraulic conductivity [m/s](its <code>HydraulicSkeleton</code>'s, times <code>J^kJ</code> when read), the ice cementation's (its <code>Freezing</code>'s)</td></tr>
-<tr><td><code>dc</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³] and the initial porosity <code>n₀</code> (the <code>Skeleton</code>'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its <code>ThermalSkeleton</code>'s), the hydraulic conductivity [m/s](its <code>HydraulicSkeleton</code>'s, times <code>J^kJ</code> when read), the ice cementation's (its <code>Freezing</code>'s)</td></tr>
-<tr><td><code>dφ</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³] and the initial porosity <code>n₀</code> (the <code>Skeleton</code>'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its <code>ThermalSkeleton</code>'s), the hydraulic conductivity [m/s](its <code>HydraulicSkeleton</code>'s, times <code>J^kJ</code> when read), the ice cementation's (its <code>Freezing</code>'s)</td></tr>
-<tr><td><code>ηc</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³] and the initial porosity <code>n₀</code> (the <code>Skeleton</code>'s own), the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](its <code>ThermalSkeleton</code>'s), the hydraulic conductivity [m/s](its <code>HydraulicSkeleton</code>'s, times <code>J^kJ</code> when read), the ice cementation's (its <code>Freezing</code>'s)</td></tr>
+<tr><td><code>model</code></td><td><code>MD</code></td><td>the constitutive model at each point, a <code>Matrix</code></td></tr>
+<tr><td><code>ρs</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³] and the initial porosity <code>n₀</code> (the <code>Skeleton</code>'s).</td></tr>
+<tr><td><code>n</code></td><td><code>MatrixT2?</code></td><td>the grains' density [kg/m³] and the initial porosity <code>n₀</code> (the <code>Skeleton</code>'s).</td></tr>
+<tr><td><code>cs</code></td><td><code>MatrixT2?</code></td><td>the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](the <code>ThermalSkeleton</code>'s).</td></tr>
+<tr><td><code>κs</code></td><td><code>MatrixT2?</code></td><td>the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](the <code>ThermalSkeleton</code>'s).</td></tr>
+<tr><td><code>β</code></td><td><code>MatrixT2?</code></td><td>the grains' specific heat [J/(kg K)], conductivity [W/(m K)] and thermal expansion [1/K](the <code>ThermalSkeleton</code>'s).</td></tr>
+<tr><td><code>k</code></td><td><code>MatrixT2?</code></td><td>the hydraulic conductivity [m/s](the <code>HydraulicSkeleton</code>'s</td></tr>
+<tr><td><code>dc</code></td><td><code>MatrixT2?</code></td><td>the ice cementation's largest added cohesion [Pa], friction angle [rad] and shape factor (the <code>Freezing</code>'s).</td></tr>
+<tr><td><code>dφ</code></td><td><code>MatrixT2?</code></td><td>the ice cementation's largest added cohesion [Pa], friction angle [rad] and shape factor (the <code>Freezing</code>'s).</td></tr>
+<tr><td><code>ηc</code></td><td><code>MatrixT2?</code></td><td>the ice cementation's largest added cohesion [Pa], friction angle [rad] and shape factor (the <code>Freezing</code>'s).</td></tr>
 </tbody></table></div></article>
 <article id="t-Particles"><h3>Particles</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>spacing</code></td><td><code>VectorT2</code></td><td>each particle's spacing [m], what the remesh keeps (<code>remesh!</code>)</td></tr>
-<tr><td><code>member</code></td><td><code>VectorUInt64</code></td><td>the places each particle belongs to, bit <code>g</code> for <code>places[g]</code>, whatever its position: a place follows the material. The conditions on the places are the periods', those in force read at each step, by every field (<code>mechanical_table</code>, <code>thermal_points</code>, <code>hydraulic_points</code>: <code>place_picks</code>).</td></tr>
-<tr><td><code>places</code></td><td><code>VectorSymbol | AbstractShape | Inside</code></td><td>the place behind each bit, in the order met: a place gets its bit the first time conditions bring it to the discretum (<code>place_bits!</code>: <code>solve!</code> resolves every period's before the first is run), its particles picked at their initial positions <code>x − u</code>. For a particle a remesh added, that position is interpolated, so a place first brought after a remesh may pick slightly other particles than had it been met at the start (accepted, a stated choice: requiring every place at <code>discretize</code> would bind the discretum to its evolution).</td></tr>
+<tr><td><code>spacing</code></td><td><code>VectorT2</code></td><td>each particle's spacing [m](NaN until <code>discretize</code> sets it).</td></tr>
+<tr><td><code>member</code></td><td><code>VectorUInt64</code></td><td>the places each particle belongs to, bit <code>g</code> for <code>places[g]</code></td></tr>
+<tr><td><code>places</code></td><td><code>VectorSymbol | AbstractShape | Inside</code></td><td>the place behind each bit, given when conditions first name it (<code>place_bits!</code>).</td></tr>
 </tbody></table></div></article>
 <article id="t-Progress"><h3>Progress</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>t</code></td><td><code>Float64</code></td><td>the time it has reached [s](the periods in time gone through).</td></tr>
-<tr><td><code>load</code></td><td><code>LoadReached</code></td><td>the load it stands under, and the conditions it was reached under.</td></tr>
-<tr><td><code>conditions</code></td><td><code>Conditions?</code></td><td>the conditions in force over the last period it went through (<code>nothing</code> before any): what a later sequence's first period without conditions keeps (<code>conditions_in_force</code>), and what the low-level functions read by default (<code>standing</code>). Not always the load's: a period of heat alone changes the conditions without reaching a load under them.</td></tr>
-<tr><td><code>interrupted</code></td><td><code>Bool</code></td><td>a period stopped by an error part way (<code>solve!</code>): the discretum has moved past where <code>t</code> says, so no <code>solve!</code> takes it any more (until 2026-11-16 that period was run again from its start on the moved discretum).</td></tr>
+<tr><td><code>t</code></td><td><code>Float64</code></td><td>the time reached [s].</td></tr>
+<tr><td><code>load</code></td><td><code>LoadReached</code></td><td>the load the body stands under.</td></tr>
+<tr><td><code>conditions</code></td><td><code>Conditions?</code></td><td>the conditions in force over the last period (<code>nothing</code> before any), which <code>standing</code> returns</td></tr>
+<tr><td><code>interrupted</code></td><td><code>Bool</code></td><td>whether an error stopped a period part way</td></tr>
 </tbody></table></div></article>
 <article id="t-Solver"><h3>Solver</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>steps</code></td><td><code>LoadSteps | TimeSteps?</code></td><td>the period's time discretization (<code>nothing</code>: not yet given, a <code>Solver</code> for the low-level functions, <code>relax!</code>, <code>step!</code>).</td></tr>
+<tr><td><code>steps</code></td><td><code>LoadSteps | TimeSteps?</code></td><td>the period's steps (<code>nothing</code> for the low-level <code>relax!</code>, <code>step!</code>).</td></tr>
 <tr><td><code>tol</code></td><td><code>Float64?</code></td><td>the residual's tolerance, relative to its scale.</td></tr>
-<tr><td><code>itmax</code></td><td><code>Int64?</code></td><td>the iteration cap of a solve</td></tr>
-<tr><td><code>c_cfl</code></td><td><code>Float64?</code></td><td>the pseudo-time step's safety factor and the damping's.</td></tr>
-<tr><td><code>c_damp</code></td><td><code>Float64?</code></td><td>the pseudo-time step's safety factor and the damping's.</td></tr>
-<tr><td><code>ncheck</code></td><td><code>Int64?</code></td><td>the iterations between two convergence checks (and the temperature's operator refresh).</td></tr>
-<tr><td><code>nλ</code></td><td><code>Int64?</code></td><td>the iterations between two power iterations measuring <code>λmax</code>, and its factor.</td></tr>
-<tr><td><code>λmax_safety</code></td><td><code>Float64?</code></td><td>the iterations between two power iterations measuring <code>λmax</code>, and its factor.</td></tr>
-<tr><td><code>diverge</code></td><td><code>Float64?</code></td><td>a step refused once its residual exceeds this times its start (<code>Inf</code>: never).</td></tr>
-<tr><td><code>γ</code></td><td><code>Float64?</code></td><td>the mixed formulation's penalty [Pa](<code>nothing</code>: <code>10 G_max</code></td></tr>
-<tr><td><code>tol_c</code></td><td><code>Float64?</code></td><td>its continuity tolerance and its outer iteration cap.</td></tr>
-<tr><td><code>outer_max</code></td><td><code>Int64?</code></td><td>its continuity tolerance and its outer iteration cap.</td></tr>
+<tr><td><code>itmax</code></td><td><code>Int64?</code></td><td>a step's iteration cap (<code>nothing</code> in <code>load!</code>, <code>run!</code>: <code>stall</code> times the most taken).</td></tr>
+<tr><td><code>c_cfl</code></td><td><code>Float64?</code></td><td>the pseudo-time step's and the damping's safety factors.</td></tr>
+<tr><td><code>c_damp</code></td><td><code>Float64?</code></td><td>the pseudo-time step's and the damping's safety factors.</td></tr>
+<tr><td><code>ncheck</code></td><td><code>Int64?</code></td><td>the iterations between convergence checks (and the temperature's operator refreshes).</td></tr>
+<tr><td><code>nλ</code></td><td><code>Int64?</code></td><td>the iterations between measures of <code>λmax</code>, and its factor.</td></tr>
+<tr><td><code>λmax_safety</code></td><td><code>Float64?</code></td><td>the iterations between measures of <code>λmax</code>, and its factor.</td></tr>
+<tr><td><code>diverge</code></td><td><code>Float64?</code></td><td>refuse a step once its residual exceeds this times its initial one (<code>Inf</code>: never).</td></tr>
+<tr><td><code>γ</code></td><td><code>Float64?</code></td><td>the mixed formulation's penalty [Pa](<code>nothing</code>: <code>10 G_max</code>, or <code>hydro_penalty</code>).</td></tr>
+<tr><td><code>tol_c</code></td><td><code>Float64?</code></td><td>its continuity tolerance and outer-iteration cap.</td></tr>
+<tr><td><code>outer_max</code></td><td><code>Int64?</code></td><td>its continuity tolerance and outer-iteration cap.</td></tr>
 <tr><td><code>predict</code></td><td><code>Bool?</code></td><td>a dynamic step's iteration starts from <code>vₙΔt</code> (<code>step!</code>).</td></tr>
-<tr><td><code>adaptive</code></td><td><code>Bool?</code></td><td>the step-size control in time (within the time steps' bounds, <code>TimeSteps</code></td></tr>
-<tr><td><code>limit</code></td><td><code>Symbol?</code></td><td>the step-size control in time (within the time steps' bounds, <code>TimeSteps</code></td></tr>
-<tr><td><code>β</code></td><td><code>Float64?</code></td><td>the step-size control in time (within the time steps' bounds, <code>TimeSteps</code></td></tr>
-<tr><td><code>stall</code></td><td><code>Float64?</code></td><td>the iteration cap's factor (<code>run!</code>, <code>load!</code>).</td></tr>
+<tr><td><code>adaptive</code></td><td><code>Bool?</code></td><td>the step-size control in time (<code>run!</code>): on or off, the measure limited (<code>:displacement</code> or <code>:strain</code>) and its bound.</td></tr>
+<tr><td><code>limit</code></td><td><code>Symbol?</code></td><td>the step-size control in time (<code>run!</code>): on or off, the measure limited (<code>:displacement</code> or <code>:strain</code>) and its bound.</td></tr>
+<tr><td><code>β</code></td><td><code>Float64?</code></td><td>the step-size control in time (<code>run!</code>): on or off, the measure limited (<code>:displacement</code> or <code>:strain</code>) and its bound.</td></tr>
+<tr><td><code>stall</code></td><td><code>Float64?</code></td><td>the factor of the iteration cap (<code>load!</code>, <code>run!</code>).</td></tr>
 <tr><td><code>split</code></td><td><code>Int64?</code></td><td>how many times a refused load step may be halved below its nominal size (<code>load!</code>).</td></tr>
-<tr><td><code>soften</code></td><td><code>Float64?</code></td><td>the secant stiffness, relative to the first load step's, below which a warning says a limit load nears (<code>load!</code>).</td></tr>
-<tr><td><code>remesh</code></td><td><code>Bool?</code></td><td>remesh before a step when the smallest element angle is below <code>remesh_angle</code>. Off by default (scripts and tests remesh only when asked)</td></tr>
+<tr><td><code>soften</code></td><td><code>Float64?</code></td><td>the secant stiffness, relative to the first load step's, that warns of a limit load (<code>load!</code>).</td></tr>
+<tr><td><code>remesh</code></td><td><code>Bool?</code></td><td>remesh before a step when the smallest element angle is below <code>remesh_angle</code></td></tr>
 <tr><td><code>remesh_angle</code></td><td><code>Float64?</code></td><td>that angle [°], in (0°, 90°]</td></tr>
-<tr><td><code>α</code></td><td><code>Float64?</code></td><td>the alpha shape's factor and the smoothing. The particles' spacing is the discretum's (<code>D.particles.spacing</code>, from <code>discretize</code>).</td></tr>
-<tr><td><code>smooth</code></td><td><code>Float64?</code></td><td>the alpha shape's factor and the smoothing. The particles' spacing is the discretum's (<code>D.particles.spacing</code>, from <code>discretize</code>).</td></tr>
+<tr><td><code>α</code></td><td><code>Float64?</code></td><td>the alpha shape's factor and the smoothing.</td></tr>
+<tr><td><code>smooth</code></td><td><code>Float64?</code></td><td>the alpha shape's factor and the smoothing.</td></tr>
 </tbody></table></div></article>
 <article id="t-KirchhoffStress"><h3>KirchhoffStress</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>p</code></td><td><code>T2</code></td><td>the pressure, <code>−tr/3</code>, positive in compression [Pa].</td></tr>
@@ -530,8 +530,8 @@ classDiagram
 </tbody></table></div></article>
 <article id="t-LoadReached"><h3>LoadReached</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>gravity</code></td><td><code>Float64</code></td><td>the gravity reached [m/s²].</td></tr>
-<tr><td><code>factor</code></td><td><code>Float64</code></td><td>the factor of its groups' forces and held displacements (<code>node_force</code>, <code>node_shift</code>), 0 at first. Each step applies the load from there (<code>load!</code>, <code>run!</code>): a later equilibrium starts from the full load, not from zero, and a held displacement is applied once, whatever the periods (<code>held_increment</code>).</td></tr>
-<tr><td><code>conditions</code></td><td><code>Conditions?</code></td><td>the conditions the load was reached under (<code>nothing</code> at first): the held displacements the body stands at are theirs times <code>factor</code>, so a period under other conditions applies the difference (<code>held_increment</code>). Compared by value.</td></tr>
+<tr><td><code>factor</code></td><td><code>Float64</code></td><td>the factor reached of the places' forces and held displacements, 0 at first.</td></tr>
+<tr><td><code>conditions</code></td><td><code>Conditions?</code></td><td>the conditions it was reached under (<code>nothing</code> at first).</td></tr>
 </tbody></table></div></article>
 <article id="t-LoadSteps"><h3>LoadSteps</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>n</code></td><td><code>Int64</code></td><td>the number of load steps (at least 1).</td></tr>

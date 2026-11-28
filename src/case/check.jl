@@ -1,28 +1,36 @@
-# What the drawing window's Create page lists (`check_case`).
+# Checking a case before it is run (`check_case`): what the drawing window's Create page lists.
 
 """
     check_case(case) -> (; errors, warnings, info)
 
-What the drawing window's Create page lists, without meshing (the Mesh page meshes on request): an error for keys of
-a case file before 2026-11-20, not by part (then nothing else is checked: `test/case/convert.jl` converts it), for an
-option, a run setting or a zone value its catalog field does not take (`case_option`, `zone_value`: then nothing
-else is checked, the rest reads them), for the mixed formulation on an element without a pressure (T3, T6), for a 3D layout, for nothing to mesh, for a group of nodes
-of an unknown kind and for a roller group picked by a click (one node: no direction; a box or lasso holding one node is
-found only once meshed, by `case_groups`); for no physics, for a period whose analysis the case's physics cannot
-run yet (`get_solvable_periods`, for what evolves over it as the problem derives it, `derived_unknowns`; an equilibrium
-of heat or flow alone: nothing evolves; with pore water: not separated from the flow), for a period's value not of its
-field's type (`period_option`), and what the continuum and its
-discretization refuse (`case_discretization_plan`, `case_evolution`, `sequence`: a ramp after the first period, a step
-that is not positive, …); a warning
-for a period's settings nothing reads (a key the catalog does not have, the steps of the other kind of period); each
-zone's number of elements asked and its element size.
+Checks a case without meshing it and returns what the drawing window's Create page lists: `errors`, `warnings` and
+`info`, each a vector of strings. `run_case` refuses a case with errors. The errors:
+- keys of a case file older than 2026-11-20, not by part; then nothing else is checked (`test/case/convert.jl`
+  converts the file);
+- an option or zone value its catalog field does not take (`case_option`, `zone_value`); then nothing
+  else is checked, since the rest reads them;
+- no physics, `sequence.remesh_angle` above 90°, a 3D layout, nothing to mesh, and a saturated body or the mixed
+  formulation on an element without a pressure (T3, T6);
+- a group of an unknown kind or missing a value its kind needs, a roller group picked by a click (one node: no
+  direction), more than 64 groups, a side of a kind that is not a side's. A box or lasso holding one node is found
+  only once meshed (`case_groups`);
+- a period whose analysis the case's physics cannot run yet (`get_solvable_periods`, for the fields that evolve over
+  it, `derived_unknowns`): an equilibrium of heat or flow alone, over which nothing evolves, or with pore water, which
+  is not separated from the flow; a period's value its field does not take (`period_option`);
+- what the continuum and its discretization refuse (`case_discretization_plan`, `case_evolution`, `sequence`): a ramp
+  after the first period, a step that is not positive, ….
+
+The warnings are for settings nothing reads (a key the catalog does not have, a period's steps of the other kind, a
+side's name that is not one, the groups of a field switched off) and for remeshing on with a consolidation, which
+does not remesh. The info gives the number of elements asked, with its nodes and degrees of freedom, and each zone's
+number of elements and element size.
 """
 function check_case(case::Case)
     out = (; errors=String[], warnings=String[], info=String[])
     cat = case_catalog()
     check_legacy!(out, case)                                 # keys not by part: every value would be a default
     isempty(out.errors) || return out
-    check_values!(out, case, cat)                            # every value of its field's type first: the rest reads them
+    check_values!(out, case, cat)                            # values of their fields' types first: the rest reads them
     isempty(out.errors) || return out
     el, physics = case_element(case), case_unknowns(case)
     check_setup!(out, case, el, physics)
@@ -35,11 +43,10 @@ function check_case(case::Case)
     return out
 end
 
-# every option, run setting and zone value read as its field reads it (`case_option`, `zone_value`)
+# an error for each option and zone value its catalog field does not take (`case_option`, `zone_value`)
 function check_values!(out, case, cat)
     (; errors, warnings, info) = out
-                                                              # every value of its field's type first (`case_option`,
-    for f ∈ [cat.options; cat.run]                            # `zone_value`): the checks below read them
+    for f ∈ cat.options
         try case_option(case, f.key) catch err
             err isa ArgumentError || rethrow()
             push!(errors, err.msg)
@@ -54,7 +61,7 @@ function check_values!(out, case, cat)
     return out
 end
 
-# the remesh angle, the element the physics needs, some physics
+# the remesh angle, a P2+ element for a saturated body, some physics switched on
 function check_setup!(out, case, el, physics)
     (; errors, warnings, info) = out
     case_option(case, "sequence.remesh_angle") ≤ 90 || push!(errors, "sequence.remesh_angle = $(case_option(case, "sequence.remesh_angle"))° is above 90°")
@@ -64,8 +71,8 @@ function check_setup!(out, case, el, physics)
     return out
 end
 
-# a case of the format before 2026-11-20 (its keys not by part: `mesh.element`, a zone's `E`), refused with the
-# converter's name: read with the keys by part, it would take every default silently
+# a case file older than 2026-11-20, its keys not by part (`mesh.element`, a zone's `E`): refused with the converter's
+# name, since read by part it would silently take every default
 function check_legacy!(out, case)
     (; errors, warnings, info) = out
     parts = ("material", "fields", "evolution", "discretization", "sequence", "output")
@@ -81,7 +88,7 @@ function check_legacy!(out, case)
     return out
 end
 
-# each period: solvable, its values of their fields' types, its keys read; the periods
+# each period solvable, its values of their fields' types, its keys read; returns the periods
 function check_periods!(out, case, physics)
     (; errors, warnings, info) = out
     periods = try case_periods(case) catch err
@@ -103,7 +110,7 @@ function check_periods!(out, case, physics)
             unread = setdiff(dotted_keys(p), [f.key for f ∈ fields])
             unused = analysis == "static" ? "sequence.dt" : "sequence.load_steps"   # the other kind of period's steps
             unused ∈ dotted_keys(p) && push!(unread, unused)
-            analysis == "static" && "evolution.ramp" ∈ dotted_keys(p) && push!(unread, "evolution.ramp")   # in full
+            analysis == "static" && "evolution.ramp" ∈ dotted_keys(p) && push!(unread, "evolution.ramp")   # no ramp
             isempty(unread) || push!(warnings, "period $k: $(join(sort(collect(unread)), ", ")) not read ($analysis)")
         catch err
             err isa ArgumentError || rethrow()
@@ -113,15 +120,15 @@ function check_periods!(out, case, physics)
     return periods
 end
 
-# what `case_groups` refuses, as far as known without the mesh, and values a group's kind does not read
+# what `case_groups` refuses, as far as it is known without the mesh, and the values a group's kind does not read
 function check_groups!(out, case)
     (; errors, warnings, info) = out
-    for g ∈ case.layout.groups                                # what case_groups refuses, as far as known without the mesh
+    for g ∈ case.layout.groups
         kind = group_kind(case, g)
         vals = group_values(case, g)
         odd  = setdiff(keys(get(case.settings.group_values, g.name, Dict{String,Any}())), keys(vals))
         isempty(odd) || push!(warnings, "group \"$(g.name)\": $(join(sort(collect(odd)), ", ")) not read (a $kind group)")
-        try group_condition(case, g) catch err               # an unknown kind, a value missing (the condition's own)
+        try group_condition(case, g) catch err               # an unknown kind, a value missing
             err isa ArgumentError || rethrow()
             push!(errors, err.msg)
             continue
@@ -136,7 +143,7 @@ end
 # the sides' kinds (`case_sides`) and names
 function check_sides!(out, case)
     (; errors, warnings, info) = out
-    for (sd, kind) ∈ case.settings.sides                     # the sides' kinds (`case_sides`), and their names
+    for (sd, kind) ∈ case.settings.sides
         if sd ∉ get_side_names()
             push!(warnings, "side \"$sd\" not read: the domain's sides are $(join(get_side_names(), ", "))")
         elseif kind ∉ get_side_kinds()
@@ -146,12 +153,12 @@ function check_sides!(out, case)
     return out
 end
 
-# the history as built (`case_discretization_plan`, `case_evolution`, `sequence`: what the constructors refuse), and
-# remeshing a consolidation
+# what the constructors refuse as the case is built (`case_discretization_plan`, the conditions, `case_evolution`,
+# `sequence`), and remeshing on with a consolidation
 function check_plan!(out, case, physics, periods)
     (; errors, warnings, info) = out
-    if isempty(errors) && !isempty(physics) && !isempty(case.layout.zones) && length(case.layout.L) == 2   # the history as built
-        try                                                  # the discretization, the evolution and its steps
+    if isempty(errors) && !isempty(physics) && !isempty(case.layout.zones) && length(case.layout.L) == 2
+        try
             case_discretization_plan(case)
             check_conditions(case_space(case), case_unknowns(case), case_conditions(case); who="check_case")
             sequence(case_evolution(case); steps=[case_time_steps(case, p) for p ∈ case_periods(case)])
@@ -169,10 +176,11 @@ function check_plan!(out, case, physics, periods)
     return out
 end
 
-# what nothing reads: the groups of a physics switched off, more groups than a particle holds, unknown option and zone keys
+# what nothing reads: the groups of a field switched off, unknown option and zone keys; and more groups than a particle
+# holds
 function check_unread!(out, case, cat)
     (; errors, warnings, info) = out
-    f = get_unknown_fields()                                 # the groups of a physics switched off: kept by the
+    f = get_unknown_fields()                                 # the groups of a field switched off: kept by the
     for k ∈ keys(f)                                          # window, not read
         word, type = getfield(f, k).word, getfield(f, k).condition
         case_option(case, "fields.$k") == "on" && continue
@@ -199,7 +207,7 @@ function check_unread!(out, case, cat)
     return out
 end
 
-# the mesh asked for, without meshing: its elements, nodes and degrees of freedom (`info`), or why not
+# the mesh asked for, without meshing: its elements, nodes and degrees of freedom (`info`), or why there is none
 function case_size!(out, case, el)
     (; errors, warnings, info) = out
     try

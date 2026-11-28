@@ -79,8 +79,8 @@ solve!(D, S; after=record_frames("dump/frames.jld2"))
 
 ## The parts, in the order of work
 
-Five branches, each from `dev` and merged before the next; five after them (the digests' tuple, the
-frame's progress, one reading of the places, a function as a place, the solver's path). Each is digest-identical ("The method", below).
+Five branches, each from `dev` and merged before the next; six after them (the digests' tuple, the
+frame's progress, one reading of the places, a function as a place, the solver's path, the words). Each is digest-identical ("The method", below).
 
 | branch | parts | what |
 |---|---|---|
@@ -94,6 +94,7 @@ frame's progress, one reading of the places, a function as a place, the solver's
 | 8 | 8's bits | the thermal and hydraulic conditions read the particles' bits, as the mechanical ones (the user, 2026-11-20) |
 | 9 | 8's functions | a function as a place, `Region(f)`, in scripts (the user, 2026-11-20) |
 | 10 | the solver's path | readability (the user, 2026-11-25): a flat `Solver`, a step function per kind, `T` and `pw` plain vectors, one `coupled` argument |
+| 11 | the words | readability (the user, 2026-11-28): docstrings in plain sentences, no history in the code, one name per idea, the exports the user's API |
 
 ### 1. The conditions are the evolution's only
 
@@ -453,6 +454,25 @@ A fresh read of the package for readability (2026-11-25) found the description l
   can no longer be asked.
 - 12 types and 6 exports fewer, about 250 lines fewer in `src/`. Digest-identical (the digest hashes a vector unknown
   as the one-field struct it was).
+
+## Branch 11, as done (`simplify-11-words`, 2026-11-28)
+
+The second half of the readability read: the words.
+
+- **Docstrings and comments** of every file of our own (not the copied ones) rewritten in plain sentences: the
+  signature, what it does, the scheme and its source, `# Fields`. A script checked each file: its code, parsed with
+  the docstrings and comments removed, the same; its sources and "a stated choice" markers not fewer. 11% fewer
+  characters; 30 dated history notes out (the reason kept where one gave it); over thirty docstrings that no longer
+  matched their code put right (a missing field, a stale keyword, a wrong default, a claim the code does not keep).
+- **One name per idea:** the kind of step `run` is `mechanics` (`run` is `run!` and `run_case` only); `residual!` and
+  `internal_force` take `pw=` (not `pore=`); *place* in the code, *group* only for the case file's tables.
+- **Exports:** 193 to 126, the user's API (describe, discretize, sequence, solve, look at, cases); tests and scripts
+  import the rest by name.
+- **Small code fixes the read found:** the water density shown in the window with heat *or* pore water (it needed
+  both); `case_option`'s dead "run settings" path out; `step_load` no longer computes a held increment `load!` drops;
+  `group_pin` named `place_pin`; a branch of `thermal_points` that could not run out; five numbers without a source
+  marked "a stated choice".
+- Digest-identical.
 
 ## The method
 

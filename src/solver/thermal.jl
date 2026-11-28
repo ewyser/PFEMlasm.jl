@@ -252,34 +252,19 @@ function heat_step!(T::Vector{T2}, mesh::TriMesh{T2}, geo, th::ThermalPoints{T2}
                           c_cfl)
     return dyrel!((fT,), F -> res!(r, T); tol, itmax, ncheck, c_cfl, c_damp, name="heat_step!")
 end
-"""
-    HeatStep
-
-A time step of a period solving the temperature alone, through the rigid body (`heat_step!`): its physics evaluated
-once (`thermal_points`).
-
-# Fields
-- `discretum ::DT`: the discretum.
-- `th ::TH`: the temperature's physics evaluated on it (`thermal_points`).
-- `geo ::G`: the rigid mesh's geometry.
-- `o ::O`: the period's options, resolved (`run_options`, its `heat` defaults): the relaxation's.
-"""
-struct HeatStep{DT,TH,G,O}
-    discretum ::DT
-    th        ::TH
-    geo       ::G
-    o         ::O
-end
-function time_step(::Val{:heat}, D::Discretum{T2}, r::PeriodRun, o) where {T2}
-    return HeatStep(D, thermal_points(D, r.conditions), FiniteElements(D.mesh), o)
-end
-function advance!(k::HeatStep, t, dt, cap, admissible, λv)
-    D  = k.discretum
-    T  = copy(D.unknowns.T.T)                                           # the discretum's only once accepted (a refused step leaves it)
-    it = heat_step!(T, D.mesh, k.geo, k.th, dt; k.o.tol, itmax=cap, k.o.ncheck, k.o.c_cfl, k.o.c_damp)
-    status = step_status(false, false, it ≥ cap)
-    status === :converged && copyto!(D.unknowns.T.T, T)
-    return it, status, "relax $it"
+# a period's step of the temperature alone, through the rigid body (`time_step`, `heat_step!`): its physics evaluated
+# once (`thermal_points`); the options the period's (`run_options`, its `heat` defaults)
+function time_step(::Val{:heat}, D::Discretum{T2}, r::PeriodRun) where {T2}
+    o   = r.options
+    th  = thermal_points(D, r.conditions)
+    geo = FiniteElements(D.mesh)
+    return function (t, dt, cap, admissible, λv)
+        T  = copy(D.unknowns.T)                               # the discretum's only once accepted (a refused step leaves it)
+        it = heat_step!(T, D.mesh, geo, th, dt; o.tol, itmax=cap, o.ncheck, o.c_cfl, o.c_damp)
+        status = step_status(false, false, it ≥ cap)
+        status === :converged && copyto!(D.unknowns.T, T)
+        return it, status, "relax $it"
+    end
 end
 
 # a scalar field for `dyrel!` whose preconditioner `op(x) -> (dg, λmax)` is evaluated again at the iterate every `ncheck`
@@ -374,12 +359,12 @@ end
     Temperature(D, th, Δt)
 
 The temperature as an unknown of a thermo-mechanical step of the discretum `D` (a period solving `(:u, :T)`, built by `relax!` from its `thermal`), relaxed with the
-displacement increment (`iterate_step!(Δu, D, S, T)`) and accepted into `D.unknowns.T.T` with it.
+displacement increment (`iterate_step!(Δu, D, S, T)`) and accepted into `D.unknowns.T` with it.
 
 # Fields
 - `th ::TH`: the thermal properties (`ThermalPoints`).
 - `T ::Vector{T2}`: the iterate per vertex [K], the held vertices at their values.
-- `Tn ::Vector{T2}`: the temperature at the step's start [K], the discretum's (`D.unknowns.T.T`, held at the period's start,
+- `Tn ::Vector{T2}`: the temperature at the step's start [K], the discretum's (`D.unknowns.T`, held at the period's start,
   `hold_period_start!`): a held vertex's change within the period counted as any other's (its thermal strain), the
   convention of every field (`PorePressure`, `heat_step!`).
 - `Δt ::T2`: the step's duration [s].
@@ -398,8 +383,8 @@ struct Temperature{T2,TH}
 end
 function Temperature(D, th::ThermalPoints{T2}, Δt::Real) where {T2}
     length(th.held) == D.mesh.nv || throw(ArgumentError("the ThermalPoints's mesh has $(length(th.held)) vertices, the discretum $(D.mesh.nv)"))
-    T = hold!(copy(D.unknowns.T.T), th.held, th.value)
-    return Temperature(th, T, copy(D.unknowns.T.T), T2(Δt), zeros(T2, size(D.state.J)), Ref(false))
+    T = hold!(copy(D.unknowns.T), th.held, th.value)
+    return Temperature(th, T, copy(D.unknowns.T), T2(Δt), zeros(T2, size(D.state.J)), Ref(false))
 end
 
 # what the momentum's residual reads of the temperature (`residual!`'s `heat`), and the temperature accepted with the step
@@ -410,7 +395,7 @@ function start_pressure!(π0, t::Temperature, D, geo)
     return π0
 end
 function accept!(t::Temperature, D, S)
-    copyto!(D.unknowns.T.T, t.T)
+    copyto!(D.unknowns.T, t.T)
     return D
 end
 

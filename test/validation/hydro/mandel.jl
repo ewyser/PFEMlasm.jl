@@ -61,7 +61,7 @@ solve!(B, S; after=(B, s) -> begin
            T  = T0 + (B.progress.t - tj) / ta
            global plate_err = max(plate_err, maximum(abs(B.unknowns.u.u[i][2] - h * εz(T * ta)) for i ∈ itop) / abs(h * εu))
            for Ts ∈ Tsnap
-               (!haskey(snaps, Ts) && abs(T - Ts) < 1e-9 + 0.5dT) && (snaps[Ts] = (T * ta, copy(B.unknowns.pw.pw)))
+               (!haskey(snaps, Ts) && abs(T - Ts) < 1e-9 + 0.5dT) && (snaps[Ts] = (T * ta, copy(B.unknowns.pw)))
            end
        end)
 println("the plate's settlement against h ε_zz(t): max error $(round(plate_err, sigdigits=3)) of its undrained value")

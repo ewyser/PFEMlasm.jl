@@ -233,7 +233,7 @@ $f_k = f_0 + (1 - f_0)s_k$ for the groups' forces and held displacements (\code{
 increment $(f_k - f_{reached})\vec U$ is the starting iterate on $\mathcal H_u$ (\code{held_increment}). $T$ and $p_w$
 are neither solved nor read. The velocity is set to zero on acceptance.
 
-\paragraph{Quasi-static step in time (\code{MechanicsStep} without inertia).} The same equation, the load at the step's
+\paragraph{Quasi-static step in time (the \code{run} step without inertia).} The same equation, the load at the step's
 end time $t_{n+1}$ (gravity times the period's ramp, or in full under a load history; forces and held displacements times its ramp or its history), and the velocity set to
 $\Delta\vec u/\Delta t$ on acceptance.
 
@@ -256,7 +256,7 @@ in one DR loop. The material's properties at the points (porosity, conductivity,
 period (the body does not deform); a Darcy period's held values again at each step when they change in time
 (\code{water_varies}).
 
-\paragraph{Consolidation (\code{ConsolidationStep} $\to$ \code{relax!} with \code{fluid}).} Three unknowns:
+\paragraph{Consolidation (the \code{consolidate} step $\to$ \code{relax!} with a \code{HydraulicPoints}).} Three unknowns:
 $\Delta\vec u$ and $p_w$ relaxed together in one DR loop, $\vec r_u = \vec 0$ with the total stress and
 $r_p = 0$ with the skeleton's volume change; the total pressure $\pi$ in the Powell--Hestenes loop around it. Always
 mixed (a P2+ element), whatever the discretum's \code{mixed}. Quasi-static, or dynamic with the mixture's inertia
@@ -264,7 +264,7 @@ mixed (a P2+ element), whatever the discretum's \code{mixed}. Quasi-static, or d
 internal force with $p_{w,n}$). The hydraulic properties at the points are evaluated at each step from the discretum
 (\code{hydraulic_points}: the porosity follows $J_n$).
 
-\paragraph{Thermo-mechanics (\code{MechanicsStep} with \code{thermal}).} $\Delta\vec u$ and $T$ relaxed together in one
+\paragraph{Thermo-mechanics (the \code{run} step with a \code{ThermalPoints}).} $\Delta\vec u$ and $T$ relaxed together in one
 DR loop (monolithic): $\vec r_u$ with the thermal strain and the cemented strength, $r_T$ with $\chi w_p$. The
 temperature starts from a heat-only predictor (the mechanics frozen, no source), relaxed once per step. Quasi-static or
 dynamic as the mechanics; with the mixed formulation the Powell--Hestenes loop is around both.
@@ -436,7 +436,7 @@ $c_{\text{from}}$'s gravity \Comment{\code{period_plan}}
 \end{algorithm}
 
 \begin{algorithm}[!htbp]\small
-\caption{A period in time (\code{run!}, \code{advance!}, \code{dynamic.jl}).}\label{alg:time}
+\caption{A period in time (\code{run!}, \code{time_step}, \code{dynamic.jl}).}\label{alg:time}
 \begin{algorithmic}[1]
 \Require $D$, the period (duration, loading: a ramp or a history, inertia, plastic, its conditions in force), its \code{TimeSteps} ($\Delta t_0$, $\Delta t_{min}$, $\Delta t_{max}$, $\theta_1$, $\theta_2$)
 \State kind $\gets$ \code{time_kind}$(U)$: \code{run}, \code{consolidate}, \code{heat}, \code{darcy} or \code{thermo_flow}; adaptive only if $\vec u$ evolves

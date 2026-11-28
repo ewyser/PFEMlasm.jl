@@ -251,9 +251,28 @@ classDiagram
   class Evolution
   class Solver{
     steps : LoadSteps | TimeSteps?
-    relaxation : Relaxation
-    control : StepControl
-    remeshing : Remeshing
+    tol : Float64?
+    itmax : Int64?
+    c_cfl : Float64?
+    c_damp : Float64?
+    ncheck : Int64?
+    nλ : Int64?
+    λmax_safety : Float64?
+    diverge : Float64?
+    γ : Float64?
+    tol_c : Float64?
+    outer_max : Int64?
+    predict : Bool?
+    adaptive : Bool?
+    limit : Symbol?
+    β : Float64?
+    stall : Float64?
+    split : Int64?
+    soften : Float64?
+    remesh : Bool?
+    remesh_angle : Float64?
+    α : Float64?
+    smooth : Float64?
   }
   class KirchhoffStress{
     p : T2
@@ -281,34 +300,6 @@ classDiagram
     θ₁ : Float64?
     θ₂ : Float64?
   }
-  class Relaxation{
-    tol : Float64?
-    itmax : Int64?
-    c_cfl : Float64?
-    c_damp : Float64?
-    ncheck : Int64?
-    nλ : Int64?
-    λmax_safety : Float64?
-    diverge : Float64?
-    γ : Float64?
-    tol_c : Float64?
-    outer_max : Int64?
-  }
-  class StepControl{
-    predict : Bool?
-    adaptive : Bool?
-    limit : Symbol?
-    β : Float64?
-    stall : Float64?
-    split : Int64?
-    soften : Float64?
-  }
-  class Remeshing{
-    on : Bool?
-    angle : Float64?
-    α : Float64?
-    smooth : Float64?
-  }
   Discretum --&gt; "1" State : state
   Discretum --&gt; "1" Properties : properties
   Discretum --&gt; "1" Particles : particles
@@ -323,9 +314,6 @@ classDiagram
   Progress --&gt; "0..1" Conditions : conditions
   Solver --&gt; "0..1" LoadSteps : steps
   Solver --&gt; "0..1" TimeSteps : steps
-  Solver --&gt; "1" Relaxation : relaxation
-  Solver --&gt; "1" StepControl : control
-  Solver --&gt; "1" Remeshing : remeshing
   Inside --&gt; "1" AbstractShape : shape
   LoadReached --&gt; "0..1" Conditions : conditions
 </pre></div></section>
@@ -349,9 +337,6 @@ classDiagram
   AbstractCondition &lt;|-- ThermalCondition
   ThermalCondition &lt;|-- Convection
   ThermalCondition &lt;|-- HeldTemperature
-  AbstractUnknown &lt;|-- HydraulicUnknown
-  AbstractUnknown &lt;|-- MechanicalUnknown
-  AbstractUnknown &lt;|-- ThermalUnknown
   AbstractTriangleElement &lt;|-- T3Element
   AbstractTriangleElement &lt;|-- T6Element
   AbstractTriangleElement &lt;|-- T6StraightElement
@@ -475,7 +460,7 @@ classDiagram
 <tr><td><code>mesh</code></td><td><code>M</code></td><td>the current configuration, a <code>TriMesh</code> of one element.</td></tr>
 <tr><td><code>state</code></td><td><code>StateT2, ST</code></td><td>the history at the quadrature points (<code>ϵ</code>, <code>τ</code>, <code>ϵp</code>, <code>J</code>).</td></tr>
 <tr><td><code>properties</code></td><td><code>PropertiesT2, MD</code></td><td>the material at the quadrature points (the model, <code>ρs</code>, <code>n</code>, <code>cs</code>, <code>κs</code>, <code>β</code>, <code>k</code>, the ice cementation's), copied from the zones by <code>discretize</code>, changed point by point by <code>set_properties!</code>.</td></tr>
-<tr><td><code>unknowns</code></td><td><code>NamedTuplenames, Tuple</code></td><td>the values of the continuum's fields, one <code>AbstractUnknown</code> by field name, exactly those it has (`(</td></tr>
+<tr><td><code>unknowns</code></td><td><code>NamedTuplenames, Tuple</code></td><td>the values of the continuum's fields by field name, exactly those it has (`(</td></tr>
 <tr><td><code>particles</code></td><td><code>ParticlesT2</code></td><td>what the particles carry of their own (<code>spacing</code>, <code>member</code>, <code>places</code>).</td></tr>
 <tr><td><code>continuum</code></td><td><code>Continuum</code></td><td>what it is a discretization of, a reference: its space (the domain, its zones), its material and its fields.</td></tr>
 <tr><td><code>mixed</code></td><td><code>Bool</code></td><td>the mixed formulation of its mechanics' periods (<code>discretize</code>'s: a choice in space, it makes the pressure an unknown).</td></tr>
@@ -505,8 +490,8 @@ classDiagram
 </tbody></table></div></article>
 <article id="t-Particles"><h3>Particles</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>spacing</code></td><td><code>VectorT2</code></td><td>each particle's spacing [m], what the remesh keeps (<code>remesh!</code>)</td></tr>
-<tr><td><code>member</code></td><td><code>VectorUInt64</code></td><td>the places each particle belongs to, bit <code>g</code> for <code>places[g]</code>, whatever its position: a place follows the material. The conditions on the places are the periods', those in force read at each step (<code>mechanical_table</code>).</td></tr>
-<tr><td><code>places</code></td><td><code>VectorSymbol | AbstractShape | Inside</code></td><td>the place behind each bit, in the order met: a place gets its bit the first time conditions bring it to the discretum (<code>place_bits!</code>: <code>solve!</code> resolves every period's before the first is run), its particles picked at their initial positions <code>x − u</code>. For a particle a remesh added, that position is interpolated, so a place first brought after a remesh may pick slightly other particles than had it been met at the start (accepted: the drained sides read <code>x − u</code> too).</td></tr>
+<tr><td><code>member</code></td><td><code>VectorUInt64</code></td><td>the places each particle belongs to, bit <code>g</code> for <code>places[g]</code>, whatever its position: a place follows the material. The conditions on the places are the periods', those in force read at each step, by every field (<code>mechanical_table</code>, <code>thermal_points</code>, <code>hydraulic_points</code>: <code>place_picks</code>).</td></tr>
+<tr><td><code>places</code></td><td><code>VectorSymbol | AbstractShape | Inside</code></td><td>the place behind each bit, in the order met: a place gets its bit the first time conditions bring it to the discretum (<code>place_bits!</code>: <code>solve!</code> resolves every period's before the first is run), its particles picked at their initial positions <code>x − u</code>. For a particle a remesh added, that position is interpolated, so a place first brought after a remesh may pick slightly other particles than had it been met at the start (accepted, a stated choice: requiring every place at <code>discretize</code> would bind the discretum to its evolution).</td></tr>
 </tbody></table></div></article>
 <article id="t-Progress"><h3>Progress</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>t</code></td><td><code>Float64</code></td><td>the time it has reached [s](the periods in time gone through).</td></tr>
@@ -516,9 +501,28 @@ classDiagram
 </tbody></table></div></article>
 <article id="t-Solver"><h3>Solver</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>steps</code></td><td><code>LoadSteps | TimeSteps?</code></td><td>the period's time discretization (<code>nothing</code>: not yet given, a <code>Solver</code> for the low-level functions, <code>relax!</code>, <code>step!</code>).</td></tr>
-<tr><td><code>relaxation</code></td><td><code>Relaxation</code></td><td>how a step's equations are relaxed.</td></tr>
-<tr><td><code>control</code></td><td><code>StepControl</code></td><td>how the steps are controlled.</td></tr>
-<tr><td><code>remeshing</code></td><td><code>Remeshing</code></td><td>the remeshing between steps.</td></tr>
+<tr><td><code>tol</code></td><td><code>Float64?</code></td><td>the residual's tolerance, relative to its scale.</td></tr>
+<tr><td><code>itmax</code></td><td><code>Int64?</code></td><td>the iteration cap of a solve</td></tr>
+<tr><td><code>c_cfl</code></td><td><code>Float64?</code></td><td>the pseudo-time step's safety factor and the damping's.</td></tr>
+<tr><td><code>c_damp</code></td><td><code>Float64?</code></td><td>the pseudo-time step's safety factor and the damping's.</td></tr>
+<tr><td><code>ncheck</code></td><td><code>Int64?</code></td><td>the iterations between two convergence checks (and the temperature's operator refresh).</td></tr>
+<tr><td><code>nλ</code></td><td><code>Int64?</code></td><td>the iterations between two power iterations measuring <code>λmax</code>, and its factor.</td></tr>
+<tr><td><code>λmax_safety</code></td><td><code>Float64?</code></td><td>the iterations between two power iterations measuring <code>λmax</code>, and its factor.</td></tr>
+<tr><td><code>diverge</code></td><td><code>Float64?</code></td><td>a step refused once its residual exceeds this times its start (<code>Inf</code>: never).</td></tr>
+<tr><td><code>γ</code></td><td><code>Float64?</code></td><td>the mixed formulation's penalty [Pa](<code>nothing</code>: <code>10 G_max</code></td></tr>
+<tr><td><code>tol_c</code></td><td><code>Float64?</code></td><td>its continuity tolerance and its outer iteration cap.</td></tr>
+<tr><td><code>outer_max</code></td><td><code>Int64?</code></td><td>its continuity tolerance and its outer iteration cap.</td></tr>
+<tr><td><code>predict</code></td><td><code>Bool?</code></td><td>a dynamic step's iteration starts from <code>vₙΔt</code> (<code>step!</code>).</td></tr>
+<tr><td><code>adaptive</code></td><td><code>Bool?</code></td><td>the step-size control in time (within the time steps' bounds, <code>TimeSteps</code></td></tr>
+<tr><td><code>limit</code></td><td><code>Symbol?</code></td><td>the step-size control in time (within the time steps' bounds, <code>TimeSteps</code></td></tr>
+<tr><td><code>β</code></td><td><code>Float64?</code></td><td>the step-size control in time (within the time steps' bounds, <code>TimeSteps</code></td></tr>
+<tr><td><code>stall</code></td><td><code>Float64?</code></td><td>the iteration cap's factor (<code>run!</code>, <code>load!</code>).</td></tr>
+<tr><td><code>split</code></td><td><code>Int64?</code></td><td>how many times a refused load step may be halved below its nominal size (<code>load!</code>).</td></tr>
+<tr><td><code>soften</code></td><td><code>Float64?</code></td><td>the secant stiffness, relative to the first load step's, below which a warning says a limit load nears (<code>load!</code>).</td></tr>
+<tr><td><code>remesh</code></td><td><code>Bool?</code></td><td>remesh before a step when the smallest element angle is below <code>remesh_angle</code>. Off by default (scripts and tests remesh only when asked)</td></tr>
+<tr><td><code>remesh_angle</code></td><td><code>Float64?</code></td><td>that angle [°], in (0°, 90°]</td></tr>
+<tr><td><code>α</code></td><td><code>Float64?</code></td><td>the alpha shape's factor and the smoothing. The particles' spacing is the discretum's (<code>D.particles.spacing</code>, from <code>discretize</code>).</td></tr>
+<tr><td><code>smooth</code></td><td><code>Float64?</code></td><td>the alpha shape's factor and the smoothing. The particles' spacing is the discretum's (<code>D.particles.spacing</code>, from <code>discretize</code>).</td></tr>
 </tbody></table></div></article>
 <article id="t-KirchhoffStress"><h3>KirchhoffStress</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
 <tr><td><code>p</code></td><td><code>T2</code></td><td>the pressure, <code>−tr/3</code>, positive in compression [Pa].</td></tr>
@@ -538,34 +542,6 @@ classDiagram
 <tr><td><code>Δt_max</code></td><td><code>Float64</code></td><td>its bounds [s].</td></tr>
 <tr><td><code>θ₁</code></td><td><code>Float64?</code></td><td>the θ-scheme's parameters, or <code>nothing</code>.</td></tr>
 <tr><td><code>θ₂</code></td><td><code>Float64?</code></td><td>the θ-scheme's parameters, or <code>nothing</code>.</td></tr>
-</tbody></table></div></article>
-<article id="t-Relaxation"><h3>Relaxation</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>tol</code></td><td><code>Float64?</code></td><td>the residual's tolerance, relative to its scale.</td></tr>
-<tr><td><code>itmax</code></td><td><code>Int64?</code></td><td>the iteration cap of a solve</td></tr>
-<tr><td><code>c_cfl</code></td><td><code>Float64?</code></td><td>the pseudo-time step's safety factor and the damping's.</td></tr>
-<tr><td><code>c_damp</code></td><td><code>Float64?</code></td><td>the pseudo-time step's safety factor and the damping's.</td></tr>
-<tr><td><code>ncheck</code></td><td><code>Int64?</code></td><td>the iterations between two convergence checks (and the temperature's operator refresh).</td></tr>
-<tr><td><code>nλ</code></td><td><code>Int64?</code></td><td>the iterations between two power iterations measuring <code>λmax</code>, and its factor.</td></tr>
-<tr><td><code>λmax_safety</code></td><td><code>Float64?</code></td><td>the iterations between two power iterations measuring <code>λmax</code>, and its factor.</td></tr>
-<tr><td><code>diverge</code></td><td><code>Float64?</code></td><td>a step refused once its residual exceeds this times its start (<code>Inf</code>: never).</td></tr>
-<tr><td><code>γ</code></td><td><code>Float64?</code></td><td>the mixed formulation's penalty [Pa](<code>nothing</code>: <code>10 G_max</code></td></tr>
-<tr><td><code>tol_c</code></td><td><code>Float64?</code></td><td>its continuity tolerance and its outer iteration cap.</td></tr>
-<tr><td><code>outer_max</code></td><td><code>Int64?</code></td><td>its continuity tolerance and its outer iteration cap.</td></tr>
-</tbody></table></div></article>
-<article id="t-StepControl"><h3>StepControl</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>predict</code></td><td><code>Bool?</code></td><td>a dynamic step's iteration starts from <code>vₙΔt</code> (<code>step!</code>).</td></tr>
-<tr><td><code>adaptive</code></td><td><code>Bool?</code></td><td>the step-size control in time (within the time steps' bounds, <code>TimeSteps</code></td></tr>
-<tr><td><code>limit</code></td><td><code>Symbol?</code></td><td>the step-size control in time (within the time steps' bounds, <code>TimeSteps</code></td></tr>
-<tr><td><code>β</code></td><td><code>Float64?</code></td><td>the step-size control in time (within the time steps' bounds, <code>TimeSteps</code></td></tr>
-<tr><td><code>stall</code></td><td><code>Float64?</code></td><td>the iteration cap's factor (<code>run!</code>, <code>load!</code>).</td></tr>
-<tr><td><code>split</code></td><td><code>Int64?</code></td><td>how many times a refused load step may be halved below its nominal size (<code>load!</code>).</td></tr>
-<tr><td><code>soften</code></td><td><code>Float64?</code></td><td>the secant stiffness, relative to the first load step's, below which a warning says a limit load nears (<code>load!</code>).</td></tr>
-</tbody></table></div></article>
-<article id="t-Remeshing"><h3>Remeshing</h3><div class="scroll"><table><thead><tr><th>field</th><th>type</th><th>meaning</th></tr></thead><tbody>
-<tr><td><code>on</code></td><td><code>Bool?</code></td><td>remesh before a step when the smallest element angle is below <code>angle</code> (flat: <code>remesh</code>). Off by default (scripts and tests remesh only when asked)</td></tr>
-<tr><td><code>angle</code></td><td><code>Float64?</code></td><td>that angle [°], in (0°, 90°] (flat: <code>remesh_angle</code>)</td></tr>
-<tr><td><code>α</code></td><td><code>Float64?</code></td><td>the alpha shape's factor and the smoothing. The particles' spacing is the discretum's (<code>D.particles.spacing</code>, from <code>discretize</code>).</td></tr>
-<tr><td><code>smooth</code></td><td><code>Float64?</code></td><td>the alpha shape's factor and the smoothing. The particles' spacing is the discretum's (<code>D.particles.spacing</code>, from <code>discretize</code>).</td></tr>
 </tbody></table></div></article>
 </div></section><section id="drift"><h2>Docstrings against fields</h2>
 <p>Every field of every type shown is described in its docstring, and no docstring describes a field that does not exist.</p>

@@ -21,15 +21,15 @@ zs   = collect(range(0, 1, 201))
 loc  = locate(m, [SVector(0.5, z) for z ∈ zs])
 locA = locate(m, [SVector(0.5, 0.5)])
 marks = 100 .* sort(unique([1, 8, 40, 70, 90, 120, 180, 360, 540, 720, 900, 1080, 1260, 1440, 1620, 1800, 1980, 2340, 2700, 3000]))
-prof = [zs sample(m, B.unknowns.T.T, loc)]
-maps = hcat(getindex.(m.x[1:m.nv], 1), getindex.(m.x[1:m.nv], 2), B.unknowns.T.T)
-hist = [0.0 sample(m, B.unknowns.T.T, locA)[1] 0.0 0.0 0]
+prof = [zs sample(m, B.unknowns.T, loc)]
+maps = hcat(getindex.(m.x[1:m.nv], 1), getindex.(m.x[1:m.nv], 2), B.unknowns.T)
+hist = [0.0 sample(m, B.unknowns.T, locA)[1] 0.0 0.0 0]
 t0   = time()
 right = [i for i ∈ 1:m.nv if m.x[i][1] > 1 - 1e-9]
 if k == 1
     after = function (B, s)
         s.step > 0 || return
-        T = B.unknowns.T.T
+        T = B.unknowns.T
         global hist = vcat(hist, [B.progress.t sample(m, T, locA)[1] 0.0 0.0 0])
         any(abs.(B.progress.t .- marks) .< Δt / 2) && (global prof = hcat(prof, sample(m, T, loc)); global maps = hcat(maps, T))
     end
@@ -38,10 +38,10 @@ else
     Ω  = case_option(case, "material.freezing.impedance")
     p1 = maximum(d.value)
     ∇h = p1 / (1000 * 9.81 * 1.0)
-    prev = (copy(B.unknowns.T.T), copy(B.unknowns.pw.pw))
+    prev = (copy(B.unknowns.T), copy(B.unknowns.pw))
     after = function (B, s)
         s.step > 0 || return
-        T, pw = B.unknowns.T.T, B.unknowns.pw.pw
+        T, pw = B.unknowns.T, B.unknowns.pw
         Q  = side_outflow(m, th, d, pw, T, prev[2], prev[1], Δt, right; impedance=Ω)
         nl = sum(norm(m.x[a] - m.x[b]) * th.n[1] * (liquid_saturation(th.sfcc, T[a]) + liquid_saturation(th.sfcc, T[b])) / 2
                  for (a, b) ∈ boundary_edges(m) if a ∈ right && b ∈ right)

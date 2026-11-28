@@ -10,7 +10,7 @@ d  = @__DIR__
 fr = load_frames(joinpath(d, "out", "slump_h$h", "frames.jld2"))
 F  = fr[end]
 println("frames ", length(fr), ", last t = ", F.t, " s; max |u| ", round(maximum(norm, F.unknowns.u.u), sigdigits=3), " m, max ϵp ",
-        round(maximum(F.state.ϵp), sigdigits=3), "; T ", extrema(F.unknowns.T.T))
+        round(maximum(F.state.ϵp), sigdigits=3), "; T ", extrema(F.unknowns.T))
 function isoline(x, tri, T)                                  # the 273.15 K line through the linear triangles
     T   = T .- 273.15                                         # relative to the freezing point
     seg = Point2f[]
@@ -33,7 +33,7 @@ for (k, (name, img, q)) ∈ enumerate((("temperature", joinpath(@__DIR__, "ref",
               title="PFEMlasm, no pore water: $name at t = $(round(F.t, digits=2)) s (days)")
     pl = plot_field!(ax, F, q; edges=false)
     lines!(ax, top; color=:gray, linestyle=:dash)
-    linesegments!(ax, isoline(F.mesh.x[1:F.mesh.nv], F.mesh.e2n, F.unknowns.T.T); color=:black, linewidth=2)
+    linesegments!(ax, isoline(F.mesh.x[1:F.mesh.nv], F.mesh.e2n, F.unknowns.T); color=:black, linewidth=2)
     Colorbar(fig[k, 3], pl; label=q === :T ? "T [K]" : "ϵp")
 end
 save(joinpath(d, "out", "slump_compare_h$h.png"), fig)

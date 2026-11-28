@@ -188,50 +188,29 @@ function thermo_flow_step!(T::Vector{T2}, pw::Vector{T2}, mesh::TriMesh{T2}, geo
     end
     return it, done
 end
-"""
-    ThermoFlowStep
-
-A time step of a period solving the temperature and the pore pressure, through the rigid body (`thermo_flow_step!`):
-the material and conditions evaluated once, the pore pressure's again at each step when its held values change in time
-(`water_varies`).
-
-# Fields
-- `discretum ::DT`, `run ::R`: the discretum and its period run (a `PeriodRun`).
-- `th ::TH`, `d ::HP`: the temperature's and the pore pressure's physics evaluated on the discretum (`d` replaced when it varies).
-- `geo ::G`: the rigid mesh's geometry.
-- `Ω ::T2`: the ice's impedance (the skeleton's `impedance`, 0: none).
-- `src`, `work`: `th_residual!`'s buffers.
-- `o ::O`: the period's options, resolved (`run_options`, its `thermo_flow` defaults): the relaxation's and
-  `outer_max`, the passes' cap.
-
-The body force is the conditions' gravity, ramped as the period says (`ramp_factor`).
-"""
-mutable struct ThermoFlowStep{DT,R,TH,HP,G,T2,SR,W,O}
-    discretum ::DT
-    run       ::R
-    th        ::TH
-    d         ::HP
-    geo       ::G
-    Ω         ::T2
-    src       ::SR
-    work      ::W
-    o         ::O
-end
-function time_step(::Val{:thermo_flow}, D::Discretum{T2}, r::PeriodRun, o) where {T2}
-    geo = FiniteElements(D.mesh)
-    Ω   = T2(ice_impedance(D.continuum.material.skeleton))
-    return ThermoFlowStep(D, r, thermal_points(D, r.conditions), hydraulic_points(D, r.conditions), geo, Ω, similar(geo.dΩ), Vector{SVector{3,T2}}(undef, size(D.mesh.e2n, 2)), o)
-end
-function advance!(k::ThermoFlowStep{<:Discretum{T2}}, t, dt, cap, admissible, λv) where {T2}
-    D, r = k.discretum, k.run
-    water_varies(D, r.conditions, r.period) && (k.d = hydraulic_points(D, r.conditions, r.period, t + dt))   # at its end
-    g  = SVector(zero(T2), -T2(r.conditions.G * ramp_factor(r.period, t + dt)))
-    T, pw  = copy(D.unknowns.T.T), copy(D.unknowns.pw.pw)                           # the discretum's only once accepted (a refused step leaves them)
-    it, ok = thermo_flow_step!(T, pw, D.mesh, k.geo, k.th, k.d, k.Ω, dt, g; k.o.tol, itmax=cap, k.o.ncheck, k.o.c_cfl,
-                               k.o.c_damp, k.o.outer_max, k.src, k.work)
-    status = step_status(false, false, !ok)
-    status === :converged && (copyto!(D.unknowns.T.T, T); copyto!(D.unknowns.pw.pw, pw))
-    return it, status, "relax $it"
+# a period's step of the temperature and the pore pressure, through the rigid body (`time_step`, `thermo_flow_step!`):
+# the material and conditions evaluated once, the pore pressure's again at each step when its held values change in
+# time (`water_varies`); `Ω` the ice's impedance (the skeleton's `impedance`, 0: none), `src` and `work`
+# `th_residual!`'s buffers; the body force the conditions' gravity, ramped as the period says (`ramp_factor`); the
+# options the period's (`run_options`, its `thermo_flow` defaults: the relaxation's and `outer_max`, the passes' cap)
+function time_step(::Val{:thermo_flow}, D::Discretum{T2}, r::PeriodRun) where {T2}
+    o, c, p = r.options, r.conditions, r.period
+    geo  = FiniteElements(D.mesh)
+    Ω    = T2(ice_impedance(D.continuum.material.skeleton))
+    th   = thermal_points(D, c)
+    d    = Ref(hydraulic_points(D, c))
+    src  = similar(geo.dΩ)
+    work = Vector{SVector{3,T2}}(undef, size(D.mesh.e2n, 2))
+    return function (t, dt, cap, admissible, λv)
+        water_varies(D, c, p) && (d[] = hydraulic_points(D, c, p, t + dt))   # at its end
+        g  = SVector(zero(T2), -T2(c.G * ramp_factor(p, t + dt)))
+        T, pw  = copy(D.unknowns.T), copy(D.unknowns.pw)      # the discretum's only once accepted (a refused step leaves them)
+        it, ok = thermo_flow_step!(T, pw, D.mesh, geo, th, d[], Ω, dt, g; o.tol, itmax=cap, o.ncheck, o.c_cfl, o.c_damp,
+                                   o.outer_max, src, work)
+        status = step_status(false, false, !ok)
+        status === :converged && (copyto!(D.unknowns.T, T); copyto!(D.unknowns.pw, pw))
+        return it, status, "relax $it"
+    end
 end
 
 """

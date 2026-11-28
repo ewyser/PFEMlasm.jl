@@ -79,7 +79,7 @@ takes the mean of its edge's):
    longer than `lmax·h`, and the triangulation redone;
 5. new edge and bubble nodes (`TriMesh`), the fixed components from their positions (the walls) and the particles'
    places (`D.particles.member`, which follow the particles as the spacing does: an added one belongs to the places both its edge's ends
-   are; `node_fixed`) and temperatures (`D.unknowns.T.T`: an added one its edge's ends' mean), and the
+   are; `node_fixed`) and temperatures (`D.unknowns.T`: an added one its edge's ends' mean), and the
    quadrature-point state carried over.
 
 Steps 2 to 4 keep the particles' spacing near `h` as the discretum deforms: without them, Delaunay on the §4.3 block's
@@ -129,7 +129,7 @@ function remesh!(D; conditions::Conditions=standing(D), α::Real=1.2, h=D.partic
     v = remesh_velocity(D, old, mesh, ids, ix.around)
     D.mesh, D.state, D.properties = mesh, state, Properties(D.properties, src)
     D.particles  = Particles(P.h, P.member, D.particles.places)
-    D.unknowns   = map((k, U) -> U isa MechanicalUnknown ? MechanicalUnknown(u, v) : with_values(U, getfield(P, k)),
+    D.unknowns   = map((k, U) -> k === :u ? MechanicalUnknown(u, v) : getfield(P, k),
                        keys(D.unknowns), values(D.unknowns)) |> NamedTuple{keys(D.unknowns)}
     fixed = node_fixed(D, conditions)
     D.unknowns.u.v .= [v[n] .* .!fixed[n] for n ∈ eachindex(v)]
@@ -157,7 +157,7 @@ end
 function particle_fields(D, xv, hv)
     f = (; x=xv, u=D.unknowns.u.u[1:D.mesh.nv], h=hv, member=D.particles.member)
     for (k, U) ∈ pairs(D.unknowns)                        # the unknowns at the vertices, by their field's name
-        lives_at(U) === :vertices && (f = merge(f, NamedTuple{(k,)}((remesh_values(U),))))
+        k === :u || (f = merge(f, NamedTuple{(k,)}((U,))))
     end
     return f
 end

@@ -92,9 +92,9 @@
         @test sum(FiniteElements(Bs.mesh).dΩ) ≈ a0 && Bs.mesh.nv > length(xs)
         Bt = discretum(TriMesh(xs, P.alpha_triangles(xs, 10.0, 0.5)), vm, 1000.0; fields=(:u, :T),   # the temperature
                        skeleton=(; cs=800.0, κs=2.0))                                                 # follows the particles:
-        Bt.unknowns.T.T .= [270.0 + 2x[1] for x ∈ Bt.mesh.x[1:Bt.mesh.nv]]      # a linear field stays linear, an added
+        Bt.unknowns.T .= [270.0 + 2x[1] for x ∈ Bt.mesh.x[1:Bt.mesh.nv]]      # a linear field stays linear, an added
         remesh!(Bt; h=0.5, smooth=0.0)                                         # particle its edge's mean (untested before)
-        @test Bt.mesh.nv > length(xs) && all(i -> Bt.unknowns.T.T[i] ≈ 270.0 + 2Bt.mesh.x[i][1], 1:Bt.mesh.nv)
+        @test Bt.mesh.nv > length(xs) && all(i -> Bt.unknowns.T[i] ≈ 270.0 + 2Bt.mesh.x[i][1], 1:Bt.mesh.nv)
         Bc = discretum(TriMesh(xs, P.alpha_triangles(xs, 10.0, 0.5); element=T6Element()), vm, 1000.0)   # a per-point
         set_properties!(Bc; c₀=map(x -> 1.0e4 + 1.0e3 * x[1] + 5.0e2 * x[2], property_points(Bc)))   # property through a
         c0  = map(m -> m.c₀, PFEMlasm.point_models(Bc))                                               # remesh: no fit,
@@ -223,14 +223,14 @@
         C   = wet(Dict("soil" => 10.0, "core" => 30.0))
         B   = discretize(C; h=0.5)
         X   = B.mesh.x[1:B.mesh.nv]
-        @test all(B.unknowns.pw.pw[i] == 30.0 for i ∈ eachindex(X) if 1.01 < X[i][1] < 1.99 && 0.51 < X[i][2] < 1.49)  # inside the core
-        @test all(B.unknowns.pw.pw[i] == 10.0 for i ∈ eachindex(X) if X[i][1] > 2.01 || X[i][2] > 1.51)             # in the soil only
+        @test all(B.unknowns.pw[i] == 30.0 for i ∈ eachindex(X) if 1.01 < X[i][1] < 1.99 && 0.51 < X[i][2] < 1.49)  # inside the core
+        @test all(B.unknowns.pw[i] == 10.0 for i ∈ eachindex(X) if X[i][1] > 2.01 || X[i][2] > 1.51)             # in the soil only
         Bf  = discretize(wet(x -> 1.0e4 * (2 - x[2])); h=0.5)                                # hydrostatic, a function
-        @test Bf.unknowns.pw.pw[1:Bf.mesh.nv] ≈ [1.0e4 * (2 - x[2]) for x ∈ Bf.mesh.x[1:Bf.mesh.nv]]
+        @test Bf.unknowns.pw[1:Bf.mesh.nv] ≈ [1.0e4 * (2 - x[2]) for x ∈ Bf.mesh.x[1:Bf.mesh.nv]]
         Bh  = discretize(wet(Hydrostatic(; surface=2.0, g=10.0)); h=0.5)                     # the same, a typed profile
-        @test Bh.unknowns.pw.pw == Bf.unknowns.pw.pw
+        @test Bh.unknowns.pw == Bf.unknowns.pw
         Bl  = discretize(wet(Linear(; at=2.0, value=0.0, gradient=-1.0e4)); h=0.5)            # and as a linear one
-        @test Bl.unknowns.pw.pw ≈ Bf.unknowns.pw.pw
+        @test Bl.unknowns.pw ≈ Bf.unknowns.pw
         @test available_quantities(B) ⊇ [:u, :pw] && :T ∉ available_quantities(B)          # a wet body's quantities
         @test_throws ArgumentError Discretum(B.mesh, B.state, B.properties, (; u=B.unknowns.u), B.particles, B.continuum,
                                              B.mixed, B.progress)                              # its unknowns its fields'

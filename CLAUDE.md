@@ -53,17 +53,19 @@ Load order, a strict stack: `constitutive` → `continuum` → `fem` → `solver
   `TriMesh`, `FiniteElements` (∇N, dΩ, xq per quadrature point), `discretization.jl` (meshing the zones).
 - `src/solver/`: `discretize(C; element, elements | h, min_angle, mixed)` → `Discretum` (the solution, no settings):
   `mesh`, `state` (`ϵ, τ, ϵp, J` at points), `properties` (material per point; `set_properties!`), `unknowns` (a
-  `NamedTuple` of the body's fields: `MechanicalUnknown`, `ThermalUnknown`, `HydraulicUnknown`), `particles`
+  `NamedTuple` of the body's fields: `u` a `MechanicalUnknown`, `T` and `pw` vectors), `particles`
   (`spacing`, `member` bits, `places` behind them: a place's bits set when first met, `place_bits!`),
   `continuum`, `mixed`, `progress` (`t`, `load::LoadReached`, `conditions` in force, `interrupted`).
-  `sequence(E; steps, options…)` → `Sequence` (a `Solver` per period: its steps, `Relaxation`, `StepControl`,
-  `Remeshing`; options flat or grouped, the kind of step's defaults resolved by `solve!`, `period_plan`);
+  `sequence(E; steps, options…)` → `Sequence` (a `Solver` per period: its steps and its options by name, those
+  not given the kind of step's defaults, resolved by `solve!`, `period_plan`);
   `solve!(D, S; after, from, verbose, progress)` (`monitor(points)`, an `after`): each period with its conditions in force
-  (`conditions_in_force`), equilibria by `load!`, periods in time by `run!` (one time loop; step kinds `run`,
-  `consolidate`, `heat`, `darcy`, `thermo_flow`); `after(D, LoadStepReached | TimeStepReached)`. The low-level
-  functions take the conditions (`conditions=`), by default those the body stands under (`standing`,
-  `stand_under!`). Each step relaxed by `dyrel!(fields)` (Duretz et al. DR, Jacobi diagonal, λmax by power iteration);
-  mixed P2+/P1disc by Powell–Hestenes (Popov et al. 2025 trial pressure). Defaults: `get_solver_defaults()` only.
+  (`conditions_in_force`), equilibria by `load!`, periods in time by `run!` (one time loop; a step function per kind,
+  `time_step(Val(kind), D, r)`: `run`, `consolidate`, `heat`, `darcy`, `thermo_flow`);
+  `after(D, LoadStepReached | TimeStepReached)`. The low-level functions take the conditions (`conditions=`), by
+  default those the body stands under (`standing`, `stand_under!`); `relax!`'s `coupled` the physics of the field
+  relaxed with the displacement (a `ThermalPoints` or a `HydraulicPoints`). Each step relaxed by `dyrel!(fields)` (Duretz et
+  al. DR, Jacobi diagonal, λmax by power iteration); mixed P2+/P1disc by Powell–Hestenes (Popov et al. 2025 trial
+  pressure). Defaults: `get_solver_defaults()` only.
 - `src/pfem/remesh.jl`: smoothing, removal, insertion, alpha shape (α = 1.2, stated), state mapped by the UEM;
   properties to the nearest old point.
 - `src/case/`: case files (TOML, `test/case/`, written by `make_cases.jl`, `make_th.jl`), by part: every key's first

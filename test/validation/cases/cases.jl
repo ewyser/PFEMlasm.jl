@@ -182,10 +182,10 @@ end
 function compare_hydrostatic(ax, frames)
     F   = frames[end]
     z   = [F.mesh.x[i][2] for i ∈ 1:F.mesh.nv]
-    scatter!(ax, F.unknowns.pw.pw[1:F.mesh.nv] ./ 1e3, z; markersize=5, label="PFEMlasm")
+    scatter!(ax, F.unknowns.pw[1:F.mesh.nv] ./ 1e3, z; markersize=5, label="PFEMlasm")
     lines!(ax, [1000 * 9.81 * 10 / 1e3, 0], [0, 10]; color=:black, label="ρw g (H − z)")
     ax.xlabel, ax.ylabel = "pw [kPa]", "z [m]"
-    err = maximum(abs.(F.unknowns.pw.pw[1:F.mesh.nv] .- 1000 * 9.81 .* (10 .- z))) / (1000 * 9.81 * 10)
+    err = maximum(abs.(F.unknowns.pw[1:F.mesh.nv] .- 1000 * 9.81 .* (10 .- z))) / (1000 * 9.81 * 10)
     return "max |pw − ρw g (H − z)| / ρw g H = $(round(err, sigdigits=3))"
 end
 
@@ -201,8 +201,8 @@ function compare_terzaghi(ax, frames)
         Z  = [F.mesh.x[i][2] - F.unknowns.u.u[i][2] for i ∈ 1:F.mesh.nv]
         ζ  = H .- Z                                                  # depth below the drained top
         l  = lines!(ax, [ex(z, T) / 1e3 for z ∈ 0:0.1:H], H .- (0:0.1:H); color=:black, linewidth=1)
-        scatter!(ax, F.unknowns.pw.pw[1:F.mesh.nv] ./ 1e3, Z; markersize=5, label="T = $(round(T, digits=3))")
-        push!(errs, (T, maximum(abs.(F.unknowns.pw.pw[1:F.mesh.nv] .- ex.(ζ, T))) / q0))
+        scatter!(ax, F.unknowns.pw[1:F.mesh.nv] ./ 1e3, Z; markersize=5, label="T = $(round(T, digits=3))")
+        push!(errs, (T, maximum(abs.(F.unknowns.pw[1:F.mesh.nv] .- ex.(ζ, T))) / q0))
     end
     ax.xlabel, ax.ylabel = "pw [kPa] (lines: series)", "Z [m]"
     return "max |pw − series| / q₀ per isochrone: " * join(["T = $(round(T, digits=2)): $(round(e, sigdigits=2))" for (T, e) ∈ errs], ", ")
@@ -219,7 +219,7 @@ end
 function compare_tang_selfweight(ax, frames)
     out = String[]
     for (lab, p) ∈ (("P1", (1.0, 0.0)), ("P2", (1.0, 1.0)))
-        t, v = series(frames, F -> at_point(F, F.unknowns.pw.pw, p) / 1e3)
+        t, v = series(frames, F -> at_point(F, F.unknowns.pw, p) / 1e3)
         l = lines!(ax, t, v; label="$lab, PFEMlasm")
         x, y = read_labelled_ref("hydro/ref/tang_fig19_digitized.csv", lab)
         scatter!(ax, x, y; color=l.color, marker=:circle, markersize=7, label="$lab, Tang et al. Fig 19")
@@ -249,7 +249,7 @@ end
 function compare_points(ax, frames, pts, labels, refs; exp=fill(nothing, length(pts)), tscale=1.0, tunit="s")
     out = String[]
     for (p, lab, ref, ex) ∈ zip(pts, labels, refs, exp)
-        t, v = series(frames, F -> at_point(F, F.unknowns.T.T, p) - KELVIN)
+        t, v = series(frames, F -> at_point(F, F.unknowns.T, p) - KELVIN)
         l = lines!(ax, t ./ tscale, v; label="$lab, PFEMlasm")
         ref === nothing || scatter!(ax, ref[1], ref[2]; color=l.color, markersize=4, label="$lab, Yu et al. MPM")
         ex === nothing || scatter!(ax, ex[1], ex[2]; color=l.color, marker=:xcross, markersize=6, label="$lab, experiment")
@@ -261,7 +261,7 @@ end
 
 # the global minimum temperature, against the times Yu et al.'s MPM curve crosses 1 and 2 °C (Fig 10a)
 function compare_tmin(ax, frames, gradient)
-    t, v = series(frames, F -> minimum(F.unknowns.T.T[1:F.mesh.nv]) - KELVIN)
+    t, v = series(frames, F -> minimum(F.unknowns.T[1:F.mesh.nv]) - KELVIN)
     lines!(ax, t, v; label="T_min, PFEMlasm")
     g, t1, t2 = read_ref("thermal/flow/ref/nag_fig10_readings.csv", 1, 2, 3)
     k = findfirst(≈(gradient), g)

@@ -17,7 +17,7 @@ only(case_periods(case))["duration"] = 2.0e5; get!(only(case_periods(case)), "st
 B   = case_discretum(case)                                         # its mesh, its thermal properties, its initial temperature:
 m   = B.mesh                                                  # 268.15 K in the inclusion, 278.15 K outside, the edge at the mean
 th  = thermal_points(B)                                   # heat content (`case_temperature`, a stated choice: with its
-T   = copy(B.unknowns.T.T)                                               # edge at 268.15 K the elements around it froze too, delaying
+T   = copy(B.unknowns.T)                                               # edge at 268.15 K the elements around it froze too, delaying
                                                               # the thaw by 15–30 %; at 273.15 K it came 14–25 % early)
 geo = FiniteElements(m)
 W   = p1_weights(Val(3), Float64)
@@ -31,18 +31,18 @@ marks = 100 .* [20, 200, 400, 600, 800, 1000, 1200, 1320, 1500, 1700, 1900]     
 prof  = [xs sample(m, T, loc)]
 hist  = [0.0 minimum(T) water(T) 0]
 t0    = time()
-B.unknowns.T.T .= T
+B.unknowns.T .= T
 S     = sequence(case_evolution(case); steps=[PFEMlasm.case_time_steps(case, p) for p ∈ case_periods(case)])   # the case's steps, the default solver
 its   = only(solve!(B, S;
                          after=function (B, s)
     s.step > 0 || return
-    T = B.unknowns.T.T
+    T = B.unknowns.T
     global hist = vcat(hist, [B.progress.t minimum(T) water(T) 0])
     any(abs.(B.progress.t .- marks) .< Δt / 2) && (global prof = hcat(prof, sample(m, T, loc)))
     s.step % 100 == 0 && println("t = $(B.progress.t) s: Tmin = $(round(minimum(T), digits=3)) K, water $(round(hist[end, 3], digits=4)) m³, ",
                                  "$(round(time() - t0, digits=1)) s")
 end)).iterations
-T = B.unknowns.T.T
+T = B.unknowns.T
 hist[2:end, 4] .= its
 println("$(m.nv) vertices, $(size(m.e2n, 2)) elements; DR iterations per step: mean $(round(Int, sum(its) / length(its))), max $(maximum(its)); ",
         "$(round(time() - t0, digits=1)) s")

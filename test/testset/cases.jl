@@ -393,7 +393,7 @@
         c.settings.sequence[1]["evolution"]["duration"], c.settings.sequence[1]["sequence"]["dt"] = 400.0, 200.0   # (278.4 K at h = 0.1 m)
         B, r = run_case(c)
         left = [i for i ∈ 1:B.mesh.nv if B.mesh.x[i][1] < 1e-9]
-        @test length(only(r).iterations) == 2 && all(B.unknowns.pw.pw[left] .== 2648.7) && 268.15 ≤ minimum(B.unknowns.T.T) < 273.15 && maximum(B.unknowns.T.T) ≤ 278.2
+        @test length(only(r).iterations) == 2 && all(B.unknowns.pw[left] .== 2648.7) && 268.15 ≤ minimum(B.unknowns.T) < 273.15 && maximum(B.unknowns.T) ≤ 278.2
         bp = boundary_preview(c, mesh_preview(c))                                     # the inlet drawn
         @test all(i -> "pressure" ∈ bp.kinds[i], [i for (i, v) ∈ enumerate(mesh_preview(c).vertices) if v[1] < 1e-9])
         test_figure("th2_case3", "Interfrost TH2, ∇h = 9 % (test/case/th2/th2_case3), two steps of 200 s on a coarse mesh " *
@@ -401,7 +401,7 @@
                                  "left. The full run against Yu et al. (2024) Fig 10 is in test/validation/thermal/flow.") do
             fig = Figure(size=(1100, 360))
             xs  = B.mesh.x[1:B.mesh.nv]
-            for (k, (v, label, cm)) ∈ enumerate(((B.unknowns.T.T, "T [K]", :thermal), (B.unknowns.pw.pw, "pw [Pa]", :Blues)))
+            for (k, (v, label, cm)) ∈ enumerate(((B.unknowns.T, "T [K]", :thermal), (B.unknowns.pw, "pw [Pa]", :Blues)))
                 ax = Axis(fig[1, 2k-1]; aspect=DataAspect())
                 mesh_lines!(ax, B.mesh.x, B.mesh.e2n; color=(:black, 0.15))
                 s  = vertex_field!(ax, xs, v; colormap=cm, markersize=5)

@@ -12,10 +12,9 @@ using .DataModel: typeinfo, referenced
 # ---- what is drawn: (name, type or nothing, role, x [cm], y [cm], width [mm], text or nothing: the type's fields)
 # roles: :dat data (orange), :mut data that evolves (deeper orange), :fun a function (blue, rounded)
 fields(T) = join(["\\code{$(n)}" for (n, _, _) ∈ typeinfo(T).fields], ", ")
-const UNKNOWNS = [P.MechanicalUnknown, P.ThermalUnknown, P.HydraulicUnknown]   # in the fields' order
 function unknowns_text()
-    Set(subtypes(P.AbstractUnknown)) == Set(UNKNOWNS) || error("the unknowns' types changed: $(subtypes(P.AbstractUnknown))")
-    return join(["\\code{$(nameof(S))}: " * fields(S) for S ∈ UNKNOWNS], "\\\\ ")
+    keys(P.get_unknown_fields()) == (:u, :T, :pw) || error("the fields changed: $(keys(P.get_unknown_fields()))")
+    return "\\code{u}: \\code{MechanicalUnknown}, " * fields(P.MechanicalUnknown) * "\\\\ \\code{T}, \\code{pw}: a vector each"
 end
 nfields(T) = length(fieldnames(T))
 const PARTS = [P.MechanicalSkeleton, P.ThermalSkeleton, P.HydraulicSkeleton, P.Freezing]   # the skeleton's, in order
@@ -47,11 +46,11 @@ boxes() = [
     (:seq,   P.Sequence,   :dat, 17.9,   -8.1, 40, nothing),
     (:state, P.State,      :mut,  0.9,  -10.5, 20, nothing),
     (:props, P.Properties, :dat,  3.8,  -10.5, 28, nothing),
-    (:unk,   nothing,      :mut,  7.6,  -10.5, 36, "\\textbf{\\code{AbstractUnknown}}, one per field\\\\ " * unknowns_text()),
+    (:unk,   nothing,      :mut,  7.6,  -10.5, 36, "\\textbf{\\code{unknowns}}, one per field\\\\ " * unknowns_text()),
     (:part,  P.Particles,  :dat, 10.85,  -10.5, 20, nothing),
     (:prog,  P.Progress,   :mut, 13.6,  -10.5, 24, nothing),
     (:lr,    P.LoadReached,:mut, 13.6,  -12.6, 30, nothing),
-    (:solv,  nothing,      :dat, 17.9,  -10.5, 44, "\\textbf{\\code{Solver}}\\\\ {\\footnotesize $(fields(P.Solver))}\\\\ the groups' options not given: the kind of step's defaults, resolved by \\code{solve!}"),
+    (:solv,  nothing,      :dat, 17.9,  -10.5, 44, "\\textbf{\\code{Solver}}\\\\ \\code{steps} and $(nfields(P.Solver) - 1) options by name (\\code{tol}, \\code{remesh}, \\ldots)\\\\ those not given: the kind of step's defaults, resolved by \\code{solve!}"),
     (:solve, nothing,      :fun,  9.6,  -14.4, 140, "\\code{solve!(D, S; after, from, verbose, progress)}: each period a \\textbf{\\code{PeriodRun}} ($(fields(P.PeriodRun))) under its conditions in force, solved by \\code{load!} (an equilibrium) or \\code{run!} (in time); \\code{after(D, s)} at each step; the discretum moves, the descriptions and the sequence do not"),
 ]
 
@@ -116,7 +115,7 @@ function main()
     union!(drawn, [(P.Material, "ice"), (P.Progress, "conditions"), (P.LoadReached, "conditions")])
     union!(drawn, [(P.Skeleton, f) for f ∈ ("mechanical", "thermal", "hydraulic", "freezing")])   # in its box
     placed = Set(filter(!isnothing, [b[2] for b ∈ bs]))
-    union!(placed, [P.Water, P.Ice, P.Skeleton, PARTS..., P.Solver, P.MechanicalUnknown, P.ThermalUnknown, P.HydraulicUnknown])
+    union!(placed, [P.Water, P.Ice, P.Skeleton, PARTS..., P.Solver, P.MechanicalUnknown])
     missing = String[]
     for T ∈ placed, (n, t) ∈ zip(fieldnames(Base.unwrap_unionall(T)), Base.unwrap_unionall(T).types)
         any(R -> R ∈ placed && R !== T, referenced(t)) && (T, string(n)) ∉ drawn && push!(missing, "$(nameof(T)).$n")

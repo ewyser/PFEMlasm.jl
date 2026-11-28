@@ -43,7 +43,7 @@ function run_periodic(steps)
     B     = discretize(C, mesh)
     S     = sequence(Evolution([first, later]); steps=[TimeSteps(t1), TimeSteps(t0 / steps)])
     t, pw = Float64[], Vector{Float64}[]
-    solve!(B, S; after=(B, s) -> (push!(t, B.progress.t); push!(pw, copy(B.unknowns.pw.pw))))
+    solve!(B, S; after=(B, s) -> (push!(t, B.progress.t); push!(pw, copy(B.unknowns.pw))))
     return (; t, pw, z=getindex.(B.mesh.x[1:B.mesh.nv], 2))
 end
 

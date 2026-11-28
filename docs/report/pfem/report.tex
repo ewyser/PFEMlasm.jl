@@ -1143,10 +1143,10 @@ $\pi$ & mixed formulation's pressure (total with pore water) & \code{Mixed.π} &
 $p^*$ & pressure the return map starts from, $p_n + \Pi[(\pi + (\gamma/K)p_t)/(1+\gamma/K) - p_n]$ & \code{Mixed.ps} & q.p. & evaluation & derived\\
 $p_n$ & total pressure at the step's start, point by point & \code{Mixed.pn} & q.p. & step & given (from $\vec\tau$, $p_w$)\\
 $\gamma$ & Powell--Hestenes penalty [Pa] & \code{Mixed.γ} & --- & step & given (\stated)\\
-$p_w$ & pore pressure [Pa] & \code{D.unknowns.pw.pw}; iterate \code{PorePressure.x}; start \code{.pwn} & vertices & kept (frame) & \textbf{solved} (\code{:pw})\\
+$p_w$ & pore pressure [Pa] & \code{D.unknowns.pw}; iterate \code{PorePressure.x}; start \code{.pwn} & vertices & kept (frame) & \textbf{solved} (\code{:pw})\\
 $S_wp_w$ & the pore pressure the skeleton feels (Bishop, $\chi = S_w$) & \code{pore_law} & q.p. & evaluation & derived\\
 \multicolumn{6}{l}{\emph{Heat}}\\
-$T$ & temperature [K] & \code{D.unknowns.T.T}; iterate \code{Temperature.T}; start \code{.Tn} & vertices & kept (frame) & \textbf{solved} (\code{:T})\\
+$T$ & temperature [K] & \code{D.unknowns.T}; iterate \code{Temperature.T}; start \code{.Tn} & vertices & kept (frame) & \textbf{solved} (\code{:T})\\
 $S_l$ & liquid fraction of the pore water, $S_l(T)$ & local & q.p., vertices & evaluation & derived (SFCC)\\
 $\Delta H$ & heat taken up over the step [J/m³] & local & vertices (lumped) & evaluation & derived\\
 \multicolumn{6}{l}{\emph{Material}}\\
@@ -2277,12 +2277,12 @@ values it reads; the checks hold however a description is made (inner constructo
 field & its unknown on the discretum & located at & its conditions & a problem of it\\
 \midrule
 \code{:u} & \code{D.unknowns.u}, \code{MechanicalUnknown} (\code{u}, \code{v}) & nodes & \code{MechanicalCondition} & M (mechanical)\\
-\code{:T} & \code{D.unknowns.T}, \code{ThermalUnknown} (\code{T}) & vertices & \code{ThermalCondition} & T (thermal)\\
-\code{:pw} & \code{D.unknowns.pw}, \code{HydraulicUnknown} (\code{pw}) & vertices & \code{HydraulicCondition} & H (hydraulic)\\
+\code{:T} & \code{D.unknowns.T}, a vector & vertices & \code{ThermalCondition} & T (thermal)\\
+\code{:pw} & \code{D.unknowns.pw}, a vector & vertices & \code{HydraulicCondition} & H (hydraulic)\\
 \bottomrule
 \end{tabular}
-\caption{The fields (\code{get_unknown_fields()}), in the order they are solved. On the discretum each is an
-\code{AbstractUnknown}, present only for a field the body has. The mesh moves with \code{u}.}\label{tab:fields}
+\caption{The fields (\code{get_unknown_fields()}), in the order they are solved. On the discretum each is
+present only for a field the body has. The mesh moves with \code{u}.}\label{tab:fields}
 \end{table}
 
 \subsection{The evolution}
@@ -2359,11 +2359,10 @@ it is a solution of; no settings. Its eight fields (Fig.~\ref{fig:body}):
 \item \code{properties}: the material at the quadrature points (the model, $\rho_s$, $n_0$, $c_s$, $\kappa_s$, $\beta$,
   $k$, the ice's cementation), copied from the zones by \code{discretize}, changed point by point by
   \code{set_properties!} (a random field);
-\item \code{unknowns}: a \code{NamedTuple} of the body's fields exactly, each an \code{AbstractUnknown}
-  (\code{MechanicalUnknown}: the displacement from the initial configuration and the velocity, at the nodes;
-  \code{ThermalUnknown}: the temperature, \code{HydraulicUnknown}: the pore pressure, at the vertices): a rigid body
-  has no displacement, a dry one no pore pressure, and no slot stands empty. The three differ in where they live
-  (\code{lives_at}) and what a remesh carries, each a method beside its type;
+\item \code{unknowns}: a \code{NamedTuple} of the body's fields exactly (\code{u}, a \code{MechanicalUnknown}: the
+  displacement from the initial configuration and the velocity, at the nodes; \code{T}, the temperature, and
+  \code{pw}, the pore pressure, each a vector at the vertices, which a remesh carries with the particles): a rigid body
+  has no displacement, a dry one no pore pressure, and no slot stands empty;
 \item \code{particles}: what the particles carry of their own, their \code{spacing} (what the remesh keeps) and their
   \code{member}ship of the places (bits, one per place, picked at their initial positions when the place is first
   met), and the place behind each bit (\code{places});
@@ -2395,10 +2394,10 @@ it is a solution of; no settings. Its eight fields (Fig.~\ref{fig:body}):
   \code{ϵ}, \code{τ}, \code{ϵp}, \code{J}: the material's history; beside it\\
   \code{Properties}: \code{model}, $\rho_s$, $n_0$, $c_s$, $\kappa_s$, $\beta$, $k$, \ldots\\
   {\color{black!65}\scriptsize\itshape remesh: copied where the element is kept, else the old element's fit; the properties its nearest point's}};
-\node[T=62mm] (unk) at ($(state.south west)+(0,-0.35)$) {\textbf{\code{unknowns}}, one \code{AbstractUnknown} per field the body has\\
-  \code{MechanicalUnknown}: \code{u}, \code{v}\hfill nodes\\
-  \code{ThermalUnknown}: \code{T}\hfill vertices\\
-  \code{HydraulicUnknown}: \code{pw}\hfill vertices\\
+\node[T=62mm] (unk) at ($(state.south west)+(0,-0.35)$) {\textbf{\code{unknowns}}, one per field the body has\\
+  \code{u}: \code{MechanicalUnknown}, \code{u}, \code{v}\hfill nodes\\
+  \code{T}: a vector\hfill vertices\\
+  \code{pw}: a vector\hfill vertices\\
   {\color{black!65}\scriptsize\itshape remesh: the particles keep theirs (an added one its edge's mean); new edge and bubble nodes: \code{u}, \code{v} interpolated}};
 \node[T=62mm] (part) at ($(unk.south west)+(0,-0.35)$) {\textbf{\code{Particles}}\hfill vertices\\
   \code{spacing}: $h$, what the remesh keeps\\
@@ -2517,7 +2516,7 @@ to the continuum's time.)
 \node[mod, text width=34mm] (load) at (6.2,-2.2) {\code{load!}: an equilibrium, its \code{LoadSteps}};
 \node[mod, text width=34mm] (run) at (6.2,-5.0) {\code{run!}: a period in time, its \code{TimeSteps}; the kind of step from the unknowns, \code{time_kind}};
 \node[mod, text width=46mm, align=left] (step) at (12.4,-2.2) {\code{relax!} (displacement, mixed or not)};
-\node[mod, text width=46mm, align=left] (kinds) at (12.4,-5.0) {\code{advance!} of a \code{MechanicsStep}, \code{ConsolidationStep}, \code{HeatStep}, \code{DarcyStep} or \code{ThermoFlowStep}};
+\node[mod, text width=46mm, align=left] (kinds) at (12.4,-5.0) {the step of the period's kind, \code{time_step}: \code{run}, \code{consolidate}, \code{heat}, \code{darcy} or \code{thermo_flow}};
 \node[mod, text width=46mm] (dr) at (12.4,-7.4) {\code{dyrel!}: the dynamic relaxation of the fields solved (Fig.~\ref{fig:dyrel})};
 \node[mod, text width=34mm] (rem) at (6.2,-7.4) {\code{remesh!} below \code{remesh_angle} (\code{remesh} on), before a step of \code{load!} or \code{run!}};
 \node[fil, text width=34mm] (fr) at (0,-7.4) {\code{after(D, s)}, \code{s} a \code{LoadStepReached} or \code{TimeStepReached}: e.g.\ \code{record_frames}};
@@ -2580,12 +2579,11 @@ from, verbose, progress)}; it changes nothing in the solution. The result is eac
 iterations per load step, \code{run!}'s time series (time, step, iterations, kinetic energy, largest speed).
 A period stopped by an error marks the discretum \code{interrupted}, the error rethrown.
 
-\paragraph{The options.} A \code{Solver} holds a period's steps and its options in three groups: how a step's
-equations are relaxed (\code{Relaxation}: the DR's tolerance, caps and factors, the mixed formulation's penalty and
-outer iterations), how the steps are controlled (\code{StepControl}: the predictor, the adaptive step, the iteration
-cap's factor, the load steps' splitting) and remeshed (\code{Remeshing}). They may be given flat
-(\code{sequence(E; tol=1e-8, remesh=true)}, each name unique, \code{get_solver_options}), each one value or a vector of
-one per period. An option not given is \code{nothing}, the default of the kind of step the period takes
+\paragraph{The options.} A \code{Solver} holds a period's steps and its options, each a field given by name
+(\code{sequence(E; tol=1e-8, remesh=true)}), each one value or a vector of one per period: how a step's equations are
+relaxed (the DR's tolerance, caps and factors, the mixed formulation's penalty and outer iterations), how the steps
+are controlled (the predictor, the adaptive step, the iteration cap's factor, the load steps' splitting) and
+remeshed. An option not given is \code{nothing}, the default of the kind of step the period takes
 (\code{get_solver_defaults()}, Table~\ref{tab:unknownmethods}); the kind depends on the fields that evolve, which a
 period may leave to the body's, so the defaults are resolved where the sequence meets the discretum: \code{period_plan}
 gives each \code{PeriodRun} its kind and its options resolved (\code{run_options}: with the period's duration and its
@@ -2593,16 +2591,16 @@ steps' sizes and $\theta$, or its number of load steps); one sequence serves bod
 kind does not use is ignored by it.
 
 \begin{table}[!htbp]\centering\small\setlength{\tabcolsep}{5pt}
-\begin{tabular}{llllll}
+\begin{tabular}{lllll}
 \toprule
-unknowns & kind & step & its solve & tol & step control\\
+unknowns & kind & its solve & tol & step control\\
 \midrule
-equilibrium & \code{load} & --- & \code{relax!} & $10^{-9}$ & refused: halved, to $2^{-8}$\\
-\code{(:u,)}, \code{(:u,:T)} & \code{run} & \code{MechanicsStep} & \code{step!} / \code{relax!} & $10^{-6}$ & adaptive\\
-\code{(:u, :pw)} & \code{consolidate} & \code{ConsolidationStep} & \code{relax!}, mixed, fluid & $10^{-9}$ & fixed\\
-\code{(:T,)} & \code{heat} & \code{HeatStep} & \code{heat_step!} & $10^{-9}$ & fixed\\
-\code{(:pw,)} & \code{darcy} & \code{DarcyStep} & \code{darcy_step!} & $10^{-9}$ & fixed\\
-\code{(:T, :pw)} & \code{thermo_flow} & \code{ThermoFlowStep} & \code{thermo_flow_step!} & $10^{-9}$ & fixed\\
+equilibrium & \code{load} & \code{relax!} & $10^{-9}$ & refused: halved, to $2^{-8}$\\
+\code{(:u,)}, \code{(:u,:T)} & \code{run} & \code{step!} / \code{relax!} & $10^{-6}$ & adaptive\\
+\code{(:u, :pw)} & \code{consolidate} & \code{relax!}, mixed, pore pressure & $10^{-9}$ & fixed\\
+\code{(:T,)} & \code{heat} & \code{heat_step!} & $10^{-9}$ & fixed\\
+\code{(:pw,)} & \code{darcy} & \code{darcy_step!} & $10^{-9}$ & fixed\\
+\code{(:T, :pw)} & \code{thermo_flow} & \code{thermo_flow_step!} & $10^{-9}$ & fixed\\
 \bottomrule
 \end{tabular}
 \caption{The kinds of step (\code{time_kind}) and their defaults (\code{get_solver_defaults()}). With inertia the
@@ -2628,7 +2626,7 @@ iteration cap of a step is \code{stall} times the most an accepted step has take
 secant stiffness falls below \code{soften} times the first step's.
 
 \paragraph{A period in time: \code{run!}.} From the period's start to its duration, step by step: a remesh first when
-the smallest angle is below \code{remesh_angle} with \code{remesh} on (the mechanics only), then \code{advance!} of the period's kind of step
+the smallest angle is below \code{remesh_angle} with \code{remesh} on (the mechanics only), then the step of the period's kind (\code{time_step})
 (Table~\ref{tab:unknownmethods}) from the period's time $t$ to $t + \Delta t$. Its gravity is ramped over \code{ramp},
 its places' forces and held displacements follow \code{load} (else the ramp), its hydraulic held values follow
 \code{load}. A step that does not converge within its cap is refused: an error at a fixed step, the step halved when
@@ -3286,6 +3284,14 @@ made numerical by a function named for what it decides (\code{discretize} in spa
 one \code{NamedTuple} of the body's fields (no \code{nothing} slot), the load it stands under by value
 (\code{LoadReached}), no count of periods; a frame the discretum's solution in its own types, of its fields only.
 Digest-identical (the digest's frame tuple rebuilt from the new frames).
+
+\paragraph{The solver's path (\code{simplify-10-solver-path}, 2026-11-25).} A fresh read of the package for readability
+found the description simple and the path from \code{solve!} to \code{dyrel!} not. The \code{Solver} became flat (its
+22 options its fields, by name; the three groups and the regrouping between them gone); each kind of step a function
+(\code{time_step(Val(kind), D, r)} returns the step, the five step types and \code{advance!} gone); the temperature and
+the pore pressure plain vectors (\code{D.unknowns.T}, not \code{D.unknowns.T.T}); \code{relax!}'s two switches
+\code{thermal} and \code{fluid} one \code{coupled}, the physics of the field relaxed with the displacement. Twelve
+types fewer. Digest-identical.
 
 \paragraph{A function as a place (\code{simplify-9-function-places}, 2026-11-20).} With the frames holding no
 conditions, a \code{Region(f)} (PFEMDraw's shape of a function of the position) is a place in scripts: the boundary

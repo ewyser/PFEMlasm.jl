@@ -1,6 +1,6 @@
 # The discretum: its mesh, its state at the nodes and the quadrature points, the conditions its particles' places give.
 
-export Discretum, State, Properties, Particles, Progress, LoadReached, stand_under!, standing, AbstractUnknown, MechanicalUnknown, ThermalUnknown, HydraulicUnknown
+export Discretum, State, Properties, Particles, Progress, LoadReached, stand_under!, standing, MechanicalUnknown
 
 """
     State{T2,ST}
@@ -71,90 +71,27 @@ end
 
 
 """
-    AbstractUnknown
-
-The values of one field the discretum solves for (its primary unknowns), one type per field: `MechanicalUnknown` (the
-displacement and the velocity at the nodes), `ThermalUnknown` (the temperature at the vertices), `HydraulicUnknown`
-(the pore pressure at the vertices). A discretum holds one for each field its continuum has (`D.unknowns`, a
-`NamedTuple` by the fields' names, `:u`, `:T`, `:pw`), and none for a field it has not: no `nothing` slot. The three
-differ in where they live (`lives_at`) and what a remesh carries (`remesh_values`, `with_values`), each a method beside
-its type.
-"""
-abstract type AbstractUnknown end
-
-"""
     MechanicalUnknown{T2}
 
 The mechanics' unknowns at the nodes (vertices, edge and bubble nodes), interpolated to the new nodes through a remesh
-(the particles keep theirs).
+(the particles keep theirs). The other fields' unknowns are plain vectors at the vertices (the particles), linear in
+each element, kept by the particles through a remesh: the temperature `D.unknowns.T` [K], the pore pressure
+`D.unknowns.pw` [Pa], positive in compression; each initially the continuum's (`Fields(; T, pw)`).
 
 # Fields
 - `u ::Vector{SVector{2,T2}}`: the total displacement [m].
 - `v ::Vector{SVector{2,T2}}`: the velocity [m/s] (the dynamic solve's, `step!`/`run!`; a step without inertia sets it,
   `Δu/Δt` or zero).
 """
-struct MechanicalUnknown{T2} <: AbstractUnknown
+struct MechanicalUnknown{T2}
     u ::Vector{SVector{2,T2}}
     v ::Vector{SVector{2,T2}}
-end
-
-"""
-    ThermalUnknown{T2}
-
-The temperature at the vertices (the particles), linear in each element, kept by the particles through a remesh.
-
-# Fields
-- `T ::Vector{T2}`: the temperature [K]; its initial value the continuum's (`Fields(; T)`).
-"""
-struct ThermalUnknown{T2} <: AbstractUnknown
-    T ::Vector{T2}
-end
-
-"""
-    HydraulicUnknown{T2}
-
-The pore pressure at the vertices (the particles), linear in each element, kept by the particles through a remesh.
-
-# Fields
-- `pw ::Vector{T2}`: the pore pressure [Pa], positive in compression; its initial value the continuum's
-  (`Fields(; pw)`).
-"""
-struct HydraulicUnknown{T2} <: AbstractUnknown
-    pw ::Vector{T2}
-end
-
-# where an unknown lives: every node (the displacement), or the vertices, the particles (the temperature, the pore
-# pressure)
-function lives_at(::MechanicalUnknown)
-    return :nodes
-end
-function lives_at(::ThermalUnknown)
-    return :vertices
-end
-function lives_at(::HydraulicUnknown)
-    return :vertices
-end
-
-# the values a remesh carries with the particles (a vertex unknown's), and the unknown made again from those the
-# remesh gives (`remesh!`); the displacement and velocity are mapped by `remesh!` itself (every node)
-function remesh_values(U::ThermalUnknown)
-    return U.T
-end
-function remesh_values(U::HydraulicUnknown)
-    return U.pw
-end
-function with_values(::ThermalUnknown, T)
-    return ThermalUnknown(T)
-end
-function with_values(::HydraulicUnknown, pw)
-    return HydraulicUnknown(pw)
 end
 
 # the unknowns of the fields `fields` (names: `:u`, `:T`, `:pw`, in `get_unknown_fields()`'s order) at zero, on a mesh
 # of `nn` nodes and `nv` vertices
 function zero_unknowns(::Type{T2}, fields, nn::Int, nv::Int) where {T2}
-    make(n) = n === :u  ? MechanicalUnknown(zeros(SVector{2,T2}, nn), zeros(SVector{2,T2}, nn)) :
-              n === :T  ? ThermalUnknown(zeros(T2, nv)) : HydraulicUnknown(zeros(T2, nv))
+    make(n) = n === :u ? MechanicalUnknown(zeros(SVector{2,T2}, nn), zeros(SVector{2,T2}, nn)) : zeros(T2, nv)
     names = Tuple(n for n ∈ keys(get_unknown_fields()) if n ∈ fields)
     return NamedTuple{names}(map(make, names))
 end
@@ -297,9 +234,9 @@ read, not copied. The same discretum can be run with another sequence (`solve!(D
 - `state ::State{T2,ST}`: the history at the quadrature points (`ϵ`, `τ`, `ϵp`, `J`).
 - `properties ::Properties{T2}`: the material at the quadrature points (the model, `ρs`, `n`, `cs`, `κs`, `β`, `k`, the
   ice cementation's), copied from the zones by `discretize`, changed point by point by `set_properties!`.
-- `unknowns ::U`: the values of the continuum's fields, one `AbstractUnknown` by field name, exactly those it has
-  (`(; u=MechanicalUnknown(u, v), T=ThermalUnknown(T))`): no displacement for a rigid body (its mesh never moves), no
-  pore pressure for a dry one.
+- `unknowns ::U`: the values of the continuum's fields by field name, exactly those it has (`(; u=MechanicalUnknown(u,
+  v), T)`, `T` and `pw` vectors at the vertices): no displacement for a rigid body (its mesh never moves), no pore
+  pressure for a dry one.
 - `particles ::Particles{T2}`: what the particles carry of their own (`spacing`, `member`, `places`).
 - `continuum ::Continuum`: what it is a discretization of, a reference: its space (the domain, its zones), its
   material and its fields.
@@ -327,9 +264,10 @@ mutable struct Discretum{T2,M,ST,U<:NamedTuple}
     progress       ::Progress
     function Discretum(mesh::M, state::State{T2,ST}, properties::Properties{T2}, unknowns::U, particles::Particles{T2},
                        continuum::Continuum, mixed::Bool, progress::Progress) where {T2,M,ST,U<:NamedTuple}
-        keys(unknowns) == field_names(continuum.fields) && all(u -> u isa AbstractUnknown, unknowns) ||
+        keys(unknowns) == field_names(continuum.fields) &&
+            all(((k, x),) -> x isa (k === :u ? MechanicalUnknown : Vector{T2}), pairs(unknowns)) ||
             throw(ArgumentError("Discretum: the unknowns $(keys(unknowns)) are not the continuum's fields " *
-                                "$(field_names(continuum.fields)), one AbstractUnknown each"))
+                                "$(field_names(continuum.fields)), a MechanicalUnknown for u, a vector for each other"))
         return new{T2,M,ST,U}(mesh, state, properties, unknowns, particles, continuum, mixed, progress)
     end
 end

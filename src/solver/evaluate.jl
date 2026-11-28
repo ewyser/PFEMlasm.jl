@@ -296,7 +296,7 @@ function hydraulic_points(D::Discretum, c::Conditions=standing(D); f::Real=1, he
     has_field(D, :pw) || throw(ArgumentError("hydraulic_points: the body has no pore pressure"))
     pick = place_picks(D, first.(hydraulic_on(c)))
     return hydraulic_points(D.continuum.space, D.continuum.material, c, D.mesh, D.properties; u=nodal_displacement(D),
-                            D.state.J, D.unknowns.pw.pw, f, held, gravity, pick)
+                            D.state.J, D.unknowns.pw, f, held, gravity, pick)
 end
 # the pore pressure's material and conditions `c` on the discretum at the time `t` of the period `p`: its held
 # pressures at the period's load factor (`load_factor`: its `History`, else its ramp), as every load and held value; a
@@ -333,7 +333,7 @@ function reference_density(D::Discretum{T2}) where {T2}
     W   = p1_weights(Val(size(e2n, 1)), T2)
     ρ₀  = similar(J)
     for e ∈ axes(J, 2), q ∈ axes(J, 1)
-        Sw = sat ? saturation(ret, dot(W * N[q], corners(D.unknowns.pw.pw, e2n, e))) : one(T2)
+        Sw = sat ? saturation(ret, dot(W * N[q], corners(D.unknowns.pw, e2n, e))) : one(T2)
         ρ₀[q, e] = (1 - pr.n[q, e]) * pr.ρs[q, e] + n[q, e] * J[q, e] * Sw * ρw
     end
     return ρ₀

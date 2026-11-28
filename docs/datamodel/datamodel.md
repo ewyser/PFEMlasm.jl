@@ -221,9 +221,28 @@ classDiagram
   class Evolution
   class Solver{
     steps : LoadSteps | TimeSteps?
-    relaxation : Relaxation
-    control : StepControl
-    remeshing : Remeshing
+    tol : Float64?
+    itmax : Int64?
+    c_cfl : Float64?
+    c_damp : Float64?
+    ncheck : Int64?
+    nλ : Int64?
+    λmax_safety : Float64?
+    diverge : Float64?
+    γ : Float64?
+    tol_c : Float64?
+    outer_max : Int64?
+    predict : Bool?
+    adaptive : Bool?
+    limit : Symbol?
+    β : Float64?
+    stall : Float64?
+    split : Int64?
+    soften : Float64?
+    remesh : Bool?
+    remesh_angle : Float64?
+    α : Float64?
+    smooth : Float64?
   }
   class KirchhoffStress{
     p : T2
@@ -251,34 +270,6 @@ classDiagram
     θ₁ : Float64?
     θ₂ : Float64?
   }
-  class Relaxation{
-    tol : Float64?
-    itmax : Int64?
-    c_cfl : Float64?
-    c_damp : Float64?
-    ncheck : Int64?
-    nλ : Int64?
-    λmax_safety : Float64?
-    diverge : Float64?
-    γ : Float64?
-    tol_c : Float64?
-    outer_max : Int64?
-  }
-  class StepControl{
-    predict : Bool?
-    adaptive : Bool?
-    limit : Symbol?
-    β : Float64?
-    stall : Float64?
-    split : Int64?
-    soften : Float64?
-  }
-  class Remeshing{
-    on : Bool?
-    angle : Float64?
-    α : Float64?
-    smooth : Float64?
-  }
   Discretum --> "1" State : state
   Discretum --> "1" Properties : properties
   Discretum --> "1" Particles : particles
@@ -293,9 +284,6 @@ classDiagram
   Progress --> "0..1" Conditions : conditions
   Solver --> "0..1" LoadSteps : steps
   Solver --> "0..1" TimeSteps : steps
-  Solver --> "1" Relaxation : relaxation
-  Solver --> "1" StepControl : control
-  Solver --> "1" Remeshing : remeshing
   Inside --> "1" AbstractShape : shape
   LoadReached --> "0..1" Conditions : conditions
 ```
@@ -324,9 +312,6 @@ classDiagram
   AbstractCondition <|-- ThermalCondition
   ThermalCondition <|-- Convection
   ThermalCondition <|-- HeldTemperature
-  AbstractUnknown <|-- HydraulicUnknown
-  AbstractUnknown <|-- MechanicalUnknown
-  AbstractUnknown <|-- ThermalUnknown
   AbstractTriangleElement <|-- T3Element
   AbstractTriangleElement <|-- T6Element
   AbstractTriangleElement <|-- T6StraightElement
@@ -515,7 +500,7 @@ classDiagram
 | `mesh` | `M` | the current configuration, a `TriMesh` of one element. |
 | `state` | `State~T2, ST~` | the history at the quadrature points (`ϵ`, `τ`, `ϵp`, `J`). |
 | `properties` | `Properties~T2, MD~` | the material at the quadrature points (the model, `ρs`, `n`, `cs`, `κs`, `β`, `k`, the ice cementation's), copied from the zones by `discretize`, changed point by point by `set_properties!`. |
-| `unknowns` | `NamedTuple~names, Tuple~` | the values of the continuum's fields, one `AbstractUnknown` by field name, exactly those it has (`( |
+| `unknowns` | `NamedTuple~names, Tuple~` | the values of the continuum's fields by field name, exactly those it has (`( |
 | `particles` | `Particles~T2~` | what the particles carry of their own (`spacing`, `member`, `places`). |
 | `continuum` | `Continuum` | what it is a discretization of, a reference: its space (the domain, its zones), its material and its fields. |
 | `mixed` | `Bool` | the mixed formulation of its mechanics' periods (`discretize`'s: a choice in space, it makes the pressure an unknown). |
@@ -557,8 +542,8 @@ classDiagram
 | field | type | meaning |
 |---|---|---|
 | `spacing` | `Vector~T2~` | each particle's spacing [m], what the remesh keeps (`remesh!`) |
-| `member` | `Vector~UInt64~` | the places each particle belongs to, bit `g` for `places[g]`, whatever its position: a place follows the material. The conditions on the places are the periods', those in force read at each step (`mechanical_table`). |
-| `places` | `Vector~Symbol | AbstractShape | Inside~` | the place behind each bit, in the order met: a place gets its bit the first time conditions bring it to the discretum (`place_bits!`: `solve!` resolves every period's before the first is run), its particles picked at their initial positions `x − u`. For a particle a remesh added, that position is interpolated, so a place first brought after a remesh may pick slightly other particles than had it been met at the start (accepted: the drained sides read `x − u` too). |
+| `member` | `Vector~UInt64~` | the places each particle belongs to, bit `g` for `places[g]`, whatever its position: a place follows the material. The conditions on the places are the periods', those in force read at each step, by every field (`mechanical_table`, `thermal_points`, `hydraulic_points`: `place_picks`). |
+| `places` | `Vector~Symbol | AbstractShape | Inside~` | the place behind each bit, in the order met: a place gets its bit the first time conditions bring it to the discretum (`place_bits!`: `solve!` resolves every period's before the first is run), its particles picked at their initial positions `x − u`. For a particle a remesh added, that position is interpolated, so a place first brought after a remesh may pick slightly other particles than had it been met at the start (accepted, a stated choice: requiring every place at `discretize` would bind the discretum to its evolution). |
 
 ### `Progress`
 
@@ -574,9 +559,28 @@ classDiagram
 | field | type | meaning |
 |---|---|---|
 | `steps` | `LoadSteps | TimeSteps?` | the period's time discretization (`nothing`: not yet given, a `Solver` for the low-level functions, `relax!`, `step!`). |
-| `relaxation` | `Relaxation` | how a step's equations are relaxed. |
-| `control` | `StepControl` | how the steps are controlled. |
-| `remeshing` | `Remeshing` | the remeshing between steps. |
+| `tol` | `Float64?` | the residual's tolerance, relative to its scale. |
+| `itmax` | `Int64?` | the iteration cap of a solve |
+| `c_cfl` | `Float64?` | the pseudo-time step's safety factor and the damping's. |
+| `c_damp` | `Float64?` | the pseudo-time step's safety factor and the damping's. |
+| `ncheck` | `Int64?` | the iterations between two convergence checks (and the temperature's operator refresh). |
+| `nλ` | `Int64?` | the iterations between two power iterations measuring `λmax`, and its factor. |
+| `λmax_safety` | `Float64?` | the iterations between two power iterations measuring `λmax`, and its factor. |
+| `diverge` | `Float64?` | a step refused once its residual exceeds this times its start (`Inf`: never). |
+| `γ` | `Float64?` | the mixed formulation's penalty [Pa](`nothing`: `10 G_max` |
+| `tol_c` | `Float64?` | its continuity tolerance and its outer iteration cap. |
+| `outer_max` | `Int64?` | its continuity tolerance and its outer iteration cap. |
+| `predict` | `Bool?` | a dynamic step's iteration starts from `vₙΔt` (`step!`). |
+| `adaptive` | `Bool?` | the step-size control in time (within the time steps' bounds, `TimeSteps` |
+| `limit` | `Symbol?` | the step-size control in time (within the time steps' bounds, `TimeSteps` |
+| `β` | `Float64?` | the step-size control in time (within the time steps' bounds, `TimeSteps` |
+| `stall` | `Float64?` | the iteration cap's factor (`run!`, `load!`). |
+| `split` | `Int64?` | how many times a refused load step may be halved below its nominal size (`load!`). |
+| `soften` | `Float64?` | the secant stiffness, relative to the first load step's, below which a warning says a limit load nears (`load!`). |
+| `remesh` | `Bool?` | remesh before a step when the smallest element angle is below `remesh_angle`. Off by default (scripts and tests remesh only when asked) |
+| `remesh_angle` | `Float64?` | that angle [°], in (0°, 90°] |
+| `α` | `Float64?` | the alpha shape's factor and the smoothing. The particles' spacing is the discretum's (`D.particles.spacing`, from `discretize`). |
+| `smooth` | `Float64?` | the alpha shape's factor and the smoothing. The particles' spacing is the discretum's (`D.particles.spacing`, from `discretize`). |
 
 ### `KirchhoffStress`
 
@@ -608,41 +612,4 @@ classDiagram
 | `Δt_max` | `Float64` | its bounds [s]. |
 | `θ₁` | `Float64?` | the θ-scheme's parameters, or `nothing`. |
 | `θ₂` | `Float64?` | the θ-scheme's parameters, or `nothing`. |
-
-### `Relaxation`
-
-| field | type | meaning |
-|---|---|---|
-| `tol` | `Float64?` | the residual's tolerance, relative to its scale. |
-| `itmax` | `Int64?` | the iteration cap of a solve |
-| `c_cfl` | `Float64?` | the pseudo-time step's safety factor and the damping's. |
-| `c_damp` | `Float64?` | the pseudo-time step's safety factor and the damping's. |
-| `ncheck` | `Int64?` | the iterations between two convergence checks (and the temperature's operator refresh). |
-| `nλ` | `Int64?` | the iterations between two power iterations measuring `λmax`, and its factor. |
-| `λmax_safety` | `Float64?` | the iterations between two power iterations measuring `λmax`, and its factor. |
-| `diverge` | `Float64?` | a step refused once its residual exceeds this times its start (`Inf`: never). |
-| `γ` | `Float64?` | the mixed formulation's penalty [Pa](`nothing`: `10 G_max` |
-| `tol_c` | `Float64?` | its continuity tolerance and its outer iteration cap. |
-| `outer_max` | `Int64?` | its continuity tolerance and its outer iteration cap. |
-
-### `StepControl`
-
-| field | type | meaning |
-|---|---|---|
-| `predict` | `Bool?` | a dynamic step's iteration starts from `vₙΔt` (`step!`). |
-| `adaptive` | `Bool?` | the step-size control in time (within the time steps' bounds, `TimeSteps` |
-| `limit` | `Symbol?` | the step-size control in time (within the time steps' bounds, `TimeSteps` |
-| `β` | `Float64?` | the step-size control in time (within the time steps' bounds, `TimeSteps` |
-| `stall` | `Float64?` | the iteration cap's factor (`run!`, `load!`). |
-| `split` | `Int64?` | how many times a refused load step may be halved below its nominal size (`load!`). |
-| `soften` | `Float64?` | the secant stiffness, relative to the first load step's, below which a warning says a limit load nears (`load!`). |
-
-### `Remeshing`
-
-| field | type | meaning |
-|---|---|---|
-| `on` | `Bool?` | remesh before a step when the smallest element angle is below `angle` (flat: `remesh`). Off by default (scripts and tests remesh only when asked) |
-| `angle` | `Float64?` | that angle [°], in (0°, 90°] (flat: `remesh_angle`) |
-| `α` | `Float64?` | the alpha shape's factor and the smoothing. The particles' spacing is the discretum's (`D.particles.spacing`, from `discretize`). |
-| `smooth` | `Float64?` | the alpha shape's factor and the smoothing. The particles' spacing is the discretum's (`D.particles.spacing`, from `discretize`). |
 

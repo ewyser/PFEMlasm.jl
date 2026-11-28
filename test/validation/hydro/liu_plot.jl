@@ -4,7 +4,7 @@ mkpath(joinpath(@__DIR__, "out"))
 using Plots, DelimitedFiles
 ref = readdlm(joinpath(@__DIR__, "ref", "liu_fig4_digitized.csv"), ',', Any; comments=true)
 ra, rb = ref[ref[:, 1] .== "a", 2:3], ref[ref[:, 1] .== "b", 2:3]
-runs = [(joinpath(@__DIR__, "out", "liu_dynamic_Kw2.2e9_dt0.002_th0.5.csv"), "θ = 0.5, Δt = 2 ms (unstable)", :gray, :dot),
+runs = [(joinpath(@__DIR__, "out", "liu_dynamic_Kw2.2e9_dt0.002_th0.5.csv"), "θ = 0.5, Δt = 2 ms", :gray, :dot),
         (joinpath(@__DIR__, "out", "liu_dynamic_Kw2.2e9_dt0.002_th0.6.csv"), "θ = 0.6, Δt = 2 ms", 1, :solid),
         (joinpath(@__DIR__, "out", "liu_dynamic_Kw2.2e9_dt0.002_th0.55.csv"), "θ = 0.55, Δt = 2 ms", 2, :dash),
         (joinpath(@__DIR__, "out", "liu_dynamic_Kw2.2e9_dt0.001_th0.6.csv"), "θ = 0.6, Δt = 1 ms", 3, :dashdot)]

@@ -1031,14 +1031,17 @@ The discretisation has four kinds of locations (Fig.~\ref{fig:locations}).
   displacement and everything of the same space, its increment, the velocity, the nodal forces and the residual of the
   momentum. Adjacent elements share their edge nodes, so these fields are continuous.
 \item \textbf{The vertices} (P1, continuous): the scalar fields, pore pressure $p_w$ and temperature $T$, linear in each
-  element. The vertices are PFEM's particles: they carry these values, their places and their spacing through a remesh.
+  element. The vertices are PFEM's particles: they carry these values, their displacement and velocity (the vertex
+  values of the P2 field), their places and their spacing through a remesh. An edge or bubble node is no particle: a
+  remesh keeps it with its edge, or gives it the old field interpolated (Table~\ref{tab:variables}).
 \item \textbf{Each element} (P1\textsuperscript{disc}): the mixed formulation's pressure $\pi$, linear inside the
   element and discontinuous between elements (each element has its own three coefficients). In the code it is held by
   its values at the element's quadrature points.
-\item \textbf{The quadrature points} (7 for T7, Dunavant's rule): the material state, elastic strain, Kirchhoff stress,
-  equivalent plastic strain, $J$, reference density and the zone of the material (its constitutive model is the
-  zone's), and the material's properties evaluated there (porosity, conductivities, capacities). Nothing interpolates
-  them: they exist only at the points.
+\item \textbf{The quadrature points} (7 for T7, Dunavant's rule): the material state (elastic strain, Kirchhoff stress,
+  equivalent plastic strain, $J$) and the material's properties (the constitutive model, the grains' density, porosity,
+  conductivities, capacities, expansion), given by zone and copied to the points by \code{discretize}. No shape
+  function interpolates them: they exist only at the points, and a remesh maps them point to point
+  (§\ref{sec:pfem}).
 \end{itemize}
 
 \begin{figure}[!htbp]\centering
@@ -1055,8 +1058,8 @@ The discretisation has four kinds of locations (Fig.~\ref{fig:locations}).
 % legend
 \begin{scope}[shift={(7.4,4.6)}]
 \fill[blue!70!black] (0,0) circle (3.2pt);
-\node[right, text width=62mm, align=left] at (0.25,0) {\textbf{vertex} = particle (P1): $\vec x$, $\vec u$, $\Delta\vec u$,
-  $\vec v$; $p_w$, $T$; places, spacing};
+\node[right, text width=62mm, align=left] at (0.25,0) {\textbf{vertex} = particle: $\vec x$, $\vec u$, $\Delta\vec u$,
+  $\vec v$ (P2); $p_w$, $T$ (P1); places, spacing};
 \fill[orange!80!black] (0,-1.3) ++(-2.6pt,-2.6pt) rectangle ++(5.2pt,5.2pt);
 \node[right, text width=62mm, align=left] at (0.25,-1.3) {\textbf{edge node} 4--6 (P2): $\vec x$, $\vec u$,
   $\Delta\vec u$, $\vec v$};
@@ -1065,7 +1068,8 @@ The discretisation has four kinds of locations (Fig.~\ref{fig:locations}).
   $\vec u$, $\Delta\vec u$, $\vec v$};
 \draw[red!75!black, semithick] (0,-3.8) ++(-2.6pt,-2.6pt) -- ++(5.2pt,5.2pt) (0,-3.8) ++(-2.6pt,2.6pt) -- ++(5.2pt,-5.2pt);
 \node[right, text width=62mm, align=left] at (0.25,-3.8) {\textbf{quadrature point} (7): $\vec\varepsilon^e$, $\vec\tau$,
-  $\bar\epsilon^p$, $J$ (and the properties); $\pi$, $p_t$, $p^*$, $p_n$; $n$, $k$, $C$, $\kappa$, $\beta$; $w_p$};
+  $\bar\epsilon^p$, $J$; the properties; $\pi$ (P1\textsuperscript{disc}, per element, held here), $p_t$, $p^*$, $p_n$;
+  $n$, $k$, $C$, $\kappa$, $\beta$; $w_p$};
 \end{scope}
 \end{tikzpicture}
 

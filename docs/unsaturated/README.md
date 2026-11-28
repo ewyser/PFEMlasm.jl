@@ -43,9 +43,9 @@ Setup (`liakopoulos.jl`):
 
 Results:
 
-- Pore pressure within 29 Pa of 9.2 kPa.
-- Top settlement within 1.1% (1.54 mm at 120 min).
-- 194 steps in 4.4 min.
+- Pore pressure within 30 Pa of 9.2 kPa.
+- Top settlement within 1.5% (1.54 mm at 120 min).
+- 194 steps in 4.1 min.
 
 ## Hidano et al. (2024) §5.3: the wetted sand slope
 

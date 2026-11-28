@@ -89,9 +89,8 @@ structure changes.
 
 ## Open
 
-- **Pending:** the full validation rerun at the final code on an idle machine (with cost per run), the report's
-  implementation-environment section (needs: is the code public, licence?), figures redrawn (K on axes, Figs 10–11
-  legends); `solution.tex` read line by line against the code.
+- **Pending:** the report's implementation-environment section (needs: is the code public, licence?), figures
+  redrawn (K on axes, Figs 10–11 legends); `solution.tex` read line by line against the code.
 - **Data model:** conditions per period in case files (a case gives its conditions once, for the first period).
 - **Cost:** DR iterations ∝ 1/h; a better preconditioner than Jacobi is the main lever (find the published scheme
   first). Cheap levers: warm λmax start across load steps, tighter λmax/`c_damp`, threading the serial loops.

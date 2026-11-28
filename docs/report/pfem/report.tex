@@ -1958,9 +1958,9 @@ settlement (Fig.~\ref{fig:darcy}); the undrained first step carries the load in 
 With inertia: the mixture's momentum by the $\theta$-scheme, the water's balance by backward Euler, the $u$--$p$ form of
 \citet{zienkiewicz1980}; the $u$--$p_w$ SPH formulation of \citet{sph2026} makes the same assumption (its Darcy law has
 no solid-acceleration term). $\theta = 0.6$ by default \stated: with $\frac12$ a step-to-step oscillation grew in
-\citet{liu2024}'s column from about 0.3~s. Their §4.1 column is reproduced to 0.3~\% of the top displacement's extremes
-to 0.5~s (Fig.~\ref{fig:hydrodyn}), and \citet{tang2025}'s strip load (6.85~mm against 6.737~mm) and self-weight
-consolidation.
+\citet{liu2024}'s column from about 0.3~s on the code of 2026-11-15 (since 2026-11-18 $\frac12$ runs it, within 0.9~\% of
+0.6). Their §4.1 column is reproduced to 0.3~\% of the top displacement's extremes to 0.5~s (Fig.~\ref{fig:hydrodyn}),
+and \citet{tang2025}'s strip load (6.85~mm against 6.737~mm) and self-weight consolidation.
 
 \begin{figure}[!htbp]\centering
 \includegraphics[width=0.49\textwidth]{liu_dynamic}\hfill
@@ -2896,7 +2896,7 @@ fields.}\label{fig:pages}
 Every validation case is a case file in \code{test/case/}, run as it is through \code{run_case}, with its elements
 twice as large as validated (the cantilever's 1.5 times, to keep elements through its depth; the time steps
 unchanged), its frames recorded, then drawn from the frames alone (\code{test/validation/cases/}: \code{cases.jl} the
-table, \code{run.jl}, \code{plot.jl}; the whole set runs in about an hour at 4 threads). Each case is compared with its
+table, \code{run.jl}, \code{plot.jl}; the whole set runs in about an hour at 4 threads, §\ref{sec:cost}). Each case is compared with its
 reference from the literature: an exact or series solution, another code's published result, or an experiment. The
 cases are grouped by the physics they solve (M, H, T and their sums); each group has a table, reference and result
 side by side (Tables~\ref{tab:cases-m}, \ref{tab:cases-h}, \ref{tab:cases-t}, \ref{tab:cases-th} and
@@ -3047,7 +3047,7 @@ Thaw slump & \citet{yu2024}, code (THM) & the slope fails on thawing & max $|u|$
 \subsection{Comparisons without a case file}\label{sec:comparisons}
 
 Run from \code{test/validation/} (\code{check.jl} reruns the quick exact ones against \code{expected.toml}; the others by
-hand), each script with its reference; all of them rerun for this section (2026-11-15), with the case files above. Each
+hand), each script with its reference; all of them rerun for this section (2026-11-28), with the case files above. Each
 row gives the comparison, its reference, the exact value or theirs, PFEMlasm's, and the figure. Verruijt's solutions
 are his series, transcribed in \code{hydro/verruijt.jl} and checked there: the two layers reduce to Terzaghi's series for
 equal layers and keep the pressure and the flux continuous across the interface (Eqs~2.210--2.211); the periodic load
@@ -3067,9 +3067,9 @@ Terzaghi, 20 cells (40 T7) & Terzaghi's series, exact & --- & isochrones within 
 Two layers, $k_1/k_2 = 100$, $1/100$ & \citet[§2.6]{verruijt2015}, series & --- & within 0.14, 0.10~\% of $q$ at $0.3\,t_{slow}$; 5.6, 11~\% at $0.003\,t_{slow}$ (the fronts on 0.1~m elements) & \ref{fig:twolayers}\\
 Periodic load & \citet[§2.4]{verruijt2015}, series & --- & within 3.1~\% of $q$ at $\Delta t = t_0/200$, first order in $\Delta t$ (1.11) & \ref{fig:periodicload}\\
 Mandel's problem, $\nu = 0.1$ & \citet[§3.2, Fig.~3.3]{verruijt2015}, series & centre $1.1262\,p_0$ at $ct/a^2 = 0.1$ & within 0.57, 0.31, 0.89, 0.73~\% of $p_0$ at $ct/a^2$ = 0.01, 0.1, 0.5, 1; centre $1.1259\,p_0$ & \ref{fig:mandel}\\
-Dynamic column & \citet[§4.1, Fig.~4]{liu2024}, code & base pressure peaks $\approx1.23$--1.25~kPa & peaks 1.27~kPa; $u_A(1~\text{s}) = -0.332$~mm; $\theta$ = 0.55 and $\Delta t$ = 1~ms within 0.4~\%; $\theta = \tfrac12$ unstable & \ref{fig:hydrodyn}\\
+Dynamic column & \citet[§4.1, Fig.~4]{liu2024}, code & base pressure peaks $\approx1.23$--1.25~kPa & peaks 1.27~kPa; $u_A(1~\text{s}) = -0.332$~mm; $\theta$ = 0.55 and $\Delta t$ = 1~ms within 0.4~\%, $\theta = \tfrac12$ within 0.9~\% & \ref{fig:hydrodyn}\\
 Large-strain column & \citet{xie2004} as \citet[§4.1]{tang2025}, exact & final settlement 0.18118~m & 0.18239~m: within 0.67~\% at $\Delta T_v = 0.01$, 0.35~\% at $\Delta T_v/4$ (0.18181~m: an observed order of about 0.5 in $\Delta T_v$, not 1, some of the error not $\Delta T_v$'s); pore pressure within 5.6~\% of $p_0$ & \ref{fig:xieleo}\\
-Liakopoulos's drainage, unsaturated & \citet{lewis1998}; 1D reference, 400 cells & the 1D reference's profiles & pore pressure within 29~Pa of 9.24~kPa, settlement 1.54~mm at 120~min, within 1.1~\% & \ref{fig:liakopoulos}\\
+Liakopoulos's drainage, unsaturated & \citet{lewis1998}; 1D reference, 400 cells & the 1D reference's profiles & pore pressure within 30~Pa of 9.24~kPa, settlement 1.54~mm at 120~min, within 1.5~\% & \ref{fig:liakopoulos}\\
 \multicolumn{5}{l}{\textit{Heat, thermo-mechanics, thermo-hydraulics (T, M\,+\,T, T\,+\,H)}}\\
 Conduction, convection, latent heat & series and exact & --- & within $1.6\times10^{-2}$, $3.2\times10^{-3}$, $1.1\times10^{-3}$~K of 1~K at $\tau$ = 0.02, 0.1, 0.3, first order in $\Delta t$; steady $8\times10^{-8}$~K; energy $3.3\times10^{-8}$ & \ref{fig:heat}\\
 Periodic surface temperature & \citet[§2.4]{verruijt2015} by the heat analogy & --- & within 0.047~K of a 10~K swing at $\Delta t = t_0/200$, first order (0.90) & \ref{fig:periodicheat}\\
@@ -3136,6 +3136,74 @@ Fig.~7) and the top settlement (right, their Fig.~8), hypoelastic, $k \propto \l
 period and the time series at the base and mid-height against the exact solution (lines), Verruijt's Eq.~2.166 by the
 heat analogy (\code{thermal/no_flow/periodic_heat.jl}).}\label{fig:periodicheat}
 \end{figure}
+
+\clearpage
+\subsection{Cost per run}\label{sec:cost}
+
+The wall time of each run of this section (Tables~\ref{tab:cost-cases} and \ref{tab:cost-comparisons}), rerun on
+2026-11-28 at commit \code{91e4dbd} on one laptop processor (Intel Core i5-1038NG7, 4 cores at 2.0~GHz, 16~GB; macOS
+15.5, Julia 1.10.5, 4 threads), the editor and other applications open. A case file's time is \code{run_case}'s, all of
+them in one Julia process, so the first run of each kind of step includes its compilation; a comparison's time is its
+script's whole process, Julia's start and the compilation included (the capped cone's 0D tests take 23~s in all). The
+case files run twice gave times within 8~\%. Together the case files take 61~min, the comparisons 64~min. The elements
+alone do not set the cost: rock freezing, 4\,169 elements, takes 49~s; TH3 with flow, 1\,300 elements, 15--17~min,
+11--12 times its run without flow.
+
+\begin{longtable}{p{8cm}rr}
+\caption{Cost of the case files, coarse (\code{cases/run.jl}): elements and wall time at 4 threads.}\label{tab:cost-cases}\\\toprule
+Case & Elements & Wall time [s]\\\midrule\endfirsthead
+\toprule Case & Elements & Wall time [s]\\\midrule\endhead
+Self-weight column (M) & 32 & 25\\
+Same, held by groups (M) & 32 & 3\\
+Dry oedometer (M) & 16 & 2\\
+Cantilever (M) & 151 & 94\\
+Shear bands, Test~1 (M) & 2\,689 & 52\\
+Plastic slump (M) & 184 & 17\\
+Hydrostatic column (H) & 16 & 4\\
+Terzaghi (M\,+\,H) & 16 & 28\\
+Strip load (M\,+\,H) & 198 & 30\\
+Self-weight (M\,+\,H) & 141 & 35\\
+Footing (T) & 2\,727 & 225\\
+Rock freezing (T) & 4\,169 & 49\\
+TH2, no flow (T) & 3\,767 & 47\\
+TH3, no flow (T) & 1\,300 & 84\\
+TH2, $\nabla h = 3$~\% (T\,+\,H) & 3\,767 & 567\\
+TH2, $\nabla h = 9$~\% (T\,+\,H) & 3\,767 & 406\\
+TH3, $\nabla h = 3$~\% (T\,+\,H) & 1\,300 & 913\\
+TH3, $\nabla h = 9$~\% (T\,+\,H) & 1\,300 & 1\,037\\
+Thaw slump (M\,+\,T) & 277 & 43\\\midrule
+All 19 & & 3\,658\\\bottomrule
+\end{longtable}
+
+\begin{longtable}{p{10cm}r}
+\caption{Cost of the comparisons without a case file: wall time at 4 threads, each script's whole process.}\label{tab:cost-comparisons}\\\toprule
+Comparison & Wall time [s]\\\midrule\endfirsthead
+\toprule Comparison & Wall time [s]\\\midrule\endhead
+\multicolumn{2}{l}{\textit{Mechanics (M)}}\\
+Self-weight column, convergence (five elements, 1 to 64 cells) & 148\\
+Capped cone, 0D tests & 23\\
+Von~Mises block (in code and as a case) & 158\\
+\multicolumn{2}{l}{\textit{Hydraulics and hydro-mechanics (H, M\,+\,H)}}\\
+Hydrostatic column and dry oedometer & 27\\
+Darcy diffusion, rigid column & 33\\
+Terzaghi, 20 cells & 120\\
+Two layers & 1\,172\\
+Periodic load & 330\\
+Mandel's problem & 642\\
+Dynamic column, $\theta = 0.6$, $\Delta t = 2$~ms & 69\\
+Same, $\theta = 0.55$ & 58\\
+Same, $\theta = \tfrac12$ & 59\\
+Same, $\theta = 0.6$, $\Delta t = 1$~ms & 94\\
+Large-strain column, $\Delta T_v = 0.01$ & 134\\
+Same, $\Delta T_v/4$ & 336\\
+Liakopoulos's drainage & 243\\
+\multicolumn{2}{l}{\textit{Heat, thermo-mechanics, thermo-hydraulics (T, M\,+\,T, T\,+\,H)}}\\
+Conduction, convection, latent heat & 42\\
+Periodic surface temperature & 37\\
+Thermo-mechanics & 102\\
+Advection--diffusion & 38\\\midrule
+All & 3\,865\\\bottomrule
+\end{longtable}
 
 \clearpage
 \section{Limitations and open questions}\label{sec:limits}
@@ -3284,6 +3352,12 @@ made numerical by a function named for what it decides (\code{discretize} in spa
 one \code{NamedTuple} of the body's fields (no \code{nothing} slot), the load it stands under by value
 (\code{LoadReached}), no count of periods; a frame the discretum's solution in its own types, of its fields only.
 Digest-identical (the digest's frame tuple rebuilt from the new frames).
+
+\paragraph{The validation rerun (\code{docs-validation-rerun}, 2026-11-28).} Every run of the validation section rerun
+at the final code (\code{91e4dbd}): every number as on 2026-11-18. The Liakopoulos row, left at its 2026-11-15 values
+when Sanavia's density moved it (30~Pa for 29, 1.5~\% for 1.1), corrected, and Liu's $\theta = \tfrac12$, no longer
+unstable (within 0.9~\% of $\theta = 0.6$); the figures redrawn (round-off, and that move and the strip load's); the
+cost per run added (§\ref{sec:cost}).
 
 \paragraph{An unused rule out (\code{refactor-tn-rule}, 2026-11-28).} The thermo-hydraulic water operator's rule
 ``the ice's conductivity at the larger $S_l$ of $T$ and $T_n$'' was never applied (its one caller passed no $T_n$);

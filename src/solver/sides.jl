@@ -1,14 +1,14 @@
-# The fixity of a mesh's nodes from the domain's sides: the numerics' reading of the space's sides and the mechanics'
-# side conditions (`Continuum`), tested at the nodes' current positions at every step (`side_fixity(D)`).
+# The walls: the components a node on a side of the domain holds, tested at the nodes' current positions at every step
+# (`side_fixity(D)`).
 
 
 """
     Sides(L=(Inf, Inf); left=Free(), right=Free(), bottom=Free(), top=Free(), tol=1e-9)
 
-The mechanical conditions of a domain's sides, as data: a node within `tol` of a side takes its condition, a
-`SideCondition`: `Roller()` (its normal component held), `Fixed()` (both) or `Free()` (none); the domain
-`[0, L₁] × [0, L₂]` (a side at `Inf` is never reached). Called on a position, it returns the node's held components
-(`SVector{2,Bool}`): a discretum's sides under the conditions in force (`side_fixity`).
+The walls of the domain `[0, L₁] × [0, L₂]`, as data. A node within `tol` of a side takes that side's
+`SideCondition`: `Roller()` holds its normal component, `Fixed()` both, `Free()` none. A side at `Inf` is never
+reached. Called on a position, a `Sides` returns the components held there (`SVector{2,Bool}`); `side_fixity` builds
+one from the conditions in force.
 
 # Fields
 - `L ::SVector{2,Float64}`: the domain's size [m].

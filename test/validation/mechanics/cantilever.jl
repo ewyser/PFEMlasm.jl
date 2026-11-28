@@ -6,6 +6,7 @@ mkpath(joinpath(@__DIR__, "out"))
 # solved here by shooting, with EI = E d³/12 (their normalisation) and with the plane-strain E/(1 − ν²).
 # Usage: julia -t 8 --project=.. run.jl [h]
 using PFEMlasm, CairoMakie, LinearAlgebra, StaticArrays
+using PFEMlasm: case_evolution, case_periods   # not exported
 const P = PFEMlasm
 h = parse(Float64, get(ARGS, 1, "0.25"))
 case = load_case(joinpath(@__DIR__, "..", "..", "case", "cantilever", "cantilever_case.toml"))

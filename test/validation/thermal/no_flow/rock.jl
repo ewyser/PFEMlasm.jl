@@ -7,6 +7,7 @@ mkpath(joinpath(@__DIR__, "out"))
 # κs = 1.046; water and ice their Table 1 [3–6]; Eq 25 with λ = 0.5, P₀ = 100 kPa. A (3.3 cm, 0) and B (6.3 cm, 0), to
 # 5e4 s. julia -t 4 --project=.. rock.jl [h=0.002] [Δt=100]
 using PFEMlasm, StaticArrays, LinearAlgebra, DelimitedFiles
+using PFEMlasm: case_evolution, case_periods   # not exported
 include(joinpath(@__DIR__, "..", "..", "common", "sample.jl"))
 h  = length(ARGS) ≥ 1 ? parse(Float64, ARGS[1]) : 0.002
 Δt = length(ARGS) ≥ 2 ? parse(Float64, ARGS[2]) : 100.0

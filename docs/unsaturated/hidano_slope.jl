@@ -8,6 +8,7 @@
 # Mualem; initially Sw = 0.1 (pw = −4.31 kPa). Real water (Kw = 2.2 GPa; their pore water is incompressible).
 # Usage: julia --project=../env -t 8 hidano_slope.jl [h=0.02] [Δt=10] [t_end=2940] [dynamic=1]
 using PFEMlasm, StaticArrays, LinearAlgebra, Serialization, Printf
+using PFEMlasm: MechanicalCondition, case_conditions, case_continuum   # not exported
 
 h     = parse(Float64, get(ARGS, 1, "0.02"))
 Δt    = parse(Float64, get(ARGS, 2, "10"))

@@ -467,7 +467,7 @@
         rigid = discretize(continuum(mat, Fields(; T=270.0); L=[1.0, Inf]), TriMesh(rectangle_triangles((1.0, 2.0), (2, 4))...))
         @test only(P.period_plan(mk(), S0)).run.options.tol == 1.0e-6                            # each one's kind of step:
         @test only(P.period_plan(rigid, S0)).run.options.tol == 1.0e-9                           # run, heat
-        @test only(P.period_plan(mk(), S0)).run.kind === :run && only(P.period_plan(rigid, S0)).run.kind === :heat
+        @test only(P.period_plan(mk(), S0)).run.kind === :mechanics && only(P.period_plan(rigid, S0)).run.kind === :heat
         m  = monitor([SVector(0.5, 2.0)])                                                        # a displacement followed:
         Bm = mk()                                                                                # a ready-made `after`
         solve!(Bm, seq([Period(; conditions=c0), Period(; duration=0.2)], [LoadSteps(2), TimeSteps(0.1)]); after=m)

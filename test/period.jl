@@ -4,7 +4,7 @@
 # flat, put in their parts by `skeleton_of`), the water and ice; its fields (`fields`, names, the displacement by default, each at rest: `rest`); the conditions: the
 # gravity `G`, in order the walls (`sides`, `:side => …`), the drained sides (`drained`, `Symbol`s), the conditions on
 # other places (`on`, `place => what`, of any field)
-function discretum(mesh, model, ρs; G=10.0, sides=Pair{Symbol,SideCondition}[], drained=Symbol[], L=[Inf, Inf], on=[],
+function discretum(mesh, model, ρs; G=10.0, sides=Pair{Symbol,PFEMlasm.SideCondition}[], drained=Symbol[], L=[Inf, Inf], on=[],
               law=HenckySolid(), spacing=nothing, skeleton=(;), water=Water(), ice=Ice(), fields=(:u,), mixed=false)
     conditions = Conditions([collect(sides); [d => Drained() for d ∈ drained]; collect(on)]; G)
     material = Material(; skeleton=skeleton_of(model, ρs, law, skeleton), water, ice)
@@ -37,7 +37,7 @@ end
 # a domain of size `L` and its walls, as `discretum` takes them (`discretum(…; domain((1, 1); left=Roller())...)`), the
 # walls `:side => …` (`Conditions(domain(…).sides...)`)
 function domain(L=(Inf, Inf); kinds...)
-    return (; L=collect(Float64, L), sides=Pair{Symbol,SideCondition}[k => v for (k, v) ∈ kinds])
+    return (; L=collect(Float64, L), sides=Pair{Symbol,PFEMlasm.SideCondition}[k => v for (k, v) ∈ kinds])
 end
 
 # a continuum of one zone on a domain of size `L` (unbounded by default): its material and its fields (`Fields`, or
@@ -72,5 +72,6 @@ end
 # a case's evolution made numerical with a plain solver (the defaults and the flat `options`, not the case's own,
 # `case_sequence`), its steps the case's
 function plain_sequence(case; options...)
-    return sequence(case_evolution(case); steps=[P.case_time_steps(case, p) for p ∈ case_periods(case)], options...)
+    steps = [P.case_time_steps(case, p) for p ∈ PFEMlasm.case_periods(case)]
+    return sequence(PFEMlasm.case_evolution(case); steps, options...)
 end

@@ -1,19 +1,17 @@
 # PFEM: new in PFEMlasm. One progress bar for every solver's loop over load or time steps (ProgressMeter).
 
-export show_progress
 
 """
     show_progress() -> Bool
 
-Whether the periods (`load!`, `run!`) draw a progress bar by default:
-yes, unless the environment variable `PFEMLASM_PROGRESS` is `"0"` (the test suite sets it). A `Solver`'s `progress` option
-overrides it for its period.
+Whether the drivers (`load!`, `run!`) draw a progress bar by default: yes, unless the environment variable
+`PFEMLASM_PROGRESS` is `"0"` (the test suite sets it). `solve!`'s `progress` keyword overrides it.
 """
 function show_progress()
     return get(ENV, "PFEMLASM_PROGRESS", "1") != "0"
 end
 
-# a bar for one solver call, in thousandths of its load or time
+# a bar for one driver call (`load!`, `run!`), in thousandths of its load or time
 function progress_bar(name::AbstractString, enabled::Bool)
     return ProgressMeter.Progress(1000; desc=rpad(name, 14), enabled, dt=0.5, barlen=30, showspeed=false)
 end

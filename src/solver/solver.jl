@@ -3,53 +3,41 @@ export Solver, get_solver_defaults
 """
     Solver(; steps=nothing, options...)
 
-How a period is solved: its time or load steps (`TimeSteps`, `LoadSteps`) and its options, each a field, given by
-name (`Solver(; steps=TimeSteps(0.01), tol=1e-8, remesh=true)`). An option not given is `nothing`: the default of the
-kind of step the period takes (`get_solver_defaults`), which depends on the fields that evolve over it, so on the body;
-`solve!` resolves it (`period_plan`, `solver_options`), so one `Solver` serves any period. An option a kind of step
-does not use is ignored by it. Only what decides the solution: what a run reports goes with the call (`solve!(D, S;
-after, verbose, progress)`); what a period is (its duration, inertia, plasticity, loading) is the evolution's
-(`Period`), the mixed formulation the discretum's (`D.mixed`). A sequence holds one per period (`sequence(E; steps,
-options…)`).
+How a period is solved: its steps (`TimeSteps`, `LoadSteps`) and its options, each a field given by name. An option
+not given is `nothing`: `solve!` gives it the default of the period's kind of step (`get_solver_defaults`,
+`period_plan`), so one `Solver` serves any period. A solver holds only what decides the solution; what a period is
+belongs to the `Period`, the mixed formulation to the discretum.
 
 # Fields
-- `steps ::Union{TimeSteps,LoadSteps,Nothing}`: the period's time discretization (`nothing`: not yet given, a
-  `Solver` for the low-level functions, `relax!`, `step!`).
+- `steps ::Union{TimeSteps,LoadSteps,Nothing}`: the period's steps (`nothing` for the low-level `relax!`, `step!`).
 
-How a step's equations are relaxed (`dyrel!`, `iterate_step!`, `relax!`):
+How each step is relaxed (`dyrel!`, `relax!`):
 - `tol ::Union{Float64,Nothing}`: the residual's tolerance, relative to its scale.
-- `itmax ::Union{Int,Nothing}`: the iteration cap of a solve; `nothing` in `load!`/`run!`: `stall` times the most an
-  accepted step took.
-- `c_cfl ::Union{Float64,Nothing}`, `c_damp ::Union{Float64,Nothing}`: the pseudo-time step's safety factor and the
-  damping's.
-- `ncheck ::Union{Int,Nothing}`: the iterations between two convergence checks (and the temperature's operator
-  refresh).
-- `nλ ::Union{Int,Nothing}`, `λmax_safety ::Union{Float64,Nothing}`: the iterations between two power iterations
-  measuring `λmax`, and its factor.
-- `diverge ::Union{Float64,Nothing}`: a step refused once its residual exceeds this times its start (`Inf`: never).
-- `γ ::Union{Float64,Nothing}`: the mixed formulation's penalty [Pa] (`nothing`: `10 G_max`; in a consolidation,
-  `hydro_penalty`).
-- `tol_c ::Union{Float64,Nothing}`, `outer_max ::Union{Int,Nothing}`: its continuity tolerance and its outer iteration
-  cap.
+- `itmax ::Union{Int,Nothing}`: a step's iteration cap (`nothing` in `load!`, `run!`: `stall` times the most taken).
+- `c_cfl ::Union{Float64,Nothing}`, `c_damp ::Union{Float64,Nothing}`: the pseudo-time step's and the damping's
+  safety factors.
+- `ncheck ::Union{Int,Nothing}`: the iterations between convergence checks (and the temperature's operator refreshes).
+- `nλ ::Union{Int,Nothing}`, `λmax_safety ::Union{Float64,Nothing}`: the iterations between measures of `λmax`, and
+  its factor.
+- `diverge ::Union{Float64,Nothing}`: refuse a step once its residual exceeds this times its initial one (`Inf`: never).
+- `γ ::Union{Float64,Nothing}`: the mixed formulation's penalty [Pa] (`nothing`: `10 G_max`, or `hydro_penalty`).
+- `tol_c ::Union{Float64,Nothing}`, `outer_max ::Union{Int,Nothing}`: its continuity tolerance and outer-iteration cap.
 
 How the steps are controlled:
 - `predict ::Union{Bool,Nothing}`: a dynamic step's iteration starts from `vₙΔt` (`step!`).
-- `adaptive ::Union{Bool,Nothing}`, `limit ::Union{Symbol,Nothing}` (`:displacement` or `:strain`), `β
-  ::Union{Float64,Nothing}`: the step-size control in time (within the time steps' bounds, `TimeSteps`; `run!`).
-- `stall ::Union{Float64,Nothing}`: the iteration cap's factor (`run!`, `load!`).
+- `adaptive ::Union{Bool,Nothing}`, `limit ::Union{Symbol,Nothing}`, `β ::Union{Float64,Nothing}`: the step-size
+  control in time (`run!`): on or off, the measure limited (`:displacement` or `:strain`) and its bound.
+- `stall ::Union{Float64,Nothing}`: the factor of the iteration cap (`load!`, `run!`).
 - `split ::Union{Int,Nothing}`: how many times a refused load step may be halved below its nominal size (`load!`).
-- `soften ::Union{Float64,Nothing}`: the secant stiffness, relative to the first load step's, below which a warning
-  says a limit load nears (`load!`).
+- `soften ::Union{Float64,Nothing}`: the secant stiffness, relative to the first load step's, that warns of a limit
+  load (`load!`).
 
-How the particles are remeshed between steps (`remesh!`, from `load!` and `run!`; in time, though `α` and `smooth` are
-spatial in kind: it acts while a period runs and may differ between periods):
-- `remesh ::Union{Bool,Nothing}`: remesh before a step when the smallest element angle is below `remesh_angle`. Off by
-  default (scripts and tests remesh only when asked); a drawn case's `sequence.remesh` is on by default (PFEM
-  remeshes), a stated difference.
-- `remesh_angle ::Union{Float64,Nothing}`: that angle [°], in (0°, 90°]; 20° by default, ESPFEM2D's criterion; 90°
-  remeshes before every step.
-- `α ::Union{Float64,Nothing}`, `smooth ::Union{Float64,Nothing}`: the alpha shape's factor and the smoothing. The
-  particles' spacing is the discretum's (`D.particles.spacing`, from `discretize`).
+How the particles are remeshed (`remesh!`; in the solver, since it acts while a period runs):
+- `remesh ::Union{Bool,Nothing}`: remesh before a step when the smallest element angle is below `remesh_angle`; off
+  by default, on in a drawn case (`sequence.remesh`, as PFEM remeshes; a stated difference).
+- `remesh_angle ::Union{Float64,Nothing}`: that angle [°], in (0°, 90°]; 20° by default, ESPFEM2D's criterion
+  (Zhang W. et al. 2024); 90° remeshes every step.
+- `α ::Union{Float64,Nothing}`, `smooth ::Union{Float64,Nothing}`: the alpha shape's factor and the smoothing.
 
 # Throws
 - `ArgumentError`: an option that is not one, naming the valid ones; a `remesh_angle` not in (0°, 90°].
@@ -57,7 +45,7 @@ spatial in kind: it acts while a period runs and may differ between periods):
 # Examples
 ```julia
 s = Solver(; steps=TimeSteps(0.01), tol=1.0e-8, remesh=true)
-s = with(s; split=10)                       # a copy, `split` changed
+s = PFEMlasm.with(s; split=10)              # a copy, `split` changed (not exported)
 ```
 
 See also `sequence`, `get_solver_defaults`, `solver_options`.
@@ -107,8 +95,8 @@ solver_option_names() = fieldnames(Solver)[2:end]
 """
     with(solver; steps, options...) -> Solver
 
-A copy of `solver` with its `steps` (if given) and the options `options` set (an option given as `nothing` returns to
-the kind of step's default).
+A copy of `solver` with `steps` (if given) and the `options` set; an option given as `nothing` returns to the kind of
+step's default.
 """
 function with(s::Solver; steps=s.steps, options...)
     given = NamedTuple{solver_option_names()}(map(n -> getfield(s, n), solver_option_names()))
@@ -118,16 +106,11 @@ end
 """
     get_solver_defaults() -> NamedTuple
 
-The defaults of the `Solver`'s options by the kind of step they are read for: `relax` (a step: `relax!` and the
-`solve!` it calls), `step` (a dynamic step), `load` (`load!`, an equilibrium), then the kinds of a period in time
-(`run!`, by the fields it solves, `time_kind`): `run` (the displacement, with the temperature or not), `consolidate`
-(with the pore pressure), `heat` (the temperature alone), `darcy` (the pore pressure alone), `thermo_flow` (the
-temperature and the pore pressure). They differ where the physics does (stated where each is): a step in time of the
-mechanics converged to 1e-6 and its size adapted, the others to 1e-9 at a fixed step; `load!`'s `diverge` 10; a
-consolidation's penalty. `nothing` is the step's own rule (`itmax` in `load!` and the mechanics in time, `β`). Every
-kind has every option of the iteration (`relax`'s), so its resolved options (`solver_options`, `run_options`) are what
-its steps take, resolved once per period before any runs (`period_plan`; passed down as `relax!`'s and `step!`'s
-`options`). The θ-scheme's parameters are the time steps' (`TimeSteps`, `step_theta`).
+The defaults of the `Solver`'s options by kind of step: `relax` and `step` (`relax!`, `step!` called directly),
+`load` (`load!`), and the kinds in time (`run!`, `time_kind`): `mechanics`, `consolidate`, `heat`, `darcy`,
+`thermo_flow`. They differ where the physics does, each explained where it is used: a step in time of the mechanics
+converges to 1e-6 with an adapted size, the others to 1e-9 at a fixed size. A default `nothing` leaves the option to
+the step's own rule (`itmax` in `load!` and the mechanics in time, `β`, `γ`).
 """
 function get_solver_defaults()
     kernel = (; tol=1.0e-9, itmax=1_000_000, c_cfl=0.98, c_damp=0.9, ncheck=10, nλ=500, λmax_safety=1.2, diverge=Inf)
@@ -137,7 +120,7 @@ function get_solver_defaults()
     time   = (; relax..., remesh..., adaptive=false, limit=:displacement, β=nothing, stall=5)
     return (; relax, step,
               load=(; relax..., remesh..., itmax=nothing, diverge=10.0, split=8, stall=5, soften=0.3),
-              run=(; step..., time..., tol=1.0e-6, itmax=nothing, adaptive=true),
+              mechanics=(; step..., time..., tol=1.0e-6, itmax=nothing, adaptive=true),
               consolidate=(; time..., tol=1.0e-9, itmax=1_000_000),
               heat=(; time..., tol=1.0e-9, itmax=1_000_000),
               darcy=(; time..., tol=1.0e-9, itmax=1_000_000),
@@ -147,9 +130,8 @@ end
 """
     solver_options(solver, kind) -> NamedTuple
 
-Every option of `solver` for the kind of step `kind` (a key of `get_solver_defaults()`), by name: its value, else that
-kind's default, else `nothing`. What a period's steps read, resolved once (`period_plan`, for the kind its fields call
-for; `relax!` and `step!` called directly, for theirs).
+Every option of `solver` for the kind of step `kind` (a key of `get_solver_defaults()`), by name: its value if given,
+else that kind's default, else `nothing`.
 """
 function solver_options(s::Solver, kind::Symbol)
     d = getfield(get_solver_defaults(), kind)
@@ -160,8 +142,8 @@ end
 """
     step_theta(s::TimeSteps, kind) -> NamedTuple
 
-The θ-scheme's parameters `(; θ₁, θ₂)` of the steps `s` for the kind of step in time `kind` (`time_kind`): those `s`
-gives, else the kind's (`get_theta_defaults`), else `nothing` (a kind without inertia).
+The θ-scheme's parameters `(; θ₁, θ₂)` of the time steps `s` for the kind of step `kind`: those `s` gives, else the
+kind's (`get_theta_defaults`), else `nothing` (no inertia).
 """
 function step_theta(s::TimeSteps, kind::Symbol)
     d = get(get_theta_defaults(), kind, (; θ₁=nothing, θ₂=nothing))
@@ -171,10 +153,9 @@ end
 """
     get_theta_defaults() -> NamedTuple
 
-The θ-scheme's parameters a `TimeSteps` leaves to the kind of step in time (`time_kind`): ½ for the mechanics (`run`,
-Newmark's average acceleration, no numerical damping), 0.6 for a consolidation (`consolidate`); the other kinds have
-no inertia.
+The θ-scheme's parameters a `TimeSteps` leaves to the kind of step: ½ for `mechanics` (Newmark's average
+acceleration, no numerical damping), 0.6 for `consolidate` (a stated choice, see `time_step(Val(:consolidate), …)`).
 """
 function get_theta_defaults()
-    return (; run=(; θ₁=0.5, θ₂=0.5), consolidate=(; θ₁=0.6, θ₂=0.6))
+    return (; mechanics=(; θ₁=0.5, θ₂=0.5), consolidate=(; θ₁=0.6, θ₂=0.6))
 end

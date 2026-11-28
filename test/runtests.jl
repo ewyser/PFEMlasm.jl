@@ -5,6 +5,12 @@
 
 using Test, LinearAlgebra, StaticArrays, PFEMlasm
 using PFEMlasm: Fixed, Inside   # named: with the figures (figures.jl), Makie exports a Fixed and an Inside too
+# not exported, read by the tests
+using PFEMlasm: body_mass, boundary_preview, case_conditions, case_continuum, case_evolution, case_groups, case_mesh,
+                case_periods, case_unknowns, element_preview, field_triangles, get_catalog, get_elements,
+                has_pressure, heat_content, ice_conductivity, is_straight, MechanicalUnknown, mesh_preview,
+                nodes_per_element, p1_weights, panic!, PanicError, period_option, plastic_work, quadrature_field,
+                recover, Retention, saturation_slope, SideCondition, welcome_log
 const P = PFEMlasm
 haskey(ENV, "PFEMLASM_PROGRESS") || (ENV["PFEMLASM_PROGRESS"] = "0")   # no progress bars in the test log
 include("figures.jl")

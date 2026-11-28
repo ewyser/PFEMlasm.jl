@@ -1,25 +1,24 @@
 # PFEM: new in PFEMlasm. Thermo-hydraulic coupling on a rigid skeleton, after Yu, Zhao, Zhao & Liang (2024, NAG,
-# `reference/library/articles/mpm/hydromechanical/yu-etal-2024-thermo-hydro-mechanical-coupled.pdf`): the pore water flows through freezing soil (its conductivity
-# cut by the ice, their Eq B16), carries heat (their Eq 17's convective term) and expands as it freezes (their Eq 7's
-# ζ term). The temperature and the pore pressure live on the vertices (P1, `p1_weights`); each step's two balances are
-# relaxed in turn until both hold (`thermo_flow_step!`).
+# `reference/library/articles/mpm/hydromechanical/yu-etal-2024-thermo-hydro-mechanical-coupled.pdf`): the pore water
+# flows through freezing soil (its conductivity cut by the ice, their Eq B16), carries heat (their Eq 17's convective
+# term) and expands as it freezes (their Eq 7's ζ term). The temperature and the pore pressure live on the vertices
+# (P1, `p1_weights`). Each step's two balances are relaxed in turn until both hold (`thermo_flow_step!`).
 
-export ice_conductivity, liquid_volume, side_outflow
 
 """
     ice_conductivity(Ω, n, S_l) -> k_r
 
-The relative hydraulic conductivity of a partly frozen soil, the impedance form Yu et al. (2024, Eq B16) use for the
-Interfrost benchmarks: `k_r = max(10^(−n Ω (1 − S_l)), 10⁻⁶)`, `n` the porosity, `S_l` the liquid saturation, `Ω`
-their shape parameter λ (50 there); `Ω = 0`: no impedance, `k_r = 1`.
+The relative hydraulic conductivity of a partly frozen soil, `k_r = max(10^(−n Ω (1 − S_l)), 10⁻⁶)`, with the porosity
+`n`, the liquid saturation `S_l` and the shape parameter `Ω` (their λ, 50 there). It is the impedance form Yu et al.
+(2024, Eq B16) use for the Interfrost benchmarks. `Ω = 0` means no impedance, `k_r = 1`.
 """
 function ice_conductivity(Ω::T2, n::T2, Sl::T2) where {T2}
     iszero(Ω) && return one(T2)
     return max(exp10(-n * Ω * (one(T2) - Sl)), T2(1.0e-6))
 end
 
-# the Darcy flux at quadrature point q of element e [m/s]: −λ k_r (∇p − ρw g), λ = k/(ρw g₀), k_r from the ice at the
-# point's temperature
+# the Darcy flux at quadrature point q of element e [m/s], −λ k_r (∇p − ρw g) with λ = k/(ρw g₀) and k_r from the
+# ice at the point's temperature; also returns λ k_r and S_l
 @inline function th_flux(d::HydraulicPoints{T2}, th::ThermalPoints{T2}, Ω::T2, Nh, Gh, P, PT, q, e, g::SVector{2,T2}) where {T2}
     Sl = liquid_saturation(th.sfcc, dot(Nh, PT))
     λ  = d.k[q, e] / (d.ρw * T2(G0)) * ice_conductivity(Ω, d.n[q, e], Sl)
@@ -29,18 +28,19 @@ end
 """
     th_residual!(rp, rT, mesh, geo, d, th, Ω, pw, T, pwn, Tn, Δt, g; src, work, keep_held=false) -> (rp, rT)
 
-The thermo-hydraulic out-of-balances at each vertex, backward Euler from `(pwn, Tn)` to `(pw, T)` over `Δt`, rigid
-skeleton (Yu et al. 2024, `v_s = 0`):
-- the water's mass (their Eq 7 without the thermal expansion terms `β_m`, a stated choice: ~1e-4 of the latent term
-  here): `rpᵢ = −∫ N̂ᵢ (n S_l/K_w)(pw − pwn) dΩ − ∫ N̂ᵢ ζ n (S_l(T) − S_l(Tn)) dΩ + Δt ∫ ∇N̂ᵢ · q dΩ`, `ζ = 1 − ρ_c/ρ_l`
-  (thawing ice shrinks: the water it gives takes less room, so water flows in), `q` the Darcy flux with the ice's
-  `k_r` (`ice_conductivity`, Eq B16); the ice term lumped, each vertex's at its own temperature, as the latent heat in
-  `heat_residual!`; impermeable where not held (natural);
-- the energy (their Eq 17, with its convective term): `heat_residual!`'s, with the heat carried by the water as its
-  source, `s = −Δt ρ_l c_l q·∇T` at each point (plain Galerkin, as theirs: no upwinding; the grid Péclet number
-  `ρ_l c_l |q| h/(2κ_m)` stays below 1 in the Interfrost cases, ≈ 0.45 at 9 % with h = 0.02 m).
-Held vertices (`d.held`, `th.held`) get 0, unless `keep_held` (then `rp` there is the water leaving the discretum
-through the vertex over the step, `side_outflow`). `src` (`NQ × elements`) and `work` are buffers.
+The out-of-balances of the water and the energy at each vertex, by backward Euler from `(pwn, Tn)` to `(pw, T)` over
+`Δt`, on a rigid skeleton (Yu et al. 2024, `v_s = 0`). Held vertices (`d.held`, `th.held`) get 0, unless `keep_held`:
+`rp` there is then the water leaving the discretum through the vertex over the step (`side_outflow`). `src`
+(`NQ × elements`) and `work` are buffers.
+
+- The water's mass is their Eq 7 without the thermal expansion terms `β_m` (a stated choice: ~1e-4 of the latent term
+  here): `rpᵢ = −∫ N̂ᵢ (n S_l/K_w)(pw − pwn) dΩ − ∫ N̂ᵢ ζ n (S_l(T) − S_l(Tn)) dΩ + Δt ∫ ∇N̂ᵢ · q dΩ`.
+  `ζ = 1 − ρ_c/ρ_l`: thawing ice shrinks, so water flows in. `q` is the Darcy flux with the ice's `k_r`
+  (`ice_conductivity`, Eq B16). The ice term is lumped, as the latent heat in `heat_residual!`. Boundaries that are
+  not held are impermeable.
+- The energy is their Eq 17 with its convective term: `heat_residual!` with the heat carried by the water as its
+  source, `s = −Δt ρ_l c_l q·∇T` at each point. It is plain Galerkin, as theirs, without upwinding: the grid Péclet
+  number `ρ_l c_l |q| h/(2κ_m)` stays below 1 in the Interfrost cases (≈ 0.45 at 9 % with h = 0.02 m).
 """
 function th_residual!(rp::AbstractVector{T2}, rT::AbstractVector{T2}, mesh::TriMesh, geo::FiniteElements{T2,NN,NQ},
                       d::HydraulicPoints{T2}, th::ThermalPoints{T2}, Ω::T2, pw, T, pwn, Tn, Δt::T2, g::SVector{2,T2};
@@ -75,11 +75,11 @@ function th_residual!(rp::AbstractVector{T2}, rT::AbstractVector{T2}, mesh::TriM
     return rp, rT
 end
 
-# the water's Jacobi diagonal and Gershgorin bound (as `flow_operator`) with the storage n S_l/K_w and the ice's
-# conductivity, the larger of its values at the temperature `T` and at the step's start `Tn` (a stated choice: a
-# larger Jacobi diagonal is only slower, a smaller one diverges): the conductivity changes 10⁶-fold across the
-# freezing range, so the operator is evaluated again at the current temperature in each Gauss–Seidel pass
-# (`thermo_flow_step!`; fixed within the pass's relaxation, the temperature being fixed there)
+# the water's Jacobi diagonal and Gershgorin bound (as `flow_operator`), with the storage n S_l/K_w and the ice's
+# conductivity at the larger S_l of the temperature `T` and the step's start `Tn` (a stated choice: a larger diagonal is
+# only slower, a smaller one diverges). The conductivity changes 10⁶-fold across the freezing range, so
+# `thermo_flow_step!` evaluates the operator again at the current temperature in each pass (fixed within the pass, as
+# the temperature is). It passes no `Tn`, so the larger-S_l rule is not applied there.
 function th_flow_operator(mesh::TriMesh, geo::FiniteElements{T2}, d::HydraulicPoints{T2}, th::ThermalPoints{T2}, Ω::T2,
                           Δt::T2, T; Tn=T) where {T2}
     s  = isinf(d.Kw) ? zero(T2) : one(T2) / d.Kw
@@ -91,9 +91,9 @@ function th_flow_operator(mesh::TriMesh, geo::FiniteElements{T2}, d::HydraulicPo
     return jacobi_bound!(dg, rs, d.held)
 end
 
-# the energy's operator (`heat_operator`) with the heat carried by the water: its matrix `Δt ρ_l c_l ∫ N̂ q·∇N̂ᵀ` is not
-# symmetric, so only its rows' absolute sums are added to the Gershgorin bound, over the diagonal (a bound on the sum's
-# spectrum: the conduction's plus the convection's)
+# the energy's operator (`heat_operator`) with the heat carried by the water. Its matrix `Δt ρ_l c_l ∫ N̂ q·∇N̂ᵀ` is
+# not symmetric, so only its rows' absolute sums over the diagonal are added to the Gershgorin bound (a bound on the
+# spectrum of the sum, conduction plus convection)
 function th_heat_operator(mesh::TriMesh, geo::FiniteElements{T2,NN,NQ}, d::HydraulicPoints{T2}, th::ThermalPoints{T2}, Ω::T2, Δt::T2, pw, T, Tn,
                           g::SVector{2,T2}) where {T2,NN,NQ}
     dg, λ = heat_operator(mesh, geo, th, T, Δt; Tn)
@@ -117,9 +117,9 @@ function th_heat_operator(mesh::TriMesh, geo::FiniteElements{T2,NN,NQ}, d::Hydra
     return dg, λ + add
 end
 
-# the water balance's scale for a step: the residual at its start, at least the size of the flux terms before they are
-# assembled (`Δt ∫ ∇N̂ q dΩ` per element; a stated choice, as `thermal_force`: in steady flow the assembled residual at
-# the start is round-off, against which the tolerance may not be reachable)
+# the water balance's scale for a step: its residual at the start, at least the size of the flux terms before they are
+# assembled (`Δt ∫ ∇N̂ q dΩ` per element). A stated choice, as `thermal_force`: in steady flow the assembled residual at
+# the start is round-off, against which the tolerance may not be reachable
 function th_flow_scale(r, mesh::TriMesh, geo::FiniteElements{T2,NN,NQ}, d::HydraulicPoints{T2}, th::ThermalPoints{T2}, Ω::T2, pw, T, Δt::T2,
                        g::SVector{2,T2}) where {T2,NN,NQ}
     W = p1_weights(Val(NN), T2)
@@ -142,23 +142,20 @@ end
     thermo_flow_step!(T, pw, mesh, geo, th, d, Ω, dt, g; tol, itmax, ncheck, c_cfl, c_damp, outer_max, src, work)
         -> (iterations, converged)
 
-One step of heat and water through the rigid porous body `mesh` (Yu et al. 2024, the thermo-hydraulic part of their
-Eqs 7 and 17): the temperature `T` [K] and the pore pressure `pw` [Pa] at its vertices advanced by `dt` by backward
-Euler (`th_residual!`), its two balances relaxed in turn until both
-hold (block Gauss–Seidel, at most `outer_max` passes): the water with the temperature fixed (`dyrel!`, its operator
-then fixed, `th_flow_operator`), then the energy with the pore pressure fixed (`dyrel!` on `operator_field`, its preconditioner
-evaluated again every `ncheck` iterations, `th_heat_operator`). Converged, this is the monolithic backward-Euler
-solution; relaxing both together (`dyrel!` on both, as the thermo-mechanical `solve!`) diverged within the first Interfrost step, a stated
-choice: in frozen soil the conductivity is 10⁶ times smaller, so the water's Jacobi diagonal is tiny there, while the
-ice's volume change (Eq 7's ζ term) moves its balance by orders of magnitude more per kelvin; each temperature update
-then threw the pressure by megapascals. Yu et al. stagger too (the temperature, then the pressure). `th`'s held
-temperatures and convective edges, `d`'s held pore pressures (`held`, at `value`) at every step; `Ω` the ice's
-impedance (`ice_conductivity`, the skeleton's `impedance`); `g` the body force [m/s²] (the conditions' gravity; none
-on a horizontal plane, as the Interfrost benchmarks). Scales: the energy's as `heat_step!` (`heat_scale`), the
-water's its start residual at least its unassembled flux (`th_flow_scale`). Returns the DR iterations (summed over its
-passes, at most `itmax` in all) and whether both balances hold within `outer_max` passes and `itmax` iterations (a
-step that does not is refused, `run!`). A period evolving the temperature and the pore pressure takes these (`run!`, `unknowns = (:T, :pw)`, its
-`thermo_flow` defaults).
+Advances the temperature `T` [K] and the pore pressure `pw` [Pa] at the vertices of the rigid porous body `mesh` by one
+step `dt` of heat and water flow (`th_residual!`, backward Euler: the thermo-hydraulic part of Yu et al.'s (2024)
+Eqs 7 and 17). `th` holds the held temperatures and the convective edges, `d` the held pore pressures, `Ω` is the ice's
+impedance (`ice_conductivity`) and `g` the body force [m/s²]. Returns the DR iterations, summed over the passes and at
+most `itmax`, and whether both balances hold; a step where they do not is refused (`run!`). A period of the
+temperature and the pore pressure (`unknowns = (:T, :pw)`) takes these steps.
+
+The two balances are relaxed in turn until both hold (block Gauss–Seidel, at most `outer_max` passes): the water with
+the temperature fixed (`th_flow_operator`), then the energy with the pore pressure fixed (`operator_field`,
+`th_heat_operator`). Converged, this is the monolithic backward-Euler solution. Relaxing both together diverged within
+the first Interfrost step, hence this stated choice: in frozen soil the conductivity is 10⁶ times smaller, so the
+water's Jacobi diagonal is tiny there, while the ice's volume change (Eq 7's ζ term) moves its balance by orders of
+magnitude more per kelvin, and each temperature update threw the pressure by megapascals. Yu et al. stagger too (the
+temperature, then the pressure). The scales are `heat_scale` and `th_flow_scale`.
 """
 function thermo_flow_step!(T::Vector{T2}, pw::Vector{T2}, mesh::TriMesh{T2}, geo, th::ThermalPoints{T2},
                            d::HydraulicPoints{T2}, Ω::T2, dt::T2, g::SVector{2,T2}; tol, itmax, ncheck, c_cfl, c_damp,
@@ -172,10 +169,10 @@ function thermo_flow_step!(T::Vector{T2}, pw::Vector{T2}, mesh::TriMesh{T2}, geo
     np = th_flow_scale(rp, mesh, geo, d, th, Ω, pw, T, dt, g)
     nT = heat_scale(rT, mesh, geo, th, Tn)
     it, done = 0, false
-    for outer ∈ 1:outer_max                                  # the water, then the energy, until both balance; `itmax`
-        dgp, λp = th_flow_operator(mesh, geo, d, th, Ω, dt, T)   # the step's, over its passes (until 2026-11-17 each
+    for outer ∈ 1:outer_max                                  # the water, then the energy, until both hold;
+        dgp, λp = th_flow_operator(mesh, geo, d, th, Ω, dt, T)   # `itmax` caps the whole step
         it += dyrel!((Relaxing(pw, rp, dgp, λp, np; c_cfl=T2(c_cfl)),), F -> res!(rp, rT, pw, T); tol, itmax=itmax - it,
-                     ncheck, c_cfl, c_damp, name="thermo_flow_step! (water)")   # pass's: up to 2·outer_max·itmax)
+                     ncheck, c_cfl, c_damp, name="thermo_flow_step! (water)")
         it ≥ itmax && break
         res!(rp, rT, pw, T)
         fT  = operator_field(T, rT, x -> th_heat_operator(mesh, geo, d, th, Ω, dt, pw, x, Tn, g), nT; ncheck, c_cfl)
@@ -188,11 +185,11 @@ function thermo_flow_step!(T::Vector{T2}, pw::Vector{T2}, mesh::TriMesh{T2}, geo
     end
     return it, done
 end
-# a period's step of the temperature and the pore pressure, through the rigid body (`time_step`, `thermo_flow_step!`):
-# the material and conditions evaluated once, the pore pressure's again at each step when its held values change in
-# time (`water_varies`); `Ω` the ice's impedance (the skeleton's `impedance`, 0: none), `src` and `work`
-# `th_residual!`'s buffers; the body force the conditions' gravity, ramped as the period says (`ramp_factor`); the
-# options the period's (`run_options`, its `thermo_flow` defaults: the relaxation's and `outer_max`, the passes' cap)
+# a step of a period of the temperature and the pore pressure, through the rigid body (`thermo_flow_step!`; see
+# `time_step` in `dynamic.jl`). The thermal properties are evaluated once, the water's again at each step when its
+# held values change in time (`water_varies`). `Ω` is the ice's impedance (`Freezing`'s, 0: none); `src` and `work` are
+# `th_residual!`'s buffers. The body force is the conditions' gravity, ramped as the period says (`ramp_factor`). The
+# options are the period's (`run_options`, the `thermo_flow` defaults, with `outer_max` the passes' cap)
 function time_step(::Val{:thermo_flow}, D::Discretum{T2}, r::PeriodRun) where {T2}
     o, c, p = r.options, r.conditions, r.period
     geo  = FiniteElements(D.mesh)
@@ -202,9 +199,9 @@ function time_step(::Val{:thermo_flow}, D::Discretum{T2}, r::PeriodRun) where {T
     src  = similar(geo.dΩ)
     work = Vector{SVector{3,T2}}(undef, size(D.mesh.e2n, 2))
     return function (t, dt, cap, admissible, λv)
-        water_varies(D, c, p) && (d[] = hydraulic_points(D, c, p, t + dt))   # at its end
+        water_varies(D, c, p) && (d[] = hydraulic_points(D, c, p, t + dt))   # the held values at the step's end
         g  = SVector(zero(T2), -T2(c.G * ramp_factor(p, t + dt)))
-        T, pw  = copy(D.unknowns.T), copy(D.unknowns.pw)      # the discretum's only once accepted (a refused step leaves them)
+        T, pw  = copy(D.unknowns.T), copy(D.unknowns.pw)      # copies: a refused step leaves D as it was
         it, ok = thermo_flow_step!(T, pw, D.mesh, geo, th, d[], Ω, dt, g; o.tol, itmax=cap, o.ncheck, o.c_cfl, o.c_damp,
                                    o.outer_max, src, work)
         status = step_status(false, false, !ok)
@@ -216,8 +213,8 @@ end
 """
     liquid_volume(mesh, th, T) -> V
 
-The liquid water in the discretum [m³ per m thickness], `∫ n S_l dΩ`, each vertex's `S_l` at its own temperature (lumped,
-as the energy balance counts the latent heat): Yu et al.'s Fig 10b.
+The liquid water in the discretum, `∫ n S_l dΩ` [m³ per m thickness], with each vertex's `S_l` at its own temperature
+(lumped, as the energy balance counts the latent heat). Yu et al.'s Fig 10b.
 """
 function liquid_volume(mesh::TriMesh, th::ThermalPoints{T2}, T; geo=FiniteElements(mesh)) where {T2}
     W = p1_weights(Val(size(mesh.e2n, 1)), T2)
@@ -228,9 +225,9 @@ end
 """
     side_outflow(mesh, th, d, pw, T, pwn, Tn, Δt, vertices; impedance=0, g=(0, 0)) -> Q
 
-The water leaving the discretum through the held `vertices` over the last step, per unit time [m² /s per m thickness]: the
-mass balance's residual at those vertices (`th_residual!` with `keep_held`), the discrete flux, conservative (what
-the free vertices' balance does not hold leaves through the held ones). Yu et al.'s TH3 outlet (Fig 11b).
+The water leaving the discretum through the held `vertices` over the last step, per unit time [m²/s per m thickness]:
+the water balance's residual at those vertices (`th_residual!` with `keep_held`). This discrete flux is conservative:
+what the free vertices' balance does not hold leaves through the held ones. Yu et al.'s TH3 outlet (Fig 11b).
 """
 function side_outflow(mesh::TriMesh, th::ThermalPoints{T2}, d::HydraulicPoints{T2}, pw, T, pwn, Tn, Δt::Real, vertices;
                       impedance::Real=0, g=SVector{2,T2}(0, 0)) where {T2}

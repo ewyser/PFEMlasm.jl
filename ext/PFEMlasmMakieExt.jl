@@ -1,6 +1,7 @@
 module PFEMlasmMakieExt
 
 using PFEMlasm, Makie
+using PFEMlasm: field_triangles, quadrature_field, recover   # not exported
 
 function PFEMlasm.plot_field!(ax, D::Union{PFEMlasm.Discretum,PFEMlasm.Frame}, v; smooth::Bool=true, mean::Bool=false, edges::Bool=true,
                              log::Bool=false, kwargs...)
@@ -380,8 +381,8 @@ function PFEMlasm.video_window(file::AbstractString; what=[:p, :ϵp], framerate:
     return fig
 end
 
-# a window the user cannot make smaller than (w, h) (figure units, GLMakie's window's too), with GLMakie (another
-# backend's screen is left as it is)
+# keeps a GLMakie window at least (w, h) in size (figure units, which GLMakie's window shares); another backend's
+# screen is left as it is
 function min_window!(screen, w, h)
     hasfield(typeof(screen), :glscreen) || return screen
     GLFW = parentmodule(typeof(screen)).GLFW

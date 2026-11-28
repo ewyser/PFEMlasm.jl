@@ -1,19 +1,21 @@
-export Material, Skeleton, MechanicalSkeleton, ThermalSkeleton, HydraulicSkeleton, Freezing, Water, Ice, ByZone
+export Material, Skeleton, MechanicalSkeleton, ThermalSkeleton, HydraulicSkeleton, Freezing, Water, Ice
 
 """
     ByZone{V}
 
 A property given by zone, as written: one value of type `V` for every zone, a `Dict` of them by zone name, or a vector
-of them in the zones' order (`by_zone` builds it, checking the form; `zone_values` resolves it against a space's zones,
-checking the names and the count). `V` is `Float64` for a number, a model's concrete type for a constitutive model.
+of them in the zones' order. `V` is `Float64` for a number and the model's type for a constitutive model. `by_zone`
+builds it and checks its form; `zone_values` resolves it against a space's zones and checks the names and the count.
+
+# Fields
+- `value ::Union{V,Dict{String,V},Vector{V}}`: the value as given.
 """
 struct ByZone{V}
     value ::Union{V,Dict{String,V},Vector{V}}
 end
 
-# a value given per zone (a number: every zone; a `Dict`: by zone name; a vector: in the zones' order) as a vector in
-# the zones' order (one value when there are no zones: the whole body is one zone); `V` the value's type, a number
-# (`Real`, as `Float64`) or a constitutive model (`zone_models`): one rule for both
+# a value given by zone (`ByZone`) as a vector in the zones' order, one value when there are no zones; `V` is `Real`
+# for a number (returned as `Float64`) or a model type (`zone_models`)
 function zone_values(v::ByZone, zones::AbstractVector{Zone}, what::AbstractString, ::Type{V}=Real) where {V}
     return zone_values(v.value, zones, what, V)
 end
@@ -38,8 +40,8 @@ function zone_models(v, zones::AbstractVector{Zone})
     return zone_values(v, zones, "Skeleton model", AbstractConstitutiveModel)
 end
 
-# a value given by zone, checked when a part is made (its zones are matched later, `zone_values`): a number (a model,
-# `V`), a `Dict` of them by zone name, or a vector of them in the zones' order
+# a value given by zone as a `ByZone`, its form checked when a part is made; its zone names are matched later
+# (`zone_values`)
 function by_zone(v, what::AbstractString, ::Type{V}=Real) where {V}
     v isa ByZone && return v
     as(x) = V === Real ? Float64(x) : x                       # a number as a Float64, a model as it is
@@ -60,7 +62,7 @@ function models_by_zone(v)
     return by_zone(v, "Skeleton model", AbstractConstitutiveModel)
 end
 
-# a by-zone value that may be absent (`nothing`: not given; required only by the fields that read it, `Continuum`)
+# a value by zone, or `nothing` when not given (`Continuum` requires it only of the fields that read it)
 function maybe_by_zone(v, what::AbstractString)
     return v === nothing ? nothing : by_zone(v, what)
 end
@@ -70,11 +72,11 @@ const MaybeByZone = Union{ByZone{Float64},Nothing}
 """
     MechanicalSkeleton(; model, law=HenckySolid())
 
-What the displacement reads of the skeleton (`Skeleton`'s `mechanical`): its constitutive model and elastic law. The
-grains' density, which the momentum reads too, is the skeleton's own (`ρs`).
+The part of the skeleton the displacement reads (the `mechanical` part of a `Skeleton`): its constitutive model and
+elastic law. The grains' density, which the momentum also reads, belongs to the skeleton itself (`ρs`).
 
 # Fields
-- `model`: the constitutive model (`VonMises`, `DruckerPrager`, `CappedDruckerPrager`), one or by zone.
+- `model ::ByZone`: the constitutive model (`VonMises`, `DruckerPrager`, `CappedDruckerPrager`), one or by zone.
 - `law ::AbstractElasticLaw`: `HenckySolid()` (finite strain) or `HypoelasticSolid()`.
 """
 struct MechanicalSkeleton{EL<:AbstractElasticLaw,MD<:ByZone}
@@ -94,13 +96,13 @@ end
 """
     ThermalSkeleton(; cs, κs, β=0.0, χ=0.0)
 
-What the temperature reads of the skeleton (`Skeleton`'s `thermal`): the grains' heat capacity and conductivity, and
-the couplings it gives the mechanics (the thermal expansion) and takes from it (the plastic work's heat). The
-grains' density, in the heat capacity per unit volume `ρs·cs`, is the skeleton's own (`ρs`).
+The part of the skeleton the temperature reads (the `thermal` part of a `Skeleton`): the grains' heat capacity and
+conductivity, the thermal expansion it gives the mechanics, and the share of plastic work it takes back as heat. The
+grains' density, in the heat capacity per unit volume `ρs·cs`, belongs to the skeleton itself (`ρs`).
 
 # Fields
-- `cs`, `κs`: the grains' specific heat [J/(kg K)] and conductivity [W/(m K)] by zone.
-- `β`: the skeleton's linear thermal expansivity [1/K] by zone (Yu et al. 2024, Eq 29).
+- `cs ::ByZone{Float64}`, `κs ::ByZone{Float64}`: the grains' specific heat [J/(kg K)] and conductivity [W/(m K)].
+- `β ::ByZone{Float64}`: the skeleton's linear thermal expansivity [1/K] (Yu et al. 2024, Eq 29).
 - `χ ::Float64`: the share of the plastic work turned into heat (Taylor–Quinney; Yu et al. 2025).
 """
 struct ThermalSkeleton
@@ -123,13 +125,13 @@ end
 """
     HydraulicSkeleton(; k, kJ=0, retention=Saturated())
 
-What the pore pressure reads of the skeleton (`Skeleton`'s `hydraulic`): how the water flows through its pores and how
-much of them it fills. The porosity, which the heat reads too, is the skeleton's own (`n`).
+The part of the skeleton the pore pressure reads (the `hydraulic` part of a `Skeleton`): how water flows through the
+pores and how much of them it fills. The porosity, which the heat also reads, belongs to the skeleton itself (`n`).
 
 # Fields
-- `k`: the hydraulic conductivity [m/s] by zone, times `J^kJ`.
+- `k ::ByZone{Float64}`: the hydraulic conductivity [m/s], multiplied by `J^kJ`.
 - `kJ ::Int`: the exponent of `J` on the conductivity (0: constant; 2: Tang et al.'s `k ∝ λ²`).
-- `retention ::Retention`: the soil–water retention (`Saturated()` by default).
+- `retention ::Retention`: the soil–water retention model.
 """
 struct HydraulicSkeleton{R<:Retention}
     k         ::ByZone{Float64}
@@ -147,15 +149,16 @@ end
 """
     Freezing(; curve, dc=0.0, dφ=0.0, ηc=0.0, impedance=0.0)
 
-How the pore water freezes in the skeleton (`Skeleton`'s `freezing`), read by the temperature: the freezing curve, and
-what the ice does to the other fields (the cementation to the strength, the impedance to the flow). Without it the
-water does not freeze (`NoFreezing`), and the ice neither cements nor impedes.
+How the pore water freezes in the skeleton (the `freezing` part of a `Skeleton`): the freezing curve, which the
+temperature reads, and what the ice does to the other fields. Its cementation adds strength, and its impedance slows
+the flow. Without it the water does not freeze (`NoFreezing`), and there is no cementation and no impedance.
 
 # Fields
-- `curve ::AbstractSFCC`: the freezing curve, bound to the material's ice and water (`with_ice`, by `Material`).
-- `dc`, `dφ`, `ηc`: the ice cementation's largest added cohesion [Pa] and friction angle [rad] and its shape factor,
-  by zone (Yu et al. 2024, Eqs 34, 36).
-- `impedance ::Float64`: the ice's impedance on the conductivity (`ice_conductivity`, Yu et al. 2024, Eq B16; 0: none).
+- `curve ::AbstractSFCC`: the freezing curve, bound to the material's ice and water by `Material` (`with_ice`).
+- `dc ::ByZone{Float64}`, `dφ ::ByZone{Float64}`, `ηc ::ByZone{Float64}`: the ice cementation's largest added
+  cohesion [Pa], its largest added friction angle [rad] and its shape factor (Yu et al. 2024, Eqs 34, 36).
+- `impedance ::Float64`: the ice's impedance on the conductivity, 0 for none (`ice_conductivity`, Yu et al. 2024,
+  Eq B16).
 """
 struct Freezing{S<:AbstractSFCC}
     curve     ::S
@@ -176,21 +179,24 @@ end
     Skeleton(; ρs=nothing, n=0.0, deforming=false, mechanical=nothing, thermal=nothing, hydraulic=nothing,
              freezing=nothing)
 
-The solid skeleton: the solid matrix together with its pore space (Coussy 2004, Poromechanics: the skeleton), what
-varies from zone to zone; what fills the pores is the material's `Water` and `Ice`, the same everywhere. Its grains and
-pore space are its own, read by every field; the rest is split by the field that reads it, as the unknowns and the
-conditions are: `mechanical` (`MechanicalSkeleton`), `thermal` (`ThermalSkeleton`), `hydraulic`
-(`HydraulicSkeleton`), and `freezing` (`Freezing`), each `nothing` when not given. A field present needs its part
-(`Continuum`, `get_skeleton_needs`: the displacement `mechanical` and `ρs`, the temperature `thermal` and `ρs`, the pore
-pressure `hydraulic`); a part given that no field reads is not refused (a material describes itself). A value by zone
-is a number, a `Dict` by zone name or a vector in the zones' order.
+The solid skeleton: the solid matrix together with its pore space (Coussy 2004, Poromechanics), the part of the
+material that varies from zone to zone. The water and the ice in the pores are the material's `Water` and `Ice`, the
+same everywhere. The grains' density and the porosity belong to the skeleton itself, and every field reads them. The
+rest is split into parts by the field that reads it, each `nothing` when not given.
+
+`Continuum` requires the parts that the fields present read (`get_skeleton_needs`); a part that no field reads is
+allowed. A value by zone is a number, a `Dict` by zone name or a vector in the zones' order (`ByZone`).
 
 # Fields
-- `ρs`: the grains' density [kg/m³] by zone; the mixture's is derived, `(1 − n₀)ρs + n J S_w ρw` (`reference_density`,
-  Sanavia et al. 2002, Eq 67), the water counted only when the body has water in its pores.
-- `n`: the porosity by zone (with `deforming`, the initial porosity `n₀`, then `n = 1 − (1 − n₀)/J`).
+- `ρs ::Union{ByZone{Float64},Nothing}`: the grains' density [kg/m³]. The mixture's density is derived from it,
+  `(1 − n₀)ρs + n J S_w ρw` (`reference_density`, Sanavia et al. 2002, Eq 67), the water counted only when the body
+  has water in its pores.
+- `n ::ByZone{Float64}`: the porosity; with `deforming`, the initial porosity `n₀`, then `n = 1 − (1 − n₀)/J`.
 - `deforming ::Bool`: whether the porosity follows the volume change (incompressible grains).
-- `mechanical`, `thermal`, `hydraulic`, `freezing`: the parts, each read by one field (above), or `nothing`.
+- `mechanical ::Union{MechanicalSkeleton,Nothing}`: the part the displacement reads.
+- `thermal ::Union{ThermalSkeleton,Nothing}`: the part the temperature reads.
+- `hydraulic ::Union{HydraulicSkeleton,Nothing}`: the part the pore pressure reads.
+- `freezing ::Union{Freezing,Nothing}`: how the pore water freezes; `nothing`: it does not.
 """
 struct Skeleton{MS<:Union{MechanicalSkeleton,Nothing},TS<:Union{ThermalSkeleton,Nothing},
                 HS<:Union{HydraulicSkeleton,Nothing},FS<:Union{Freezing,Nothing}}
@@ -217,8 +223,8 @@ function Skeleton(; ρs=nothing, n=0.0, deforming::Bool=false, mechanical=nothin
     return Skeleton(ρs, n, deforming, mechanical, thermal, hydraulic, freezing)
 end
 
-# what the fields read of a skeleton's parts when it has not that part: the elastic law (Hencky: a rigid body's
-# state, never read), the freezing curve (none) and the ice's impedance (none)
+# what a field reads of a skeleton that lacks the part: the elastic law (Hencky, for a rigid body's state, never
+# read), no freezing curve and no ice impedance
 function elastic_law(sk::Union{Skeleton,Nothing})
     return sk === nothing || sk.mechanical === nothing ? HenckySolid() : sk.mechanical.law
 end
@@ -229,8 +235,8 @@ function ice_impedance(sk::Skeleton)
     return sk.freezing === nothing ? 0.0 : sk.freezing.impedance
 end
 
-# every value of a property given by zone (a number, a `Dict` by zone name or a vector) `ok`, else an `ArgumentError`
-# saying it must be `what`; `nothing` (not given) passes
+# throws an `ArgumentError` saying the property `name` must be `what` unless every value given by zone passes `ok`;
+# `nothing` (not given) passes
 function in_range(v, name, ok, what)
     v === nothing && return nothing
     v isa ByZone && (v = v.value)
@@ -241,8 +247,8 @@ function in_range(v, name, ok, what)
     return nothing
 end
 
-# a constitutive model's elastic and strength parameters in their physical ranges: `G`, `K` positive and finite (E > 0,
-# −1 < ν < ½), the cohesion not negative, the friction and dilatancy angles in [0°, 90°)
+# checks a constitutive model's parameters are physical: `G`, `K` positive and finite (E > 0, −1 < ν < ½), the cohesion
+# not negative, the friction and dilatancy angles in [0°, 90°)
 function check_model(m)
     m isa AbstractConstitutiveModel || return nothing
     0 < m.Gc < Inf || throw(ArgumentError("Skeleton model: G = $(m.Gc) must be positive and finite (E > 0, ν > −1)"))
@@ -260,8 +266,8 @@ end
 """
     Water(; ρw=1000.0, Kw=2.2e9, cw=4200.0, κw=0.6, Tm=273.15)
 
-The pore water, the same everywhere. Real water by default (Yu et al. 2024, Table 1); how it behaves in the pores
-(flow, retention, freezing) is the skeleton's.
+The pore water, the same everywhere. The defaults are real water (Yu et al. 2024, Table 1). How it behaves in the pores
+(flow, retention, freezing) is set by the skeleton.
 
 # Fields
 - `ρw ::Float64`: its density [kg/m³].
@@ -287,8 +293,8 @@ end
 """
     Ice(; ρc=917.0, cc=2060.0, κc=2.2, Lf=3.34e5)
 
-The pore ice, the same everywhere. Real ice by default (Yu et al. 2024, Table 1); read where water freezes (the
-skeleton's `freezing` curve).
+The pore ice, the same everywhere. The defaults are real ice (Yu et al. 2024, Table 1). It is read only where the
+water freezes (the skeleton's `freezing`).
 
 # Fields
 - `ρc ::Float64`: its density [kg/m³].
@@ -314,16 +320,16 @@ end
 """
     Material(; skeleton=nothing, water=Water(), ice=Ice())
 
-What a body is made of, as a description (plain data): the `skeleton` (the solid matrix and its pore space, by zone)
-and the `water` and `ice` filling its pores (the same everywhere), each property given once whichever field's equation
-reads it. A part of the `Continuum`, beside the `Space` (where it is) and the `Fields` (which it has); the conditions
-are the evolution's periods' (`Period(; conditions)`). The couplings follow from the fields present (a thermal strain
-when the displacement and the temperature both are, `β` its size). Values by zone refer to the `Space`'s zones by name;
-the `Continuum` checks that they agree and that the skeleton gives what the fields read. The skeleton's freezing curve
-is bound here to the ice and the water (`with_ice`).
+What the body is made of, as plain data: the `skeleton` (the solid matrix and its pore space, by zone) and the
+`water` and `ice` in its pores (the same everywhere). Each property is given once, whichever field reads it. The
+couplings follow from the fields present: for example, a body with both displacement and temperature gets a thermal
+strain of size `β`.
+
+Values by zone refer to the zones of the `Space` by name; `Continuum` checks that they agree and that the skeleton
+gives what the fields read. `Material` binds the skeleton's freezing curve to the ice and the water (`with_ice`).
 
 # Fields
-- `skeleton ::Union{Skeleton,Nothing}`: the solid matrix and its pore space, by zone (needed by any field).
+- `skeleton ::Union{Skeleton,Nothing}`: the solid matrix and its pore space, by zone; any field needs it.
 - `water ::Water`, `ice ::Ice`: what fills the pores (real water and ice by default).
 """
 struct Material
@@ -346,8 +352,8 @@ function with_ice(s::Skeleton, ice::Ice, water::Water)
     return with_fields(s; freezing=with_fields(s.freezing; curve=with_ice(s.freezing.curve, ice, water)))
 end
 
-# a copy of the struct `x` with the fields `changes` replaced, made again through its constructor (so checked), field by
-# name
+# a copy of the struct `x` with the fields named in `changes` replaced, made through its constructor so it is checked
+# again
 function with_fields(x; changes...)
     T = typeof(x).name.wrapper
     return T((get(changes, f, getfield(x, f)) for f ∈ fieldnames(typeof(x)))...)

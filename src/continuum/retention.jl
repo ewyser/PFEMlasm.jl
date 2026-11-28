@@ -3,30 +3,30 @@
 # 60). Pseudo-triphasic: the air at atmospheric pressure (zero), the suction s = −pw. Bishop's effective stress with
 # χ = Sw (their Eq 20): σ = σ' − Sw pw I.
 
-export Retention, Saturated, LinearRetention, VanGenuchten, Liakopoulos, saturation, relative_conductivity
+export Saturated, LinearRetention, VanGenuchten, Liakopoulos, saturation, relative_conductivity
 
 """
     Retention
 
-A soil–water retention model: `saturation(m, pw)`, the degree of saturation at the pore pressure `pw` [Pa] (positive in
-compression; the suction is `−pw`), and `relative_conductivity(m, Sw)`, the conductivity's factor at that saturation.
-Concrete models: `Saturated`, `LinearRetention`, `VanGenuchten`, `Liakopoulos`.
+A soil–water retention model. `saturation(m, pw)` gives the degree of saturation at the pore pressure `pw` [Pa],
+positive in compression, so the suction is `−pw`. `relative_conductivity(m, Sw)` gives the factor on the conductivity
+at that saturation. Models: `Saturated`, `LinearRetention`, `VanGenuchten`, `Liakopoulos`.
 """
 abstract type Retention end
 
 """
     Saturated()
 
-Always saturated (`Sw = 1`, relative conductivity 1): a saturated body, what `HydraulicPoints` assumes by default.
+Always saturated: `Sw = 1` and a relative conductivity of 1. The default of `HydraulicSkeleton` and `HydraulicPoints`.
 """
 struct Saturated <: Retention end
 
 """
     LinearRetention{T2}
 
-Liu et al.'s linear model (Eqs 24 and 26): `Sw = Smax + av pw` between `Smin` and `Smax`, i.e. `Smax − av s`; the
-relative conductivity `krs^(pw/pws)` between saturation (`pw ≥ 0`, 1) and the suction `−pws = (Smax − Smin)/av` where the
-residual saturation is reached (`krs`).
+Liu et al.'s linear model (Eqs 24 and 26): `Sw = Smax + av pw`, that is `Smax − av s`, kept between `Smin` and `Smax`.
+The relative conductivity is `krs^(pw/pws)`: 1 at saturation (`pw ≥ 0`), and `krs` from the suction
+`−pws = (Smax − Smin)/av` on, where the residual saturation is reached.
 
 # Fields
 - `Smax ::T2`, `Smin ::T2`: the largest and the residual degree of saturation.
@@ -50,10 +50,10 @@ end
 """
     VanGenuchten{T2}
 
-Van Genuchten's model as Liu et al. write it (Eq 25), `Sw = Smin + (Smax − Smin)[1 + (s/pref)^(1/(1−λ))]^(−λ)` for a
-suction `s = −pw > 0` (else `Smax`), with Mualem's relative conductivity (Eq 27) in the effective saturation
-`Se = (Sw − Smin)/(Smax − Smin)`: `kr = √Se [1 − (1 − Se^(1/λ))^λ]²` (Liu et al. write it in `Sw`, the same for their
-`Smin = 0`, Smax = 1`; the effective one is van Genuchten's own, a stated choice).
+Van Genuchten's model as Liu et al. write it (Eq 25): `Sw = Smin + (Smax − Smin)[1 + (s/pref)^(1/(1−λ))]^(−λ)` for a
+suction `s = −pw > 0`, else `Smax`. The relative conductivity is Mualem's (Eq 27), `kr = √Se [1 − (1 − Se^(1/λ))^λ]²`,
+in the effective saturation `Se = (Sw − Smin)/(Smax − Smin)`. Liu et al. write it in `Sw`, the same for their
+`Smin = 0`, `Smax = 1`; using `Se`, as van Genuchten does, is a stated choice.
 
 # Fields
 - `Smax ::T2`, `Smin ::T2`: the largest and the residual degree of saturation.
@@ -78,15 +78,16 @@ end
 """
     Liakopoulos()
 
-The empirical fit of Liakopoulos's (1964) Del Monte sand, as Lewis & Schrefler give it (Liu et al. Eq 60), valid for
-`Sw > 0.91`: `Sw = 1 − 1.9722e-11 s^2.4279` (s in Pa), `kr = 1 − 2.207 (1 − Sw)^1.0121`, kept above zero.
+The empirical fit to Liakopoulos's (1964) Del Monte sand, as Lewis & Schrefler give it (Liu et al. Eq 60), valid for
+`Sw > 0.91`: `Sw = 1 − 1.9722e-11 s^2.4279` (`s` in Pa) and `kr = 1 − 2.207 (1 − Sw)^1.0121`. `kr` is kept at `1e-4`
+or more (a stated choice: the fit has no floor and goes negative below `Sw ≈ 0.54`).
 """
 struct Liakopoulos <: Retention end
 
 """
     saturation(m, pw) -> Sw
 
-The degree of saturation of retention model `m` at the pore pressure `pw` [Pa].
+The degree of saturation of the retention model `m` at the pore pressure `pw` [Pa].
 """
 function saturation(::Saturated, pw::T2) where {T2}
     return one(T2)
@@ -107,7 +108,7 @@ end
 """
     relative_conductivity(m, Sw) -> kr
 
-The relative conductivity (the conductivity over the saturated one) of retention model `m` at the saturation `Sw`.
+The relative conductivity, the conductivity over the saturated one, of the retention model `m` at the saturation `Sw`.
 """
 function relative_conductivity(::Saturated, Sw::T2) where {T2}
     return one(T2)
@@ -127,8 +128,8 @@ function relative_conductivity(::Liakopoulos, Sw::T2) where {T2}
     return max(one(T2) - T2(2.207) * (one(T2) - Sw)^T2(1.0121), T2(1.0e-4))
 end
 
-# the moisture capacity dSw/dpw, for the relaxation's diagonal (a central difference: every model, no derivative to
-# keep in step with it)
+# the moisture capacity dSw/dpw, for the relaxation's diagonal: a central difference (relative step 1e-6, a stated
+# choice), so no model needs a derivative kept in step with it
 function moisture_capacity(m::Retention, pw::T2) where {T2}
     h = max(abs(pw), T2(1)) * T2(1.0e-6)
     return (saturation(m, pw + h) - saturation(m, pw - h)) / (2h)
@@ -137,7 +138,7 @@ function moisture_capacity(::Saturated, pw::T2) where {T2}
     return zero(T2)
 end
 
-# Bishop's pore pressure, Sw pw: what the skeleton feels of the fluid (χ = Sw)
+# Bishop's pore pressure `Sw pw` (χ = Sw): the part of the pore pressure the skeleton feels
 @inline function bishop(::Saturated, pw)
     return pw
 end

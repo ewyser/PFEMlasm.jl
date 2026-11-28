@@ -1,17 +1,18 @@
-export get_quantities, quadrature_field, recover, field_triangles, plot_field, plot_field!, plot_fields
+export get_quantities, plot_field, plot_field!, plot_fields
 
 """
     get_quantities() -> NamedTuple
 
-What can be shown or plotted of a discretum or a recorded `Frame`, by key, each `(; data, name, unit, scale, colormap,
-centred)`: `data(D)` its values at the quadrature points (`NQ × elements`, SI), read alike of either (`D.state`,
-`D.unknowns`); those of the fields the body has (`available_quantities`), `name` what it is, `unit` and `scale` how it is shown (`data · scale` in
-`unit`), `colormap` Makie's, `centred` whether its colour range is symmetric about zero (a signed quantity). As ElastoPlasm's `quantities()`, the one table of the plots, `quadrature_field` and the
-window's quantities (`video_window`).
-- `p`: the Cauchy pressure, positive in compression; `σxx`, `σzz`, `σxz`: the Cauchy stress;
-- `ϵp`: the equivalent plastic strain; `J`: `det F`; `T`: the temperature, `pw`: the pore pressure (positive in
-  compression), both linear in each element from the vertices, at the points;
-- `u`, `ux`, `uz`: the displacement, its magnitude and components (the nodes' interpolated to the points).
+The quantities that can be shown of a discretum or a recorded `Frame`, by key, each `(; data, name, unit, scale,
+colormap, centred)`. `data(D)` gives its values at the quadrature points (`NQ × elements`, SI), read alike from either.
+It is shown as `data · scale` in `unit`, with Makie's `colormap`, and with a colour range symmetric about zero if
+`centred` (a signed quantity). Only those of the fields a body has apply to it (`available_quantities`). As
+ElastoPlasm's `quantities()`, it is the one table of the plots, `quadrature_field` and `video_window`.
+- `p`: the Cauchy pressure, positive in compression; `σxx`, `σzz`, `σxz`: the Cauchy stress.
+- `ϵp`: the equivalent plastic strain; `J`: `det F`.
+- `T`: the temperature; `pw`: the pore pressure, positive in compression. Both are linear in each element from the
+  vertices.
+- `u`, `ux`, `uz`: the displacement's magnitude and components, interpolated from the nodes.
 """
 function get_quantities()
     return (; p   = (; data=D -> [D.state.τ[i].p / D.state.J[i] for i ∈ CartesianIndices(D.state.τ)], name="pressure", unit="kPa", scale=1.0e-3, colormap=:viridis, centred=false),
@@ -46,8 +47,8 @@ end
 """
     quadrature_field(D, name) -> Matrix{T2}
 
-A quantity of `get_quantities()` at the quadrature points, `NQ × elements`, in SI: `:p`, `:σxx`, `:σzz`, `:σxz`, `:ϵp`,
-`:J`, `:T`, `:u`, `:ux`, `:uz`.
+The quantity `name` of `get_quantities()` at the quadrature points, `NQ × elements`, in SI. An unknown name, or a
+quantity the body does not have (`available_quantities`), is an `ArgumentError`.
 """
 function quadrature_field(D::Union{Discretum,Frame}, name::Symbol)
     q = get_quantities()
@@ -60,17 +61,17 @@ end
 """
     available_quantities(D) -> Vector{Symbol}
 
-The quantities of `get_quantities()` a discretum or a recorded `Frame` has, in the table's order: the stress, the
-plastic strain and `J` always; the displacement's (`u`, `ux`, `uz`), the temperature, the pore pressure only for a body
-with that field (`D.unknowns`), so that a plot or the video window offers `T` only for a body that has it.
+The quantities of `get_quantities()` that a discretum or a recorded `Frame` has, in the table's order. The stress, the
+plastic strain and `J` are always there. The displacement (`u`, `ux`, `uz`), the temperature and the pore pressure
+are there only for a body with that field (`D.unknowns`), so a plot or the video window offers only those.
 """
 function available_quantities(D::Union{Discretum,Frame})
     needs = (; u=:u, ux=:u, uz=:u, T=:T, pw=:pw)
     return [k for k ∈ keys(get_quantities()) if !haskey(needs, k) || haskey(D.unknowns, getfield(needs, k))]
 end
 
-# the quantities `what` asked of a body (`D`, a frame), as symbols, each one it has (`available_quantities`); `who`
-# names the caller in the message (`plot_frame`, `animate_frames`, `video_window`)
+# the quantities `what` asked of a discretum or a frame, as symbols, each checked to be one it has; `who` names the
+# caller in the error message
 function shown_quantities(D::Union{Discretum,Frame}, what, who::AbstractString)
     w, have = Symbol.(collect(what)), available_quantities(D)
     odd = setdiff(w, have)
@@ -81,15 +82,17 @@ end
 """
     recover(D, v; smooth=true, mean=false) -> Matrix{T2}
 
-The values of the quadrature-point field `v` (`NQ × elements`) at each element's six quadratic nodes (corners 1–3, edge
-nodes 4–6, the midpoints for a `T3Element`), `6 × elements`: per element, the least-squares fit of the quadratic triangle
-(P2, FEMTools' `N1`–`N6` without the bubble) to its 6 or 7 quadrature values, exact when `v` is quadratic in the
-element; for the 3-point rule of a `T3Element`, the linear fit (exact for a linear `v`). With `smooth`, the values
-of a node shared by elements are averaged, weighted by the elements' areas, so the field is continuous across the mesh.
-A stated choice for display: the nodal recovery of Zienkiewicz & Zhu (1992) fits over a patch of elements instead.
-With `mean`, each element's six values are its quadrature values' mean (weighted by `dΩ`): one value per element, as
-a finite-difference cell's, the usual display of a field localised in bands one element wide (no fit, no overshoot;
-`smooth` is then ignored).
+The values of the quadrature-point field `v` (`NQ × elements`) at each element's six quadratic nodes, `6 × elements`:
+corners 1–3 and edge nodes 4–6 (the edges' midpoints for a `T3Element`). Per element, they are the least-squares fit of
+the quadratic triangle (P2, FEMTools' `N1`–`N6`, without the bubble) to its 6 or 7 quadrature values, exact for a `v`
+quadratic in the element. With a 3-point rule (`T3Element`, `T6StraightElement`) they are the linear fit, exact for a
+linear `v`. A stated choice for display: the nodal recovery of Zienkiewicz & Zhu (1992) fits over a patch of elements
+instead.
+
+With `smooth`, the values at a node shared by elements are averaged, weighted by the elements' areas, so the field is
+continuous across the mesh. With `mean`, each element's six values are the `dΩ`-weighted mean of its quadrature values
+and `smooth` is ignored: one value per element, the usual display of a field localised in bands one element wide (no
+fit, no overshoot).
 """
 function recover(D::Union{Discretum{T2},Frame{T2}}, v::AbstractMatrix; smooth::Bool=true, mean::Bool=false) where {T2}
     ip = quadrature_rule(D.mesh.element, T2)
@@ -158,11 +161,11 @@ end
 """
     field_triangles(mesh, w6) -> (points, faces, values)
 
-What a plot needs to draw the field given at each element's six quadratic nodes (`w6`, from `recover`): every element
-split into four sub-triangles through its edge nodes (`element_points`), `(1,4,6)`, `(4,2,5)`, `(6,5,3)`, `(4,5,6)`, so that its curved
-edges are followed piecewise (as FEMTools' `plot_triangles` splits its Q4 and Q9 elements for Makie's `mesh!`, example
-`2D_Elasticiy_DR_KA.jl` @ 13837c7). The vertices are repeated per element, so a discontinuous field (`recover(…;
-smooth=false)`) shows as one; the plot interpolates linearly within each sub-triangle.
+What a plot needs to draw a field given at each element's six quadratic nodes (`w6`, from `recover`). Each element is
+split into four sub-triangles through its edge nodes (`element_points`), `(1,4,6)`, `(4,2,5)`, `(6,5,3)` and
+`(4,5,6)`, so that its curved edges are followed piecewise, as FEMTools' `plot_triangles` splits its Q4 and Q9
+elements for Makie's `mesh!` (example `2D_Elasticiy_DR_KA.jl` @ 13837c7). The vertices are repeated per element, so a
+discontinuous field (`recover(…; smooth=false)`) shows as one. The plot interpolates linearly within each sub-triangle.
 - `points ::Vector{SVector{2,T2}}`: 6 per element, its nodes 1–6.
 - `faces ::Matrix{Int}`: 4 per element, `faces × 3`, anticlockwise.
 - `values ::Vector{T2}`: the field at `points`.
@@ -188,21 +191,24 @@ function field_triangles(mesh::TriMesh{T2}, w6::AbstractMatrix) where {T2}
 end
 
 """
-    plot_field(D, v; smooth=true, edges=true, colormap=:viridis, colorrange=automatic, title="", label="") -> Figure
+    plot_field(D, v; title, label, size=(700, 600), kwargs...) -> Figure
     plot_field!(ax, D, v; smooth=true, mean=false, edges=true, log=false, kwargs...) -> the mesh plot (for a `Colorbar`)
 
-The field `v` over the discretum's mesh, as FEMTools draws its fields (Makie's `mesh!` with the values at the vertices, no
-shading): `v` a name (`quadrature_field`: `:p`, `:σzz`, `:ϵp`, …) or a quadrature-point matrix (`NQ × elements`),
-recovered at the elements' nodes (`recover`, continuous with `smooth`) and drawn on their sub-triangles
-(`field_triangles`); with `edges`, the elements' outlines through their edge nodes; with `log`, a log colour scale
-(its range `colorrange`, by default the three decades below the largest value; lower values, zero included, in its
-lowest colour). `kwargs` go to `mesh!`. Needs a
-Makie backend loaded (`using CairoMakie` or `GLMakie`: the extension `PFEMlasmMakieExt`).
+Draws the field `v` over the mesh of a discretum or a recorded `Frame` as FEMTools draws its fields (Makie's `mesh!`,
+values at the vertices, no shading). `v` is a quantity's name (`get_quantities`), shown in its unit with its colour
+map, or a quadrature-point matrix (`NQ × elements`). `plot_field` makes a figure with a colour bar and passes `kwargs`
+to `plot_field!`, which draws into the Makie axis `ax`.
+
+The values are recovered at the elements' nodes (`recover`, continuous with `smooth`, one per element with `mean`)
+and drawn on their sub-triangles (`field_triangles`). `edges` draws the elements' outlines. `log` makes the colour
+scale logarithmic, by default over the three decades below the largest value, lower values (zero included) in its
+lowest colour. The other `kwargs` go to `mesh!`. Needs a Makie backend loaded (`using CairoMakie` or `GLMakie`: the
+extension `PFEMlasmMakieExt`).
 
 # Examples
 ```julia
 using PFEMlasm, CairoMakie
-save("p.png", plot_field(D, :p; title="p [Pa]"))
+save("p.png", plot_field(D, :p))
 ```
 """
 function plot_field end
@@ -210,23 +216,22 @@ function plot_field end
 """
     plot_field!(ax, D, v; kwargs...)
 
-Draw the field into the Makie axis `ax`; see `plot_field`.
+Draws the field into the Makie axis `ax` and returns the mesh plot; see `plot_field`.
 """
 function plot_field! end
 
 """
     plot_fields(D, names; title="", size, ranges=Dict(), limits=nothing, logscale=[], raw=[], mean=[], edges=true) -> Figure
 
-Several quantities of `get_quantities()` side by side on the deformed mesh of a discretum or a recorded `Frame`, each with
-its colour bar in its unit (a frame of `animate_frames`); `ranges` a colour
-range by quantity (in its shown unit), `limits` the axes' `(x0, x1, z0, z1)`, `logscale` the quantities on a log colour
-scale (`plot_field!`'s `log`), `raw` those drawn per element (`plot_field!`'s `smooth = false`: each element's own fit
-of its quadrature values, not averaged at the nodes, so a jump across elements, such as the pressure in a shear band
-one or two elements wide, is kept rather than smeared, along with each element's own overshoots), `mean` those drawn
-as one colour per element, its quadrature values' mean (`recover`'s `mean`: the usual display of a localised field,
-no overshoot), `edges` whether the
-elements' outlines are drawn (on a fine mesh they hide narrow features: the bands show without them even smoothed).
-Needs a Makie backend loaded.
+Draws several quantities of `get_quantities()` side by side on the deformed mesh of a discretum or a recorded
+`Frame`, each with its colour bar in its unit, as a frame of `animate_frames`. Needs a Makie backend loaded.
+- `ranges`: a colour range by quantity, in its shown unit.
+- `limits`: the axes' `(x0, x1, z0, z1)`.
+- `logscale`: the quantities on a log colour scale (`plot_field!`'s `log`).
+- `raw`: the quantities drawn per element (`plot_field!`'s `smooth = false`), each element's own fit: a jump across
+  elements, such as a shear band's pressure, is kept rather than smeared, along with each element's overshoots.
+- `mean`: the quantities drawn one colour per element, its quadrature values' mean (`recover`'s `mean`).
+- `edges`: whether the elements' outlines are drawn. On a fine mesh they hide narrow features such as shear bands.
 """
 function plot_fields end
 

@@ -1,8 +1,8 @@
-# A case for PFEMlasm: PFEMDraw's `Case` (a layout, its zones, and its settings), drawn in PFEMDraw's window or written
-# in code. PFEMlasm gives the settings their meaning (the catalog, `get_catalog`), meshes the zones, and builds the discretum
-# and the run from them.
+# A case is PFEMDraw's `Case`, a layout and its settings: drawn in PFEMDraw's window, written in code, or read from a
+# TOML case file (`load_case`). PFEMlasm gives the settings their meaning (`get_catalog`) and builds from them the
+# continuum, its evolution, the discretum and the sequence, which `run_case` solves.
 export Layout, Settings, Case, save_case, load_case
-export get_catalog, case_option, set_option!, case_continuum, case_conditions, case_evolution, case_sequence, case_space, case_periods, period_option, case_mesh, case_groups, case_discretum, case_unknowns, run_case, check_case, mesh_preview, element_preview, boundary_preview, draw_case, block_case, slump_case
+export case_option, set_option!, case_discretum, case_sequence, run_case, check_case, draw_case, block_case, slump_case
 
 for f ∈ ["catalog.jl", "read.jl", "run.jl", "check.jl", "window.jl", "examples.jl"]
     include(joinpath(@__DIR__, f))

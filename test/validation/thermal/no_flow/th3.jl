@@ -6,6 +6,7 @@ mkpath(joinpath(@__DIR__, "out"))
 # Fig 6 gives only its pressure). Material as TH2. Outputs: the profiles along the vertical axis x = 0.5 m (Fig 8a), the
 # temperature at A (0.5, 0.5) and fields (Fig 9a). julia -t 4 --project=.. th3.jl [h=0.02] [Δt=100]
 using PFEMlasm, StaticArrays, LinearAlgebra, DelimitedFiles
+using PFEMlasm: case_evolution, case_periods   # not exported
 include(joinpath(@__DIR__, "..", "..", "common", "sample.jl"))
 h  = length(ARGS) ≥ 1 ? parse(Float64, ARGS[1]) : 0.02
 Δt = length(ARGS) ≥ 2 ? parse(Float64, ARGS[2]) : 100.0

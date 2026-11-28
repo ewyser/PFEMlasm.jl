@@ -1,11 +1,11 @@
-export min_angle, alpha_triangles, remesh!, body_mass
+export min_angle, remesh!
 
 """
     min_angle(mesh) -> T2
 
-The smallest corner angle of any element's straight triangle (its vertices), in degrees; negative if one is inverted.
-ESPFEM2D's remeshing criterion (`mesh/mesh_quality.m`, Zhang et al. 2024): remesh when it falls below a threshold
-(20° there).
+The smallest corner angle of any element's straight triangle (its vertices) [°], negative if an element is inverted.
+It is ESPFEM2D's remeshing criterion (`mesh/mesh_quality.m`, Zhang et al. 2024): remesh when it falls below a
+threshold (20° there).
 """
 function min_angle(mesh::TriMesh{T2}) where {T2}
     θ = T2(180.0)
@@ -22,23 +22,25 @@ end
 """
     alpha_triangles(xv, α, h) -> Matrix{Int}
 
-The Delaunay triangulation of the points `xv` (DelaunayTriangulation.jl), without the triangles whose circumradius
-exceeds `α·h` (`h` the particles' spacing, one value or one per point: then the mean of the triangle's three): the alpha shape that recovers the discretum's outline from its
-particles, as PFEM does (Zhang, Sloan & Oñate 2018, Fig 4; ESPFEM2D's `mesh/mesh_alpha_shape.m`; after
-Edelsbrunner & Mücke 1994, not yet in `reference/library/`); the circumradius test is Cremonesi et al.'s scheme as Zhang et al.
-(2013, Comput Geotech 54:133, §2.1) describe it. `remesh!`'s `α = 1.2` is a stated choice: Zhang et al. show it in their
-illustration (§2.1.1, Fig 3: 0.9–1.3 gives the boundaries expected, above 1.3 separate groups of points merge), but for
-their own static and dynamic problems they found 1.4–1.6 appropriate (Oñate et al.: 1.3–1.5). Chosen because with 1.5
-(ESPFEM2D's) a remesh of the user's drawn slope bridged a concave kink of its free surface with a new triangle
-(0.07 m² added, its state extrapolated); with its spacing `h` from each zone's element size here, not a mean particle
-distance, the values are not directly comparable. 3 × triangles,
-anticlockwise. The insertion order's random generator
-is seeded, so that a remesh is reproducible: where four particles lie on a circle (a regular grid) either diagonal is
-Delaunay, and an unseeded run picked one at random (the §4.3 block remeshed every step varied by 2e-5 between runs).
+The alpha shape of the points `xv`: their Delaunay triangulation (DelaunayTriangulation.jl) without the triangles whose
+circumradius exceeds `α h`. `h` is the particles' spacing, one value or one per point (then the mean of the triangle's
+three). Returns the triangles, 3 × triangles, anticlockwise. The alpha shape recovers the discretum's outline from its
+particles, as PFEM does (Zhang, Sloan & Oñate 2018, Fig 4; ESPFEM2D's `mesh/mesh_alpha_shape.m`; after Edelsbrunner &
+Mücke 1994, not yet in `reference/library/`). The circumradius test is Cremonesi et al.'s scheme as Zhang et al.
+(2013, Comput Geotech 54:133, §2.1) describe it.
+
+`remesh!`'s `α = 1.2` is a stated choice. Zhang et al. (2013) show it in their illustration (§2.1.1, Fig 3: 0.9–1.3
+gives the expected boundaries, above 1.3 separate groups of points merge), but found 1.4–1.6 right for their own
+static and dynamic problems (Oñate et al.: 1.3–1.5). With 1.5 (ESPFEM2D's), a remesh of a drawn slope bridged a
+concave kink of its free surface with a new triangle (0.07 m² added, its state extrapolated). Here `h` is each zone's
+element size, not a mean particle distance, so the values are not directly comparable.
+
+The insertion order's random generator is seeded, so a remesh is reproducible: where four particles lie on a circle (a
+regular grid) either diagonal is Delaunay, and an unseeded run picked one at random (the §4.3 block remeshed every step
+varied by 2e-5 between runs).
 """
 function alpha_triangles(xv::Vector{SVector{2,T2}}, α::Real, h::Union{Real,AbstractVector}) where {T2}
-    tri  = triangulate([(p[1], p[2]) for p ∈ xv]; rng=Random.Xoshiro(0))   # seeded: cocircular points (a square
-                                                                          # grid) have two Delaunay diagonals
+    tri  = triangulate([(p[1], p[2]) for p ∈ xv]; rng=Random.Xoshiro(0))   # seeded: reproducible (see above)
     keep = NTuple{3,Int}[]
     for T ∈ each_solid_triangle(tri)
         i, j, k = triangle_vertices(T)
@@ -55,8 +57,8 @@ end
 """
     body_mass(D) -> T2
 
-`∫ ρ₀/J dΩ` over the current mesh [kg/m] (`reference_density`): conserved by the solve, changed by a remesh only through the alpha shape (area
-added or removed) and the state's mapping.
+The body's mass `∫ ρ₀/J dΩ` over the current mesh [kg/m] (`reference_density`). The solve conserves it; a remesh
+changes it only through the alpha shape (area added or removed) and the state's mapping.
 """
 function body_mass(D)
     geo = FiniteElements(D.mesh)
@@ -66,50 +68,46 @@ end
 """
     remesh!(D; conditions=standing(D), α=1.2, h=D.particles.spacing, smooth=0.2, rmin=0.5, lmax=1.5) -> D
 
-Rebuild `D`'s mesh from its particles (the vertices, `D.mesh.x[1:nv]`), with `h` their spacing: one value, or one per
-particle (`D.particles.spacing`, a zone's element size from `case_mesh`), where every threshold below takes the mean of the
-particles concerned, so that zones meshed at different sizes keep them; `D.particles.spacing` follows the particles (an added one
-takes the mean of its edge's):
-1. optional Laplacian smoothing of a vertex closer than `smooth·h` to another (ESPFEM2D's `mesh/mesh_lap_smoothing.m`,
-   threshold 0.2; 0 = off);
-2. one of two vertices joined by an edge shorter than `rmin·h` removed (the one with fewer fixed components, its
-   position's and its places');
-3. a vertex added at the midpoint of every edge of the old mesh longer than `lmax·h` (both ends kept);
-4. the alpha-shape Delaunay triangulation (`alpha_triangles`), then a vertex at the midpoint of every edge of it still
-   longer than `lmax·h`, and the triangulation redone;
-5. new edge and bubble nodes (`TriMesh`), the fixed components from their positions (the walls) and the particles'
-   places (`D.particles.member`, which follow the particles as the spacing does: an added one belongs to the places both its edge's ends
-   are; `node_fixed`) and temperatures (`D.unknowns.T`: an added one its edge's ends' mean), and the
-   quadrature-point state carried over.
+Rebuilds the mesh of `D` from its particles (the vertices, `D.mesh.x[1:nv]`) and carries the state over. `h` is the
+particles' spacing, one value or one per particle (`D.particles.spacing`, each zone's element size from `case_mesh`).
+Each threshold takes the mean `h` of the particles concerned, so zones meshed at different sizes keep their sizes.
 
-Steps 2 to 4 keep the particles' spacing near `h` as the discretum deforms: without them, Delaunay on the §4.3 block's
-squashed and stretched particles left 9° triangles that inverted under any load increment. Step 3 splits the old mesh's
-edges *before* the alpha shape, which assumes a spacing near `h`: splitting only the edges of the triangles it kept
-missed a stretched edge whose triangle it dropped, a flat triangle inside the discretum (two base particles 0.94 m apart at
-h = 0.5 m: circumradius 0.79 m > 0.75 m), and so cut a notch into the discretum, under a shear band (the user's drawn slope at
-g = 8.75: out-of-balance 1.9‖fᵉˣᵗ‖ after the remesh, every later step inverted an element). Removing and adding
-particles is PFEM practice (Oñate, Idelsohn et al.); the thresholds are a stated choice until their procedure is in
-`reference/library/`. The state lives at the quadrature points, so particles carry only positions (and `u`, averaged for an added
-one).
+1. A vertex closer than `smooth h` to another is smoothed (Laplacian, ESPFEM2D's `mesh/mesh_lap_smoothing.m`,
+   threshold 0.2; 0 = off).
+2. Of two vertices joined by an edge shorter than `rmin h`, the one with fewer held components (`vertex_held`) is
+   removed.
+3. A vertex is added at the midpoint of every edge of the old mesh longer than `lmax h`.
+4. The particles are triangulated (`alpha_triangles`). Edges still longer than `lmax h` are split the same way and the
+   triangulation is redone. Particles left in no triangle are dropped (`detached!`).
+5. The new edge and bubble nodes are made (`TriMesh`), the state is carried over, and the held components' velocities
+   are set to zero (`node_fixed`).
 
-What is carried over: the unique element method (UEM) as Zhang et al. (2017, §5, after Hu & Randolph 1998, not in
-`reference/library/`) describe it: (a) the old mesh moved by the displacement, (b) the old element containing each new quadrature
-point found, (c) its state interpolated from that element. How (c) interpolates is Hu & Randolph's, so here a stated
-choice:
-- an element whose three vertices formed an old element keeps that element's state and, for an isoparametric element,
-  its edge and bubble nodes' positions (curved edges included), so where the triangulation does not change nothing
-  changes;
+An added particle takes the mean of its edge's ends for every particle field (`particle_fields`: the displacement,
+the spacing, the temperature, the pore pressure) and belongs to the places both ends are in.
+
+Steps 2 to 4 keep the spacing near `h` as the body deforms: without them, Delaunay on the §4.3 block's squashed and
+stretched particles left 9° triangles that inverted under any load increment. Step 3 splits the old mesh's edges
+before the alpha shape, which assumes a spacing near `h`. Splitting only the edges of the triangles it kept missed a
+stretched edge whose triangle it dropped, and cut a notch into the body under a shear band (a drawn slope: every step
+after the remesh inverted an element). Removing and adding particles is PFEM practice (Oñate, Idelsohn et al.); the
+thresholds are a stated choice until their procedure is in `reference/library/`.
+
+The quadrature-point state is carried over by the unique element method (UEM) as Zhang et al. (2017, §5, after Hu &
+Randolph 1998, not in `reference/library/`) describe it: (a) the old mesh is moved by the displacement, (b) the old
+element containing each new quadrature point is found, (c) its state is interpolated from that element. How (c)
+interpolates is Hu & Randolph's, so here a stated choice (`map_state`):
+- an element whose three vertices formed an old element keeps that element's state and, if isoparametric, its edge
+  and bubble nodes, so nothing changes where the triangulation does not;
 - an edge that existed keeps its node's position (isoparametric elements; a straight element's are at the midpoints);
-- a new element's quadrature points take, field by field, the value of a linear least-squares fit (`p1_fit`) over the
-  quadrature points of the old element containing the point (exact for T3's linear fields; for the 6- and 7-point
-  elements it drops the field's quadratic part within the element, a smoothing at each remesh) (searched among the old elements around its vertices;
-  the one it lies most inside when none contains it, at the free surface). A first version projected every field onto
-  the vertices (lumped L2) and interpolated linearly: on the §4.3 block at g = 7.5 a remesh that changed nothing left
-  an out-of-balance force of 0.56‖fᵉˣᵗ‖.
+- a new element's quadrature points take, field by field, a linear least-squares fit (`p1_fit`) over the quadrature
+  points of the old element containing the point (at the free surface, the one it lies most inside). The fit is exact
+  for T3's linear fields; for the 6- and 7-point elements it drops the quadratic part, a smoothing at each remesh.
+  Projecting every field onto the vertices instead (lumped L2) left 0.56‖fᵉˣᵗ‖ out of balance after a remesh that
+  changed nothing (the §4.3 block at g = 7.5).
 
-Carried: the elastic strain (`vol`, `dev`), the Kirchhoff stress (`p`, `dev`), the plastic strain, `J`; the
-properties, those of the nearest old point. Particles the alpha shape leaves in no triangle are dropped (`detached!`): they
-carry no mass, and a node in no element has no stiffness.
+The fields carried are the elastic strain, the Kirchhoff stress, the plastic strain and `J`. The properties are the
+nearest old point's. The nodes' displacements and velocities are interpolated (`remesh_displacement`,
+`remesh_velocity`).
 """
 function remesh!(D; conditions::Conditions=standing(D), α::Real=1.2, h=D.particles.spacing, smooth::Real=0.2,
                  rmin::Real=0.5, lmax::Real=1.5)
@@ -153,7 +151,7 @@ function old_mesh_index(old::TriMesh)
 end
 
 # what follows the particles through a remesh, one vector each: positions, displacement, spacing, places, and the
-# temperature and pore pressure of a discretum that has them; the list a new particle field is added to
+# temperature and pore pressure if the discretum has them. A new particle field is added here
 function particle_fields(D, xv, hv)
     f = (; x=xv, u=D.unknowns.u.u[1:D.mesh.nv], h=hv, member=D.particles.member)
     for (k, U) ∈ pairs(D.unknowns)                        # the unknowns at the vertices, by their field's name
@@ -162,7 +160,8 @@ function particle_fields(D, xv, hv)
     return f
 end
 
-# a particle added at the midpoint of particles a and b: each field the mean of theirs, its places those both are in
+# a particle added at the midpoint of particles a and b: each field the mean of theirs, its places (bits) those both
+# are in
 @inline function midpoint_value(x::UInt64, y::UInt64)
     return x & y
 end
@@ -228,11 +227,10 @@ function retriangulate!(P, ids, α, lmax)
     return detached!(P, ids, tri)
 end
 
-# the particles the alpha shape leaves in no triangle, dropped: a particle detached from the body (ejected, or a
-# midpoint of a stretched edge that the alpha shape then cut), as PFEM treats one (Oñate et al.: a free particle). It
-# belongs to no element, so it carries no mass, no stress and no stiffness: kept, it was a node with a zero Jacobi
-# diagonal, and every later relaxation stopped at once (`λmax` 0/0; until 2026-11-17, reported as an inverted element
-# and then a limit load). Its fields go with it; the triangles renumbered
+# drops the particles the alpha shape leaves in no triangle: detached from the body (ejected, or the midpoint of a
+# stretched edge the alpha shape then cut), a free particle as PFEM treats one (Oñate et al.). It belongs to no element,
+# so it carries no mass, stress or stiffness: kept, it was a node with a zero Jacobi diagonal, and every later
+# relaxation stopped at once (`λmax` 0/0). Its fields go with it; the triangles are renumbered
 function detached!(P, ids, tri)
     used = falses(length(P.x))
     used[vec(tri)] .= true
@@ -278,7 +276,8 @@ function containing_element(old::TriMesh, mesh::TriMesh, ids, around, e::Int, x)
 end
 
 # the quadrature-point state on the new mesh (UEM): an element that existed keeps its points' state, a new element's
-# points take the fit (`fits`) of the old element containing them, and its zone (its first point's)
+# points take the fit (`fits`) of the old element containing them. Also returns, per new point, the old point its
+# properties come from (`src`)
 function map_state(D, geo::FiniteElements{T2,NN0,NQ}, fits, mesh, same, ids, around) where {T2,NN0,NQ}
     old  = D.mesh
     ne   = size(mesh.e2n, 2)
@@ -289,8 +288,8 @@ function map_state(D, geo::FiniteElements{T2,NN0,NQ}, fits, mesh, same, ids, aro
     src  = Matrix{Tuple{Int,Int}}(undef, NQ, ne)           # the old point each new one's properties come from
     Threads.@threads for e ∈ 1:ne                        # each new element's points, in parallel
         eo = same[e]
-        if eo > 0                                         # the same element: its state, point by point (the
-            for q ∈ 1:NQ                                  # vertices may be listed from another one: match by place)
+        if eo > 0                                         # the same element: its state, point by point (its
+            for q ∈ 1:NQ                                  # vertices may be listed in another order: match by position)
                 qo = argmin([norm(geo.xq[k, eo] - ngeo.xq[q, e]) for k ∈ 1:NQ])
                 ϵ[q, e], τ[q, e], ϵp[q, e], J[q, e] = D.state.ϵ[qo, eo], D.state.τ[qo, eo], D.state.ϵp[qo, eo], D.state.J[qo, eo]
                 src[q, e] = (qo, eo)
@@ -305,19 +304,17 @@ function map_state(D, geo::FiniteElements{T2,NN0,NQ}, fits, mesh, same, ids, aro
             ϵ[q, e]  = eltype(D.state.ϵ)(f[1], trace_free(f[SVector(2, 3, 4, 5, 6, 7)]))
             τ[q, e]  = KirchhoffStress(f[8], trace_free(f[SVector(9, 10, 11, 12, 13, 14)]))
             ϵp[q, e], J[q, e] = max(f[15], zero(T2)), f[16]
-            src[q, e] = (argmin([norm(geo.xq[k, eo] - x) for k ∈ 1:NQ]), eo)   # the nearest old point's properties, in
-                                                          # the element containing it: no fit, so a field varying point by
-                                                          # point keeps its values (as a material point carries its own)
+            src[q, e] = (argmin([norm(geo.xq[k, eo] - x) for k ∈ 1:NQ]), eo)   # the nearest old point's properties,
+                                                          # not fitted, so a field varying point by point keeps its
+                                                          # values (as a material point carries its own)
         end
     end
     return State(ϵ, τ, ϵp, J), src
 end
 
-# each new node's velocity: a particle (a kept vertex) keeps its own; an added vertex, an edge or a bubble node takes the
-# old field at its position, interpolated in the old element containing it (its shape functions, at the reference
-# coordinates of the straight triangle: exact for a straight element; for a curved one, the curvature neglected). The
-# nodal counterpart of the UEM's step (c) (Zhang et al. 2017, §5: "similar steps apply for mapping variables at mesh
-# nodes"); a rigid motion (a linear field) is carried exactly
+# each new node's velocity: a kept particle keeps its own; an added vertex, an edge or a bubble node takes the old
+# field at its position (`interpolate_nodes!`). The nodal counterpart of the UEM's step (c) (Zhang et al. 2017, §5:
+# "similar steps apply for mapping variables at mesh nodes"); a rigid motion (a linear field) is carried exactly
 function remesh_velocity(D, old::TriMesh{T2}, mesh::TriMesh{T2}, ids, around) where {T2}
     v = zeros(SVector{2,T2}, length(mesh.x))
     any(!iszero, D.unknowns.u.v) || return v
@@ -327,10 +324,9 @@ function remesh_velocity(D, old::TriMesh{T2}, mesh::TriMesh{T2}, ids, around) wh
     return interpolate_nodes!(v, D.unknowns.u.v, old, mesh, ids, around, n -> n ≤ mesh.nv && ids[n] > 0)
 end
 
-# each new node's total displacement: a particle's (`P.u`, an added one its edge's ends' mean), an edge or bubble node
-# kept from the old mesh (`from`, its position kept by `new_mesh`) its own, any other node the old field interpolated at
-# its position (as `remesh_velocity`), so that `x − u` stays its initial position (a rigid motion carried exactly).
-# Until 2026-11-16 the edge and bubble nodes got zero: their `x − u` was then their current position (`initial_zones`)
+# each new node's total displacement: a particle's (`P.u`, an added one its edge's ends' mean); an edge or bubble node
+# kept from the old mesh (`from`) its own; any other node the old field at its position (`interpolate_nodes!`). So
+# `x − u` stays each node's initial position, which `initial_zones` reads, and a rigid motion is carried exactly
 function remesh_displacement(D, old::TriMesh{T2}, mesh::TriMesh{T2}, ids, around, uv, from) where {T2}
     u = zeros(SVector{2,T2}, length(mesh.x))
     u[1:mesh.nv] .= uv
@@ -341,8 +337,8 @@ function remesh_displacement(D, old::TriMesh{T2}, mesh::TriMesh{T2}, ids, around
 end
 
 # the new nodes not `given(n)` take the old nodal field `f` at their position, interpolated in the old element
-# containing it (its shape functions, at the reference coordinates of the straight triangle: exact for a straight
-# element; for a curved one, the curvature neglected), found from the first new element listing the node
+# containing it (found from the first new element listing the node). The shape functions are evaluated at the
+# reference coordinates of the straight triangle: exact for a straight element, the curvature neglected for a curved one
 function interpolate_nodes!(v, f, old::TriMesh{T2}, mesh::TriMesh{T2}, ids, around, given) where {T2}
     ref   = ReferenceElement(shape_element(old.element, T2))
     NN    = nodes_per_element(old.element)

@@ -4,6 +4,7 @@ mkpath(joinpath(@__DIR__, "out"))
 # order in Δt; (b) the steady state with a convective face (linear profile, exact); (c) the energy balance with latent
 # heat: the heat taken up equals the heat in through convective faces, step by step.
 using PFEMlasm, StaticArrays, LinearAlgebra, CairoMakie
+using PFEMlasm: heat_content, p1_weights   # not exported
 include(joinpath(@__DIR__, "..", "..", "common", "results.jl"))
 include(joinpath(@__DIR__, "..", "..", "..", "period.jl"))
 const P = PFEMlasm

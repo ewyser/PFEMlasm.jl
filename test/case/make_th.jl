@@ -2,6 +2,7 @@
 # the case layer: Case 1 (∇h = 0 %) a thermal problem, Cases 2–3 (∇h = 3 %, 9 %) thermo-hydraulic.
 # julia --project=../validation make_th.jl (from test/case)
 using PFEMlasm
+using PFEMlasm: case_unknowns   # not exported
 root = @__DIR__
 soil = Dict{String,Any}("material.n0" => 0.37, "material.rho_s" => 2650.0, "material.thermal.cs" => 835.0, "material.thermal.kappa_s" => 9.0,
                         "material.hydraulic.kw" => 1.3e-10 * 1000 * 9.81 / 1.793e-3)          # Interfrost: k = 1.3e-10 m², μ = 1.793e-3 Pa s

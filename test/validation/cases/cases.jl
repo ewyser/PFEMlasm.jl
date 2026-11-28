@@ -3,6 +3,7 @@
 # fields on the mesh at three times. The table of what each case shows is `get_validation_cases()`; run.jl runs them,
 # plot.jl draws them (test/validation/README.md, "Every case file, coarse").
 using PFEMlasm, StaticArrays, LinearAlgebra, DelimitedFiles
+using PFEMlasm: case_periods, period_option   # not exported
 
 const ROOT = joinpath(@__DIR__, "..", "..", "case")              # the case files
 const REFS = joinpath(@__DIR__, "..")                             # the validation areas, their ref/ folders

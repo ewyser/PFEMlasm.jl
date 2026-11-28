@@ -1,16 +1,17 @@
-# The continuum: a body, what is modelled whatever the method solving it: where it is, what it is made of, the fields
-# it has and their initial values. How it evolves is the `Evolution`'s.
+# The continuum: the body as modelled, whatever method solves it: where it is, what it is made of, the fields it has
+# and their initial values. How it evolves is the `Evolution`.
 
 export Continuum
 
 """
     Continuum(; space, material=Material(), fields=Fields())
 
-A body, as a description (plain data): where it is (`Space`: the domain and its zones, in the reference
-configuration), what it is made of (`Material`: the skeleton by zone, the water and the ice) and the fields it has with
-their initial values (`Fields`). Nothing in it changes: what happens to it is the `Evolution`'s (the periods, their
-conditions), and it knows no numerical method: `discretize` makes it numerical in space, a `Discretum`. The three
-parts are checked against each other when it is made, the one place that sees them all.
+The body, as plain data: where it is (`Space`: the domain and its zones, in the reference configuration), what it is
+made of (`Material`: the skeleton by zone, the water and the ice) and which fields it has, with their initial values
+(`Fields`). Nothing in it changes. The `Evolution` describes what happens to it, and `discretize` makes it numerical
+in space, a `Discretum`.
+
+The constructor checks the three parts against each other; it is the one place that sees them all.
 
 # Fields
 - `space ::Space`: where it is.
@@ -45,18 +46,20 @@ end
 """
     get_skeleton_needs() -> NamedTuple
 
-What each field reads of the skeleton (`Skeleton`) and so needs given: the displacement `u` its `mechanical` part
-(`MechanicalSkeleton`: the constitutive model) and the grains' density `ρs` (the body's density), the temperature `T`
-its `thermal` part (`ThermalSkeleton`: `cs`, `κs`) and `ρs` (the capacity `ρs·cs`), the pore pressure `pw` its
-`hydraulic` part (`HydraulicSkeleton`: the conductivity). `Continuum` refuses a field present whose skeleton leaves
-one out; the porosity has a default, the freezing is optional (none: the water does not freeze).
+What each field reads of the skeleton (`Skeleton`), and so needs given:
+- the displacement `u`: the `mechanical` part (the constitutive model) and the grains' density `ρs`;
+- the temperature `T`: the `thermal` part (`cs`, `κs`) and `ρs`, for the heat capacity `ρs·cs`;
+- the pore pressure `pw`: the `hydraulic` part (the conductivity).
+
+`Continuum` refuses a field whose needs are not given. The porosity has a default, and freezing is optional (without
+it the water does not freeze).
 """
 function get_skeleton_needs()
     return (; u=(:mechanical, :ρs), T=(:thermal, :ρs), pw=(:hydraulic,))
 end
 
-# the values by zone checked against the space's zones, what the fields present read of the skeleton given, the
-# initial values by zone against the zones
+# checks that the skeleton gives what the fields present read, and that every value by zone, of the skeleton and of
+# the initial fields, matches the space's zones
 function check_continuum(space::Space, M::Material, F::Fields)
     zones = space.zones
     byzone(v, what) = zone_values(v, zones, what)
@@ -70,7 +73,7 @@ function check_continuum(space::Space, M::Material, F::Fields)
                 throw(ArgumentError("Continuum: the field $n reads the skeleton's $f, which is not given"))
         end
     end
-    if sk !== nothing                                        # every value by zone given, against the zones
+    if sk !== nothing                                        # every value by zone against the zones
         sk.ρs === nothing || byzone(sk.ρs, "Skeleton ρs")
         byzone(sk.n, "Skeleton n")
         for part ∈ (sk.thermal, sk.hydraulic, sk.freezing), f ∈ fieldnames(typeof(part))
@@ -84,8 +87,8 @@ function check_continuum(space::Space, M::Material, F::Fields)
     return nothing
 end
 
-# conditions checked against a body: each for a field it has (else nothing reads it; a wall that holds nothing
-# needs none), on a side its domain has; what `solve!` checks of each period's conditions in force
+# checks the conditions `C` against the body: each must be for a field the body has (a `Free` wall needs none), and on
+# a side its domain has. `solve!` checks each period's conditions in force with it
 function check_conditions(space::Space, present::Tuple, C::Conditions; who::AbstractString="solve!")
     fields = get_unknown_fields()
     for p ∈ C.on

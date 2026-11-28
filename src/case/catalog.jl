@@ -1,59 +1,73 @@
-# What PFEMlasm offers the drawing window (`get_catalog`), as plain data.
+# The keys a case takes (`get_catalog`), as plain data for the drawing window and the readers.
 
 """
     get_catalog() -> Dict
 
-What PFEMlasm's drawing window offers, as plain data shaped like PFEMDraw's catalog TOML. Each key names its part, its
-first part (`material`, `fields`, `evolution`, `discretization`, `sequence`, `output`; since 2026-11-20), and a case
-file holds each value in its part's table (PFEMDraw's `save_case`: `[material.zone.soil.mechanical]`, `[[evolution.period]]`):
-- zone properties (SI; shown scaled): `discretization.elements` (about how many triangles the zone is meshed with: the Mesh
-  page shows it, the Physics page the others; used when `discretization.sizing` is `elements`), `material.mechanical.E` [Pa], `material.mechanical.nu`, `material.rho_s` [kg/m³] (the grains' density; the discretum's is
-  `(1 − n0) rho_s + n0 ρw`, the `Skeleton`'s), `material.n0` (the porosity), and for plasticity `material.mechanical.c0` [Pa] and, for
-  Drucker–Prager, `material.mechanical.phi` [rad], and for its capped form also `material.mechanical.psi` [rad] (dilation) and `material.mechanical.sigma_t` [Pa] (the tensile
-  strength, positive: the cap's tip is at the pressure `−sigma_t`; its default, half the default `material.mechanical.c0`, is the ratio of
-  Popov et al.'s 0D test);
-- boundary kinds: `free`, `roller` (the normal component fixed), `fixed` (both);
-- group kinds, for nodes picked on the Boundaries page (`get_group_kinds`): `free`, `roller`, `fixed` in the sides'
-  colours, `displacement`, with its values `ux`, `uz` [m] (blank: that component free), and `force`, with `fx`, `fz`
-  [N/m] (shown in kN/m; blank: zero);
-- the problem's physics, on the Physics page (`page = "physics"`, `case_unknowns`): `fields.u` (`on`; `off`: a
-  rigid body), `fields.T`, `fields.pw` (`off`, `on`), each with its constants shown while it is on; the
-  material's: `material.mechanical.law` (`hencky`, `hypoelastic`), `material.mechanical.behaviour` (`elastic`, `plastic`), `material.mechanical.model`
-  (`VM`, `DP`, `DPC`: Drucker–Prager with Popov et al.'s (2025) tensile cap, `CappedDruckerPrager`);
-- the numerics, on the Options page: `discretization.element` (`get_elements`), `discretization.sizing` (`elements`: each zone's
-  `discretization.elements`; `h`: one element size `discretization.h` [m], each zone's count following from its area, `zone_sizes`),
-  `sequence.alpha` (the alpha shape's `α`), `sequence.remesh` (`on`, `off`: PFEM's remesh, on by default), `sequence.remesh_angle` (remesh below this smallest
-  angle [°], 20 by default, ESPFEM2D's; at most 90, before every step),
-  `discretization.formulation` (`displacement`, `mixed`), `sequence.gamma` (the mixed penalty `γ/G`; both hidden with pore water,
-  whose consolidation is always the mixed three-field form with its own penalty), `output.status` (`on`,
-  `off`: record the run's frames, `run_case`), `output.every` (the steps in time's frame interval [s]). Only what must
-  be decided before the run: the frames hold the whole state, so what is shown (quantities, colour scales, extent,
-  video format) is picked after it, in `video_window` (or `animate_frames`);
-- on the Boundaries page, the conditions: the gravity `evolution.G` [m/s²] (until 2026-11-20 a run setting, `G`);
-- the sequence, the model's periods (`Settings.sequence`, the case's `Evolution` and `Sequence`; an entry is a `"period"`),
-  each its values in the parts `evolution` (what the period is) and `sequence` (how it is discretized in time), edited on
-  the Workflow page (`run_case`): a period's `evolution.analysis`
-  (`static`: an equilibrium, load steps, no time; `quasi-static`: in time, without inertia; `dynamic`: in time, with
-  inertia), `evolution.elastic` (plasticity off over it; shown when plastic), for a period in time its `evolution.duration` [s] and `evolution.ramp`
-  [s] (the gravity's and the groups' load ramped over it, the first period only); its `sequence.load_steps` (an equilibrium's) or
-  `sequence.dt` [s] (a period in time's first and largest time step).
+The keys a case takes, with their defaults, as plain data shaped like PFEMDraw's catalog TOML: what the drawing window
+offers. Each key starts with its part (`material`, `fields`, `evolution`, `discretization`, `sequence`, `output`), and
+a case file holds each value in that part's table (`[material.zone.soil.mechanical]`, `[[evolution.period]]`, as
+PFEMDraw's `save_case` writes them). Values are in SI units; the window shows some scaled.
 
-Hydraulic (`fields.pw` on): zone property `material.hydraulic.kw` [m/s]; the water's `material.water.Kw` and `material.water.rho` (`Water`), and on the
-Boundaries page `evolution.drained` (the drained sides); the group kind `drained`.
+A group is the case file's and the window's word for a place (`Place`): nodes picked on the Boundaries page, its shape
+under `[[space.group]]`, its kind and values under `[evolution.group.<name>]`.
 
-Thermal (`fields.T` on; `thermal.jl`, after Yu et al. 2024, NAG): zone properties `fields.T0` [K] (the initial
-temperature), `material.thermal.cs` [J/(kg K)] (the grains' specific heat), `material.thermal.kappa_s`
-[W/(m K)] (the grains' conductivity), `material.thermal.beta_s` [1/K] (the skeleton's linear expansivity), `material.freezing.dc_max` [Pa], `material.freezing.dphi_max`
-[rad], `material.freezing.eta_c` (the ice cementation, their Eqs 36–37); options `material.freezing.sfcc` (`none`, `exponential`: Eq B15 with
-`material.freezing.M`, `material.freezing.Sres`, the water's `material.water.Tm`; `vanGenuchten`: Eq 25 with `material.freezing.lambda`, `material.freezing.P0`), `material.thermal.chi` (the
-plastic work turned into heat), the water's and ice's constants (`material.water.rho`, `material.water.c`, `material.water.kappa`, `material.ice.rho`,
-`material.ice.c`, `material.ice.kappa`, `material.ice.Lf`; their Table 1: `Water`, `Ice`, the same everywhere); group kinds `temperature` (`T` [K], the group's nodes held at it) and `convection`
-(`h` [W/(m² K)], `Ta` [K], on the boundary edges between the group's nodes), neither holding a displacement.
+Mechanics (`fields.u`, on by default; off: a rigid body):
+- Zone values `material.mechanical.E` [Pa], `material.mechanical.nu`, `material.rho_s` [kg/m³] (the grains' density;
+  the body's is `(1 − n0) rho_s + n0 ρw`, `Skeleton`) and `material.n0` (the porosity).
+- `material.mechanical.law` (`hencky`, `hypoelastic`), `material.mechanical.behaviour` (`elastic`, `plastic`) and,
+  when plastic, `material.mechanical.model`: `VM` (von Mises), `DP` (Drucker–Prager) or `DPC` (Drucker–Prager with
+  Popov et al.'s (2025) tensile cap, `CappedDruckerPrager`).
+- Plastic zone values: `material.mechanical.c0` [Pa]; for `DP` and `DPC` the friction angle `material.mechanical.phi`
+  [rad]; for `DPC` the dilation angle `material.mechanical.psi` [rad] and the tensile strength
+  `material.mechanical.sigma_t` [Pa], positive, the cap's tip at the pressure `−sigma_t`. Its default, half the
+  default `c0`, is the ratio of Popov et al.'s 0D test.
+- Side kinds: `free`, `roller` (the normal component held), `fixed` (both). Group kinds (`get_group_kinds`): `free`,
+  `roller`, `fixed`; `displacement` with `ux`, `uz` [m] (blank: that component free); `force` with `fx`, `fz` [N/m]
+  (shown in kN/m; blank: zero); `traction` with `tx`, `tz` [Pa].
+- `evolution.G` [m/s²], the gravity, on the Boundaries page.
+
+Thermal (`fields.T`, off by default; `thermal.jl`, after Yu et al. 2024, NAG):
+- Zone values `fields.T0` [K] (the initial temperature), `material.thermal.cs` [J/(kg K)] (the grains' specific heat),
+  `material.thermal.kappa_s` [W/(m K)] (their conductivity), `material.thermal.beta_s` [1/K] (the skeleton's linear
+  expansivity), and the ice cementation `material.freezing.dc_max` [Pa], `material.freezing.dphi_max` [rad],
+  `material.freezing.eta_c` (their Eqs 36–37).
+- `material.freezing.sfcc`, the freezing curve: `none`; `exponential`, Eq B15 with `material.freezing.M`,
+  `material.freezing.Sres` and the water's `material.water.Tm`; `vanGenuchten`, Eq 25 with `material.freezing.lambda`
+  and `material.freezing.P0`. `material.thermal.chi` is the plastic work turned into heat, and
+  `material.freezing.impedance` the ice's impedance on the hydraulic conductivity (Eq B16; 0: none).
+- The water's and the ice's constants, the same everywhere (their Table 1; `Water`, `Ice`): `material.water.rho`,
+  `material.water.c`, `material.water.kappa`, `material.ice.rho`, `material.ice.c`, `material.ice.kappa`,
+  `material.ice.Lf`.
+- Group kinds `temperature` (`T` [K], its nodes held at it) and `convection` (`h` [W/(m² K)], `Ta` [K], on the boundary
+  edges between its nodes). Neither holds a displacement.
+
+Hydraulic (`fields.pw`, off by default):
+- Zone value `material.hydraulic.kw` [m/s]; the water's `material.water.Kw` [Pa] and `material.water.rho` (`Water`);
+  `evolution.drained`, the drained sides, on the Boundaries page.
+- Group kinds `drained`, `pressure` (`p` [Pa]), `hydrostatic` (`surface` [m], the water surface's height), `seepage`.
+
+Numerics (Options page):
+- `discretization.element` (`get_elements`). `discretization.sizing`: `elements`, each zone meshed with about its zone
+  value `discretization.elements` triangles; or `h`, one element size `discretization.h` [m], each zone's count from
+  its area (`zone_sizes`).
+- `discretization.formulation` (`displacement`, `mixed`) and `sequence.gamma`, the mixed penalty `γ/G`. Both are hidden
+  with pore water, whose consolidation is always mixed, with its own penalty.
+- `sequence.remesh` (on by default), `sequence.remesh_angle` (remesh below this smallest angle [°]; 20 by default,
+  ESPFEM2D's; at most 90, which remeshes before every step) and `sequence.alpha`, the alpha shape's `α`.
+- `output.status` (on: record the run's frames, `run_case`) and `output.every` [s], the frame interval in time. The
+  frames hold the whole state, so what is shown is picked after the run, in `video_window` or `animate_frames`.
+
+A period, an entry `"period"` of `Settings.sequence`, edited on the Workflow page (`case_period`, `case_time_steps`):
+- `evolution.analysis`: `static` (an equilibrium, in load steps), `quasi-static` (in time, without inertia) or `dynamic`
+  (in time, with inertia); `evolution.elastic`: plasticity off over the period (shown when plastic).
+- For a period in time, `evolution.duration` [s] and `evolution.ramp` [s], over which the gravity and the groups'
+  loads are ramped (the first period only).
+- Its steps: `sequence.load_steps` for an equilibrium, or `sequence.dt` [s], the first and largest time step.
 """
 function get_catalog()
     els = get_elements()
     wa, ic, ex, vg = Water(), Ice(), ExponentialSFCC(), VanGenuchtenSFCC()   # the defaults are the constructors'
-    rm  = get_solver_defaults().run
+    rm  = get_solver_defaults().mechanics
     plastic = Dict("fields.u" => ["on"], "material.mechanical.behaviour" => ["plastic"])
     wet     = Dict("fields.pw" => ["on"])
     intime  = Dict("evolution.analysis" => ["quasi-static", "dynamic"])
@@ -70,7 +84,7 @@ function get_catalog()
                         "show_if" => merge(plastic, Dict("material.mechanical.model" => ["DPC"]))),
                    Dict("key" => "fields.T0", "section" => "thermal", "label" => "T₀ [K]", "default" => 273.15, "min" => 0.0),
                    Dict("key" => "material.n0", "label" => "porosity n₀", "default" => 0.0, "min" => 0.0),
-                   Dict("key" => "material.rho_s", "label" => "ρₛ grains [kg/m³]", "default" => 2650.0, "min" => 0.0),   # the skeleton's (Skeleton)
+                   Dict("key" => "material.rho_s", "label" => "ρₛ grains [kg/m³]", "default" => 2650.0, "min" => 0.0),
                    Dict("key" => "material.thermal.cs", "section" => "thermal", "label" => "cₛ [J/(kg K)]", "default" => 835.0, "min" => 0.0),
                    Dict("key" => "material.thermal.kappa_s", "section" => "thermal", "label" => "κₛ [W/(m K)]", "default" => 2.0, "min" => 0.0),
                    Dict("key" => "material.thermal.beta_s", "section" => "thermal", "label" => "βₛ [1/K]", "default" => 0.0),
@@ -121,7 +135,7 @@ function get_catalog()
                       Dict("key" => "material.thermal.chi", "section" => "thermal", "label" => "plastic work to heat χ", "values" => [0.0, 0.5, 1.0], "default" => 0.0, "min" => 0.0,
                            "show_if" => plastic, "page" => "physics"),
                       Dict("key" => "material.ice.rho", "label" => "ice ρ_c [kg/m³]", "values" => [917.0, 920.0], "default" => ic.ρc, "min" => 0.0, "page" => "physics",
-                           "show_if" => Dict("fields.T" => ["on"])),   # the pore ice (Ice)
+                           "show_if" => Dict("fields.T" => ["on"])),
                       Dict("key" => "material.ice.c", "label" => "ice c_c [J/(kg K)]", "values" => [2060.0], "default" => ic.cc, "min" => 0.0, "page" => "physics",
                            "show_if" => Dict("fields.T" => ["on"])),
                       Dict("key" => "material.ice.kappa", "label" => "ice κ_c [W/(m K)]", "values" => [2.2, 2.14], "default" => ic.κc, "min" => 0.0, "page" => "physics",
@@ -133,7 +147,7 @@ function get_catalog()
                       Dict("key" => "evolution.drained", "label" => "drained sides", "kind" => "list", "values" => collect(get_side_names()),
                            "default" => String[], "page" => "boundaries", "show_if" => wet),
                       Dict("key" => "material.water.rho", "label" => "water ρw [kg/m³]", "values" => [1000.0], "default" => wa.ρw, "min" => 0.0, "page" => "physics",
-                           "show_if" => Dict("fields.T" => ["on"], "fields.pw" => ["on"])),   # the pore water (Water)
+                           "show_if" => [Dict("fields.T" => ["on"]), Dict("fields.pw" => ["on"])]),   # heat or pore water
                       Dict("key" => "material.water.c", "label" => "water c_w [J/(kg K)]", "values" => [4200.0, 4182.0], "default" => wa.cw, "min" => 0.0, "page" => "physics",
                            "show_if" => Dict("fields.T" => ["on"])),
                       Dict("key" => "material.water.kappa", "label" => "water κ_w [W/(m K)]", "values" => [0.6], "default" => wa.κw, "min" => 0.0, "page" => "physics",
@@ -162,15 +176,15 @@ function get_catalog()
         "combinations" => physics_combinations())
 end
 
-# each group kind's colour on the Boundaries page (the sides' kinds' first, as `boundary`'s)
+# the colour of each group kind on the Boundaries page; the side kinds take the same ones (`boundary`)
 function group_colors()
     return Dict("free" => "#cccccc", "roller" => "#4682b4", "fixed" => "#b22222", "displacement" => "#2e8b57",
                 "force" => "#d2691e", "traction" => "#8b4513", "drained" => "#1e90ff", "pressure" => "#00008b",
                 "hydrostatic" => "#00ced1", "seepage" => "#5f9ea0", "temperature" => "#ff8c00", "convection" => "#9932cc")
 end
 
-# the values a group takes, one field each, shown for its kind: the kinds and keys from the conditions' table
-# (`get_condition_kinds`), the labels and display scales from here
+# the group values, one field each, shown for their kind: the kinds and keys from `get_condition_kinds`, the labels
+# and display scales from here
 function group_fields()
     shown = Dict("ux" => ("ux [m]", 1.0), "uz" => ("uz [m]", 1.0), "fx" => ("fx [kN/m]", 1.0e-3), "fz" => ("fz [kN/m]", 1.0e-3),
                  "tx" => ("tx [kPa]", 1.0e-3), "tz" => ("tz [kPa]", 1.0e-3), "p" => ("p [kPa]", 1.0e-3),
@@ -186,7 +200,7 @@ function group_fields()
     return fields
 end
 
-# the case's catalog (`get_catalog`), as PFEMDraw reads it
+# the catalog (`get_catalog`) as PFEMDraw reads it
 function case_catalog()
     return PFEMDraw.Catalog(get_catalog())
 end

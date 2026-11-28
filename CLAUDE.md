@@ -93,7 +93,6 @@ structure changes.
   implementation-environment section (needs: is the code public, licence?), figures redrawn (K on axes, Figs 10–11
   legends); `solution.tex` read line by line against the code.
 - **Data model:** conditions per period in case files (a case gives its conditions once, for the first period).
-- **Bugs:** `run_case(block_case())` inverts an element after a remesh near g ≈ 6 (fine without remeshing).
 - **Cost:** DR iterations ∝ 1/h; a better preconditioner than Jacobi is the main lever (find the published scheme
   first). Cheap levers: warm λmax start across load steps, tighter λmax/`c_damp`, threading the serial loops.
 - **Robustness, unexplained:** Juel et al. §5.3 extreme compression; Tang's cyclic box stalls after 0.3 s; Hidano's

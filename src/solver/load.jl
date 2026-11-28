@@ -27,10 +27,10 @@ step's. On the static plastic slump that is at g ≈ 3.4 m/s², where the steps 
 
 Without `itmax`, a step's iteration cap is `stall` times the most iterations an accepted step has taken
 (`iteration_cap`). A step too large often stalls rather than inverts an element (T6straight, `CLAUDE.md`), and with a
-cap of 200k such stalls took 3/4 of the block case's run (`block_case`). A stated choice, not from a reference. A
-step is also refused once its residual exceeds `diverge` times its initial one (`iterate_step!`; `Inf`: never). On
-the block case an accepted step's residual stays below its start, a refused one's jumps to ~30 times it after ~3,000
-iterations. Also a stated choice.
+cap of 200k such stalls took 3/4 of the run of Sutcliffe et al.'s §4.3 block (`block_case`). A stated choice, not from
+a reference. A step is also refused once its residual exceeds `diverge` times its initial one (`iterate_step!`;
+`Inf`: never). On that block an accepted step's residual stays below its start, a refused one's jumps to ~30 times it
+after ~3,000 iterations. Also a stated choice.
 
 `after(D, LoadStepReached(k))`, if given, is called on the initial state (`k = 0`) and after each accepted step.
 `progress` shows a progress bar, `verbose` logs a line per accepted step.

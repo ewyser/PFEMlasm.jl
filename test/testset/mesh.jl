@@ -277,6 +277,20 @@
         @test length(D.particles.spacing) == D.mesh.nv
         @test length(only(solve!(D, case_sequence(block_case(; h=1.0, element="T3", plastic=false), D; remesh=false)))) == 10   # every load step accepted
     end
+    @testset "a kept curved edge that inverts an element is made straight" begin
+        # a remesh keeps an old edge's curved node; in a thinner new triangle its bulge inverted the element and the
+        # run stopped (the block case at g ≈ 9)
+        mesh = TriMesh(rectangle_triangles((2.0, 1.0), (2, 1))...)                   # T7: curved elements
+        v, n = mesh.e2n[1:3, 1], mesh.e2n[4, 1]                                       # element 1, its edge node 1–2
+        mid  = (mesh.x[v[1]] + mesh.x[v[2]]) / 2
+        mesh.x[n] = mesh.x[v[3]] + (mesh.x[v[3]] - mid)                               # bulged past the third vertex
+        bad  = P.inverted_elements(mesh)
+        from = ones(Int, length(mesh.x))                                              # every node kept, say
+        P.unbend_inverted!(mesh, from)
+        @test bad == [1] && isempty(P.inverted_elements(mesh))
+        @test mesh.x[n] ≈ mid && from[n] == 0 && count(iszero, from) == 4               # its 3 edge nodes and bubble
+        @test sum(FiniteElements(mesh).dΩ) ≈ 2.0
+    end
     @testset "a point's zone after a remesh: one source for its model and its other properties" begin
         # after a remesh a few points took their model from `state.zone` and their conductivity, κs or β from a lookup
         # at x − u, which disagreed (4 of 2226 points here, until 2026-11-17)

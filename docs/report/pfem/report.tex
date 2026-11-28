@@ -3285,6 +3285,10 @@ one \code{NamedTuple} of the body's fields (no \code{nothing} slot), the load it
 (\code{LoadReached}), no count of periods; a frame the discretum's solution in its own types, of its fields only.
 Digest-identical (the digest's frame tuple rebuilt from the new frames).
 
+\paragraph{An unused rule out (\code{refactor-tn-rule}, 2026-11-28).} The thermo-hydraulic water operator's rule
+``the ice's conductivity at the larger $S_l$ of $T$ and $T_n$'' was never applied (its one caller passed no $T_n$);
+removed, the operator at the current $T$ as before. Digest-identical.
+
 \paragraph{A remesh that inverted an element (\code{fix-block-remesh}, 2026-11-28).} The worked example's block,
 remeshed (the case's default), stopped at $g \approx 9$: a new triangle kept an old edge's curved node, the most curved
 of the mesh (its offset 18\% of the edge's length), and in that thinner triangle the bulge inverted it. Such an

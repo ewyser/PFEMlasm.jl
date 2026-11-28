@@ -555,7 +555,7 @@ $c_{\text{from}}$'s gravity \Comment{\code{period_plan}}
 \Statex \textbf{(c) Thermo-hydraulics}, one time step on a rigid body
 \State $T$, $p_w$ held values set; $n_p\gets\max(\|r_p\|, \|\Delta t\int\nabla\hat N\cdot\vec q\|_{\text{unassembled}})$, $n_T$ as in (b)
 \For{pass $= 1,\dots,$ \code{outer_max}}
-  \State water: diagonal and bound at the current $T$ (\code{th_flow_operator}, $S_l$ the larger of its values at $T$, $T_n$); \code{dyrel!}$(p_w)$, $T$ fixed
+  \State water: diagonal and bound at the current $T$ (\code{th_flow_operator}, $S_l$ at $T$); \code{dyrel!}$(p_w)$, $T$ fixed
   \State energy: \code{dyrel!}$(T)$ with the advected heat, $p_w$ fixed, operator \code{Rebound} every \code{ncheck}
   \State \textbf{if} $\|r_p\|/n_p <$ \code{tol} and $\|r_T\|/n_T <$ \code{tol} \textbf{return} converged
 \EndFor

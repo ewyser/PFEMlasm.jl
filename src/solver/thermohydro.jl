@@ -76,16 +76,14 @@ function th_residual!(rp::AbstractVector{T2}, rT::AbstractVector{T2}, mesh::TriM
 end
 
 # the water's Jacobi diagonal and Gershgorin bound (as `flow_operator`), with the storage n S_l/K_w and the ice's
-# conductivity at the larger S_l of the temperature `T` and the step's start `Tn` (a stated choice: a larger diagonal is
-# only slower, a smaller one diverges). The conductivity changes 10⁶-fold across the freezing range, so
+# conductivity at the temperature `T`. The conductivity changes 10⁶-fold across the freezing range, so
 # `thermo_flow_step!` evaluates the operator again at the current temperature in each pass (fixed within the pass, as
-# the temperature is). It passes no `Tn`, so the larger-S_l rule is not applied there.
+# the temperature is; a stated choice)
 function th_flow_operator(mesh::TriMesh, geo::FiniteElements{T2}, d::HydraulicPoints{T2}, th::ThermalPoints{T2}, Ω::T2,
-                          Δt::T2, T; Tn=T) where {T2}
+                          Δt::T2, T) where {T2}
     s  = isinf(d.Kw) ? zero(T2) : one(T2) / d.Kw
     dg, rs = flow_rows(mesh, geo, d, Δt) do e, q, Nh
-        Sl = max(liquid_saturation(th.sfcc, dot(Nh, corners(T, mesh.e2n, e))),
-                 liquid_saturation(th.sfcc, dot(Nh, corners(Tn, mesh.e2n, e))))
+        Sl = liquid_saturation(th.sfcc, dot(Nh, corners(T, mesh.e2n, e)))
         return d.n[q, e] * Sl * s, ice_conductivity(Ω, d.n[q, e], Sl)
     end
     return jacobi_bound!(dg, rs, d.held)

@@ -20,6 +20,8 @@ This file holds the current state and the rules only. History is in git and in t
   `src/fem/{elements,shape_functions,integration_points}.jl` (FEMTools.jl @ 13837c7), `lib/PFEMDraw/` (EasyDraw.jl
   @ 7cca3ad, a package of its own, `Pkg.develop`ed by path).
 - After a Makie extension change, restart Julia (Revise breaks it).
+- Exports: the user's API only (describe, discretize, sequence, solve, look at, cases); tests and scripts import the
+  rest by name (`using PFEMlasm: x`). Docstrings: the signature, a short plain paragraph, `# Fields`; no history.
 
 ## Checking a change
 
@@ -60,7 +62,7 @@ Load order, a strict stack: `constitutive` → `continuum` → `fem` → `solver
   not given the kind of step's defaults, resolved by `solve!`, `period_plan`);
   `solve!(D, S; after, from, verbose, progress)` (`monitor(points)`, an `after`): each period with its conditions in force
   (`conditions_in_force`), equilibria by `load!`, periods in time by `run!` (one time loop; a step function per kind,
-  `time_step(Val(kind), D, r)`: `run`, `consolidate`, `heat`, `darcy`, `thermo_flow`);
+  `time_step(Val(kind), D, r)`: `mechanics`, `consolidate`, `heat`, `darcy`, `thermo_flow`);
   `after(D, LoadStepReached | TimeStepReached)`. The low-level functions take the conditions (`conditions=`), by
   default those the body stands under (`standing`, `stand_under!`); `relax!`'s `coupled` the physics of the field
   relaxed with the displacement (a `ThermalPoints` or a `HydraulicPoints`). Each step relaxed by `dyrel!(fields)` (Duretz et

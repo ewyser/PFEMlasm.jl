@@ -1786,7 +1786,7 @@ method. This locality is what makes the method suited to GPUs and distributed me
 \citep[§3.2]{sutcliffe2026}. The code runs on CPU threads; its element loops are where a GPU version would parallelise.
 
 \paragraph{Termination and robustness.} The iteration stops when $\|\vec r\|/s < 10^{-9}$ ($10^{-6}$ for a mechanics step
-in time, \code{run}'s default), $s$ the step's scale: the
+in time, \code{mechanics}' default), $s$ the step's scale: the
 external force, or, for a body loaded by held displacements only, the residual of the held values, at least the force the
 body's stresses exert, reactions included (a later equilibrium at the load already reached, whose residual is otherwise
 round-off) \stated; in a consolidation step
@@ -2371,7 +2371,7 @@ it is a solution of; no settings. Its eight fields (Fig.~\ref{fig:body}):
 \item \code{progress}: the \code{Progress}, what it has gone through, facts about the body: the time it has reached
   (\code{t}, moved at every step), the load it stands under (\code{load}, a \code{LoadReached}: the \code{gravity},
   the \code{factor} of its places' forces and held displacements, 0 at first, and the \code{conditions} it was reached
-  under, by value; every step applies the load from there, \code{step_load}, so a held displacement is applied once
+  under, by value; every step applies the load from there, \code{held_increment}, so a held displacement is applied once
   whatever the periods, and a later equilibrium starts from the load in full), the conditions in force over the last
   period it went through (\code{conditions}: what a later sequence keeps when its first period gives none; not always
   the load's, a period of heat alone changing the conditions without reaching a load under them), and whether a
@@ -2516,7 +2516,7 @@ to the continuum's time.)
 \node[mod, text width=34mm] (load) at (6.2,-2.2) {\code{load!}: an equilibrium, its \code{LoadSteps}};
 \node[mod, text width=34mm] (run) at (6.2,-5.0) {\code{run!}: a period in time, its \code{TimeSteps}; the kind of step from the unknowns, \code{time_kind}};
 \node[mod, text width=46mm, align=left] (step) at (12.4,-2.2) {\code{relax!} (displacement, mixed or not)};
-\node[mod, text width=46mm, align=left] (kinds) at (12.4,-5.0) {the step of the period's kind, \code{time_step}: \code{run}, \code{consolidate}, \code{heat}, \code{darcy} or \code{thermo_flow}};
+\node[mod, text width=46mm, align=left] (kinds) at (12.4,-5.0) {the step of the period's kind, \code{time_step}: \code{mechanics}, \code{consolidate}, \code{heat}, \code{darcy} or \code{thermo_flow}};
 \node[mod, text width=46mm] (dr) at (12.4,-7.4) {\code{dyrel!}: the dynamic relaxation of the fields solved (Fig.~\ref{fig:dyrel})};
 \node[mod, text width=34mm] (rem) at (6.2,-7.4) {\code{remesh!} below \code{remesh_angle} (\code{remesh} on), before a step of \code{load!} or \code{run!}};
 \node[fil, text width=34mm] (fr) at (0,-7.4) {\code{after(D, s)}, \code{s} a \code{LoadStepReached} or \code{TimeStepReached}: e.g.\ \code{record_frames}};
@@ -2596,7 +2596,7 @@ kind does not use is ignored by it.
 unknowns & kind & its solve & tol & step control\\
 \midrule
 equilibrium & \code{load} & \code{relax!} & $10^{-9}$ & refused: halved, to $2^{-8}$\\
-\code{(:u,)}, \code{(:u,:T)} & \code{run} & \code{step!} / \code{relax!} & $10^{-6}$ & adaptive\\
+\code{(:u,)}, \code{(:u,:T)} & \code{mechanics} & \code{step!} / \code{relax!} & $10^{-6}$ & adaptive\\
 \code{(:u, :pw)} & \code{consolidate} & \code{relax!}, mixed, pore pressure & $10^{-9}$ & fixed\\
 \code{(:T,)} & \code{heat} & \code{heat_step!} & $10^{-9}$ & fixed\\
 \code{(:pw,)} & \code{darcy} & \code{darcy_step!} & $10^{-9}$ & fixed\\
@@ -2616,8 +2616,8 @@ zero, as ElastoPlasm's quasi-static solver; a later one, at full load already, o
 under what the period's conditions changed: a changed force is applied in full in its first load step, a changed or
 added held displacement over its steps, from the held displacements the discretum stands at (those of the conditions
 its load was reached under, \code{progress.load.conditions}, compared by value). A step accepted in no iteration (the
-body already in balance) leaves the next step's iteration cap at its default. At each step \code{step_load} gives the body force, the places' forces at the step's factor,
-and the held displacements' increment from the discretum's factor (\code{held_increment}), which \code{relax!} takes as its
+body already in balance) leaves the next step's iteration cap at its default. At each step \code{step_load} gives the body force and the places' forces at the step's factor,
+and \code{held_increment} the held displacements' increment from the discretum's factor, which \code{relax!} takes as its
 start and which DR keeps on the held components; once accepted, the load reached is recorded (\code{reached!}). A
 refused step (an inverted element, no convergence within its cap, a residual grown \code{diverge} times) is discarded
 and the increment halved, then doubled again after each accepted step up to the nominal one; below $2^{-\code{split}}$ of
@@ -3284,6 +3284,14 @@ made numerical by a function named for what it decides (\code{discretize} in spa
 one \code{NamedTuple} of the body's fields (no \code{nothing} slot), the load it stands under by value
 (\code{LoadReached}), no count of periods; a frame the discretum's solution in its own types, of its fields only.
 Digest-identical (the digest's frame tuple rebuilt from the new frames).
+
+\paragraph{The words (\code{simplify-11-words}, 2026-11-28).} The docstrings and comments of every file of our own
+rewritten in plain sentences, each file checked to keep its code (parsed without them) and its sources and stated
+choices; the dated history notes out of the code (it is in git and here); one name per idea (the kind of step
+\code{run} became \code{mechanics}; \code{pw=}, not \code{pore=}; \emph{place} in the code, \emph{group} only in a case
+file); the exports cut from 193 to the 126 of the user's API. The read found small faults, fixed: the water density
+hidden in the window unless both heat and pore water were on, a dead path of \code{case_option}, a held increment
+computed and dropped by \code{load!}, five numbers without a source now marked as stated. Digest-identical.
 
 \paragraph{The solver's path (\code{simplify-10-solver-path}, 2026-11-25).} A fresh read of the package for readability
 found the description simple and the path from \code{solve!} to \code{dyrel!} not. The \code{Solver} became flat (its

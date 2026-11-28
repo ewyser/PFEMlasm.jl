@@ -63,6 +63,21 @@ function geometry(mesh::TriMesh{T2}, sf, ip, ::Val{NN}, ::Val{NQ}) where {T2,NN,
     return FiniteElements{T2,NN,NQ,2NN}(N, ∇N, dΩ, xq)
 end
 
+# the elements whose map has `det J ≤ 0` at a quadrature point: those `FiniteElements` refuses
+function inverted_elements(mesh::TriMesh{T2}) where {T2}
+    sf = ReferenceElement(shape_element(mesh.element, T2))
+    ip = quadrature_rule(mesh.element, T2)
+    NN = nodes_per_element(mesh.element)
+    Gr = [_gradient_matrix(eval_shape_function_gradient(sf, (ip.ξ[q], ip.η[q]))) for q ∈ eachindex(ip.ω)]
+    G3 = SMatrix{3,2,T2,6}(-1, 1, 0, -1, 0, 1)
+    function inverted(e)
+        X = element_coordinates(mesh, e, Val(NN))
+        is_straight(mesh.element) && return det(X[SVector(1, 2, 3), :]' * G3) ≤ 0
+        return any(G -> det(X' * G) ≤ 0, Gr)
+    end
+    return [e for e ∈ axes(mesh.e2n, 2) if inverted(e)]
+end
+
 # the shape functions at the quadrature points of `element` (`FiniteElements`' `N`), without a mesh
 function quadrature_shapes(element::AbstractTriangleElement, ::Type{T2}) where {T2}
     return shape_function_values(ReferenceElement(shape_element(element, T2)), quadrature_rule(element, T2))

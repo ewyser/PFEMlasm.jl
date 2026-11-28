@@ -122,6 +122,7 @@ function remesh!(D; conditions::Conditions=standing(D), α::Real=1.2, h=D.partic
     P, ids = resample_particles(D, h, conditions; smooth, rmin, lmax)   # steps 1–3
     P, ids, tri = retriangulate!(P, ids, α, lmax)           # step 4
     mesh, same, from = new_mesh(old, P.x, tri, ids, ix)     # step 5: the nodes
+    unbend_inverted!(mesh, from)
     state, src = map_state(D, geo, fits, mesh, same, ids, ix.around)
     u = remesh_displacement(D, old, mesh, ids, ix.around, P.u, from)
     v = remesh_velocity(D, old, mesh, ids, ix.around)
@@ -266,6 +267,28 @@ function new_mesh(old::TriMesh, xk, tri, ids, ix)
         end
     end
     return mesh, same, from
+end
+
+# an element that a kept curved edge inverts (the edge bulging into a thinner triangle than the one it bulged into
+# before; Sutcliffe et al.'s §4.3 block at g ≈ 9) made straight: its edge nodes back at the midpoints, its bubble node
+# at the centroid, their displacements then interpolated as a new node's (`from` 0). Repeated until no element is
+# inverted: a straight element on the triangulation's vertices has a positive area, and each pass straightens at least
+# one more element. A stated choice: the least change that keeps every element valid.
+function unbend_inverted!(mesh::TriMesh, from)
+    NN = nodes_per_element(mesh.element)
+    (NN ≥ 6 && !is_straight(mesh.element)) || return mesh
+    x, n = mesh.x, mesh.e2n
+    for _ ∈ axes(n, 2)
+        bad = inverted_elements(mesh)
+        isempty(bad) && break
+        for e ∈ bad
+            for (k, (i, j)) ∈ enumerate(((1, 2), (2, 3), (3, 1)))
+                x[n[3 + k, e]], from[n[3 + k, e]] = (x[n[i, e]] + x[n[j, e]]) / 2, 0
+            end
+            NN == 7 && ((x[n[7, e]], from[n[7, e]]) = ((x[n[1, e]] + x[n[2, e]] + x[n[3, e]]) / 3, 0))
+        end
+    end
+    return mesh
 end
 
 # the old element around the new element `e`'s vertices (`around` the old ones) that the point `x` lies most inside

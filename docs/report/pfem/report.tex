@@ -1288,7 +1288,10 @@ Before a load or time step, when the smallest angle of the mesh falls below $20�
 \item inserts vertices at the midpoints of edges longer than $1.5h$ and triangulates again;
 \item transfers the state: an element whose vertices all existed keeps its state, matched point by point, and its edge
   and bubble nodes; an edge that existed keeps its node; the quadrature points of a new element take a
-  $\dd\Omega$-weighted linear least-squares fit over the old element containing them.
+  $\dd\Omega$-weighted linear least-squares fit over the old element containing them. A kept curved edge that inverts
+  an element ($\det\vec J \le 0$ at a quadrature point), bulging into a thinner triangle than the one it bulged into
+  before, is made straight with the rest of that element: its edge nodes at the midpoints, its bubble at the
+  centroid, repeated until no element is inverted \stated.
 \end{enumerate}
 Step~5 is the ``unique element method'' of \citet[§5]{zhang2017} after \citet{hu1998}. It is exact where nothing
 changed: projecting every field to the vertices and interpolating back instead left an out-of-balance force of
@@ -3152,9 +3155,6 @@ heat analogy (\code{thermal/no_flow/periodic_heat.jl}).}\label{fig:periodicheat}
 \item The three plasticity models use three measures of plastic strain for the same softening modulus.
 \item At a thaw front the 273.15~K line zigzags at the element scale; suspected: the lumped latent heat, the front advancing
   vertex by vertex.
-\item Remeshing in an equilibrium period can invert an element: the worked example's block (§\ref{sec:example}), remeshed below
-  20° (the case's default), stops near $g = 6$~m/s² on a T7 element with $\det\vec J < 0$ after a remesh; it did so
-  before the readability refactor too. Not yet investigated.
 \item Implicit dynamics is several times slower than explicit MPM on soft slopes, whose accurate time step is close to
   the explicit limit.
 \end{itemize}
@@ -3284,6 +3284,12 @@ made numerical by a function named for what it decides (\code{discretize} in spa
 one \code{NamedTuple} of the body's fields (no \code{nothing} slot), the load it stands under by value
 (\code{LoadReached}), no count of periods; a frame the discretum's solution in its own types, of its fields only.
 Digest-identical (the digest's frame tuple rebuilt from the new frames).
+
+\paragraph{A remesh that inverted an element (\code{fix-block-remesh}, 2026-11-28).} The worked example's block,
+remeshed (the case's default), stopped at $g \approx 9$: a new triangle kept an old edge's curved node, the most curved
+of the mesh (its offset 18\% of the edge's length), and in that thinner triangle the bulge inverted it. Such an
+element is now made straight (\code{unbend_inverted!}); the block runs to $g = 10$ with five remeshes.
+Digest-identical.
 
 \paragraph{The words (\code{simplify-11-words}, 2026-11-28).} The docstrings and comments of every file of our own
 rewritten in plain sentences, each file checked to keep its code (parsed without them) and its sources and stated
